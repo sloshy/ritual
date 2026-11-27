@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, For, Show, type Accessor } from 'solid-js'
+import { createMemo, createSignal, For, Show, type Accessor } from 'solid-js'
 import { AdaptiveMenu } from '../ui/AdaptiveMenu'
 import { useAnchoredToggle } from '../ui/useAnchoredToggle'
 import { parseSetCodesInput, scanSetCodesInput } from '../card/set-codes'
@@ -91,7 +91,11 @@ function useNumericFilterInput(
   parse: (raw: string) => NumericFilterParse,
   apply: (value: number | null) => void,
 ): NumericFilterInput {
-  const [error, setError] = createSignal<ParameterlessKey | null>(null)
+  // An externally-cleared value leaves no error to show; any other change of
+  // the store value keeps the message.
+  const [error, setError] = createSignal<ParameterlessKey | null>((prev) =>
+    current() === null ? null : (prev ?? null),
+  )
   const input = useDebouncedInput(
     () => numericFieldText(current()),
     (raw) => {
@@ -101,22 +105,12 @@ function useNumericFilterInput(
     },
   )
 
-  // An externally-cleared value leaves no error to show. `defer` skips the
-  // initial run so a filter restored from a shared URL keeps its state.
-  createEffect(
-    current,
-    (value) => {
-      if (value === null) setError(null)
-    },
-    { defer: true },
-  )
-
   return {
     ...input,
     error,
     reset: () => {
       // A rejected draft never reached the store, so no external change will
-      // fire the effect above — the reset has to clear the message itself.
+      // clear the message above — the reset has to clear it itself.
       setError(null)
       input.reset()
     },
@@ -658,7 +652,7 @@ const NumericFilterRow: Component<NumericFilterRowProps> = (props) => {
           aria-invalid={props.error !== null ? 'true' : 'false'}
           value={props.value}
           onInput={(e) => props.onValueInput(e.currentTarget.value)}
-          onBlur={props.onValueBlur}
+          onBlur={() => props.onValueBlur()}
         />
       </div>
       <Show when={props.error}>{(error) => <span class="filter-error">{t(error())}</span>}</Show>

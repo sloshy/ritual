@@ -1,5 +1,5 @@
 import '../../ui/dev-attribution'
-import { Dynamic, render } from '@solidjs/web'
+import { dynamic, render } from '@solidjs/web'
 import {
   type Component,
   createEffect,
@@ -104,6 +104,7 @@ function App() {
   // Memoized: the route also changes when the editor tracks its list selection
   // in the URL, which must not disturb the page or the nav's active states.
   const page = createMemo(() => routing.route().page)
+  const ActivePage = dynamic(() => PAGE_COMPONENTS[page()])
 
   const checkStatus = async (): Promise<void> => {
     // Shared with `refreshSellModeEnabled`, which re-asks the same endpoint
@@ -114,9 +115,9 @@ function App() {
       setSetupRequired(true)
       return
     }
-    // Batched: the login form mounts as soon as `setupRequired` flips, and it
-    // seeds its TOTP field from `totpEnabled` at mount, so the two must land
-    // together or a TOTP-enabled server shows the form without the code field.
+    // Batched: the login form mounts as soon as `setupRequired` flips, and its
+    // TOTP field starts from `totpEnabled`, so the two land together and a
+    // TOTP-enabled server never shows the form without the code field.
     setSetupRequired(data.setupRequired)
     setTotpEnabled(data.totpEnabled)
     // Whether this server offers sell mode at all; its sell/buylist routes
@@ -189,7 +190,7 @@ function App() {
                   one already open, at a different list — always starts it fresh,
                   while the page's own URL updates leave it mounted. */}
               <Show when={routing.navKey()} keyed>
-                <Dynamic component={PAGE_COMPONENTS[page()]} />
+                <ActivePage />
               </Show>
               {/* Shared picker for choosing a move destination (section or list). */}
               <Show when={pendingMovePrompt()}>

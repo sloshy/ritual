@@ -1,4 +1,4 @@
-import { createSignal, onSettled, onCleanup } from 'solid-js'
+import { createSignal, onSettled } from 'solid-js'
 import type { Accessor, Setter } from 'solid-js'
 
 /**
@@ -44,10 +44,7 @@ export function useTooltip(): UseTooltipResult {
 
   onSettled(() => {
     document.addEventListener('mousemove', handleMouseMove)
-  })
-
-  onCleanup(() => {
-    document.removeEventListener('mousemove', handleMouseMove)
+    return () => document.removeEventListener('mousemove', handleMouseMove)
   })
 
   return {

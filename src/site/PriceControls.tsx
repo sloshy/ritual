@@ -42,7 +42,7 @@ export function UpdatePricesButton(props: UpdatePricesButtonProps): JSX.Element 
     <Show when={pricesEnabled()}>
       <button
         type="button"
-        onClick={props.prices.refresh}
+        onClick={() => props.prices.refresh()}
         disabled={props.prices.refreshing()}
         class="btn btn-primary btn-update-prices"
         aria-label={t('site.prices.update')}

@@ -60,8 +60,8 @@ export const AuthGuard: Component<AuthGuardProps> = (props) => {
   // Taken in either mode, so the link opened after an account exists does not
   // leave the (now useless) token sitting in the address bar either.
   const urlSetupToken = takeSetupTokenFromUrl()
-  const [setupToken, setSetupToken] = createSignal(props.isLogin ? '' : urlSetupToken)
-  const [showTotp, setShowTotp] = createSignal(props.totpEnabled === true)
+  const [setupToken, setSetupToken] = createSignal(() => (props.isLogin ? '' : urlSetupToken))
+  const [showTotp, setShowTotp] = createSignal(() => props.totpEnabled === true)
   // Held unrendered and rendered in the JSX, so a language switch relabels an
   // error already on screen — the server's (keyed) refusal and the form's own.
   const [error, setError] = createSignal<ApiActionMessage | null>(null)

@@ -67,7 +67,7 @@ export const QuantityDialog: Component<QuantityDialogProps> = (props) => {
         <span class="text-muted">{t('ui.quantity.ofTotal', { total: props.total })}</span>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onCancel}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onCancel()}>
           {t('ui.dialog.cancel')}
         </button>
         <button type="button" class="btn btn-primary" onClick={confirm}>

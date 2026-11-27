@@ -143,21 +143,36 @@ export function ImportCsv(): JSX.Element {
   const [hasHeader, setHasHeader] = createSignal(true)
   const [selections, setSelections] = createSignal<ColumnSelections>(emptySelections())
 
+  const content = createMemo((): string => (method() === 'upload' ? fileContent() : text()))
+
+  // The outcome describes the CSV that was submitted, so new content retires it.
+  // Otherwise a green "Imported 40 cards" (or a red failure list) stays on
+  // screen above a file the user has just swapped in, describing the previous one.
   // Held unrendered and rendered in the JSX (see `ApiActionMessage`), so a
   // language switch relabels the result already on screen.
-  const [status, setStatus] = createSignal<ApiActionMessage | null>(null)
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
+  const [status, setStatus] = createSignal<ApiActionMessage | null>(() => {
+    void content()
+    return null
+  })
+  const [error, setError] = createSignal<ApiActionMessage | null>(() => {
+    void content()
+    return null
+  })
   const heldText = useApiText()
   const messageText = useSyncText()
-  const [failures, setFailures] = createSignal<CsvRowFailure[]>([])
+  const [failures, setFailures] = createSignal<CsvRowFailure[]>(() => {
+    void content()
+    return []
+  })
   // Non-fatal news the route reports on its own channel: a category value the
   // grammar refused, a category value that named a board, a categories sidecar
   // that could not be written. Held as the route's messages (English plus key)
   // and rendered in the JSX, like a row's `reason`, so they relabel too.
-  const [warnings, setWarnings] = createSignal<SyncMessage[]>([])
+  const [warnings, setWarnings] = createSignal<SyncMessage[]>(() => {
+    void content()
+    return []
+  })
   const [loading, setLoading] = createSignal(false)
-
-  const content = createMemo((): string => (method() === 'upload' ? fileContent() : text()))
 
   const parsed = createMemo(() => {
     const value = content().trim()
@@ -183,20 +198,6 @@ export function ImportCsv(): JSX.Element {
       const header = guessHasHeader(currentRows[0]!.cells, headerLocales())
       setHasHeader(header)
       setSelections(guessSelections(header ? currentRows[0]!.cells : null, headerLocales()))
-    },
-    { defer: true },
-  )
-
-  // The outcome describes the CSV that was submitted, so new content retires it.
-  // Otherwise a green "Imported 40 cards" (or a red failure list) stays on
-  // screen above a file the user has just swapped in, describing the previous one.
-  createEffect(
-    content,
-    () => {
-      setStatus(null)
-      setError(null)
-      setFailures([])
-      setWarnings([])
     },
     { defer: true },
   )

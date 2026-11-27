@@ -6,7 +6,7 @@
  */
 
 import type { JSX } from '@solidjs/web'
-import { createContext, onCleanup, useContext, For, Show, type Component } from 'solid-js'
+import { createContext, onSettled, useContext, For, Show, type Component } from 'solid-js'
 import { type Finish, displayFinish } from '../../../card/finish-condition'
 import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardLanguage } from '../../../card/card-language'
@@ -58,7 +58,7 @@ export type PreviewHandlers = {
 export function useCardPreviewHandlers(card: () => ScryfallCard | null): PreviewHandlers {
   const preview = useCardPreview()
   let showing = false
-  onCleanup(() => {
+  onSettled(() => () => {
     if (showing) preview.hide()
   })
   return {
@@ -102,7 +102,7 @@ export const FinishChip: Component<FinishChipProps> = (props) => {
   return (
     <Show when={props.finish !== undefined && props.finish !== 'nonfoil' ? props.finish : null}>
       {(finish) => (
-        <span class={`swap-wizard-chip swap-wizard-chip--${finish()}`}>
+        <span class={['swap-wizard-chip', `swap-wizard-chip--${finish()}`]}>
           {finishChipName(t, finish())}
         </span>
       )}

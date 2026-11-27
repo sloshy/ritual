@@ -330,14 +330,15 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   ]
 
   const renderCollectionCard = (c: CardData) => {
-    const entryIdx = entryIndexOf(c)
-    const entry = currencyEntries()[entryIdx]
-    const showTrade = !props.editMode && !props.onCardMove && entry !== undefined
-    const selectKey = String(entryIdx)
+    const entryIdx = () => entryIndexOf(c)
+    const entryAt = () => currencyEntries()[entryIdx()]
+    const showTrade = () => !props.editMode && !props.onCardMove && entryAt() !== undefined
+    const selectKey = () => String(entryIdx())
     const buildSelected = (): SelectedCard => {
+      const entry = entryAt()
       const preview = resolveCardPreview(c.card, Boolean(props.useScryfallImgUrls), c.customArt)
       return {
-        key: selectKey,
+        key: selectKey(),
         name: c.name,
         set: entry?.set.toLowerCase(),
         collectorNumber: entry?.collectorNumber,
@@ -363,16 +364,32 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         cardIds: entry ? cardIdsOf(entry) : [],
       }
     }
-    const contextInfo = (): CardContextInfo => ({
-      cardName: c.name,
-      card: c.card,
-      cardIds: entry ? cardIdsOf(entry) : [],
-      quantity: c.quantity,
-      set: entry?.set,
-      collectorNumber: entry?.collectorNumber,
-      finish: entry?.finish,
-      condition: entry?.condition,
-    })
+    const contextInfo = (): CardContextInfo => {
+      const entry = entryAt()
+      return {
+        cardName: c.name,
+        card: c.card,
+        cardIds: entry ? cardIdsOf(entry) : [],
+        quantity: c.quantity,
+        set: entry?.set,
+        collectorNumber: entry?.collectorNumber,
+        finish: entry?.finish,
+        condition: entry?.condition,
+      }
+    }
+    const languageAt = () => {
+      const entry = entryAt()
+      return entry ? entryLanguage(entry) : undefined
+    }
+    const setCN = () => {
+      const entry = entryAt()
+      return entry ? `${entry.set.toUpperCase()}:${entry.collectorNumber}` : undefined
+    }
+    // The tile's own handlers act on the entry it shows when clicked.
+    const withEntry = (fn: (entry: CollectionCardEntry) => void) => () => {
+      const entry = entryAt()
+      if (entry) fn(entry)
+    }
     return (
       <CardItem
         name={c.name}
@@ -384,21 +401,29 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         viewMode={page.toolbar.viewMode()}
         hideCount={!groupDuplicates()}
         useScryfallImgUrls={props.useScryfallImgUrls}
-        onCardClick={() => props.onOpenModal(String(entryIdx))}
+        onCardClick={() => props.onOpenModal(selectKey())}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={entry?.finish}
-        collectionCondition={entry?.condition}
-        collectionLanguage={entry ? entryLanguage(entry) : undefined}
-        collectionSetCN={entry ? `${entry.set.toUpperCase()}:${entry.collectorNumber}` : undefined}
-        collectionPrice={entry?.price}
-        labelBadges={entry?.labels}
+        collectionFinish={entryAt()?.finish}
+        collectionCondition={entryAt()?.condition}
+        collectionLanguage={languageAt()}
+        collectionSetCN={setCN()}
+        collectionPrice={entryAt()?.price}
+        labelBadges={entryAt()?.labels}
         priceless={cardPricelessReason(c)}
         currency={props.currency}
-        cardId={entry?.cardId}
+        cardId={entryAt()?.cardId}
         editMode={props.editMode}
-        onIncrement={props.editMode && entry ? () => props.onCardIncrement?.(entry) : undefined}
-        onDecrement={props.editMode && entry ? () => props.onCardDecrement?.(entry) : undefined}
+        onIncrement={
+          props.editMode && entryAt()
+            ? withEntry((entry) => props.onCardIncrement?.(entry))
+            : undefined
+        }
+        onDecrement={
+          props.editMode && entryAt()
+            ? withEntry((entry) => props.onCardDecrement?.(entry))
+            : undefined
+        }
         onContextMenu={
           props.editMode
             ? (rect) => props.onCardContextMenu?.(contextInfo(), rect)
@@ -407,10 +432,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
               : undefined
         }
         onMove={props.onCardMove ? (rect) => props.onCardMove!(contextInfo(), rect) : undefined}
-        onAddToTrade={showTrade ? () => void handleCollectionAddToTrade(entry) : undefined}
-        addToTradeDisabled={showTrade ? isCollectionCardAddDisabled(entry) : undefined}
-        selectable={entry !== undefined}
-        selectState={page.selection.state(selectKey)}
+        onAddToTrade={
+          showTrade() ? withEntry((entry) => void handleCollectionAddToTrade(entry)) : undefined
+        }
+        addToTradeDisabled={showTrade() ? isCollectionCardAddDisabled(entryAt()!) : undefined}
+        selectable={entryAt() !== undefined}
+        selectState={page.selection.state(selectKey())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )

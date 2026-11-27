@@ -54,7 +54,7 @@ export const TextPromptDialog: Component<TextPromptDialogProps> = (props) => {
           id="text-prompt-input"
           ref={inputRef}
           type="text"
-          class={`form-input${showError() ? ' form-input--invalid' : ''}`}
+          class={['form-input', { 'form-input--invalid': showError() }]}
           value={value()}
           aria-invalid={showError() ? 'true' : undefined}
           onInput={(e) => setValue(e.currentTarget.value)}
@@ -70,7 +70,7 @@ export const TextPromptDialog: Component<TextPromptDialogProps> = (props) => {
         </Show>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onCancel}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onCancel()}>
           {t('ui.dialog.cancel')}
         </button>
         <button type="button" class="btn btn-primary" disabled={!canConfirm()} onClick={confirm}>

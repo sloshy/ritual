@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { Show, createEffect, createSignal, onSettled, untrack } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
 import { ConfirmDialog } from '../../ui/ConfirmDialog'
 import { useT } from '../../ui/i18n'
@@ -87,6 +87,9 @@ type EditViewFrameProps = {
 /** The list an {@link EditViewFrame} edits, fixed when it mounts. */
 type MountedList = { kind: ListType; slug: string; listName: string }
 
+/** The live edits the frame mirrors into its list's in-memory session. */
+type MirroredEdits = { list: MountedList; changes: ChangeEvent[] }
+
 export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   const [view, setView] = createSignal<EditView>('edited')
   const [exportOpen, setExportOpen] = createSignal(false)
@@ -115,14 +118,12 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
    * The list this frame was mounted for. A navigation to another list remounts
    * the frame, but this frame's props already name the new list in the update
    * that unmounts it, so the mirror below writes under the identity it was
-   * mounted with rather than the props' current one. A deliberate snapshot,
-   * not a reactive read: this frame's list is fixed.
+   * mounted with rather than the props' current one. The memo keeps its first
+   * value: this frame's list is fixed.
    */
-  const mounted: MountedList = untrack(() => ({
-    kind: props.kind,
-    slug: props.slug,
-    listName: props.listName,
-  }))
+  const mounted = createMemo<MountedList>(
+    (prev) => prev ?? { kind: props.kind, slug: props.slug, listName: props.listName },
+  )
 
   // Publish the edit controls to the navbar while this editor is mounted. Register
   // the chrome and active session first, then decide what (if anything) to restore —
@@ -184,9 +185,12 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   // session with an empty change list. Unmounting (navigation) leaves the last value
   // in place; exiting edit mode clears every session (see app's exitEditMode).
   createEffect(
-    () => (props.ready() && !pendingImport() ? props.changes() : null),
-    (changes) => {
-      if (changes) rememberEditSession(mounted.kind, mounted.slug, mounted.listName, changes)
+    (): MirroredEdits | null =>
+      props.ready() && !pendingImport() ? { list: mounted(), changes: props.changes() } : null,
+    (mirrored) => {
+      if (!mirrored) return
+      const { list, changes } = mirrored
+      rememberEditSession(list.kind, list.slug, list.listName, changes)
     },
   )
 

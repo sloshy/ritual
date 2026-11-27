@@ -31,7 +31,7 @@ import {
   type CustomTheme,
 } from '../theme/themes'
 import { useTheme, readCssVar } from './useTheme'
-import { Dynamic } from '@solidjs/web'
+import { dynamic } from '@solidjs/web'
 import {
   themeVarGroups,
   themeVarsByGroup,
@@ -77,7 +77,11 @@ export const ThemeEditor: Component = () => {
   const { locale } = useI18n()
   const theme = useTheme()
   const [activeGroup, setActiveGroup] = createSignal<ThemeVarGroupId>('surfaces')
-  const [openVar, setOpenVar] = createSignal<string | null>(null)
+  // Switching group closes any open picker.
+  const [openVar, setOpenVar] = createSignal<string | null>(() => {
+    activeGroup()
+    return null
+  })
   // Held unrendered and worded in the JSX, so a language switch relabels an
   // error already on screen.
   const [importError, setImportError] = createSignal<SyncMessage | SyncMessageRef | null>(null)
@@ -165,18 +169,6 @@ export const ThemeEditor: Component = () => {
   function resetAll() {
     theme.clearCustomVars()
   }
-
-  // Close any open picker when the active group changes. `defer: true` skips
-  // the initial-run with the mount value — at mount `openVar` is already null,
-  // so the synchronous fire would be a no-op write that nobody observes, but
-  // it would also misleadingly imply this effect reacts to first mount.
-  createEffect(
-    activeGroup,
-    () => {
-      setOpenVar(null)
-    },
-    { defer: true },
-  )
 
   // Click-outside / escape closes open picker.
   createEffect(openVar, (open) => {
@@ -373,6 +365,7 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
   const t = useT()
   const tKey = useTKey()
   let btnRef: HTMLButtonElement | undefined
+  const Picker = dynamic(() => THEME_VAR_PICKERS[props.meta.type])
   const [pos, setPos] = createSignal<PickerPos | null>(null)
 
   function updatePos() {
@@ -414,7 +407,7 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
           'theme-editor-swatch-btn',
           { 'theme-editor-swatch-overridden': props.isOverridden },
         ]}
-        onClick={props.onToggle}
+        onClick={() => props.onToggle()}
         title={tKey(props.meta.description)}
       >
         <span class="theme-editor-swatch swatch-checkerboard" aria-hidden="true">
@@ -440,12 +433,7 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
               <code class="theme-editor-picker-varname">{props.meta.name}</code>
             </div>
             <p class="theme-editor-picker-desc">{tKey(props.meta.description)}</p>
-            <Dynamic
-              component={THEME_VAR_PICKERS[props.meta.type]}
-              value={props.value}
-              onInput={props.onChange}
-              unit={props.meta.unit}
-            />
+            <Picker value={props.value} onInput={props.onChange} unit={props.meta.unit} />
             <Show when={props.isOverridden}>
               <button
                 type="button"

@@ -31,14 +31,14 @@ type ManaCostProps = {
  * The faces a double-faced card's text renders, repeated faces dropped: a
  * reversible printing's two identical sides are one card's text, not two.
  */
-function textFaces(props: Pick<ManaCostProps, 'card' | 'isDFC'>): CardFace[] | null {
-  return props.isDFC && props.card.card_faces ? distinctCardFaces(props.card.card_faces) : null
+function textFaces(card: ScryfallCard, isDFC: boolean): CardFace[] | null {
+  return isDFC && card.card_faces ? distinctCardFaces(card.card_faces) : null
 }
 
 export const ManaCost: Component<ManaCostProps> = (props) => {
   const costs = createMemo(
     () =>
-      textFaces(props)
+      textFaces(props.card, props.isDFC)
         ?.map((f) => f.mana_cost || '')
         .filter(Boolean) ?? null,
   )
@@ -70,7 +70,7 @@ type OracleTextProps = {
 export const OracleText: Component<OracleTextProps> = (props) => {
   return (
     <Show
-      when={textFaces(props)}
+      when={textFaces(props.card, props.isDFC)}
       fallback={<SymbolText text={props.card.oracle_text || ''} symbolMap={props.symbolMap} />}
     >
       {(shown) => (

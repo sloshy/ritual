@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onSettled } from 'solid-js'
 import type { Accessor } from 'solid-js'
 
 export type DebouncedInput = {
@@ -34,13 +34,21 @@ export type DebouncedInput = {
  * that clears the price — the draft re-syncs to it and any pending commit is dropped so
  * a just-cleared value can't be re-applied. A commit still pending when the field
  * unmounts (the Filters menu closes mid-type) is flushed, not lost.
+ *
+ * `resetOn`, when given, is a key whose every change does what
+ * {@link DebouncedInput.reset} does, for a downstream reset `external` may not see.
  */
 export function useDebouncedInput(
   external: Accessor<string>,
   commit: (value: string) => void,
   delayMs = 250,
+  resetOn?: Accessor<unknown>,
 ): DebouncedInput {
-  const [draft, setDraft] = createSignal(external())
+  // Re-syncs to an external change (reset, URL restore, currency reset).
+  const [draft, setDraft] = createSignal(() => {
+    resetOn?.()
+    return external()
+  })
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const cancel = (): void => {
@@ -56,17 +64,16 @@ export function useDebouncedInput(
     commit(draft())
   }
 
-  onCleanup(flush)
+  onSettled(() => flush)
 
-  // Re-sync to an external change (reset, URL restore, currency reset), dropping any
-  // commit still pending for the now-stale draft. `defer` skips the initial run so the
-  // draft keeps its constructor-time seed.
+  // The draft follows an external change; a commit still pending for the now-stale
+  // draft is dropped with it.
   createEffect(
-    external,
-    (value) => {
-      cancel()
-      setDraft(value)
+    () => {
+      resetOn?.()
+      return external()
     },
+    () => cancel(),
     { defer: true },
   )
 

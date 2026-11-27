@@ -33,7 +33,7 @@ export const MoveTargetPicker: Component<MoveTargetPickerProps> = (props) => {
           type="button"
           class="move-picker-close"
           aria-label={t('ui.dialog.close')}
-          onClick={props.onClose}
+          onClick={() => props.onClose()}
         >
           ×
         </button>

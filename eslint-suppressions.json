@@ -1,44 +1,4 @@
 {
-  "src/admin/site/components/ArtRefField.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    }
-  },
-  "src/admin/site/components/AuthGuard.tsx": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/admin/site/components/CardArtModal.tsx": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/admin/site/components/CombineSetDialog.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/admin/site/components/Layout.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/admin/site/components/ListImageModal.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/admin/site/components/ListLabelsModal.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/admin/site/components/MovePendingDialog.tsx": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
   "src/admin/site/hooks/useApiAction.ts": {
     "solid/reactivity": {
       "count": 2
@@ -49,74 +9,7 @@
       "count": 1
     }
   },
-  "src/admin/site/pages/BuildSite.tsx": {
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/admin/site/pages/CacheRefresh.tsx": {
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/admin/site/routing.ts": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/AddCardOptions.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    }
-  },
-  "src/editor/components/CategoriesEditDialog.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 2
-    }
-  },
-  "src/editor/components/ChangesDialog.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 2
-    },
-    "solid/reactivity": {
-      "count": 3
-    },
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/editor/components/DiscardConfirmDialog.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/editor/components/EditorActionBar.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 2
-    },
-    "solid/reactivity": {
-      "count": 5
-    }
-  },
-  "src/editor/components/EditorDefaultsForm.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 4
-    }
-  },
   "src/editor/components/EditorShell.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/ImportChangesDialog.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/ShortcutsDialog.tsx": {
     "solid/reactivity": {
       "count": 1
     }
@@ -126,96 +19,14 @@
       "count": 1
     }
   },
-  "src/editor/components/TextPromptDialog.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/card-search/FinishConditionStep.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 2
-    }
-  },
-  "src/editor/components/card-search/LanguageNoticeStep.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/card-search/PrintingStep.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 2
-    }
-  },
-  "src/editor/components/card-search/SearchStep.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/editor/components/card-search/StepHeader.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/editor/components/swap-printings/ReviewStep.tsx": {
-    "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/editor/components/swap-printings/shared.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    }
-  },
   "src/editor/flat-list-controller.tsx": {
     "solid/reactivity": {
       "count": 2
     }
   },
-  "src/list-view/CardModal.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 3
-    },
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/list-view/symbols.tsx": {
-    "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/site/CardItem.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/CardSection.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    }
-  },
-  "src/site/ChangelogModal.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/CollectionPage.tsx": {
     "solid/reactivity": {
-      "count": 7
-    }
-  },
-  "src/site/CombineListModal.tsx": {
-    "solid/reactivity": {
-      "count": 1
+      "count": 5
     }
   },
   "src/site/CombinedCardsView.tsx": {
@@ -224,117 +35,23 @@
     }
   },
   "src/site/DeckPage.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
     "solid/reactivity": {
-      "count": 6
-    }
-  },
-  "src/site/FilterMenu.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/FindPage.tsx": {
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/site/FindPrintingsModal.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/site/HeaderControls.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/IndexToolbar.tsx": {
-    "solid/reactivity": {
-      "count": 1
+      "count": 3
     }
   },
   "src/site/ListPageShell.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 1
-    },
-    "solid/style-prop": {
-      "count": 1
-    }
-  },
-  "src/site/MoveTargetPicker.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/PriceControls.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/PrimerRenderer.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
-    "solid/reactivity": {
-      "count": 7
-    }
-  },
-  "src/site/SelectionMenu.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 4
-    }
-  },
-  "src/site/SelectionModal.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 3
-    },
-    "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/site/ThemeEditor.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/TradeCardRow.tsx": {
-    "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/site/TradeColumn.tsx": {
     "solid/reactivity": {
       "count": 1
     }
   },
   "src/site/TradePage.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    },
     "solid/reactivity": {
       "count": 1
-    },
-    "solid/style-prop": {
-      "count": 2
-    }
-  },
-  "src/site/TradePrintingPicker.tsx": {
-    "solid/reactivity": {
-      "count": 5
     }
   },
   "src/site/WantedListPage.tsx": {
     "solid/reactivity": {
-      "count": 8
+      "count": 6
     }
   },
   "src/site/editor/CollectionEditView.tsx": {
@@ -353,11 +70,6 @@
     }
   },
   "src/site/editor/DeckEditView.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/editor/ExportPanel.tsx": {
     "solid/reactivity": {
       "count": 1
     }
@@ -389,34 +101,6 @@
   },
   "src/site/useTheme.tsx": {
     "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/ui/AdaptiveMenu.tsx": {
-    "solid/reactivity": {
-      "count": 4
-    }
-  },
-  "src/ui/ConfirmDialog.tsx": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/ui/Modal.tsx": {
-    "solid/prefer-structured-class": {
-      "count": 1
-    }
-  },
-  "src/ui/QuantityDialog.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/ui/TooltipOverlay.tsx": {
-    "solid/reactivity": {
-      "count": 6
-    },
-    "solid/style-prop": {
       "count": 1
     }
   },

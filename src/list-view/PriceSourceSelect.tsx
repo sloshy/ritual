@@ -46,18 +46,16 @@ export type PriceSourceSelectProps = {
 
 export const PriceSourceSelect: Component<PriceSourceSelectProps> = (props) => {
   const t = useT()
-  const cls = (base: string, extra: string | undefined): string =>
-    extra ? `${base} ${extra}` : base
 
   return (
     <Show when={offersUsdSourceChoice(props.currency)}>
-      <div class={cls('price-source-control', props.groupClass)}>
-        <label class={cls('price-source-label', props.labelClass)} for={props.id}>
+      <div class={['price-source-control', props.groupClass]}>
+        <label class={['price-source-label', props.labelClass]} for={props.id}>
           {t('site.priceSource.label')}
         </label>
         <select
           id={props.id}
-          class={cls('price-source-select', props.selectClass)}
+          class={['price-source-select', props.selectClass]}
           value={activeUsdSource()}
           onChange={(e) => {
             const raw = e.currentTarget.value

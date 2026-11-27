@@ -1,4 +1,4 @@
-import { type Accessor, Show, createEffect, createSignal, onCleanup } from 'solid-js'
+import { type Accessor, Show, createEffect, createSignal } from 'solid-js'
 import { Portal, type JSX } from '@solidjs/web'
 
 /** How long a message stays fully opaque before it starts fading out. */
@@ -49,29 +49,26 @@ export type StatusToastProps<TMessage> = {
 function useFadingMessage<TMessage>(
   source: Accessor<TMessage | null>,
 ): Accessor<FadingMessage<TMessage> | null> {
-  const [current, setCurrent] = createSignal<FadingMessage<TMessage> | null>(null)
+  // A new source value replaces whatever the timers left on screen.
+  const [current, setCurrent] = createSignal<FadingMessage<TMessage> | null>(() => {
+    const value = source()
+    return value === null ? null : { value, leaving: false }
+  })
   let fadeTimer: ReturnType<typeof setTimeout> | undefined
   let dropTimer: ReturnType<typeof setTimeout> | undefined
 
-  const stopTimers = (): void => {
-    clearTimeout(fadeTimer)
-    clearTimeout(dropTimer)
-  }
-
   createEffect(source, (value) => {
-    stopTimers()
-    if (value === null) {
-      setCurrent(null)
-      return
-    }
-    setCurrent({ value, leaving: false })
+    if (value === null) return
     fadeTimer = setTimeout(() => {
       setCurrent((prev) => (prev === null ? null : { ...prev, leaving: true }))
       dropTimer = setTimeout(() => setCurrent(null), FADE_MS)
     }, VISIBLE_MS)
+    return () => {
+      clearTimeout(fadeTimer)
+      clearTimeout(dropTimer)
+    }
   })
 
-  onCleanup(stopTimers)
   return current
 }
 

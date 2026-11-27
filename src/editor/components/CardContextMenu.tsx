@@ -85,7 +85,7 @@ interface CardContextMenuProps {
 export const CardContextMenu: Component<CardContextMenuProps> = (props) => {
   const { setMenuRef, style } = useAnchoredMenu({
     anchorRect: () => props.anchorRect,
-    width: MENU_WIDTH,
+    width: () => MENU_WIDTH,
     onClose: () => props.onClose(),
   })
 

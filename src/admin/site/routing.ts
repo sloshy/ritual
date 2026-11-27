@@ -199,7 +199,8 @@ export type RoutingController = {
  * by the time we see it, so a declined navigation puts the previous URL back.
  */
 export function createRouting(attempt: NavigationAttempt): RoutingController {
-  const [route, setRoute] = createSignal<Route>(parseHash(window.location.hash))
+  const initial = parseHash(window.location.hash)
+  const [route, setRoute] = createSignal<Route>(initial)
   // An identity, not a count: the page is keyed on it, so it must never take a
   // falsy value (which would render nothing at all).
   const [navKey, setNavKey] = createSignal<object>({})
@@ -207,7 +208,7 @@ export function createRouting(attempt: NavigationAttempt): RoutingController {
   // Give the address bar the canonical URL of whatever was asked for — a bare
   // `/`, a trailing slash, or an unknown page all arrive with the hash saying
   // something other than the page actually shown.
-  const canonical = routeToHash(route())
+  const canonical = routeToHash(initial)
   if (window.location.hash !== canonical) window.history.replaceState(null, '', canonical)
 
   const go = (next: Route): void => {

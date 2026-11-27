@@ -93,13 +93,32 @@ export function ListManager(): JSX.Element {
   const [category, setCategory] = createSignal<Category>('decks')
   const [items, setItems] = createSignal<ListItem[]>([])
   const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [view, setView] = createSignal<ViewState>('list')
-  const [selected, setSelected] = createSignal<ListItem | null>(null)
+  // The view and its forms start over on every category switch.
+  const [view, setView] = createSignal<ViewState>((): ViewState => {
+    void category()
+    return 'list'
+  })
+  const [selected, setSelected] = createSignal<ListItem | null>(() => {
+    void category()
+    return null
+  })
 
-  const [newName, setNewName] = createSignal('')
-  const [newFormat, setNewFormat] = createSignal<DeckFormatKey>('commander')
-  const [renameName, setRenameName] = createSignal('')
-  const [deleteConfirm, setDeleteConfirm] = createSignal('')
+  const [newName, setNewName] = createSignal(() => {
+    void category()
+    return ''
+  })
+  const [newFormat, setNewFormat] = createSignal<DeckFormatKey>((): DeckFormatKey => {
+    void category()
+    return 'commander'
+  })
+  const [renameName, setRenameName] = createSignal(() => {
+    void category()
+    return ''
+  })
+  const [deleteConfirm, setDeleteConfirm] = createSignal(() => {
+    void category()
+    return ''
+  })
   const [config, setConfig] = createSignal<RitualConfig | null>(null)
 
   const { status, error, loading, run, setStatus, setError } = useApiAction()
@@ -225,8 +244,7 @@ export function ListManager(): JSX.Element {
   }
 
   createEffect(category, () => {
-    setView('list')
-    resetForms()
+    setError(null)
     void fetchItems()
   })
 

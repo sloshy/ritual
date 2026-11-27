@@ -9,7 +9,7 @@ export type AnchoredMenuOptions = {
   /** The triggering element's bounding rect (the menu is placed beneath/above it). */
   anchorRect: Accessor<DOMRect>
   /** Fixed menu width used for horizontal placement/clamping. */
-  width: number
+  width: Accessor<number>
   /** Called on Escape or a click outside the menu. */
   onClose: () => void
   /**
@@ -78,7 +78,8 @@ export function useAnchoredMenu(opts: AnchoredMenuOptions): AnchoredMenu {
       top = useBelow ? anchor.bottom + MENU_OFFSET : anchor.top - MENU_OFFSET - maxHeight
     }
 
-    const left = Math.min(anchor.right - opts.width, viewportW - opts.width - VIEWPORT_MARGIN)
+    const width = opts.width()
+    const left = Math.min(anchor.right - width, viewportW - width - VIEWPORT_MARGIN)
     const result: JSX.CSSProperties = {
       position: 'fixed',
       top: `${top}px`,

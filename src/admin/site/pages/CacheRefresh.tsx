@@ -176,7 +176,7 @@ export function CacheRefresh(): JSX.Element {
                 <span class="text-secondary">{percentage()}%</span>
               </div>
               <div class="progress-track">
-                <div class="progress-fill" style={`width: ${percentage()}%;`} />
+                <div class="progress-fill" style={{ width: `${percentage()}%` }} />
               </div>
             </div>
           </Show>

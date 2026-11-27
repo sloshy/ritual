@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { compareData, compareDisplay } from '../i18n/collate'
 import type { ScryfallCard } from '../scryfall/types'
@@ -66,39 +66,42 @@ interface CardModalProps {
 
 export const CardModal: Component<CardModalProps> = (props) => {
   const t = useT()
-  const [showingBack, setShowingBack] = createSignal(false)
-  const [showPrintings, setShowPrintings] = createSignal(false)
-  const [showTags, setShowTags] = createSignal(false)
-  const [printingsPage, setPrintingsPage] = createSignal(0)
-  const [printingsSortField, setPrintingsSortField] =
-    createSignal<PrintingsSortField>('released_at')
-  const [printingsSortReversed, setPrintingsSortReversed] = createSignal(false)
 
-  // Sub-view signals live in this (always-mounted) scope, so they persist across
+  // Sub-view state lives in this (always-mounted) scope, so it persists across
   // open/close cycles and when the displayed card changes while the modal stays
-  // open. Reset to the front/details view on (re)open or when a *different card*
-  // is shown, so a new card never lands straight in the "other printings" or
-  // card-back view. (The brief window before this effect runs is masked by the
-  // dialog's open animation.)
+  // open. Each piece derives from `viewKey`, resetting to the front/details view
+  // on (re)open or when a *different card* is shown, so a new card never lands
+  // straight in the "other printings" or card-back view.
   //
   // Keyed on the name rather than the printing: the displayed printing of one
   // name swaps under the user (the price-source selector, the lowest-price
   // toggle), and throwing them back to the details view for that would close the
   // very grid the source selector lives in.
   //
-  // A *memo* over a string key, not the bare tuple accessor this used to be.
-  // An effect re-runs whenever its compute re-evaluates — it performs no equality check
-  // of its own — and `open` is a page memo over the displayed card object, which
-  // re-evaluates when the price source swaps the printing. Only a memo's `===`
-  // gate stops that from reading as "a different card was opened" and throwing
-  // the user out of the very grid the source selector lives in.
+  // A *memo* over a string key, not a bare tuple accessor: `open` is a page memo
+  // over the displayed card object, which re-evaluates when the price source
+  // swaps the printing. Only the memo's `===` gate stops that from reading as "a
+  // different card was opened" and throwing the user out of that grid.
   const viewKey = createMemo(() => `${props.open}|${props.cardName ?? ''}`)
-  createEffect(viewKey, () => {
-    setShowingBack(false)
-    setShowPrintings(false)
-    setShowTags(false)
-    setPrintingsPage(0)
+  const [showingBack, setShowingBack] = createSignal(() => {
+    viewKey()
+    return false
   })
+  const [showPrintings, setShowPrintings] = createSignal(() => {
+    viewKey()
+    return false
+  })
+  const [showTags, setShowTags] = createSignal(() => {
+    viewKey()
+    return false
+  })
+  const [printingsPage, setPrintingsPage] = createSignal(() => {
+    viewKey()
+    return 0
+  })
+  const [printingsSortField, setPrintingsSortField] =
+    createSignal<PrintingsSortField>('released_at')
+  const [printingsSortReversed, setPrintingsSortReversed] = createSignal(false)
 
   const isDfc = createMemo(() => (props.card ? isDoubleFacedCard(props.card) : false))
   const imgSources = createMemo(() =>
@@ -263,7 +266,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
                 href={pUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                class={`modal-printing-card${isFoil ? ' foil-card' : ''}`}
+                class={['modal-printing-card', { 'foil-card': isFoil }]}
                 title={`${p.set_name} (${p.set.toUpperCase()}:${p.collector_number})`}
               >
                 <Show when={pImg}>
@@ -323,14 +326,14 @@ export const CardModal: Component<CardModalProps> = (props) => {
         name: props.card?.name ?? props.cardName ?? t('site.cardModal.unknownCard'),
       })}
     >
-      <button class="modal-close" aria-label={t('ui.dialog.close')} onClick={props.onClose}>
+      <button class="modal-close" aria-label={t('ui.dialog.close')} onClick={() => props.onClose()}>
         &times;
       </button>
       <Show
         when={showPrintings()}
         fallback={
           <>
-            <div class={`card-modal-image ${isSideways() && !showingBack() ? 'sideways' : ''}`}>
+            <div class={['card-modal-image', { sideways: isSideways() && !showingBack() }]}>
               {/* Double-faced cards animate with the same 3D rotateY flip as the
                     list views (both faces stay mounted and the container rotates).
                     Sideways cards (Battles) keep the instant swap — rotating a
@@ -350,7 +353,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
                     <img
                       src={imgSources()?.frontImage ?? ''}
                       alt={props.cardName || ''}
-                      class={isSideways() ? 'sideways' : ''}
+                      class={{ sideways: isSideways() }}
                     />
                   </Show>
                 }
@@ -415,7 +418,10 @@ export const CardModal: Component<CardModalProps> = (props) => {
                   <For each={props.categories ?? []}>
                     {(category, i) => (
                       <span
-                        class={`modal-tag modal-card-category${i() === 0 ? ' modal-card-category--primary' : ''}`}
+                        class={[
+                          'modal-tag modal-card-category',
+                          { 'modal-card-category--primary': i() === 0 },
+                        ]}
                         role="listitem"
                       >
                         {category}
@@ -467,7 +473,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
                 </Show>
                 <Show when={props.onAddToTrade !== undefined}>
                   <button
-                    onClick={props.onAddToTrade}
+                    onClick={() => props.onAddToTrade?.()}
                     disabled={props.addToTradeDisabled}
                     title={
                       props.addToTradeDisabled

@@ -30,18 +30,18 @@ type CardArtModalProps = {
  */
 export const CardArtModal: Component<CardArtModalProps> = (props) => {
   const t = useT()
-  const initial = props.prompt.current
-  const [mode, setMode] = createSignal<CardArtMode>(
-    initial !== null && 'url' in initial ? 'url' : 'file',
-  )
+  const [mode, setMode] = createSignal<CardArtMode>(() => {
+    const current = props.prompt.current
+    return current !== null && 'url' in current ? 'url' : 'file'
+  })
   const [saving, setSaving] = createSignal(false)
   // Held unrendered and rendered in the JSX, so a language switch relabels it.
   const [error, setError] = createSignal<ApiActionMessage | null>(null)
   const heldText = useApiText()
-  const field = createArtRefField(
-    mode,
-    initial === null ? '' : 'file' in initial ? initial.file : initial.url,
-  )
+  const field = createArtRefField(mode, () => {
+    const current = props.prompt.current
+    return current === null ? '' : 'file' in current ? current.file : current.url
+  })
 
   const submit = async (art: CardArtRef | null): Promise<void> => {
     // A card this session added has no line for the route to find: the reference
@@ -101,7 +101,7 @@ export const CardArtModal: Component<CardArtModalProps> = (props) => {
       </Show>
       <Show when={error()}>{(message) => <p class="form-error">{heldText(message())}</p>}</Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
           {t('ui.dialog.cancel')}
         </button>
         <Show when={props.prompt.current !== null}>

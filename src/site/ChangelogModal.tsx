@@ -67,7 +67,7 @@ export const ChangelogModal: Component<ChangelogModalProps> = (props) => {
         overlay={
           <div
             ref={tooltipRef}
-            class={`changelog-card-tooltip ${tooltip() ? 'visible' : ''}`}
+            class={['changelog-card-tooltip', { visible: !!tooltip() }]}
             style={{ left: `${tooltipPos().left}px`, top: `${tooltipPos().top}px` }}
           >
             <Show when={tooltip()?.src}>{(src) => <img src={src()} alt="" />}</Show>
@@ -76,7 +76,11 @@ export const ChangelogModal: Component<ChangelogModalProps> = (props) => {
       >
         <div class="changelog-modal-header">
           <h3>{t('site.changelog.title')}</h3>
-          <button class="modal-close" aria-label={t('ui.dialog.close')} onClick={props.onClose}>
+          <button
+            class="modal-close"
+            aria-label={t('ui.dialog.close')}
+            onClick={() => props.onClose()}
+          >
             &times;
           </button>
         </div>
@@ -89,11 +93,13 @@ export const ChangelogModal: Component<ChangelogModalProps> = (props) => {
                 const additive = isAdditiveEvent(change)
                 // Section-structural events name no card, so there is nothing to link.
                 const cardName = 'cardName' in change ? change.cardName : null
-                const card = cardName !== null ? (props.cards[cardName] ?? null) : null
-                const imageUrl =
-                  card && props.useScryfallImgUrls !== undefined
-                    ? getCardImageUrl(card, props.useScryfallImgUrls)
+                const card = () => (cardName !== null ? (props.cards[cardName] ?? null) : null)
+                const imageUrl = () => {
+                  const resolved = card()
+                  return resolved && props.useScryfallImgUrls !== undefined
+                    ? getCardImageUrl(resolved, props.useScryfallImgUrls)
                     : null
+                }
                 // Segments, not a prefix/suffix pair: the translator decides
                 // where the card name sits in the sentence, and only the
                 // `name` parameter becomes the interactive node.
@@ -109,21 +115,24 @@ export const ChangelogModal: Component<ChangelogModalProps> = (props) => {
                   : 'changelog-change-item--remove'
 
                 return (
-                  <div class={`changelog-change-item ${colorClass}`}>
+                  <div class={['changelog-change-item', colorClass]}>
                     <span class="changelog-change-icon">{additive ? '+' : '−'}</span>
                     <span>
                       <For each={segments()}>
                         {(segment) =>
                           segment.kind === 'param' && segment.name === 'name' ? (
                             <span
-                              class={card ? 'changelog-card-link' : ''}
-                              onClick={card ? () => setCardModalName(cardName) : undefined}
-                              onMouseEnter={
-                                imageUrl
-                                  ? () => setTooltip({ src: imageUrl, sideways: false })
-                                  : undefined
-                              }
-                              onMouseLeave={imageUrl ? () => setTooltip(null) : undefined}
+                              class={{ 'changelog-card-link': card() !== null }}
+                              onClick={() => {
+                                if (card()) setCardModalName(cardName)
+                              }}
+                              onMouseEnter={() => {
+                                const src = imageUrl()
+                                if (src) setTooltip({ src, sideways: false })
+                              }}
+                              onMouseLeave={() => {
+                                if (imageUrl()) setTooltip(null)
+                              }}
                             >
                               {segment.value}
                             </span>

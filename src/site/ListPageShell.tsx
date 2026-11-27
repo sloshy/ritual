@@ -191,8 +191,12 @@ export function ListPageShell(props: ListPageShellProps): JSX.Element {
 
       {/* Card sections */}
       <div
-        class={`card-sections view-${toolbar().viewMode()}${page().sell.active() ? ' is-selling' : ''}`}
-        style={`--card-width:${toolbar().cardWidth()}px`}
+        class={[
+          'card-sections',
+          `view-${toolbar().viewMode()}`,
+          { 'is-selling': page().sell.active() },
+        ]}
+        style={{ '--card-width': `${toolbar().cardWidth()}px` }}
       >
         {props.sections}
       </div>

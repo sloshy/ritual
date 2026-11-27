@@ -120,7 +120,7 @@ export const SelectionMenu: Component<SelectionMenuProps> = (props) => {
             <button
               type="button"
               ref={toggle.setButtonRef}
-              class={`toolbar-toggle active ${props.buttonClass ?? 'selection-menu-btn'}`}
+              class={['toolbar-toggle active', props.buttonClass ?? 'selection-menu-btn']}
               aria-expanded={toggle.open() ? 'true' : 'false'}
               aria-haspopup="true"
               onClick={toggle.toggleOpen}
@@ -412,7 +412,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
       <button
         type="button"
         role="menuitem"
-        class={`selection-menu-item ${copy.stateClass('text')}`}
+        class={['selection-menu-item', copy.stateClass('text')]}
         onClick={() => void copy.copyText()}
       >
         {copy.label('text')}
@@ -420,7 +420,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
       <button
         type="button"
         role="menuitem"
-        class={`selection-menu-item ${copy.stateClass('csv')}`}
+        class={['selection-menu-item', copy.stateClass('csv')]}
         onClick={() => void copy.copyCsv()}
       >
         {copy.label('csv')}
@@ -429,7 +429,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
         <button
           type="button"
           role="menuitem"
-          class={`selection-menu-item ${copy.stateClass('cart')}`}
+          class={['selection-menu-item', copy.stateClass('cart')]}
           onClick={() => void copy.copyCart()}
         >
           {copy.label('cart')}

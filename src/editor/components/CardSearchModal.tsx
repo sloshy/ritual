@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createEffect, createMemo, onCleanup, Show, For } from 'solid-js'
+import { createSignal, createEffect, createMemo, onSettled, Show, For } from 'solid-js'
 import { Modal } from '../../ui/Modal'
 import {
   type Finish,
@@ -122,13 +122,21 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   const [selectedCardName, setSelectedCardName] = createSignal('')
   const [printings, setPrintings] = createSignal<ScryfallCard[]>([])
   const [allLanguagePrintings, setAllLanguagePrintings] = createSignal<ScryfallCard[]>([])
-  const [printingHighlightIndex, setPrintingHighlightIndex] = createSignal(0)
-  const [printingsPage, setPrintingsPage] = createSignal(0)
-  const [loadingPrintings, setLoadingPrintings] = createSignal(false)
   // Collector query narrowing the grid (`ds 12`, `mkm:123`) — the sites' twin
   // of the CLI's collector mode. Typed from anywhere in the step; the visible
   // input is never auto-focused so the arrow keys keep driving the grid.
   const [printingFilter, setPrintingFilter] = createSignal('')
+  // A query edit reshapes the whole grid, so the highlight and page restart at
+  // the first remaining cell.
+  const [printingHighlightIndex, setPrintingHighlightIndex] = createSignal(() => {
+    printingFilter()
+    return 0
+  })
+  const [printingsPage, setPrintingsPage] = createSignal(() => {
+    printingFilter()
+    return 0
+  })
+  const [loadingPrintings, setLoadingPrintings] = createSignal(false)
 
   // Step 2b: language notice — the picked printing does not exist in the
   // configured default language, so the user confirms the stamped language.
@@ -180,18 +188,6 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   const pageStart = createMemo(() => printingsPageStart(printingsPage(), cellOffset()))
   const paginatedPrintings = createMemo(() =>
     visiblePrintings().slice(pageStart(), printingsPageStart(printingsPage() + 1, cellOffset())),
-  )
-
-  // A query edit reshapes the whole grid, so the highlight and page restart at
-  // the first remaining cell. Deferred: the initial empty filter must not clobber
-  // the page state `selectCardName` just set.
-  createEffect(
-    printingFilter,
-    () => {
-      setPrintingsPage(0)
-      setPrintingHighlightIndex(0)
-    },
-    { defer: true },
   )
 
   /**
@@ -324,7 +320,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   )
 
   // Cleanup debounce timer on unmount
-  onCleanup(() => {
+  onSettled(() => () => {
     if (searchTimeout) clearTimeout(searchTimeout)
   })
 

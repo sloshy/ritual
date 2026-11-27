@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createSignal, onSettled, type Accessor } from 'solid-js'
 import type { SelectedCard } from '../list-view/useCardSelection'
 import { selectionToText, selectionToCsv } from '../list-view/selection-export'
 import { selectionToCartCsv } from './sell-value'
@@ -56,7 +56,13 @@ export interface SelectionCopy {
 export function useSelectionCopy(getCards: () => SelectedCard[]): SelectionCopy {
   const t = useT()
   const [outcome, setOutcome] = createSignal<SelectionCopyOutcome | null>(null)
-  const [cartWarnings, setCartWarnings] = createSignal<readonly SyncMessageRef[]>([])
+  // The warnings describe the cart the buyer was last named for; a different
+  // buyer (or none, sell mode off) makes them about a file this surface no
+  // longer offers.
+  const [cartWarnings, setCartWarnings] = createSignal<readonly SyncMessageRef[]>(() => {
+    cartBuyer()
+    return []
+  })
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const flash = (next: SelectionCopyOutcome) => {
@@ -67,20 +73,9 @@ export function useSelectionCopy(getCards: () => SelectedCard[]): SelectionCopy 
       timer = null
     }, 1500)
   }
-  onCleanup(() => {
+  onSettled(() => () => {
     if (timer !== null) clearTimeout(timer)
   })
-
-  // The warnings describe the cart the buyer was last named for; a different
-  // buyer (or none, sell mode off) makes them about a file this surface no
-  // longer offers.
-  createEffect(
-    cartBuyer,
-    () => {
-      setCartWarnings([])
-    },
-    { defer: true },
-  )
 
   /** Write `text` to the clipboard and flash the outcome on its button; whether it landed. */
   const write = async (kind: SelectionCopyKind, text: string): Promise<boolean> => {

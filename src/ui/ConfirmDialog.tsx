@@ -26,13 +26,13 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
         <p class="dialog-message">{props.message}</p>
       </Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onCancel}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onCancel()}>
           {t('ui.dialog.cancel')}
         </button>
         <button
           type="button"
-          class={props.destructive ? 'btn btn-danger' : 'btn btn-primary'}
-          onClick={props.onConfirm}
+          class={['btn', props.destructive ? 'btn-danger' : 'btn-primary']}
+          onClick={() => props.onConfirm()}
         >
           {props.confirmLabel}
         </button>

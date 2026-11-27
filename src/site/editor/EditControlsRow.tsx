@@ -1,3 +1,4 @@
+import type { JSX } from '@solidjs/web'
 import { type Component, For, Show, createMemo } from 'solid-js'
 import { useT, useTSegments } from '../../ui/i18n'
 import { MenuButton, type MenuButtonItem } from '../../ui/MenuButton'
@@ -11,8 +12,8 @@ type EditRowAction = 'swap-printings' | 'discard' | 'load-changes' | 'export'
 type EditRowItem = MenuButtonItem<EditRowAction> & { action: EditRowAction }
 
 /** An action's inline button class: Export is the row's primary action. */
-function inlineClass(action: EditRowAction): string {
-  return action === 'export' ? 'btn btn-export' : `btn btn-secondary btn-${action}`
+function inlineClass(action: EditRowAction): JSX.ClassValue {
+  return action === 'export' ? ['btn', 'btn-export'] : ['btn', 'btn-secondary', `btn-${action}`]
 }
 
 type EditControlsRowProps = {

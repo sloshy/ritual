@@ -13,18 +13,6 @@ export interface TooltipOverlayProps {
   onImageError?: () => void
 }
 
-/** Classes the preview box wears for the current tooltip. */
-function boxClass(props: TooltipOverlayProps): string {
-  const classes = ['list-tooltip']
-  if (props.class) classes.push(props.class)
-  if (props.tooltip) classes.push('visible')
-  if (props.tooltip?.sideways) classes.push('list-tooltip-sideways')
-  // A preview with no image keeps the card's footprint and draws the
-  // "no printing" placeholder instead of art.
-  if (props.tooltip && !props.tooltip.src) classes.push('list-tooltip-missing')
-  return classes.join(' ')
-}
-
 /**
  * The cursor-following card-art preview box driven by
  * {@link import('./useTooltip').useTooltip}. Rendered either at a page root
@@ -35,8 +23,18 @@ function boxClass(props: TooltipOverlayProps): string {
 export const TooltipOverlay: Component<TooltipOverlayProps> = (props) => (
   <div
     ref={props.tooltipRef}
-    class={boxClass(props)}
-    style={`left:${props.pos.left}px;top:${props.pos.top}px;`}
+    class={[
+      'list-tooltip',
+      props.class,
+      {
+        visible: Boolean(props.tooltip),
+        'list-tooltip-sideways': Boolean(props.tooltip?.sideways),
+        // A preview with no image keeps the card's footprint and draws the
+        // "no printing" placeholder instead of art.
+        'list-tooltip-missing': Boolean(props.tooltip) && !props.tooltip?.src,
+      },
+    ]}
+    style={{ left: `${props.pos.left}px`, top: `${props.pos.top}px` }}
   >
     <Show when={props.tooltip}>
       {(t) => (
@@ -52,7 +50,7 @@ export const TooltipOverlay: Component<TooltipOverlayProps> = (props) => (
             <img
               src={src()}
               alt=""
-              class={t().sideways ? 'tooltip-rotated' : ''}
+              class={{ 'tooltip-rotated': t().sideways }}
               onError={() => props.onImageError?.()}
             />
           )}

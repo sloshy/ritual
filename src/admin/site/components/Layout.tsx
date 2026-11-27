@@ -106,7 +106,7 @@ function NoticeDialog(props: NoticeDialogProps): JSX.Element {
         )}
       </Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-primary" onClick={props.onClose}>
+        <button type="button" class="btn btn-primary" onClick={() => props.onClose()}>
           {t('ui.dialog.close')}
         </button>
       </div>

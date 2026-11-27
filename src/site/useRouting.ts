@@ -1,4 +1,4 @@
-import { createSignal, onSettled, onCleanup } from 'solid-js'
+import { createSignal, onSettled } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import type { ListType } from '../list/list-type'
 import type { CombinedListRef } from '../list-view/combined-list'
@@ -130,11 +130,10 @@ export function useRouting(): UseRoutingResult {
 
   onSettled(() => {
     window.addEventListener('hashchange', hashHandler)
-  })
-
-  onCleanup(() => {
-    window.removeEventListener('hashchange', hashHandler)
-    if (timer !== null) clearTimeout(timer)
+    return () => {
+      window.removeEventListener('hashchange', hashHandler)
+      if (timer !== null) clearTimeout(timer)
+    }
   })
 
   return { route, visible, navigate }

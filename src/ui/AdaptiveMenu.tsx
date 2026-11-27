@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { type Accessor, type Component, Show } from 'solid-js'
+import { type Component, Show } from 'solid-js'
 import { useAnchoredMenu } from './useAnchoredMenu'
 import type { AnchoredToggle } from './useAnchoredToggle'
 import { usePointerCoarse } from './useMediaQuery'
@@ -40,7 +40,7 @@ export const AdaptiveMenu: Component<AdaptiveMenuProps> = (props) => {
         <Show when={props.toggle.open() ? props.toggle.anchorRect() : null}>
           {(rect) => (
             <AnchoredPanel
-              rect={rect}
+              rect={rect()}
               width={props.width}
               panelClass={props.panelClass}
               role={props.role}
@@ -64,7 +64,7 @@ export const AdaptiveMenu: Component<AdaptiveMenuProps> = (props) => {
 }
 
 type AnchoredPanelProps = {
-  rect: Accessor<DOMRect>
+  rect: DOMRect
   width: number
   panelClass: string
   role?: PanelRole
@@ -77,10 +77,10 @@ type AnchoredPanelProps = {
 
 const AnchoredPanel: Component<AnchoredPanelProps> = (props) => {
   const menu = useAnchoredMenu({
-    anchorRect: props.rect,
-    width: props.width,
-    onClose: props.onClose,
-    excludeEl: props.anchorEl,
+    anchorRect: () => props.rect,
+    width: () => props.width,
+    onClose: () => props.onClose(),
+    excludeEl: () => props.anchorEl(),
   })
 
   return (

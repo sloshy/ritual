@@ -413,7 +413,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
 
           <div
             class="find-results card-sections view-list"
-            style={`--card-width:${CARD_SIZE_WIDTHS.medium}px`}
+            style={{ '--card-width': `${CARD_SIZE_WIDTHS.medium}px` }}
           >
             <For each={resultGroups()}>
               {(group) => {

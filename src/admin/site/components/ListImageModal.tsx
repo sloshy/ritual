@@ -57,33 +57,52 @@ const MODES: readonly ListImageMode[] = ['default', 'card', 'file', 'url']
  */
 export const ListImageModal: Component<ListImageModalProps> = (props) => {
   const t = useT()
-  const [mode, setMode] = createSignal<ListImageMode>('default')
-  const [cardId, setCardId] = createSignal<number | null>(null)
+  // Every field below re-seeds from the list's stored cover each time the modal
+  // opens, the list changes, or the stored cover itself changes — the panel's
+  // contents are unmounted while it is closed, but the state above it is not,
+  // and a load landing while the dialog is open would otherwise leave the
+  // previous list's cover on screen.
+  const [mode, setMode] = createSignal<ListImageMode>(() => {
+    void props.open
+    void props.slug
+    return listImageMode(props.image)
+  })
+  const [cardId, setCardId] = createSignal<number | null>(() => {
+    void props.open
+    void props.slug
+    const image = props.image
+    return image !== undefined && 'card' in image ? image.card : null
+  })
   const [saving, setSaving] = createSignal(false)
   // Held unrendered and rendered in the JSX, so a language switch relabels it.
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
+  const [error, setError] = createSignal<ApiActionMessage | null>(() => {
+    void props.open
+    void props.slug
+    void props.image
+    return null
+  })
   const heldText = useApiText()
   // The file/url half is shared with the custom-art dialog; it reads the same
   // text through whichever of the two modes is selected.
   const artMode = (): CardArtMode => (mode() === 'url' ? 'url' : 'file')
-  const field = createArtRefField(artMode, '')
+  const field = createArtRefField(artMode, () => '')
 
-  // Re-seed from the list's stored cover each time the modal opens, the list
-  // changes, or the stored cover itself changes — the panel's contents are
-  // unmounted while it is closed, but the state above it is not, and a load
-  // landing while the dialog is open would otherwise leave the previous list's
-  // cover on screen. The handler is idempotent, so re-running it costs nothing.
+  // The field's text is re-seeded through its own `set`, which also drops a
+  // commit its debounce still holds for the previous list's text.
   createEffect(
-    () => [props.open, props.slug, props.image] as const,
     () => {
+      void props.open
+      void props.slug
       const image = props.image
-      setMode(listImageMode(image))
-      setCardId(image !== undefined && 'card' in image ? image.card : null)
-      field.set(
-        image === undefined ? '' : 'file' in image ? image.file : 'url' in image ? image.url : '',
-      )
-      setError(null)
+      return image === undefined
+        ? ''
+        : 'file' in image
+          ? image.file
+          : 'url' in image
+            ? image.url
+            : ''
     },
+    (text) => field.set(text),
   )
 
   /** The card the picker is pointed at, for its preview. */
@@ -226,7 +245,7 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
       </Show>
       <Show when={error()}>{(message) => <p class="form-error">{heldText(message())}</p>}</Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
           {t('ui.dialog.cancel')}
         </button>
         <button

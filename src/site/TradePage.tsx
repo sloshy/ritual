@@ -1,5 +1,5 @@
 import type { Accessor, Component } from 'solid-js'
-import { createSignal, createMemo, For, Show, onCleanup, createEffect, onSettled } from 'solid-js'
+import { createSignal, createMemo, For, Show, createEffect, onSettled } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -182,7 +182,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
     },
   )
 
-  onCleanup(() => {
+  onSettled(() => () => {
     if (copyToastTimer !== null) clearTimeout(copyToastTimer)
   })
 
@@ -611,13 +611,13 @@ export const TradePage: Component<TradePageProps> = (props) => {
             <span class="trade-summary-count">
               {t('domain.count.cards', { count: leftCount() })}
             </span>
-            <span style="color: var(--text-dim)">·</span>
+            <span style={{ color: 'var(--text-dim)' }}>·</span>
             <span class="trade-summary-price">{formatPrice(leftTotal(), props.currency)}</span>
           </span>
           <span class="primary-toolbar-arrow">→</span>
           <span class="trade-summary-side">
             <span class="trade-summary-price">{formatPrice(rightTotal(), props.currency)}</span>
-            <span style="color: var(--text-dim)">·</span>
+            <span style={{ color: 'var(--text-dim)' }}>·</span>
             <span class="trade-summary-count">
               {t('domain.count.cards', { count: rightCount() })}
             </span>
@@ -625,7 +625,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
           <span class="primary-toolbar-sep" />
           <span class="primary-toolbar-balance">
             <span class="trade-summary-balance-label">{t('site.trade.difference')}</span>
-            <span class={`trade-summary-balance-value ${balanceTone()}`}>
+            <span class={['trade-summary-balance-value', balanceTone()]}>
               {balance() >= 0 ? '+' : '−'}
               {formatPrice(Math.abs(balance()), props.currency)}
             </span>

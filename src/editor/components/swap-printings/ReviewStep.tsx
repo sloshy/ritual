@@ -41,7 +41,7 @@ export const FlagChips: Component<FlagChipsProps> = (props) => {
     <span class="swap-wizard-flags">
       <For each={props.flags}>
         {(flag) => (
-          <span class={`swap-wizard-chip swap-wizard-chip--flag-${flag}`}>
+          <span class={['swap-wizard-chip', `swap-wizard-chip--flag-${flag}`]}>
             {t(FLAG_LABELS[flag])}
           </span>
         )}
@@ -78,7 +78,15 @@ export const ReviewStep: Component<ReviewStepProps> = (props) => {
                 const plan = createMemo<CardSwapPlan | undefined>(() => props.planFor(key))
                 return (
                   <Show when={plan()}>
-                    {(plan) => <ReviewRow key={key} plan={plan} {...rowProps(props)} />}
+                    {(plan) => (
+                      <ReviewRow
+                        key={key}
+                        plan={plan}
+                        priceOf={props.priceOf}
+                        currency={props.currency}
+                        onChange={props.onChange}
+                      />
+                    )}
                   </Show>
                 )
               }}
@@ -92,10 +100,6 @@ export const ReviewStep: Component<ReviewStepProps> = (props) => {
 
 /** What a review row needs from the step besides its own plan. */
 type ReviewRowContext = Pick<ReviewStepProps, 'priceOf' | 'currency' | 'onChange'>
-
-function rowProps(props: ReviewStepProps): ReviewRowContext {
-  return { priceOf: props.priceOf, currency: props.currency, onChange: props.onChange }
-}
 
 type ReviewRowProps = ReviewRowContext & { key: string; plan: Accessor<CardSwapPlan> }
 

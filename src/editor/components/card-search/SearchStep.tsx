@@ -29,7 +29,7 @@ export const SearchStep: Component<SearchStepProps> = (props) => {
           placeholder={t('ui.addCard.searchPlaceholder')}
           value={props.query}
           onInput={(e) => props.onInput(e.currentTarget.value)}
-          onKeyDown={props.onKeyDown}
+          onKeyDown={(e) => props.onKeyDown(e)}
         />
       </div>
       <Show when={props.sourceNote}>
@@ -49,11 +49,14 @@ export const SearchStep: Component<SearchStepProps> = (props) => {
           </p>
         )}
       </Show>
-      <div class="search-modal-body" onMouseLeave={props.onLeave}>
+      <div class="search-modal-body" onMouseLeave={() => props.onLeave()}>
         <For each={props.results}>
           {(name, i) => (
             <button
-              class={`search-result-item${i() === props.highlightedIndex ? ' search-result-item--highlighted' : ''}`}
+              class={[
+                'search-result-item',
+                { 'search-result-item--highlighted': i() === props.highlightedIndex },
+              ]}
               onClick={() => props.onPick(name)}
               onMouseEnter={() => props.onHover(name, i())}
             >

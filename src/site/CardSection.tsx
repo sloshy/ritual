@@ -85,7 +85,7 @@ export function CardSection<T extends CardData = CardData>(
           <For each={props.cards}>
             {(card, i) => (
               <Show when={props.secondaryOf !== undefined} fallback={props.renderCard(card, i())}>
-                <div class={`card-slot${isSecondary(card) ? ' card-slot--secondary' : ''}`}>
+                <div class={['card-slot', { 'card-slot--secondary': isSecondary(card) }]}>
                   {props.renderCard(card, i())}
                   <Show when={isSecondary(card)}>
                     <span

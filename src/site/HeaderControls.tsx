@@ -33,7 +33,7 @@ export const EditModeButton: Component<EditModeButtonProps> = (props) => {
             ? t('site.header.editModeEditList')
             : t('site.header.editModeEnter')
       }
-      onClick={props.onToggle}
+      onClick={() => props.onToggle()}
     >
       <span class="btn-edit-icon" aria-hidden="true">
         {props.editMode ? '✓' : '✏️'}

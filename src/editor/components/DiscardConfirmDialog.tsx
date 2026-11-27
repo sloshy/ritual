@@ -23,7 +23,7 @@ export const DiscardConfirmDialog: Component<DiscardConfirmDialogProps> = (props
           {(change) => {
             const additive = isAdditiveChange(change.action)
             return (
-              <div class={`change-item ${additive ? 'change-item--add' : 'change-item--remove'}`}>
+              <div class={['change-item', additive ? 'change-item--add' : 'change-item--remove']}>
                 <span class="change-item-icon">{additive ? '+' : '−'}</span>
                 <span>{formatChange(change)}</span>
               </div>
@@ -32,10 +32,10 @@ export const DiscardConfirmDialog: Component<DiscardConfirmDialogProps> = (props
         </For>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onCancel}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onCancel()}>
           {t('ui.dialog.cancel')}
         </button>
-        <button type="button" class="btn btn-danger" onClick={props.onConfirm}>
+        <button type="button" class="btn btn-danger" onClick={() => props.onConfirm()}>
           {t('ui.editor.discardConfirm')}
         </button>
       </div>

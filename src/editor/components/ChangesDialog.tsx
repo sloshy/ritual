@@ -48,8 +48,8 @@ export const ChangesDialog: Component<ChangesDialogProps> = (props) => {
         overlay={
           <div
             ref={tooltipRef}
-            class={`changes-card-tooltip ${tooltip() ? 'visible' : ''}`}
-            style={`left:${tooltipPos().left}px;top:${tooltipPos().top}px;`}
+            class={['changes-card-tooltip', { visible: Boolean(tooltip()) }]}
+            style={{ left: `${tooltipPos().left}px`, top: `${tooltipPos().top}px` }}
           >
             <Show when={tooltip()?.src}>{(src) => <img src={src()} alt="" />}</Show>
           </div>
@@ -59,7 +59,7 @@ export const ChangesDialog: Component<ChangesDialogProps> = (props) => {
           <h3 class="modal-heading">
             {t('ui.editor.pendingChangesTitle', { count: props.changes.length })}
           </h3>
-          <button type="button" class="modal-close-btn" onClick={props.onClose}>
+          <button type="button" class="modal-close-btn" onClick={() => props.onClose()}>
             &times;
           </button>
         </div>
@@ -73,19 +73,22 @@ export const ChangesDialog: Component<ChangesDialogProps> = (props) => {
                 const additive = isAdditiveChange(change.action)
                 // Section-meta changes carry no card, so there is nothing to link or preview.
                 const cardName = 'cardName' in change ? change.cardName : null
-                const card = cardName ? (props.cards[cardName] ?? null) : null
-                const imageUrl = card ? getCardImageUrl(card) : null
+                const imageUrl = (): string | null => {
+                  const card = cardName ? (props.cards[cardName] ?? null) : null
+                  return card ? getCardImageUrl(card) : null
+                }
                 return (
                   <div
-                    class={`change-item ${additive ? 'change-item--add' : 'change-item--remove'}`}
+                    class={['change-item', additive ? 'change-item--add' : 'change-item--remove']}
                   >
                     <span class="change-item-icon">{additive ? '+' : '−'}</span>
                     <ChangeText
                       change={change}
                       onCardClick={() => cardName && setSelectedCard(cardName)}
-                      onHoverEnter={() =>
-                        imageUrl ? setTooltip({ src: imageUrl, sideways: false }) : undefined
-                      }
+                      onHoverEnter={() => {
+                        const src = imageUrl()
+                        if (src) setTooltip({ src, sideways: false })
+                      }}
                       onHoverLeave={() => setTooltip(null)}
                     />
                   </div>
@@ -145,8 +148,8 @@ const ChangeText: Component<ChangeTextProps> = (props) => {
             e.stopPropagation()
             props.onCardClick()
           }}
-          onMouseEnter={props.onHoverEnter}
-          onMouseLeave={props.onHoverLeave}
+          onMouseEnter={() => props.onHoverEnter()}
+          onMouseLeave={() => props.onHoverLeave()}
         >
           {parts().cardName}
         </a>

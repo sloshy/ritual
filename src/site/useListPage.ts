@@ -40,7 +40,7 @@ import {
   type SortByMessageKey,
 } from '../list-view/card-sorting'
 import { listTypeEstimatesPrices } from '../pricing/price-summary'
-import type { CombinedListRef, NamedListRef } from '../list-view/combined-list'
+import { listRefKey, type CombinedListRef, type NamedListRef } from '../list-view/combined-list'
 import { cartBuyer } from '../list-view/sell-mode'
 import { tagSuggestions } from '../editor/card-tags-edit'
 import {
@@ -359,10 +359,12 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // list against itself. An effect has no equality check, so the prune itself bails
   // without a store write when no chip names this list.
   createEffect(
-    () => config.identity?.slug(),
     () => {
-      const refs = shareRefs()
-      if (refs) pruneOwnShareSelections(cardFilters, refs.selfKey)
+      const ref = listRef()
+      return ref ? listRefKey(ref) : undefined
+    },
+    (selfKey) => {
+      if (selfKey) pruneOwnShareSelections(cardFilters, selfKey)
     },
     { defer: true },
   )

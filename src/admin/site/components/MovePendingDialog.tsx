@@ -67,11 +67,11 @@ export const MovePendingDialog: Component<MovePendingDialogProps> = (props) => {
       </Show>
       <div class="confirm-dialog-actions">
         <Show when={props.pending.length > 0}>
-          <button type="button" class="btn btn-danger" onClick={props.onDiscardAll}>
+          <button type="button" class="btn btn-danger" onClick={() => props.onDiscardAll()}>
             {t('admin.movePending.discardAll')}
           </button>
         </Show>
-        <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
           {t('ui.dialog.done')}
         </button>
       </div>

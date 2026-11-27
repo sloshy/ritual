@@ -133,7 +133,7 @@ export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) 
           {(message) => <p class="form-error">{renderSyncMessage(message())}</p>}
         </Show>
         <div class="confirm-dialog-actions">
-          <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+          <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
             {t('ui.dialog.cancel')}
           </button>
           <button
@@ -171,7 +171,7 @@ export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) 
               </div>
             </Show>
             <div class="confirm-dialog-actions">
-              <button type="button" class="btn btn-primary" onClick={props.onClose}>
+              <button type="button" class="btn btn-primary" onClick={() => props.onClose()}>
                 {t('ui.dialog.done')}
               </button>
             </div>

@@ -96,7 +96,11 @@ export const TradeCardRow: Component<TradeCardRowProps> = (props) => {
   }
 
   return (
-    <div class="trade-row" onMouseEnter={handleMouseEnter} onMouseLeave={props.onTooltipLeave}>
+    <div
+      class="trade-row"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={() => props.onTooltipLeave?.()}
+    >
       <div class="trade-row-thumb">
         <Show when={imageUrl()} fallback={<div class="ph">{props.card.name.slice(0, 2)}</div>}>
           {(src) => <img src={src()} alt={props.card.name} loading="lazy" />}
@@ -108,7 +112,7 @@ export const TradeCardRow: Component<TradeCardRowProps> = (props) => {
           <Show when={setCN()}>
             <span>{setCN()}</span>
           </Show>
-          <span class={`src-tag ${SOURCE_TAG_CLASSES[props.card.source]}`}>{sourceLabel()}</span>
+          <span class={['src-tag', SOURCE_TAG_CLASSES[props.card.source]]}>{sourceLabel()}</span>
           {/* An explicit reminder that this card is labeled "To keep" — shown
               always, whether or not the add-time dialog has been acknowledged. */}
           <Show when={props.card.labels?.includes('keep')}>
@@ -122,7 +126,7 @@ export const TradeCardRow: Component<TradeCardRowProps> = (props) => {
         <Show when={props.card.editable && props.onEdit}>
           <button
             class="trade-row-edit"
-            onClick={props.onEdit}
+            onClick={() => props.onEdit?.()}
             title={t('site.tradeRow.editPrinting')}
             aria-label={t('site.tradeRow.editPrinting')}
           >
@@ -142,7 +146,11 @@ export const TradeCardRow: Component<TradeCardRowProps> = (props) => {
         />
       </Show>
       <span class="trade-row-price">{pricelessMarker() ?? priceRun()}</span>
-      <button class="trade-row-remove" onClick={props.onRemove} title={t('site.tradeRow.remove')}>
+      <button
+        class="trade-row-remove"
+        onClick={() => props.onRemove()}
+        title={t('site.tradeRow.remove')}
+      >
         ✕
       </button>
     </div>

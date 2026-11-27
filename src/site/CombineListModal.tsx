@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { compareDisplay } from '../i18n/collate'
 import type { DeckSummary, CollectionSummary, WantedListSummary } from '../list/site-data'
@@ -62,21 +62,14 @@ interface CombineListModalProps {
 
 export const CombineListModal: Component<CombineListModalProps> = (props) => {
   const { t, tSegments } = useI18n()
-  const [selected, setSelected] = createSignal<Set<string>>(new Set<string>())
-  const [all, setAll] = createSignal(false)
-  const [sort, setSort] = createSignal<CombineSort>('name')
-
-  // Reset the selection each time the modal is opened so it never carries stale picks.
-  createEffect(
-    () => props.open,
-    (isOpen) => {
-      if (isOpen) {
-        setSelected(new Set<string>())
-        setAll(false)
-        setSort('name')
-      }
-    },
-    { defer: true },
+  // Each resets when the modal opens, so it never carries stale picks; closing
+  // keeps them.
+  const [selected, setSelected] = createSignal<Set<string>>((prev) =>
+    props.open ? new Set<string>() : (prev ?? new Set<string>()),
+  )
+  const [all, setAll] = createSignal<boolean>((prev) => (props.open ? false : (prev ?? false)))
+  const [sort, setSort] = createSignal<CombineSort>((prev) =>
+    props.open ? 'name' : (prev ?? 'name'),
   )
 
   // Every list except the one currently in view (which is always part of the combination).
@@ -188,7 +181,7 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
           type="button"
           class="combine-modal-close"
           aria-label={t('ui.dialog.close')}
-          onClick={props.onClose}
+          onClick={() => props.onClose()}
         >
           ×
         </button>

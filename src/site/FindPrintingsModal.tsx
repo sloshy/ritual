@@ -192,8 +192,8 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       </div>
 
       <div
-        class={`find-printings-results card-sections view-${viewMode()}`}
-        style={`--card-width:${CARD_SIZE_WIDTHS.small}px`}
+        class={['find-printings-results', 'card-sections', `view-${viewMode()}`]}
+        style={{ '--card-width': `${CARD_SIZE_WIDTHS.small}px` }}
       >
         <Show
           when={groups().length > 0}

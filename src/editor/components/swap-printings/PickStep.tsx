@@ -331,7 +331,7 @@ const PrintinglessRowDetail: Component<PrintinglessRowDetailProps> = (props) => 
     <Show
       when={props.chosen}
       fallback={
-        <button type="button" class="swap-wizard-link" onClick={props.onOpen}>
+        <button type="button" class="swap-wizard-link" onClick={() => props.onOpen()}>
           {t('ui.swap.pick.printingless')}
         </button>
       }
@@ -349,7 +349,7 @@ const PrintinglessRowDetail: Component<PrintinglessRowDetailProps> = (props) => 
             price={props.priceOf(chosen().card, chosen().finish, chosen().language)}
             currency={props.currency}
           />
-          <button type="button" class="swap-wizard-link" onClick={props.onChange}>
+          <button type="button" class="swap-wizard-link" onClick={() => props.onChange()}>
             {t('ui.swap.pick.changePrinting')}
           </button>
         </>

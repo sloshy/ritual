@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { Show, createEffect, createSignal, flush } from 'solid-js'
+import { Show, createSignal, onSettled } from 'solid-js'
 import { useDebouncedInput } from './useDebouncedInput'
 import type { CardFiltersControl } from './useCardFilters'
 import { isKeyboardClaimed, isPlainTypingKey, useDocumentKeydown } from '../ui/useDocumentKeydown'
@@ -42,28 +42,27 @@ const RESERVED_KEYS = new Set(['?'])
  */
 export const QuickFilter: Component<QuickFilterProps> = (props) => {
   const t = useT()
-  const [open, setOpen] = createSignal(false)
   let inputEl: HTMLInputElement | undefined
 
   const name = (): string => props.filters.filters.name
-  const input = useDebouncedInput(name, (value) => props.filters.update({ name: value }))
-
   // "Clear all" resets a store value this field may already have written its
-  // own default into, so the field's external-sync effect can't see it. Drop
-  // the pending commit here instead, or it would re-apply the cleared query.
-  createEffect(() => props.filters.resetEpoch(), input.reset, { defer: true })
+  // own default into, so the field's external sync can't see it. The reset
+  // epoch drops the pending commit instead, or it would re-apply the cleared query.
+  const input = useDebouncedInput(
+    name,
+    (value) => props.filters.update({ name: value }),
+    undefined,
+    () => props.filters.resetEpoch(),
+  )
 
   // Put the tab away when the query is gone from both ends — the committed
   // store value and the not-yet-committed draft. That covers "Clear all" and a
   // shared-URL restore as well as backspacing the field empty, while a query
   // still within its debounce window (draft set, store not yet) keeps it up.
-  // `open` is deliberately untracked: were it a dependency, revealing the tab
-  // before its first character was drafted would immediately close it again.
-  createEffect(
-    () => [name(), input.draft()] as const,
-    ([committed, draft]) => {
-      if (committed === '' && draft === '') setOpen(false)
-    },
+  // Otherwise the tab keeps whatever it was last set to, so revealing it before
+  // its first character lands does not close it again.
+  const [open, setOpen] = createSignal<boolean>((prev) =>
+    name() === '' && input.draft() === '' ? false : (prev ?? false),
   )
 
   const clear = (): void => {
@@ -99,10 +98,10 @@ export const QuickFilter: Component<QuickFilterProps> = (props) => {
     // restored from a shared URL) is continued rather than replaced — the two
     // are one value, and silently dropping the panel's query would be worse
     // than a tab that opens mid-word.
-    // Flushed now so the field is mounted (with the draft as its value) before
-    // it is focused; the caret then sits at the end, where typing continues.
-    flush(() => setOpen(true))
-    inputEl?.focus()
+    // Focused once the field is mounted (with the draft as its value); the
+    // caret then sits at the end, where typing continues.
+    setOpen(true)
+    onSettled(() => inputEl?.focus())
   })
 
   return (

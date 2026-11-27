@@ -522,13 +522,16 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   )
 
   const renderDeckCard = (hideCount: boolean) => (c: CardData) => {
-    const deckEntry = deckEntryByOrder().get(c.fileOrder)
-    const showTrade = !props.editMode && !props.onCardMove && deckEntry !== undefined
+    const entryAt = () => deckEntryByOrder().get(c.fileOrder)
+    const showTrade = () => !props.editMode && !props.onCardMove && entryAt() !== undefined
     const selectKey = String(c.fileOrder)
     // Name-only deck entries carry no pinned printing, so leave set/CN unset and
     // ship the printings list — adding such a card to a trade prompts for one.
-    const specific = deckEntry !== undefined && hasSpecificPrinting(deckEntry)
+    const isSpecific = (deckEntry: Card | undefined): boolean =>
+      deckEntry !== undefined && hasSpecificPrinting(deckEntry)
     const buildSelected = (): SelectedCard => {
+      const deckEntry = entryAt()
+      const specific = isSpecific(deckEntry)
       const preview = resolveCardPreview(c.card, Boolean(props.useScryfallImgUrls), c.customArt)
       return {
         key: selectKey,
@@ -557,16 +560,19 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         cardIds: deckEntry?.cardId !== undefined ? [deckEntry.cardId] : [],
       }
     }
-    const contextInfo = (): CardContextInfo => ({
-      cardName: c.name,
-      card: c.card,
-      cardIds: deckEntry?.cardId !== undefined ? [deckEntry.cardId] : [],
-      quantity: c.quantity,
-      set: deckEntry?.set,
-      collectorNumber: deckEntry?.collectorNumber,
-      finish: deckEntry?.finish,
-      condition: deckEntry?.condition,
-    })
+    const contextInfo = (): CardContextInfo => {
+      const deckEntry = entryAt()
+      return {
+        cardName: c.name,
+        card: c.card,
+        cardIds: deckEntry?.cardId !== undefined ? [deckEntry.cardId] : [],
+        quantity: c.quantity,
+        set: deckEntry?.set,
+        collectorNumber: deckEntry?.collectorNumber,
+        finish: deckEntry?.finish,
+        condition: deckEntry?.condition,
+      }
+    }
     return (
       <CardItem
         name={c.name}
@@ -584,17 +590,17 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         }}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={deckEntry?.finish}
+        collectionFinish={entryAt()?.finish}
         collectionLanguage={c.language}
-        anyPrinting={deckEntry !== undefined && !specific}
+        anyPrinting={entryAt() !== undefined && !isSpecific(entryAt())}
         // The entry's own price, not the printing's: a proxy computed 0 above,
         // and letting the tile re-derive from the Scryfall card would print a
         // retail figure the deck total does not include.
         collectionPrice={c.price}
-        labelBadges={deckEntry?.labels}
+        labelBadges={entryAt()?.labels}
         priceless={cardPricelessReason(c)}
         currency={props.currency}
-        cardId={deckEntry?.cardId}
+        cardId={entryAt()?.cardId}
         editMode={props.editMode}
         onIncrement={props.editMode ? () => props.onCardIncrement?.(c.name) : undefined}
         onDecrement={props.editMode ? () => props.onCardDecrement?.(c.name) : undefined}
@@ -606,8 +612,15 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
               : undefined
         }
         onMove={props.onCardMove ? (rect) => props.onCardMove!(contextInfo(), rect) : undefined}
-        onAddToTrade={showTrade ? () => handleDeckAddToTrade(c, deckEntry) : undefined}
-        addToTradeDisabled={showTrade ? isDeckCardAddDisabled(c, deckEntry) : undefined}
+        onAddToTrade={
+          showTrade()
+            ? () => {
+                const deckEntry = entryAt()
+                if (deckEntry) handleDeckAddToTrade(c, deckEntry)
+              }
+            : undefined
+        }
+        addToTradeDisabled={showTrade() ? isDeckCardAddDisabled(c, entryAt()!) : undefined}
         selectable
         selectState={page.selection.state(selectKey)}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
@@ -925,19 +938,15 @@ type ExpandablePrimerProps = {
 
 function ExpandablePrimer(props: ExpandablePrimerProps) {
   const t = useT()
-  const [expanded, setExpanded] = createSignal(Boolean(props.primerOpen || props.sectionId))
+  // Re-expands whenever the route navigates to the primer or a specific section,
+  // and otherwise keeps whatever the reader chose.
+  const [expanded, setExpanded] = createSignal<boolean>(
+    (prev) => Boolean(props.primerOpen || props.sectionId) || (prev ?? false),
+  )
 
   // buildToc is a fast O(n) line-scan; createMemo with auto-tracking ensures it only
   // recomputes when the primer text changes, not on every re-render.
   const toc = createMemo(() => buildToc(props.primer))
-
-  // Re-expand whenever the route navigates to the primer or a specific section
-  createEffect(
-    () => Boolean(props.primerOpen || props.sectionId),
-    (open) => {
-      if (open) setExpanded(true)
-    },
-  )
 
   // Scroll to the target section after the primer is expanded
   createEffect(
@@ -973,14 +982,14 @@ function ExpandablePrimer(props: ExpandablePrimerProps) {
         }
       >
         <div>
-          <div class={`primer-layout ${toc().length > 0 ? 'primer-layout--with-toc' : ''}`}>
+          <div class={['primer-layout', { 'primer-layout--with-toc': toc().length > 0 }]}>
             <Show when={toc().length > 0}>
               <nav class="primer-toc">
                 <p class="primer-toc-title">{t('site.deck.primerContents')}</p>
                 <ul>
                   <For each={toc()}>
                     {(h) => (
-                      <li class={`primer-toc-item primer-toc-level-${h.level}`}>
+                      <li class={['primer-toc-item', `primer-toc-level-${h.level}`]}>
                         <a href={`#/deck/${props.slug}/primer/${h.id}`}>
                           {h.text.replace(/\*+/g, '')}
                         </a>

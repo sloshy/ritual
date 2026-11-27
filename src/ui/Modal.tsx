@@ -77,7 +77,7 @@ export const Modal: Component<ModalProps> = (props) => {
           dialog.setPanel(el)
           props.panelRef?.(el)
         }}
-        class={`modal-panel modal-panel--${size()}${props.panelClass ? ` ${props.panelClass}` : ''}`}
+        class={['modal-panel', `modal-panel--${size()}`, props.panelClass]}
       >
         {/* Render content while open plus the closing animation, so a closed and
             settled dialog leaves no queryable/focusable DOM behind, and its shared

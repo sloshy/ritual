@@ -7,7 +7,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
+  onSettled,
 } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
 import { formatChange } from '../../changes/change-message'
@@ -112,14 +112,19 @@ function hasOtherLists(snapshot: ExportSnapshot): boolean {
 export const ExportPanel: Component<ExportPanelProps> = (props) => {
   const t = useT()
   const tSegments = useTSegments()
-  const [copied, setCopied] = createSignal<'copied' | 'failed' | null>(null)
+  // The transient feedback and the review toggle reset on each open transition.
+  const [copied, setCopied] = createSignal<'copied' | 'failed' | null>((prev) =>
+    props.open ? null : (prev ?? null),
+  )
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
-  onCleanup(() => {
+  onSettled(() => () => {
     if (copiedTimer !== null) clearTimeout(copiedTimer)
   })
-  const [saved, setSaved] = createSignal(false)
+  const [saved, setSaved] = createSignal<boolean>((prev) => (props.open ? false : (prev ?? false)))
   const [scope, setScope] = createSignal<ExportScope>('current')
-  const [reviewOpen, setReviewOpen] = createSignal(false)
+  const [reviewOpen, setReviewOpen] = createSignal<boolean>((prev) =>
+    props.open ? false : (prev ?? false),
+  )
   // The edits shown by the panel are a snapshot taken when it opens: the modal
   // backdrop blocks further editing while it is up, and a point-in-time view keeps
   // the counts, review list, and scope default from shifting under the visitor.
@@ -177,18 +182,14 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
     return groups.filter((g) => g.changes.length > 0)
   })
 
-  // Snapshot the edits and reset the transient state on each open transition (and
-  // only then — the panel must not reshuffle if a change count moves while it is
-  // up). When the open list has no edits but other lists do, exporting them is the
-  // only useful action — start on the all-lists scope so the visitor isn't staring
-  // at "0 changes".
+  // Snapshot the edits on each open transition (and only then — the panel must
+  // not reshuffle if a change count moves while it is up). When the open list has
+  // no edits but other lists do, exporting them is the only useful action — start
+  // on the all-lists scope so the visitor isn't staring at "0 changes".
   createEffect(
     () => props.open,
     (open) => {
       if (!open) return
-      setCopied(null)
-      setSaved(false)
-      setReviewOpen(false)
       const taken: ExportSnapshot = {
         current: props.current,
         all: props.allGroups(),
@@ -262,7 +263,7 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
               type="button"
               class="export-panel-close"
               aria-label={t('ui.dialog.close')}
-              onClick={props.onClose}
+              onClick={() => props.onClose()}
             >
               ×
             </button>

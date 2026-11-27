@@ -25,7 +25,7 @@ export const MoveDestinationMenu: Component<MoveDestinationMenuProps> = (props) 
   const tKey = useTKey()
   const { setMenuRef, style } = useAnchoredMenu({
     anchorRect: () => props.anchorRect,
-    width: MENU_WIDTH,
+    width: () => MENU_WIDTH,
     onClose: () => props.onClose(),
   })
 

@@ -59,7 +59,7 @@ type SyncToggleProps = {
 export function SyncToggle(props: SyncToggleProps): JSX.Element {
   const tKey = useTKey()
   return (
-    <label class={`sync-toggle ${props.class}`}>
+    <label class={['sync-toggle', props.class]}>
       <input
         type="checkbox"
         checked={props.value}
@@ -82,7 +82,7 @@ export function ChoicePicker<T extends string>(props: ChoicePickerProps<T>): JSX
     props.options.find((option) => option.id === props.value)
 
   return (
-    <div class={`sync-choice ${props.class}`}>
+    <div class={['sync-choice', props.class]}>
       <h3 class="section-subheading">{props.heading}</h3>
       <div class="segmented" role="group" aria-label={props.label}>
         <For each={props.options}>

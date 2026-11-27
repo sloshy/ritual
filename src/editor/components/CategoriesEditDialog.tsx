@@ -1,4 +1,4 @@
-import { type Component, createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { type Component, createMemo, createSignal, For, Show } from 'solid-js'
 import { focusAndSelectOnOpen } from '../../ui/focus-on-open'
 import { swapNeighbour } from '../../util/array'
 import { Modal } from '../../ui/Modal'
@@ -36,13 +36,13 @@ import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../categories-pr
 export const CategoriesEditDialog: Component = () => {
   let inputRef: HTMLInputElement | undefined
   const t = useT()
-  const [value, setValue] = createSignal('')
-
-  // Seed the draft from the request itself rather than from the modal's open
-  // transition: a request that *replaces* one already open never re-opens the
-  // modal, and the field must still show the new card's categories.
-  createEffect(pendingCategoriesPrompt, (prompt) => {
-    if (prompt) setValue(formatCardCategories(prompt.current))
+  // The draft: derived from the request itself rather than from the modal's
+  // open transition (a request that *replaces* one already open never re-opens
+  // the modal, and the field must still show the new card's categories), and
+  // written by typing. A closed prompt keeps the last draft through the closing fade.
+  const [value, setValue] = createSignal<string>((prev) => {
+    const prompt = pendingCategoriesPrompt()
+    return prompt ? formatCardCategories(prompt.current) : (prev ?? '')
   })
 
   const parsed = createMemo(() => parseCardCategoriesInput(value()))
@@ -122,7 +122,10 @@ export const CategoriesEditDialog: Component = () => {
             <For each={ordered()}>
               {(category, i) => (
                 <span
-                  class={`categories-prompt-chip${i() === 0 ? ' categories-prompt-chip--primary' : ''}`}
+                  class={[
+                    'categories-prompt-chip',
+                    { 'categories-prompt-chip--primary': i() === 0 },
+                  ]}
                 >
                   <button
                     type="button"
@@ -162,7 +165,7 @@ export const CategoriesEditDialog: Component = () => {
           id="categories-prompt-input"
           ref={inputRef}
           type="text"
-          class={`form-input${error() !== null ? ' form-input--invalid' : ''}`}
+          class={['form-input', { 'form-input--invalid': error() !== null }]}
           value={value()}
           placeholder={t('ui.editor.categoriesPlaceholder')}
           autocomplete="off"

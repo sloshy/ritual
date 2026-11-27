@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect, createSignal, onCleanup, Show, For } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onSettled, Show, For } from 'solid-js'
 import { useT } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
 import type { ApiMessage } from '../../../api/result'
@@ -63,7 +63,7 @@ export function BuildSite(): JSX.Element {
       setOutput((lines) => [...lines, ...arrived].slice(-OUTPUT_TAIL_LINES))
     })
   }
-  onCleanup(() => {
+  onSettled(() => () => {
     if (flushHandle !== null) cancelAnimationFrame(flushHandle)
   })
 
@@ -161,7 +161,7 @@ export function BuildSite(): JSX.Element {
               <span class="text-secondary">{percent()}%</span>
             </div>
             <div class="progress-track">
-              <div class="progress-fill" style={`width: ${percent()}%;`} />
+              <div class="progress-fill" style={{ width: `${percent()}%` }} />
             </div>
             <Show when={output().length > 0}>
               <h3 class="section-subheading">{t('admin.buildSite.output')}</h3>

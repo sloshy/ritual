@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { type Component, For, Show, createSignal, createMemo, onCleanup } from 'solid-js'
+import { type Component, For, Show, createSignal, createMemo, onSettled } from 'solid-js'
 import type { UseEditorDefaultsResult } from '../useEditorDefaults'
 import { swapNeighbour } from '../../util/array'
 import type { ManagerRow, SectionInfo } from '../editor-config'
@@ -156,7 +156,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
     {
       action: 'shortcuts',
       label: t('ui.editor.shortcutsLabel'),
-      onSelect: props.onShowShortcuts,
+      onSelect: () => props.onShowShortcuts(),
     },
   ]
 
@@ -209,7 +209,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
     buttons[(index + delta) % buttons.length]?.focus()
   }
 
-  onCleanup(() => props.barRef?.(undefined))
+  onSettled(() => () => props.barRef?.(undefined))
 
   return (
     <div class="editor-action-dock">
@@ -223,7 +223,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           type="button"
           class="btn-add"
           title={t('ui.editor.addCardTitle')}
-          onClick={props.onAddCard}
+          onClick={() => props.onAddCard()}
         >
           {t('ui.editor.addCard')}
         </button>
@@ -238,13 +238,17 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           </button>
           <For each={secondaryActions()}>
             {(action) => (
-              <button type="button" class={`btn-${action.action}`} onClick={action.onSelect}>
+              <button
+                type="button"
+                class={`btn-${action.action}`}
+                onClick={() => action.onSelect()}
+              >
                 {action.label}
               </button>
             )}
           </For>
         </Show>
-        <button type="button" class="btn-changes" onClick={props.onShowChanges}>
+        <button type="button" class="btn-changes" onClick={() => props.onShowChanges()}>
           {t('ui.editor.changes')}
           <Show when={props.changeCount > 0}>
             <span class="changes-badge">{props.changeCount}</span>
@@ -254,7 +258,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           type="button"
           class="btn-undo"
           disabled={!props.canUndo || props.saving}
-          onClick={props.onUndo}
+          onClick={() => props.onUndo()}
         >
           {t('ui.editor.undo')}
         </button>
@@ -263,7 +267,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
             type="button"
             class="btn-save"
             disabled={props.changeCount === 0 || props.saving}
-            onClick={props.onSave}
+            onClick={() => props.onSave()}
           >
             {props.saving ? t('ui.editor.saving') : t('ui.editor.saveChanges')}
           </button>
@@ -273,7 +277,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
             type="button"
             class="btn btn-danger"
             disabled={props.changeCount === 0}
-            onClick={props.onDiscard}
+            onClick={() => props.onDiscard()}
           >
             {t('ui.editor.discardChanges')}
           </button>
@@ -286,7 +290,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
               class="btn-shortcuts"
               title={t('ui.editor.shortcutsTitle')}
               aria-label={t('ui.editor.shortcutsLabel')}
-              onClick={props.onShowShortcuts}
+              onClick={() => props.onShowShortcuts()}
             >
               ?
             </button>
@@ -314,7 +318,10 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
         <div class="section-manager-add">
           <input
             type="text"
-            class={`form-input section-manager-input${duplicateOf() ? ' form-input--invalid' : ''}`}
+            class={[
+              'form-input section-manager-input',
+              { 'form-input--invalid': Boolean(duplicateOf()) },
+            ]}
             placeholder={t('ui.editor.newSectionName')}
             aria-invalid={duplicateOf() ? 'true' : undefined}
             value={newSectionName()}
@@ -343,7 +350,10 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           <For each={props.sections}>
             {(section, index) => (
               <li
-                class={`section-manager-row${duplicateOf() === section.name ? ' section-manager-row--clash' : ''}`}
+                class={[
+                  'section-manager-row',
+                  { 'section-manager-row--clash': duplicateOf() === section.name },
+                ]}
               >
                 <span class="section-manager-name">{sectionLabels()[index()] ?? section.name}</span>
                 <span class="section-manager-count">{section.count}</span>

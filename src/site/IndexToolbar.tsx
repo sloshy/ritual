@@ -67,7 +67,7 @@ export const IndexToolbar: Component<IndexToolbarProps> = (props) => {
           type="button"
           class={['toolbar-toggle', { active: props.reverse }]}
           aria-pressed={props.reverse ? 'true' : 'false'}
-          onClick={props.onReverseToggle}
+          onClick={() => props.onReverseToggle()}
         >
           <span aria-hidden="true">↑↓</span> {t('site.toolbar.reverse')}
         </button>

@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
+import { Show, createSignal, onSettled } from 'solid-js'
 import { MenuButton } from '../ui/MenuButton'
 import { useT } from '../ui/i18n'
 import type { MessageKey } from '../i18n/messages/en'
@@ -100,7 +100,7 @@ export const ExportMenu: Component<ExportMenuProps> = (props) => {
       timer = null
     }, FEEDBACK_MS)
   }
-  onCleanup(() => {
+  onSettled(() => () => {
     if (timer !== null) clearTimeout(timer)
   })
 
@@ -108,13 +108,8 @@ export const ExportMenu: Component<ExportMenuProps> = (props) => {
   // describe a file that was handed over, so they are set only once it was —
   // and cleared when the extras go away (sell mode turned off), since the file
   // they describe can no longer be made from this menu.
-  const [warnings, setWarnings] = createSignal<readonly SyncMessageRef[]>([])
-  createEffect(
-    () => (props.extraFormats ?? []).length === 0,
-    (noExtras) => {
-      if (noExtras) setWarnings([])
-    },
-    { defer: true },
+  const [warnings, setWarnings] = createSignal<readonly SyncMessageRef[]>((prev) =>
+    (props.extraFormats ?? []).length === 0 ? [] : (prev ?? []),
   )
 
   const entries = (): MenuEntry[] => [

@@ -47,7 +47,7 @@ export const LanguageNoticeStep: Component<LanguageNoticeStepProps> = (props) =>
           </Show>
         </div>
         <div class="add-card-actions">
-          <button onClick={props.onContinue} class="btn-add-card">
+          <button onClick={() => props.onContinue()} class="btn-add-card">
             {t('ui.dialog.continue')}
             <span class="btn-key-hint" aria-hidden="true">
               <KeyChips keys={CONFIRM_KEYS} />

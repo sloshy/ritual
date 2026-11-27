@@ -44,9 +44,9 @@ export const PrintingPrices: Component<PrintingPricesProps> = (props) => {
 
   return (
     <Show when={pricesEnabled()}>
-      <span class={props.class ? `printing-prices ${props.class}` : 'printing-prices'}>
+      <span class={['printing-prices', props.class]}>
         <span class="printing-price-main">{amount(main())}</span>
-        {/* `Index`, not `For`: the finish rows are positional and fixed by the
+        {/* Positional (`keyed={false}`): the finish rows are positional and fixed by the
             printing, while the memo hands back freshly built objects on every
             source switch and every arriving quote — reference keying would tear
             down and rebuild every row for a text change. */}

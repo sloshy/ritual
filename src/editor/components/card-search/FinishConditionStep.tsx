@@ -80,7 +80,10 @@ export const FinishConditionStep: Component<FinishConditionStepProps> = (props) 
                 <For each={printingFinishes(props.printing)}>
                   {(finish) => (
                     <label
-                      class={`radio-option${props.finish === finish ? ' radio-option--selected' : ''}`}
+                      class={[
+                        'radio-option',
+                        { 'radio-option--selected': props.finish === finish },
+                      ]}
                     >
                       <input
                         type="radio"
@@ -109,7 +112,10 @@ export const FinishConditionStep: Component<FinishConditionStepProps> = (props) 
                 <For each={VALID_CONDITIONS}>
                   {(condition) => (
                     <label
-                      class={`radio-option${props.condition === condition ? ' radio-option--selected' : ''}`}
+                      class={[
+                        'radio-option',
+                        { 'radio-option--selected': props.condition === condition },
+                      ]}
                     >
                       <input
                         type="radio"

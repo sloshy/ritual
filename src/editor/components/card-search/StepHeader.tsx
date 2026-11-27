@@ -14,7 +14,7 @@ export const StepHeader: Component<StepHeaderProps> = (props) => {
   const t = useT()
   return (
     <div class="search-modal-header">
-      <button onClick={props.onBack} class="search-tab-btn">
+      <button onClick={() => props.onBack()} class="search-tab-btn">
         {t('ui.addCard.back')}
       </button>
       <h3 class="modal-heading-flex">{props.heading}</h3>

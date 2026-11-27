@@ -33,12 +33,10 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
   const t = useT()
   const tKey = useTKey()
   // `setsInput` is a draft input value that commits to the canonical state on
-  // blur/Enter. The seed read of `defaults` is intentionally not reactive —
-  // external mutations to sets go through `handleClear` which keeps the draft
-  // in sync. The action bar mounts/unmounts this form via a <Show>, so the seed
-  // also re-reads the committed value on each panel reopen (an uncommitted draft
-  // is intentionally discarded when the panel is closed).
-  const [setsInput, setSetsInput] = createSignal(
+  // blur/Enter, and follows the committed sets whenever the defaults change.
+  // The action bar mounts/unmounts this form via a <Show>, so an uncommitted
+  // draft is discarded when the panel is closed.
+  const [setsInput, setSetsInput] = createSignal(() =>
     formatSetCodesForDisplay(props.defaults.defaults().sets),
   )
 
@@ -85,7 +83,10 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
         <span class="editor-defaults-label">{t('ui.field.finish')}</span>
         <div class="editor-defaults-options">
           <label
-            class={`editor-defaults-option${d().finish === undefined ? ' editor-defaults-option--selected' : ''}`}
+            class={[
+              'editor-defaults-option',
+              { 'editor-defaults-option--selected': d().finish === undefined },
+            ]}
           >
             <input
               type="radio"
@@ -98,7 +99,10 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
           <For each={VALID_FINISHES}>
             {(finish) => (
               <label
-                class={`editor-defaults-option${d().finish === finish ? ' editor-defaults-option--selected' : ''}`}
+                class={[
+                  'editor-defaults-option',
+                  { 'editor-defaults-option--selected': d().finish === finish },
+                ]}
               >
                 <input
                   type="radio"
@@ -118,7 +122,10 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
           <span class="editor-defaults-label">{t('ui.field.condition')}</span>
           <div class="editor-defaults-options">
             <label
-              class={`editor-defaults-option${readCondition(d()) === undefined ? ' editor-defaults-option--selected' : ''}`}
+              class={[
+                'editor-defaults-option',
+                { 'editor-defaults-option--selected': readCondition(d()) === undefined },
+              ]}
             >
               <input
                 type="radio"
@@ -131,7 +138,10 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
             <For each={VALID_CONDITIONS}>
               {(condition: Condition) => (
                 <label
-                  class={`editor-defaults-option${readCondition(d()) === condition ? ' editor-defaults-option--selected' : ''}`}
+                  class={[
+                    'editor-defaults-option',
+                    { 'editor-defaults-option--selected': readCondition(d()) === condition },
+                  ]}
                 >
                   <input
                     type="radio"

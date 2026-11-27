@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import type { ScryfallCard } from '../scryfall/types'
 import { type Finish, isFinish } from '../card/finish-condition'
@@ -54,11 +54,16 @@ interface PickerItemProps {
 
 const PickerItem: Component<PickerItemProps> = (props) => {
   const t = useT()
-  const { frontImage } = resolveCardImageSources(props.printing, Boolean(props.useScryfallImgUrls))
-  const finishes: Finish[] = props.printing.finishes.filter(isFinish)
-  if (finishes.length === 0) finishes.push('nonfoil')
+  const frontImage = createMemo(
+    () => resolveCardImageSources(props.printing, Boolean(props.useScryfallImgUrls)).frontImage,
+  )
+  const finishes = createMemo((): Finish[] => {
+    const offered: Finish[] = props.printing.finishes.filter(isFinish)
+    return offered.length > 0 ? offered : ['nonfoil']
+  })
   const handleEnter = () => {
-    if (frontImage) props.onTooltipEnter(frontImage, isCardSideways(props.printing))
+    const src = frontImage()
+    if (src) props.onTooltipEnter(src, isCardSideways(props.printing))
   }
   const isSelected = () => props.selectedPrinting?.id === props.printing.id
 
@@ -78,10 +83,10 @@ const PickerItem: Component<PickerItemProps> = (props) => {
         if (e.key === 'Enter' || e.key === ' ') props.onSelectPrinting(props.printing)
       }}
       onMouseEnter={handleEnter}
-      onMouseLeave={props.onTooltipLeave}
+      onMouseLeave={() => props.onTooltipLeave()}
     >
-      <Show when={frontImage}>
-        <img src={frontImage} alt={props.printing.name} class="trade-picker-thumb" />
+      <Show when={frontImage()}>
+        <img src={frontImage()} alt={props.printing.name} class="trade-picker-thumb" />
       </Show>
       <div class="trade-picker-item-info">
         <span class="trade-picker-set">
@@ -101,7 +106,7 @@ const PickerItem: Component<PickerItemProps> = (props) => {
         />
       </div>
       <div class="trade-picker-finish-btns">
-        <For each={finishes}>
+        <For each={finishes()}>
           {(finish) => (
             <button
               class={[
@@ -125,15 +130,29 @@ const PickerItem: Component<PickerItemProps> = (props) => {
 export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) => {
   const { t, locale } = useI18n()
   const [selectedPrinting, setSelectedPrinting] = createSignal<ScryfallCard | null>(null)
-  const [selectedFinish, setSelectedFinish] = createSignal<Finish>('nonfoil')
-  const [page, setPage] = createSignal(0)
+  // Picking a different printing resets the finish to that printing's default.
+  const [selectedFinish, setSelectedFinish] = createSignal<Finish>(() => {
+    const p = selectedPrinting()
+    return p ? defaultFinishForCard(p) : 'nonfoil'
+  })
   const [filterText, setFilterText] = createSignal('')
+  // A new set of printings or a new filter starts over on the first page.
+  const [page, setPage] = createSignal(() => {
+    void props.printings
+    void props.desiredPrintings
+    filterText()
+    return 0
+  })
   // Set when confirming a printing that exists only in a non-default language:
   // the pick pauses on a "Only available in <language>" notice whose Continue
   // stamps that language (the object itself carries it) and whose Back returns
   // to the list. A deliberate pick of an alternate-language object *alongside*
   // a default-language one is badged in the list and needs no notice.
-  const [languageNotice, setLanguageNotice] = createSignal<CardLanguage | null>(null)
+  // Picking a different printing dismisses a pending notice.
+  const [languageNotice, setLanguageNotice] = createSignal<CardLanguage | null>(() => {
+    selectedPrinting()
+    return null
+  })
 
   // Card Kingdom quotes for the printings on offer; nothing is requested on the
   // Scryfall-priced views or where the details already carry them baked.
@@ -166,20 +185,6 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
   const pagedPrintings = createMemo(() => {
     const start = page() * PRINTINGS_PAGE_SIZE
     return orderedPrintings().slice(start, start + PRINTINGS_PAGE_SIZE)
-  })
-
-  createEffect(
-    () => [props.printings, props.desiredPrintings, filterText()],
-    () => {
-      setPage(0)
-    },
-  )
-
-  // Explicitly keyed on the selection: picking a different printing resets the
-  // finish default and dismisses any pending language notice.
-  createEffect(selectedPrinting, (p) => {
-    if (p) setSelectedFinish(defaultFinishForCard(p))
-    setLanguageNotice(null)
   })
 
   const handleConfirm = () => {
@@ -228,7 +233,7 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
           {t('site.tradePicker.title', { name: props.cardName })}
         </span>
         <PriceSourceSelect currency={props.currency} id="trade-picker-price-source" />
-        <button class="trade-picker-close" onClick={props.onClose}>
+        <button class="trade-picker-close" onClick={() => props.onClose()}>
           ×
         </button>
       </div>

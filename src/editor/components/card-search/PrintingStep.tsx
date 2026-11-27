@@ -75,7 +75,10 @@ export const PrintingStep: Component<PrintingStepProps> = (props) => {
           <div class="printing-select-grid" ref={props.gridRef}>
             <Show when={props.cellOffset === 1 && props.page === 0}>
               <button
-                class={`printing-no-printing${props.highlightIndex === 0 ? ' printing-no-printing--highlighted' : ''}`}
+                class={[
+                  'printing-no-printing',
+                  { 'printing-no-printing--highlighted': props.highlightIndex === 0 },
+                ]}
                 disabled={props.blocked}
                 onClick={() => props.onSelect(null)}
               >
@@ -88,7 +91,10 @@ export const PrintingStep: Component<PrintingStepProps> = (props) => {
                 const imageUrl = getCardImageUrl(printing)
                 return (
                   <button
-                    class={`printing-select-card btn-unstyled${cellIdx() === props.highlightIndex ? ' printing-select-card--highlighted' : ''}`}
+                    class={[
+                      'printing-select-card btn-unstyled',
+                      { 'printing-select-card--highlighted': cellIdx() === props.highlightIndex },
+                    ]}
                     // A tile is a commit, so it goes dead with the rest of
                     // the add flow while the options row refuses the art.
                     disabled={props.blocked}

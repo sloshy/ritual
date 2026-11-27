@@ -196,7 +196,7 @@ const NumericPicker: Component<NumericPickerProps> = (props) => {
   const numeric = createMemo(() => leadingNumber(props.value))
 
   return (
-    <div class={props.class ? `theme-length-picker ${props.class}` : 'theme-length-picker'}>
+    <div class={['theme-length-picker', props.class]}>
       <input
         type="number"
         min="0"

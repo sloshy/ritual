@@ -70,9 +70,13 @@ export type ArtRefFieldState = {
  * the radio group that picks it lives in the dialog above the field: switching
  * it re-reads the same text through the other half of the grammar, which is what
  * turns a typo'd URL into a refusal without the user retyping anything.
+ * `initial` seeds the field's text.
  */
-export function createArtRefField(mode: Accessor<CardArtMode>, initial: string): ArtRefFieldState {
-  const [value, setValue] = createSignal(initial)
+export function createArtRefField(
+  mode: Accessor<CardArtMode>,
+  initial: Accessor<string>,
+): ArtRefFieldState {
+  const [value, setValue] = createSignal(() => initial())
   // The field commits on a pause, not per keystroke: the preview points an
   // `<img>` at whatever is typed, and an uncommitted draft would fire a request
   // for every prefix of a path or URL. Saving reads the draft, so a click
@@ -129,7 +133,7 @@ export const ArtRefField: Component<ArtRefFieldProps> = (props) => {
         <input
           id={props.inputId}
           type="text"
-          class={`form-input${refError() !== null ? ' form-input--invalid' : ''}`}
+          class={['form-input', { 'form-input--invalid': refError() !== null }]}
           value={props.field.input.draft()}
           placeholder={props.mode === 'file' ? EXAMPLE.artFile : EXAMPLE.artUrl}
           aria-invalid={refError() !== null ? 'true' : 'false'}

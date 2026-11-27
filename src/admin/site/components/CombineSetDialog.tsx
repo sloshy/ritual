@@ -56,7 +56,7 @@ export const CombineSetDialog: Component<CombineSetDialogProps> = (props) => {
         </Show>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onCancel}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onCancel()}>
           {t('ui.dialog.cancel')}
         </button>
       </div>

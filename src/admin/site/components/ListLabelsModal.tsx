@@ -1,4 +1,4 @@
-import { type Component, createEffect, createSignal, For, Show } from 'solid-js'
+import { type Component, createSignal, For, Show } from 'solid-js'
 import { Modal } from '../../../ui/Modal'
 import {
   cardLabelDefaultChoicesFor,
@@ -42,20 +42,21 @@ type ListLabelsModalProps = {
 export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
   const t = useT()
   const tKey = useTKey()
-  const [selected, setSelected] = createSignal<CardLabel[]>([])
+  // Re-seeded from the list's stored labels each time the modal opens (or the
+  // list changes).
+  const [selected, setSelected] = createSignal<CardLabel[]>(() => {
+    void props.open
+    void props.slug
+    return [...(props.labels ?? [])]
+  })
   const [saving, setSaving] = createSignal(false)
   // Held unrendered and rendered in the JSX, so a language switch relabels it.
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
+  const [error, setError] = createSignal<ApiActionMessage | null>(() => {
+    void props.open
+    void props.slug
+    return null
+  })
   const heldText = useApiText()
-
-  // Re-seed the radio state each time the modal opens (or the list changes).
-  createEffect(
-    () => [props.open, props.slug] as const,
-    () => {
-      setSelected([...(props.labels ?? [])])
-      setError(null)
-    },
-  )
 
   const isSelected = (choice: CardLabelDefaultChoice): boolean =>
     sameCardLabels(choice.labels, selected())
@@ -100,7 +101,7 @@ export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
       </div>
       <Show when={error()}>{(message) => <p class="form-error">{heldText(message())}</p>}</Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
           {t('ui.dialog.cancel')}
         </button>
         <button

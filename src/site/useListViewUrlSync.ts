@@ -127,6 +127,20 @@ export function stripCurrentShareList(
   return next
 }
 
+/**
+ * A plain copy of the filter store, arrays included, read field by field. Read
+ * in a tracking scope it subscribes to every field and every array member, so
+ * new CardFilters fields are picked up without editing a list, and what it
+ * returns can be read later without touching the store.
+ */
+function plainFilters(filters: CardFilters): CardFilters {
+  const copy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(filters)) {
+    copy[key] = Array.isArray(value) ? [...(value as unknown[])] : value
+  }
+  return copy as unknown as CardFilters
+}
+
 function currentHashParams(): URLSearchParams {
   const hash = window.location.hash
   const qIdx = hash.indexOf('?')
@@ -255,9 +269,6 @@ export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSync
   // Mirror subsequent state changes back into the URL.
   createEffect(
     (): ListViewState => ({
-      // Spreading the store proxy reads every filter field, so the effect subscribes
-      // to all of them and re-runs on any change — and new CardFilters fields are
-      // picked up automatically without editing this list.
       viewMode: toolbar.viewMode(),
       cardSize: toolbar.cardSize(),
       groupBy: toolbar.groupBy(),
@@ -274,7 +285,7 @@ export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSync
       // The flag is a signal, so the first pick re-runs this effect even when
       // the source value itself did not change.
       ...(storeIsExplicit() ? { priceSource: activeStore() } : {}),
-      filters: { ...filters.filters },
+      filters: plainFilters(filters.filters),
     }),
     (state) => {
       syncStateToUrl(state, defaults)

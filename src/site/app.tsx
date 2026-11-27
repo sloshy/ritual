@@ -112,11 +112,28 @@ function App() {
     refetch: refetchSiteData,
   } = useSiteData()
 
+  // The transient dialogs below reset whenever the *view* changes.
+  //
+  // Keyed on a `routeIdentity` **memo**, not on the route object and not on a
+  // bare accessor. `useRouting` writes a fresh `Route` object on every parse,
+  // and a derivation recomputes whenever a source it read changes, so only a
+  // memo's `===` gate stops navigation *within* one view (a deck primer anchor,
+  // a toolbar control mirroring itself into the hash) from closing a dialog the
+  // user is working in. Edit mode is intentionally left alone so it persists
+  // across lists (see editMode).
+  const viewIdentity = createMemo(() => routeIdentity(route()))
+  const closedOnViewChange =
+    <T,>(closed: T) =>
+    () => {
+      viewIdentity()
+      return closed
+    }
+
   // Card modal state
-  const [modalCard, setModalCard] = createSignal<string | null>(null)
+  const [modalCard, setModalCard] = createSignal<string | null>(closedOnViewChange(null))
 
   // Quick switch dialog state
-  const [quickSwitchOpen, setQuickSwitchOpen] = createSignal(false)
+  const [quickSwitchOpen, setQuickSwitchOpen] = createSignal<boolean>(closedOnViewChange(false))
 
   // Folded header only: the collapsible header row holding the price store,
   // language, edit, and theme controls. Deliberately not reset on navigation — it's a display preference for
@@ -148,13 +165,13 @@ function App() {
 
   // "Combine with list" modal — opened from any single list view, lets the user
   // pick other lists to view together as one synthetic "Combined List".
-  const [combineOpen, setCombineOpen] = createSignal(false)
+  const [combineOpen, setCombineOpen] = createSignal<boolean>(closedOnViewChange(false))
   const openCombine = () => setCombineOpen(true)
 
   // Off-list export panel: shown from the navbar edit row on combined views and
   // directory pages, where no single-list editor is mounted. Reset on navigation
-  // alongside the other transient modals (see the route-change effect below).
-  const [offListExportOpen, setOffListExportOpen] = createSignal(false)
+  // alongside the other transient modals (see viewIdentity above).
+  const [offListExportOpen, setOffListExportOpen] = createSignal<boolean>(closedOnViewChange(false))
 
   // The editor publishes its controls here while editing; the navbar renders them.
   const editChrome = useEditChrome()
@@ -193,27 +210,8 @@ function App() {
 
   useQuickSwitchShortcut(() => setQuickSwitchOpen((v) => !v))
 
-  // Reset the modal, quick switch, and combine dialog when the *view* changes.
-  //
-  // Keyed on a `routeIdentity` **memo**, not on the route object and not on a
-  // bare accessor. `useRouting` writes a fresh `Route` object on every parse,
-  // and an effect runs its apply phase whenever its compute re-evaluates — it performs no
-  // equality check of its own — so only a memo's `===` gate stops navigation
-  // *within* one view (a deck primer anchor, a toolbar control mirroring itself
-  // into the hash) from closing a dialog the user is working in. Edit mode is
-  // intentionally left alone here so it persists across lists (see editMode).
-  const viewIdentity = createMemo(() => routeIdentity(route()))
-  createEffect(
-    viewIdentity,
-    () => {
-      setModalCard(null)
-      setQuickSwitchOpen(false)
-      setCombineOpen(false)
-      setOffListExportOpen(false)
-      closeFindPrintings()
-    },
-    { defer: true },
-  )
+  // The find-printings dialog is module state, so the view change closes it here.
+  createEffect(viewIdentity, () => closeFindPrintings(), { defer: true })
 
   // With a live backend, moving to a different page refreshes the index
   // summaries. Keyed on page identity — not the whole route object — so

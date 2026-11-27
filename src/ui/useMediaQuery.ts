@@ -1,4 +1,4 @@
-import { type Accessor, createSignal, onCleanup } from 'solid-js'
+import { type Accessor, createSignal, onSettled } from 'solid-js'
 
 /**
  * The canonical "touch device" media query: no hover capability, or a coarse
@@ -22,9 +22,11 @@ export const MOBILE_LAYOUT_QUERY = '(max-width: 767px)'
 export function useMediaQuery(query: string): Accessor<boolean> {
   const mql = window.matchMedia(query)
   const [matches, setMatches] = createSignal(mql.matches)
-  const onChange = () => setMatches(mql.matches)
-  mql.addEventListener('change', onChange)
-  onCleanup(() => mql.removeEventListener('change', onChange))
+  onSettled(() => {
+    const onChange = () => setMatches(mql.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  })
   return matches
 }
 

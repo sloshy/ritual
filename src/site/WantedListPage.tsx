@@ -266,10 +266,11 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   })
 
   const modalAddToTrade = createMemo(() => {
-    const entry = modalEntry()
-    if (!entry || props.editMode || props.onCardMove) return undefined
-    const scryfallCard = modalCard()
-    return () => handleWantedAddToTrade(entry, scryfallCard)
+    if (!modalEntry() || props.editMode || props.onCardMove) return undefined
+    return () => {
+      const entry = modalEntry()
+      if (entry) handleWantedAddToTrade(entry, modalCard())
+    }
   })
 
   const modalAddToTradeDisabled = createMemo(() => {

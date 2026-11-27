@@ -39,7 +39,7 @@ export const ShortcutsDialog: Component<ShortcutsDialogProps> = (props) => {
       </div>
       <p class="shortcuts-note">{t('ui.shortcuts.macNote')}</p>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={props.onClose}>
+        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
           {t('ui.dialog.done')}
         </button>
       </div>

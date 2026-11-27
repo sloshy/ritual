@@ -4,7 +4,7 @@ import {
   listIdentityKey,
   type ListIdentityKey,
 } from '../../../list/list-identity'
-import { Show, For, createSignal, createMemo, onCleanup } from 'solid-js'
+import { Show, For, createSignal, createMemo, onSettled } from 'solid-js'
 import { canCombineSets, isValidIso8601 } from '../../../changes/changelog-blocks'
 import { useT, useTKey, useTSegments } from '../../../ui/i18n'
 import { formatChangeTimestamp } from '../../../ui/format'
@@ -83,7 +83,7 @@ export function History(): JSX.Element {
   }
 
   // Expose this page's guard so leaving it (or the unload prompt) confirms first.
-  onCleanup(guard.register({ attempt: guardedNavigate, isDirty: session.dirty }))
+  onSettled(() => guard.register({ attempt: guardedNavigate, isDirty: session.dirty }))
 
   const listsByType = createMemo(() => groupListsByType(session.lists()))
 

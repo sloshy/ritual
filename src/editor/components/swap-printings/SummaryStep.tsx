@@ -162,7 +162,7 @@ const MoveLine: Component<MoveLineProps> = (props) => {
   const t = useT()
   return (
     <li {...useCardPreviewHandlers(() => props.move.card)}>
-      <span class={`swap-wizard-move swap-wizard-move--${props.move.direction}`}>
+      <span class={['swap-wizard-move', `swap-wizard-move--${props.move.direction}`]}>
         {props.move.direction === 'in' ? '+' : '−'}
       </span>{' '}
       {t('ui.swap.summary.moveLine', {

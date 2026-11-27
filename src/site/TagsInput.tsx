@@ -76,7 +76,6 @@ export const TagsInput: Component<TagsInputProps> = (props) => {
   const t = useT()
   const [draft, setDraft] = createSignal('')
   const [focused, setFocused] = createSignal(false)
-  const [activeIndex, setActiveIndex] = createSignal(-1)
   // Keyed by option value rather than list index: <For> does not re-run ref
   // callbacks for surviving rows when the list shrinks, so index-based refs go stale.
   const itemRefs = new Map<string, HTMLButtonElement>()
@@ -91,10 +90,11 @@ export const TagsInput: Component<TagsInputProps> = (props) => {
     )
   })
 
-  // Reset the highlight whenever the suggestion set changes, so Enter defaults to
+  // The highlight resets whenever the suggestion set changes, so Enter defaults to
   // committing the typed text until the user arrows into the list.
-  createEffect(suggestions, () => {
-    setActiveIndex(-1)
+  const [activeIndex, setActiveIndex] = createSignal(() => {
+    suggestions()
+    return -1
   })
 
   // Keep the highlighted suggestion scrolled into view as it moves.
@@ -118,10 +118,12 @@ export const TagsInput: Component<TagsInputProps> = (props) => {
     props.onChange(merged)
   }
 
-  const handleInput = (value: string) => {
-    const scan = props.scan(value)
+  const handleInput = (input: HTMLInputElement) => {
+    const scan = props.scan(input.value)
     if (scan.tags.length > 0) addValues(scan.tags)
     setDraft(scan.remainder)
+    // The committed tags leave the field now, with the draft that replaces them.
+    if (input.value !== scan.remainder) input.value = scan.remainder
   }
 
   const moveActive = (delta: number) => {
@@ -184,7 +186,7 @@ export const TagsInput: Component<TagsInputProps> = (props) => {
         aria-expanded={focused() && suggestions().length > 0 ? 'true' : 'false'}
         placeholder={props.selected.length === 0 ? props.placeholder : ''}
         value={draft()}
-        onInput={(e) => handleInput(e.currentTarget.value)}
+        onInput={(e) => handleInput(e.currentTarget)}
         onKeyDown={handleKeyDown}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}

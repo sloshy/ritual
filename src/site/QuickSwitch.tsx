@@ -163,8 +163,8 @@ function entrySubtitle(entry: QuickSwitchEntry, t: TranslateFn): string | undefi
 
 export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   const { t, locale } = useI18n()
-  const [query, setQuery] = createSignal('')
-  const [activeIndex, setActiveIndex] = createSignal(0)
+  // Opening the dialog starts a fresh query.
+  const [query, setQuery] = createSignal<string>((prev) => (props.open ? '' : (prev ?? '')))
   const [details, setDetails] = createSignal<LoadedDetail[]>([])
   let inputEl: HTMLInputElement | undefined
   let listEl: HTMLDivElement | undefined
@@ -356,13 +356,18 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
     ]
   })
 
+  // A result list that shrinks past the highlighted row moves it back to the top.
+  const [activeIndex, setActiveIndex] = createSignal<number>((prev) => {
+    const index = prev ?? 0
+    return index >= filtered().length ? 0 : index
+  })
+
   createEffect(
     () => props.open,
     (isOpen) => {
       if (!isOpen) return
-      setQuery('')
       setActiveIndex(0)
-      queueMicrotask(() => inputEl?.focus())
+      inputEl?.focus()
       if (!detailFetchStarted) {
         const decks = props.decks()
         const collections = props.collections()
@@ -374,10 +379,6 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
       }
     },
   )
-
-  createEffect(filtered, (results) => {
-    if (activeIndex() >= results.length) setActiveIndex(0)
-  })
 
   createEffect(activeIndex, (idx) => {
     if (!listEl) return

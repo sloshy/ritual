@@ -169,7 +169,7 @@ export const AddCardOptions: Component<AddCardOptionsProps> = (props) => {
             <input
               id="add-card-art"
               type="text"
-              class={`form-input${artError() !== null ? ' form-input--invalid' : ''}`}
+              class={['form-input', { 'form-input--invalid': artError() !== null }]}
               value={props.art}
               placeholder={t('ui.addCard.artPlaceholder', {
                 file: EXAMPLE.artFile,

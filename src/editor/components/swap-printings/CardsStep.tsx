@@ -47,14 +47,14 @@ export const CardsStep: Component<CardsStepProps> = (props) => {
       <ul class="swap-wizard-rows">
         <For each={props.targets}>
           {(target) => {
-            const key = props.targetKey(target)
+            const key = (): string => props.targetKey(target)
             return (
               <li class="swap-wizard-row swap-wizard-card-row">
                 <label class="swap-wizard-row-main">
                   <input
                     type="checkbox"
-                    checked={props.checked().has(key)}
-                    onChange={() => props.onToggle(key)}
+                    checked={props.checked().has(key())}
+                    onChange={() => props.onToggle(key())}
                   />
                   <CardThumb card={target.card} name={target.cardName} />
                   <span class="swap-wizard-row-text">

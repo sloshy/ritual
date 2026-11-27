@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import {
   baseLabel,
@@ -147,7 +147,8 @@ const SelectCheckbox: Component<SelectCheckboxProps> = (props) => {
     <button
       type="button"
       class={[
-        `card-select-checkbox card-select-checkbox--${props.variant}`,
+        'card-select-checkbox',
+        `card-select-checkbox--${props.variant}`,
         { selected: selected(), partial: partial() },
       ]}
       aria-pressed={selected() ? 'true' : partial() ? 'mixed' : 'false'}
@@ -214,7 +215,7 @@ const FlipButton: Component<FlipButtonProps> = (props) => {
     <button
       type="button"
       class={['card-flip-btn', { flipped: props.flipped }]}
-      onClick={stopPropAnd(props.onFlip)}
+      onClick={(e) => stopPropAnd(props.onFlip)(e)}
       title={label()}
       aria-label={label()}
     >
@@ -246,17 +247,13 @@ export const CardItem: Component<CardItemProps> = (props) => {
   // the tooltip's ternary) and the callers compute it by scanning the trade
   // board — without this every board mutation runs that scan twice per tile.
   const tradeDisabled = createMemo(() => props.addToTradeDisabled)
-  const [flipped, setFlipped] = createSignal(false)
-  const toggleFlip = () => setFlipped((f) => !f)
-  // Reset to the front face whenever this tile is reused for a different card
+  // Resets to the front face whenever this tile is reused for a different card
   // (e.g. a keyed list slot swaps cards), so a new card never appears flipped.
-  createEffect(
-    () => props.card?.id,
-    () => {
-      setFlipped(false)
-    },
-    { defer: true },
-  )
+  const [flipped, setFlipped] = createSignal(() => {
+    void props.card?.id
+    return false
+  })
+  const toggleFlip = () => setFlipped((f) => !f)
   return (
     <Show
       when={props.card}
@@ -395,7 +392,12 @@ export const CardItem: Component<CardItemProps> = (props) => {
                     isNegatedLabel(label) ? (
                       compact ? (
                         <span
-                          class={`card-label-badge label-negated label-compact label-${label}`}
+                          class={[
+                            'card-label-badge',
+                            'label-negated',
+                            'label-compact',
+                            `label-${label}`,
+                          ]}
                           role="img"
                           aria-label={signedLabelName(label)}
                           title={signedLabelName(label)}
@@ -403,12 +405,14 @@ export const CardItem: Component<CardItemProps> = (props) => {
                           {cardLabelBadge(baseLabel(label))}
                         </span>
                       ) : (
-                        <span class={`card-label-badge label-negated label-${label}`}>
+                        <span class={['card-label-badge', 'label-negated', `label-${label}`]}>
                           {signedLabelName(label)}
                         </span>
                       )
                     ) : (
-                      <span class={`card-label-badge label-${label}`}>{cardLabelBadge(label)}</span>
+                      <span class={['card-label-badge', `label-${label}`]}>
+                        {cardLabelBadge(label)}
+                      </span>
                     )
                   }
                 </For>
@@ -417,9 +421,6 @@ export const CardItem: Component<CardItemProps> = (props) => {
           </Show>
         )
 
-        const binderClass = () => `card-binder${isFoil() ? ' foil-card' : ''}`
-        const listClass = () => `card-list${isFoil() ? ' foil-card' : ''}`
-        const overlapClass = () => `card-overlap${isFoil() ? ' foil-card' : ''}`
         // A proxy or custom-art copy shows its marker where the price would be —
         // it is worth nothing, and "$0.00" would read as a price rather than as
         // the refusal to quote one.
@@ -481,7 +482,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
           >
             {/* Binder view */}
             <Show when={props.viewMode === 'binder'}>
-              <div class={binderClass()} onClick={handleCardClick}>
+              <div class={['card-binder', { 'foil-card': isFoil() }]} onClick={handleCardClick}>
                 <Show when={props.selectable}>
                   <SelectCheckbox
                     variant="overlay"
@@ -517,14 +518,14 @@ export const CardItem: Component<CardItemProps> = (props) => {
                     <Show when={props.editMode}>
                       <button
                         class="edit-btn edit-btn-increment"
-                        onClick={stopPropAnd(props.onIncrement)}
+                        onClick={(e) => stopPropAnd(props.onIncrement)(e)}
                         title={t('site.card.addCopy')}
                       >
                         +
                       </button>
                       <button
                         class="edit-btn edit-btn-decrement"
-                        onClick={stopPropAnd(props.onDecrement)}
+                        onClick={(e) => stopPropAnd(props.onDecrement)(e)}
                         title={t('site.card.removeCopy')}
                       >
                         −
@@ -545,7 +546,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                   <div class="edit-overlay">
                     <button
                       class="edit-btn edit-btn-move"
-                      onClick={stopPropAndRect(props.onMove)}
+                      onClick={(e) => stopPropAndRect(props.onMove)(e)}
                       title={t('site.card.moveTo')}
                       aria-label={t('site.card.moveTo')}
                     >
@@ -556,7 +557,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.onAddToTrade !== undefined}>
                   <button
                     class="card-trade-btn"
-                    onClick={stopPropAnd(props.onAddToTrade)}
+                    onClick={(e) => stopPropAnd(props.onAddToTrade)(e)}
                     disabled={tradeDisabled()}
                     title={
                       tradeDisabled() ? t('site.card.atMaxQuantity') : t('site.card.addToTrade')
@@ -582,7 +583,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
             {/* List view */}
             <Show when={props.viewMode === 'list'}>
               <div
-                class={listClass()}
+                class={['card-list', { 'foil-card': isFoil() }]}
                 onClick={handleCardClick}
                 onMouseEnter={() => {
                   const { frontImage } = images()
@@ -616,14 +617,14 @@ export const CardItem: Component<CardItemProps> = (props) => {
                     <Show when={props.editMode}>
                       <button
                         class="edit-btn-list"
-                        onClick={stopPropAnd(props.onIncrement)}
+                        onClick={(e) => stopPropAnd(props.onIncrement)(e)}
                         title={t('site.card.addCopy')}
                       >
                         +
                       </button>
                       <button
                         class="edit-btn-list"
-                        onClick={stopPropAnd(props.onDecrement)}
+                        onClick={(e) => stopPropAnd(props.onDecrement)(e)}
                         title={t('site.card.removeCopy')}
                       >
                         −
@@ -644,7 +645,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                   <span class="edit-controls-list">
                     <button
                       class="edit-btn-list edit-btn-move"
-                      onClick={stopPropAndRect(props.onMove)}
+                      onClick={(e) => stopPropAndRect(props.onMove)(e)}
                       title={t('site.card.moveTo')}
                       aria-label={t('site.card.moveTo')}
                     >
@@ -655,7 +656,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.onAddToTrade !== undefined}>
                   <button
                     class="list-trade-btn"
-                    onClick={stopPropAnd(props.onAddToTrade)}
+                    onClick={(e) => stopPropAnd(props.onAddToTrade)(e)}
                     disabled={tradeDisabled()}
                     title={
                       tradeDisabled() ? t('site.card.atMaxQuantity') : t('site.card.addToTrade')
@@ -679,7 +680,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
 
             {/* Overlap / Stack view */}
             <Show when={props.viewMode === 'overlap' || props.viewMode === 'stack'}>
-              <div class={overlapClass()} onClick={handleCardClick}>
+              <div class={['card-overlap', { 'foil-card': isFoil() }]} onClick={handleCardClick}>
                 <Show when={props.selectable}>
                   <SelectCheckbox
                     variant="overlay"
@@ -709,14 +710,14 @@ export const CardItem: Component<CardItemProps> = (props) => {
                     <Show when={props.editMode}>
                       <button
                         class="edit-btn edit-btn-increment"
-                        onClick={stopPropAnd(props.onIncrement)}
+                        onClick={(e) => stopPropAnd(props.onIncrement)(e)}
                         title={t('site.card.addCopy')}
                       >
                         +
                       </button>
                       <button
                         class="edit-btn edit-btn-decrement"
-                        onClick={stopPropAnd(props.onDecrement)}
+                        onClick={(e) => stopPropAnd(props.onDecrement)(e)}
                         title={t('site.card.removeCopy')}
                       >
                         −
@@ -737,7 +738,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                   <div class="edit-overlay">
                     <button
                       class="edit-btn edit-btn-move"
-                      onClick={stopPropAndRect(props.onMove)}
+                      onClick={(e) => stopPropAndRect(props.onMove)(e)}
                       title={t('site.card.moveTo')}
                       aria-label={t('site.card.moveTo')}
                     >
@@ -748,7 +749,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.onAddToTrade !== undefined}>
                   <button
                     class="card-trade-btn"
-                    onClick={stopPropAnd(props.onAddToTrade)}
+                    onClick={(e) => stopPropAnd(props.onAddToTrade)(e)}
                     disabled={tradeDisabled()}
                     title={
                       tradeDisabled() ? t('site.card.atMaxQuantity') : t('site.card.addToTrade')
