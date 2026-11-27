@@ -16,27 +16,33 @@ Solid 2 is not Solid 1 and it is not React. Pattern-matching from either is the 
 
 ## What checks it
 
-- **Lint**: `eslint-plugin-solid`'s `v2` config runs over the web sources as part of `bun run lint`.
-- **Dev diagnostics fail the e2e suite.** The Playwright servers build the apps with Solid's development build, which prints `[CODE] message` to the console. Every spec imports `test` from `test/e2e/helpers/test.ts`, whose fixture fails a test that printed a diagnostic or threw an uncaught page error. Fix the cause. Never silence a code with `untrack`, `ownedWrite`, a deferred write or an allowlist entry.
-- **Reactive behaviour is tested in Playwright.** `bun test` resolves `solid-js` to its server build: effects never run and memos do not recompute. Unit tests cover the plain modules the UI is built on (the editor model, parsers, filters, sorters), never signals or components.
+- **Lint**: `eslint-plugin-solid`'s `v2` config runs over the web sources as part of `bun run lint`. There is no suppressions file and no inline disable.
+- **Dev diagnostics fail the e2e suite.** The Playwright servers build the apps with Solid's development build, which prints `[CODE] message` to the console. Every spec imports `test` from `test/e2e/helpers/test.ts`, whose fixture fails a test that printed a structural diagnostic or threw an uncaught page error. Nothing is allowlisted. Fix the cause. Never silence a code with `untrack`, `ownedWrite` or a deferred write.
+- **Reactive behaviour is tested in Playwright.** `bun test` resolves `solid-js` to its server build: effects never run and memos do not recompute. Unit tests cover the plain modules the UI is built on (the editor model, parsers, filters, sorters, fetchers, the pure halves of every store), never signals or components.
 
 ## Where state lives
 
 Ask in this order and stop at the first yes.
 
-| Question                                          | Home                                                                                                                                         |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Should a shared link or a reload reproduce it?    | The URL hash (`src/site/list-view-url.ts`, `src/admin/site/routing.ts`).                                                                     |
-| Does the server or a built file own it?           | An async memo or a store created from a function. The client holds a view, not a copy. Change it through an action, then `refresh` the view. |
-| Does one component read and write it?             | A signal or store in that component.                                                                                                         |
-| Do nearby components need it?                     | Their common parent, passed down as props.                                                                                                   |
-| Do distant components, or the whole app, need it? | A store created in a provider and read with `useContext`. App-wide providers sit at the app root.                                            |
+| Question                                          | Home                                                                                                                                      |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Should a shared link or a reload reproduce it?    | The URL hash (`src/site/list-view-url.ts`, `src/admin/site/routing.ts`).                                                                  |
+| Does the server or a built file own it?           | An async memo or a store created from a function. The client holds a view, not a copy. Change it through an action, then reload the view. |
+| Does one component read and write it?             | A signal or store in that component.                                                                                                      |
+| Do nearby components need it?                     | Their common parent, passed down as props.                                                                                                |
+| Do distant components, or the whole app, need it? | A store created in a provider and read with `useContext`. App-wide providers sit at the app root.                                         |
 
 Module scope holds constants and `createContext` calls, nothing reactive. No `createSignal`, `createStore`, `createMemo` or `createEffect` runs while a module loads. A plain (non-reactive) module variable is fine for something set once before the first render and never changed.
 
-Contexts that carry state are default-less (`createContext<T>()`), so a missing provider throws; do not wrap `useContext` in a hook that re-checks. A context gets a default only when the default is a real, inert fallback. Pass stores, accessors and functions in `value`, never a value read at provider setup.
+A state module exports a store type, a `createX(inputs)` factory and a default-less `XContext`. The factory never calls `useContext`: what it needs from another store is an argument, wired in the app's `providers.tsx` (`src/site/providers.tsx`, `src/admin/site/providers.tsx`), which calls each factory once. A missing provider throws; do not wrap `useContext` in a hook that re-checks. A context gets a default only when the default is a real, inert fallback. Pass stores, accessors and functions in `value`, never a value read at provider setup.
 
-Plain helper modules (resolvers, formatters, fetchers) do not reach for app state. They take what they need as arguments or accessors.
+Config that a built file or the server owns (enabled price stores, the default card language, whether sell mode is offered, the API base) is passed to stores as accessors and derived. Nothing copies it into a signal.
+
+**Each app boots behind a gate.** The public site's index is loaded by `createSiteData` and the app below `SiteBoot` is constructed after its first value; the admin's shell is constructed after the server's status, the session probe and `/api/config` have answered. So config-derived values are never pending inside either app, and handlers may read them. Stores that need config are created inside the gate (`SiteConfigProviders`, `AdminConfigProviders`); the rest are created at the root. A store created above a gate may read gated config only through a `createDeferred` with a `loadingValue` (the i18n store does).
+
+A mounted component that must be visible to a store above it (the editor's header controls, a page's quote demand, the page's selection) registers in `onSettled` and unregisters in the returned cleanup. An accessor registered this way must not read anything derived from the store it registers with: a dependency loop never settles and prints no diagnostic.
+
+Plain helper modules (resolvers, formatters, fetchers) do not reach for app state. They take what they need as arguments: a `DataConnection` for the backend, `PriceReads` for prices and quotes, the session cache, the `PromptHost`.
 
 ## Derive before you sync
 
@@ -45,64 +51,84 @@ Before writing `createEffect`, go down this list and stop at the first that fits
 1. A plain function, when the value is cheap and read in one place.
 2. `createMemo`, when it is shared, costly, or needs an equality gate.
 3. An async memo, a store created from a function, or a projection, when the value comes from a request.
-4. A writable derivation, `createSignal(() => source())`, when local state starts from, or resets with, something else: a draft seeded from a prop, a dialog field that clears when its subject changes. Remounting with `<Show keyed>` is the other way to reset a subtree.
+4. A writable derivation, `createSignal(() => source())`, when local state starts from, or resets with, something else: a draft seeded from a prop, a dialog field that clears when its subject changes. Put a memo in front when only a change of the seed's **value** should reset the local edit. Remounting with `<Show keyed>` is the other way to reset a subtree: a page that shows one list at a time is keyed on that list, so its sort, grouping and filters start again from the link or the defaults for each list and are never re-seeded while it is mounted.
 5. The event handler or action that causes the change, when "X happened, so also do Y".
 6. `onSettled`, for setup that starts after the first render. Return the teardown.
 7. `createEffect`, only at an imperative boundary: `localStorage`, `document`, observers, timers, focus, scroll, a third-party widget.
 
-An effect whose apply phase writes a signal or store is a relay (`EFFECT_RELAY_TEAR`): everything reading the copy paints one flush behind everything reading the source. The only effects that write state are the ones that measure the outside world (layout, a media query, the clock).
+An effect whose apply phase writes a signal or store is a relay (`EFFECT_RELAY_TEAR`): everything reading the copy paints one flush behind everything reading the source. The only state an effect writes is what a callback from the outside world reports (a listener, a timer, an observer measuring layout).
 
-Effects use the two-function form: the compute tracks and is pure; the apply is untracked, does the side effect and returns its cleanup. An effect never compares, so put a memo in front when the apply should run only on a real change.
+Effects use the two-function form: the compute tracks and is pure; the apply is untracked, reads nothing reactive that the compute did not hand it, does the side effect and returns its cleanup. An effect never compares, so put a memo in front when the apply should run only on a real change.
 
-For selection over many rows, use a keyed projection (`createProjection`, `draft[id] = true`), so only the two rows that changed re-render, not every row comparing itself to the selected id.
+State that became unavailable (a buylist filter outside sell mode, a price sort with no price store) is ignored where it is read, by a pure function over the state and what is available now. It is not cleared by an effect.
+
+A value taken once for the life of a mounted component is a latched memo, `createMemo((prev) => prev ?? props.detail)`, in a component its parent remounts per subject.
+
+For selection over many rows, use a keyed projection (`createProjection`, `draft[id] = true`), so only the rows that changed re-render, not every row comparing itself to the selected id.
+
+A memo that returns an array or object gets an equality gate (`sameItems` from `src/ui/equals.ts`, or a field-wise comparison) when equal content must not re-run its readers (`UNSTABLE_MEMO_OUTPUT`).
 
 ## Props, hooks and JSX
 
-- Read props as `props.x`, where the value is used: JSX, a memo, an effect's compute, a handler. Never destructure, and never read a prop or signal at the top of a component body or at the top of a `<For>`/`<Show>`/`<Match>` callback (`STRICT_READ_UNTRACKED`).
+- Read props as `props.x`, where the value is used: JSX, a memo, an effect's compute, a handler, an `onSettled` callback. Never destructure, and never read a prop or signal at the top of a component body or at the top of a `<For>`/`<Show>`/`<Match>` callback (`STRICT_READ_UNTRACKED`). A function that renders a row is a component, not a render function called from a callback.
 - JSX props take values (`<Row count={count()} />`). Hooks take accessors (`useThing(() => props.id)`) and read them in their own memos and effects. A hook never takes a snapshot of something that can change.
 - Never call a hook conditionally. Pass it an accessor that says whether it is active.
 - `merge` and `omit` replace `mergeProps` and `splitProps`; `undefined` overrides in `merge`.
-- Classes are arrays and objects: `class={['card', props.class, { active: on() }]}`. No template literals, `+`, or `.join(' ')` over conditions.
-- An event handler binds once. Decide inside a stable handler; `onClick={cond() ? a : b}` never re-evaluates.
+- Classes are arrays and objects, one class per entry: `class={['card', props.class, { active: on() }]}`. No template literals, `+`, or `.join(' ')` over conditions.
+- An event handler binds once. Decide inside a stable handler; `onClick={cond() ? a : b}` never re-evaluates. Wrap a prop handler: `onClick={() => props.onClose()}`.
 - Attributes are lowercase. A boolean is presence or absence, so ARIA and `data-*` states take the strings `'true'` and `'false'`.
-- `<For>` keys by identity by default; give it `keyed={(row) => row.id}` when rows are re-fetched objects. `<For keyed={false}>` is for positional lists and `<Repeat>` for a count.
+- `<For>` keys by identity by default; give it `keyed={(row) => row.id}` when rows are re-fetched or rebuilt objects (`UNSTABLE_LIST_IDENTITY`). `<For keyed={false}>` is for positional lists and `<Repeat>` for a count.
 - `dynamic(() => Component)` from `@solidjs/web`, not `<Dynamic>`.
 - Inputs are not controlled. Typing lives in a draft signal written from `onInput`; commit on change or submit. When a handler rejects or rewrites input, also set `event.currentTarget.value`.
 - Setup that can start once the first render has settled, together with its teardown (subscribe and unsubscribe, start and stop a timer), goes in `onSettled(() => { …; return teardown })`. Teardown alone, for something created during setup, in a ref callback or later in a handler, is `onCleanup` in the body; so is the release of anything that must exist before the first render settles (a navigation guard, the router's listener). Never `onSettled(() => () => teardown)`: that teardown is registered only if the component reaches settle, and one discarded behind a `<Loading>` fallback never does.
+- A dialog's `onOpen` is for focus. What a dialog shows when it opens is a writable derivation keyed on its open state or its request.
 
 ## Reading data
 
 A request is a derivation, not an effect.
 
 ```tsx
-const detail = createMemo(() => fetchListDetail(props.listType, props.slug))
+const detail = createMemo(() => {
+  const connection = backend.connection()
+  return fetchListDetail(connection, { type: props.listType, slug: props.slug })
+})
 
-<Errored fallback={(error, reset) => <LoadFailed error={error()} onRetry={reset} />}>
-  <Loading fallback={<LoadingSpinner />}>
-    <ListBody detail={detail()} />
-  </Loading>
-</Errored>
+<LoadBoundary on={props.slug}>
+  <ListBody detail={detail()} />
+</LoadBoundary>
 ```
 
-- **Fetchers throw.** They return the data or throw an `Error` whose message is already worded with `t()`. No `{ ok: false }` results, no `null` for "failed".
+`LoadBoundary` (`src/ui/LoadBoundary.tsx`) is `<Loading>` around `<Errored>` with the shared fallbacks: `LoadingSpinner` or a `LoadingNote`, and `LoadFailed` with a Try again button.
+
+- **Fetchers throw.** They return the data or throw a `SyncMessageError`: `LoadError` (`src/ui/load-error.ts`) from the public fetchers, `AdminApiError` (`src/admin/site/api-client.ts`) from the admin client. Its `message` is worded with `t()` for the console and it carries the message unrendered, which `LoadFailed` and the admin alerts render, so text on screen follows a language switch. No `{ ok: false }` results, no `null` for "failed".
 - **No hand-rolled request state.** No `loading`/`failed` signals, no request counters, generation numbers or `refreshKey`s, no `AbortController` kept only to ignore a stale answer. A superseded run's result is dropped by Solid.
-- **Read every reactive input before the first `await`.** A read after it is not tracked.
+- **Read every reactive input before the first `await`**, the `DataConnection` included. A read after it is not tracked. Write the compute as a plain function that returns a value or a promise; an `async` function turns "nothing to fetch" into a pending state.
 - **Cancel only when the request is worth cancelling**: `onCleanup(() => controller.abort())`, registered before the first `await`.
-- **Never `try`/`catch` around a reactive read** (`CAUGHT_REACTIVE_READ`); a pending read throws on purpose.
-- **Fetch high, block low.** Create the memo where every reader can reach it; put `<Loading>` as low as the layout allows, around the part that actually reads the value. Do not read the same async value both inside and outside its boundary (`LOADING_ON_OUTSIDE_HOLD`).
-- **Reload with `refresh(source)`** from a handler, an action or an effect's apply. It is quiet; write `affects(source)` first when the reload should read as pending.
-- **Lists that are re-fetched keep row identity**: `createProjection(async () => rows, [], { key: 'id' })` or `createStore(fn, seed)`, not a memo of fresh objects.
+- **Never `try`/`catch` around a reactive read** (`CAUGHT_REACTIVE_READ`); a pending read throws on purpose. Catching an awaited plain promise is fine.
+- **Fetch high, block low.** Create the memo where every reader can reach it; put the boundary as low as the layout allows, around the part that actually reads the value. Headings and page chrome stay outside; controls whose options come from the data go inside. A boundary that belongs to a dialog is rendered inside the dialog body. Do not read the same async value both inside and outside its boundary (`LOADING_ON_OUTSIDE_HOLD`). A pending read with no boundary between it and the app root falls back to the app's boot boundary.
+- **Reload with `refresh(source)`** from a handler or an effect's apply. It is quiet; write `affects(source)` first when the reload should read as pending. Inside an action, reload with `yield reloaded(source)` (see below).
+- **A source that is re-asked keeps its last value when the re-ask fails.** A rejected `refresh` replaces content that is on screen with the error fallback. So a source re-asked on a timer, on navigation or on tab focus is `async (prev) => { try { … } catch (error) { if (prev !== undefined) return prev; throw error } }`; only its first load throws.
+- **Lists that are re-fetched keep row identity**: `createProjection(async () => rows, [], { key: 'id' })` or `createStore(fn, seed)`, not a memo of fresh objects. A derived store's function **returns** the value, which is reconciled; `reconcile(value)(draft)` is for a plain store's setter and throws on a derive function's draft.
+- **A session cache that accumulates** (quotes, fetched lists) is a derivation over its previous value, `createDeferred((prev) => …)`, keyed by reading the key and comparing it with `prev`'s. An epoch signal is allowed only as such a key, bumped by the handler that invalidated the server's data; it is never a stale-response guard. Return a plain value when there is nothing to fetch so the read does not pend.
+- **Failure as a value** only where a failure must degrade the content instead of replacing it (a quote request, a wizard step whose Next button depends on it): catch the awaited request, not the reactive reads, and put the outcome in the data.
+- **`loadingValue`** is for a source whose placeholder is the real UI with no rows (an empty option list, a search index), or one that must never suspend (the i18n store). Type the placeholder honestly and put its provenance in the data (`loaded: false`); never `loadingValue: undefined`. It is not a way to avoid a boundary.
 
 After the first value, a change to an input **holds** the screen until the new data is ready. That is the default, and every held update must be acknowledged (`SILENT_HOLD`). Choose per fetch what the user sees while it is in flight:
 
 | The user should see                                          | Use                                                                                                 |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| The old content, dimmed, until the new is ready              | The default hold, plus `isPending(() => data())` on the content.                                    |
+| The old content, dimmed, until the new is ready              | The default hold, plus `isPending(() => data())` on the content (`class={{ 'is-pending': … }}`).    |
 | The control they touched move now                            | `latest(input)` on the control (the tab, the search box, the picker), a plain read for the content. |
-| A placeholder for a new subject (another list, another card) | `<Loading on={key()}>` around that content.                                                         |
+| A placeholder for a new subject (another list, another card) | `<LoadBoundary on={key()}>` around that content.                                                    |
 | The rest of the page move on while one panel catches up      | `createDeferred` for that panel's data, `isPending` to dim it.                                      |
 
 `isPending` reports a change in flight, not a first load and not a "saving" state.
+
+A hold captures every write made in the same frame. A source read inside a dialog, or behind a switch the user just flipped, must not hold that click: give the reader a boundary created with the dialog, `<LoadBoundary on>`, or make the source `createDeferred`. To land a write on its own beside a held one, use `onFlush`.
+
+A handler does not read a source that may still be loading its first value: the read throws, and after a failed load it throws the error. A value a handler or a navigation guard needs is a plain signal, a deferred source with a synchronous first value, a source with a `loadingValue`, or config behind the boot gate. To wait for what a write just started loading, `await settled(() => source())` (`src/ui/action.ts`).
+
+Search as you type: the input's text is a draft signal; a `useDebounced` setter (`src/ui/debounce.ts`) commits the term; a memo trims it; the results are a `createDeferred` that returns `[]` synchronously for a short term.
 
 ## Changing data
 
@@ -119,34 +145,41 @@ const setVisibility = action(function* (slug: string, hidden: boolean) {
     if (row) row.hidden = hidden
   })
   yield api.setVisibility(slug, hidden)
-  refresh(lists)
+  yield reloaded(lists)
 })
 ```
 
-- `yield` each promise. Code after a plain `await` has left the transaction: its optimistic writes vanish and its ordinary writes land at the wrong time.
+- `yield` each promise. Code after a plain `await` has left the transaction: its optimistic writes vanish and its ordinary writes land at the wrong time. A result you use: `const saved = yield* call(api.save(draft))` (`src/ui/action.ts`). A bare `yield promise` is for a result you ignore.
 - Tentative state lives in `createOptimistic`/`createOptimisticStore`; it reverts by itself when the action settles, so there is no rollback code. A plain store write inside an action is durable.
 - "Saving…" is a co-written `createOptimistic(false)` flag or a `pending` field on the optimistic row, never `isPending` and never a hand-rolled `saving` signal with `try`/`finally`.
-- `refresh` the views the server changed, after the `yield`, in the generator (not inside an async helper).
-- A failed action does not reach `<Errored>`. Catch the expected failure in the generator, or `.catch()` at the call site, and write the worded message to the signal or status the UI shows. An action promise is never left to reject unhandled.
+- Reload the views the server changed as the action's last step with `yield reloaded(a, b)`: the saving flag stays up until the fresh data is on screen and the action's other writes land with it. Never `yield refresh(x)`: a failed reload would throw into the generator and read as a failed save.
+- Ordinary writes in an action are held until it completes, and so is every write made in the same synchronous frame as the action call. Do not clear an alert that way: mask it with the action's optimistic busy flag (`createNotice` in the admin). Close or clear things in an earlier frame, or with `onFlush`.
+- A signal the action has written is held for everyone: a handler's later write to it does not show until the action completes. If the user keeps working during the request, write the durable result once, after the last `yield`.
+- Compute what the action needs in the handler and pass it in. Inside an action a read still lags a write, and an input written there cannot be waited on.
+- An action never opens a prompt or dialog: the write that opens it is held and the action waits forever. Gather the answers in a plain `async` handler, then call the action with them.
+- A failed action does not reach `<Errored>`. Catch the expected failure in the generator, or `.catch()` at the call site, and write the worded message to the signal or notice the UI shows. An action promise is never left to reject unhandled.
 - Never call an action from a component body, a memo or an effect compute, and never `flush()` inside one.
 - An action outlives the component that started it. Guard a step after a `yield` that only makes sense for the list it started on.
+- A long-running job reported over a stream (sync, build, cache refresh) is not an action: it is started from a handler and its callbacks write plain signals. An action would hold those writes.
 
 ## Writes and timing
 
 Writes are staged until the microtask flush: `setX(1); x()` still answers the old value.
 
 - **Return, do not read back.** A handler or helper that computes a new value returns it or passes it on. Nothing writes a signal and then reads it, directly or through a memo, in the same frame.
-- Use the updater form (`setX((prev) => …)`) when the next value depends on the last.
-- No writes in a component body, a memo or an effect compute (`REACTIVE_WRITE_IN_OWNED_SCOPE`). `ownedWrite` is not a way out.
+- Use the updater form (`setX((prev) => …)`) when the next value depends on the last. The updater runs at once, sees writes made earlier in the same frame, and the setter returns the new value; `latest()` does not see a staged write.
+- No writes in a component body, a memo or an effect compute (`REACTIVE_WRITE_IN_OWNED_SCOPE`). `ownedWrite` is not a way out. State that arrives with a navigation is the store's initial value, or is written by the navigation handler.
 - Writes in one synchronous frame land together, and if one of them starts async work the rest are held with it. To land a write on its own (close a menu before calling a callback that navigates), use `onFlush(() => setOpen(false))` in the handler. Not `queueMicrotask`, not `setTimeout`.
 - `flush()` is for an imperative DOM boundary (measure right after a write) and for tests. Never in an action, an effect or `onSettled`.
 - Store setters mutate the draft's leaves (`draft.items.push(x)`, `draft.user.name = name`); do not rebuild containers (`IMMUTABLE_UPDATE_IN_STORE`). Merge server data with `reconcile(data, 'id')(draft.items)`.
 
 ## The editor
 
-The list editors keep their working state outside the reactive graph. `src/editor/editor-model.ts` is a plain module with no Solid imports: it owns the loaded baseline, the working data, the change log and undo stack, the id pool, section order and category baselines, and the save bookkeeping. Every operation (load, edit, undo, import, discard, save-begin, save-settle) takes a state and returns the next state plus what happened (the change, a refusal, the lines that went away). It is unit-tested under `bun test`.
+The list editors keep their working state outside the reactive graph. `src/editor/editor-model.ts` is a plain module with no Solid imports: it owns the loaded baseline, the working data, the change log and undo stack, the id pool, section order and category baselines, the list's default labels and its custom art. Its save and art halves live beside it in `editor-save.ts` and `editor-art.ts`. Every operation (load, edit, undo, import, discard, save-begin, save-settle) takes a state and returns the next state plus what happened (the change, a refusal, the lines that went away). It is unit-tested under `bun test`.
 
-`useEditor` is the adapter: it holds one reactive snapshot of the model, publishes each operation's result with one write, loads the list through an async memo keyed by slug, and saves through an action. Controllers and components decide from an operation's **return value**; they never write and then read `editor.data()` to find out what happened.
+`useEditor` is the adapter. The host owns which list is selected and passes an accessor. The loaded list is an async memo keyed by that slug (`createListSource`); the session is a writable derivation over it, `createSignal(() => createEditorState(source()))`, so a new load replaces it. Handlers change it only through `editor.transact((tx) => …)`, which runs the gesture against the state as the last write left it and publishes once with the updater form; a handler that only needs to look uses `editor.read(fn)`. A transaction callback touches only its `tx`: no setters, no prompts, nothing asynchronous. Controllers and components decide from an operation's **return value**; they never write and then read `editor.data()`. Save and reload are actions; the save's result is written once, after its last request.
+
+Everything that reads the session renders inside `EditorShell`'s boundary, the host's own dialogs included (the `overlays` slot). Only the list selector sits outside.
 
 ## Other rules that apply here
 
