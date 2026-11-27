@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
 import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
 import {

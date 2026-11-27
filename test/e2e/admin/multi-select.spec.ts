@@ -1,4 +1,5 @@
-import { test, expect, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Route } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, SELECTOR_ID } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'

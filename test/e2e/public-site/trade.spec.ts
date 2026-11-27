@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page, type Route } from '@playwright/test'
 import { fulfillJson } from '../helpers/fulfill'
 import {
   MOCK_TRADE_COLLECTION_CARD_BOLT,

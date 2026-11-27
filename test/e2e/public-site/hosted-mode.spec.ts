@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page } from '@playwright/test'
 import type { DeckDetail } from '../../../src/list/site-data'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'

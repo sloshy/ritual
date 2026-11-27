@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { mockPublicSiteForQuickSwitch } from '../helpers/mock-public-site'
 
 // Hash-router navigation, driven entirely by the mocked quick-switch site

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { TINY_PNG } from '../helpers/mock-cards'
 import {
   MOCK_DECK_ART_PATH,

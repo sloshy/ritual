@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
 import { headerRowOverlaps, settleLayout } from '../helpers/header'
 

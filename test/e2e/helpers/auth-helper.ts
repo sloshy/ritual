@@ -2,7 +2,8 @@ import { type Page, type BrowserContext, request } from '@playwright/test'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ADMIN_URL = 'http://localhost:8456'
+import { ADMIN_URL } from './ports'
+
 const TEST_USER = 'testadmin'
 const TEST_PASS = 'testpass123'
 

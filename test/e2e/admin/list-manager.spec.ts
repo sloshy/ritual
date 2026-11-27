@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page, type Route } from '@playwright/test'
 import { DECK_FORMAT_KEYS } from '../../../src/list/deck-format'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
@@ -44,6 +45,8 @@ async function installConfigMock(page: Page, site: SiteState): Promise<void> {
     decksDir: './decks',
     collectionsDir: './collections',
     wantedDir: './wanted',
+    // Always present in the real response; without it the price view's seed throws.
+    priceSources: ['tcgplayer'],
     admin: {},
     site,
   })

@@ -133,6 +133,22 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
+Both sites are built from source for the run, so they use Solid's development build, which prints a diagnostic (`[CODE] message`) to the browser console when code misuses the reactive system. Every spec imports `test` and `expect` from `test/e2e/helpers/test.ts` rather than from `@playwright/test` (lint enforces it); that module's fixture fails a test whose page printed a Solid diagnostic or threw an uncaught error. A spec that provokes an error on purpose opts out for that code with `test.use({ allowDiagnostics: ['PAGE_ERROR'] })`.
+
+Diagnostics that predate the fixture are listed per Playwright project in `test/e2e/solid-diagnostics-allowlist.json`, which only shrinks. To see what the suite prints today, and to drop the entries that no longer occur:
+
+```bash
+RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e      # collect; fails nothing
+bun run scripts/e2e-diagnostics.ts --top 20         # counts and the top locations per code
+bun run scripts/e2e-diagnostics.ts --write --check  # rewrite the allowlist to what was seen
+```
+
+The servers listen on ports 3456 (public site) and 8456 (admin). To run the suite in two checkouts at once (git worktrees, say), give each its own ports, and cap the workers if the machine is busy:
+
+```bash
+RITUAL_E2E_SITE_PORT=3466 RITUAL_E2E_ADMIN_PORT=8466 RITUAL_E2E_WORKERS=4 bun run test:e2e
+```
+
 ## Project Structure
 
 ```
@@ -170,6 +186,8 @@ bun run check-format  # Check formatting
 ```
 
 For format-on-save, point your editor at `bun fmt` or at any Prettier-compatible formatter; both read the same `.prettierrc`.
+
+The browser apps are written in Solid 2. Their conventions (where state lives, how data is read and changed, which effects are allowed) are in [`src/ui/README.md`](https://github.com/sloshy/ritual/blob/main/src/ui/README.md), and `eslint-plugin-solid`'s `v2` config checks the web sources as part of `bun run lint`. Violations that predate it are recorded in `eslint-suppressions.json` (ESLint's bulk suppressions), which only shrinks: after fixing some, run `bun run lint --prune-suppressions`, and never add entries with `--suppress-rule` or `--suppress-all`. `scripts/shrink-guard.ts`, part of every pre-commit mode, fails when that file or the Playwright diagnostics allowlist grows.
 
 ## Pre-commit Hook
 

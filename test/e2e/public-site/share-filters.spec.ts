@@ -1,4 +1,5 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Locator, type Page } from '@playwright/test'
 import { SHARE_FILTER_DECK_CARDS, mockPublicSiteForShareFilters } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
 import { expectVisibleCards, switchToListView } from '../helpers/list-ui'

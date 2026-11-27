@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, SELECTOR_ID } from '../helpers/editor-nav'
 import { LIST_TYPES, workspaceListTypeNoun } from '../../../src/list/list-type'

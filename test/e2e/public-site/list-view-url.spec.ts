@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import type { Page } from '@playwright/test'
 import { FILTER_DECK_CARDS, mockPublicSiteDeckForFilters } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'

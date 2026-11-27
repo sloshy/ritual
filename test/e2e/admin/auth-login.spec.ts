@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { setupAdminViaApi, TEST_USER, TEST_PASS, ADMIN_URL } from '../helpers/auth-helper'
 import { fulfillJson } from '../helpers/fulfill'
 import { apiMessage } from '../../../src/api/result'

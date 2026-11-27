@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page } from '@playwright/test'
 import { mockPublicSiteCollectionWithTags } from '../helpers/mock-public-site'
 import { filterRow, openFilterMenu } from '../helpers/filter-menu'
 import {

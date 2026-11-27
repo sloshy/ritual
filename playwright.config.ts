@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test'
 import { ADMIN_STORAGE_STATE } from './test/e2e/helpers/auth-helper'
+import { ADMIN_URL, SITE_URL, e2eWorkers } from './test/e2e/helpers/ports'
 import { registerCliMessages } from './src/i18n/register/cli'
 
 // Hand the runtime its English catalog, exactly as `main()` in `index.ts` and
@@ -43,7 +44,8 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   // CI runners have 4 vCPUs. The suite is fully parallel: every spec mocks its
   // own routes, and the two shared servers take concurrent requests.
-  workers: process.env.CI ? 4 : undefined,
+  // `RITUAL_E2E_WORKERS` overrides it (see `test/e2e/helpers/ports.ts`).
+  workers: e2eWorkers(),
   reporter: 'html',
   timeout: 30_000,
   use: {
@@ -60,7 +62,7 @@ export default defineConfig({
       name: 'public-site',
       testDir: './test/e2e/public-site',
       use: {
-        baseURL: 'http://localhost:3456',
+        baseURL: SITE_URL,
         browserName: 'chromium',
       },
     },
@@ -70,7 +72,7 @@ export default defineConfig({
       testMatch: 'auth-setup.spec.ts',
       fullyParallel: false,
       use: {
-        baseURL: 'http://localhost:8456',
+        baseURL: ADMIN_URL,
         browserName: 'chromium',
       },
     },
@@ -80,7 +82,7 @@ export default defineConfig({
       testIgnore: 'auth-setup.spec.ts',
       dependencies: ['admin-auth'],
       use: {
-        baseURL: 'http://localhost:8456',
+        baseURL: ADMIN_URL,
         browserName: 'chromium',
         // Session cookie captured by auth-setup.spec.ts (admin-auth project),
         // so admin specs start already authenticated instead of logging in

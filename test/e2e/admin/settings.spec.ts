@@ -1,4 +1,5 @@
-import { test, expect, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Route } from '@playwright/test'
 import type { ConfigResponse } from '../../../src/admin/api/config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import { gotoAdminDashboard } from '../helpers/auth-helper'

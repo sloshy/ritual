@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Locator, type Page } from '@playwright/test'
 import type { ChangeBundle } from '../../../src/changes/change-bundle'
 import { enterEditMode, openSelectionMenu } from '../helpers/list-ui'
 import {

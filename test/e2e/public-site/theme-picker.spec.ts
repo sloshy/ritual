@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 
 // Tests for the header "Theme" picker popover. The picker is the primary
 // entry point for switching base themes; the legacy "Customize theme…"

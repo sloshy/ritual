@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page } from '@playwright/test'
 import { gotoList } from '../helpers/list-ui'
 import { mockPublicSiteMultiSelectLists } from '../helpers/mock-public-site'
 

@@ -1,4 +1,5 @@
-import { type Locator, type Page, expect } from '@playwright/test'
+import { expect } from './test'
+import { type Locator, type Page } from '@playwright/test'
 import { MOBILE_LAYOUT_QUERY } from '../../../src/ui/useMediaQuery'
 
 /**

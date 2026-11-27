@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import {
   FILTER_DECK_CARDS,
   mockPublicSiteDeckForCopiesModes,

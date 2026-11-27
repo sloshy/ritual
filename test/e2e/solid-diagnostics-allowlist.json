@@ -1,0 +1,14 @@
+{
+  "$comment": "Solid dev diagnostics the e2e suite tolerates, per Playwright project. Only the keys are enforced (the numbers are what the last baseline run counted). It only shrinks; regenerate with `bun run scripts/e2e-diagnostics.ts --write` after a report run (RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e).",
+  "admin": {
+    "STRICT_READ_UNTRACKED": 5411,
+    "UNCOMMITTED_INPUT_OVERWRITTEN": 1
+  },
+  "admin-auth": {
+    "STRICT_READ_UNTRACKED": 5
+  },
+  "public-site": {
+    "STRICT_READ_UNTRACKED": 13666,
+    "UNCOMMITTED_INPUT_OVERWRITTEN": 12
+  }
+}

@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page } from '@playwright/test'
 
 // Tests for the runtime theme editor reached via the header's "Theme"
 // menu → "Customize theme…" entry. Each test starts with a clean

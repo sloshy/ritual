@@ -1,4 +1,5 @@
-import { test, expect, type Locator, type Page, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Locator, type Page, type Route } from '@playwright/test'
 import type { CardArtRef } from '../../../src/list/card-art'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'

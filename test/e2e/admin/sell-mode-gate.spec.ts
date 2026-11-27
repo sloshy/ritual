@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page, type Route } from '@playwright/test'
 import type { RitualConfig } from '../../../src/config/ritual-config'
 import type { ConfigResponse } from '../../../src/admin/site/config-api'
 import { defaultSiteSelection } from '../../../src/config/list-selection'

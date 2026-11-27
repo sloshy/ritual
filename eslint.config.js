@@ -1,6 +1,7 @@
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import globals from 'globals'
+import solidV2 from 'eslint-plugin-solid/configs/v2'
 import noAnonymousObjectTypes from './eslint-rules/no-anonymous-object-types.js'
 import noBareIntlLocale from './eslint-rules/no-bare-intl-locale.js'
 import noInlinePlural from './eslint-rules/no-inline-plural.js'
@@ -10,6 +11,30 @@ import { loadUntranslatedBaseline } from './eslint-rules/untranslated-baseline.j
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+
+/** The web UIs' sources: both SPAs and the layers they are built from. */
+const WEB_SOURCES = [
+  'src/site/**/*.{ts,tsx}',
+  'src/list-view/**/*.{ts,tsx}',
+  'src/editor/**/*.{ts,tsx}',
+  'src/ui/**/*.{ts,tsx}',
+  'src/admin/site/**/*.{ts,tsx}',
+]
+
+/**
+ * `eslint-plugin-solid`'s `v2` preset, every rule it turns on raised to
+ * `error`: a warning neither fails the run nor can be bulk-suppressed, and the
+ * violations that predate the preset are bulk-suppressed in
+ * `eslint-suppressions.json` (ESLint's native suppressions). That file only
+ * shrinks: lint fails on a suppression that no longer matches anything, so a
+ * fix is followed by `bun run lint --prune-suppressions`.
+ */
+const SOLID_RULES = Object.fromEntries(
+  Object.entries(solidV2.rules).map(([rule, level]) => [
+    rule,
+    level === 0 || level === 'off' ? 'off' : 'error',
+  ]),
+)
 
 const RULES_DIR = path.join(import.meta.dirname, 'eslint-rules')
 
@@ -278,6 +303,33 @@ export default [
       // the JSX `ref` prop). The rule doesn't see that as an assignment.
       'no-unassigned-vars': 'off',
       'no-control-regex': 'error',
+    },
+  },
+  {
+    files: WEB_SOURCES,
+    plugins: solidV2.plugins,
+    settings: solidV2.settings,
+    rules: SOLID_RULES,
+  },
+  {
+    // Every spec and helper takes `test` / `expect` from the shared module, so
+    // the Solid diagnostics fixture runs for every test.
+    files: ['test/e2e/**/*.ts'],
+    ignores: ['test/e2e/helpers/test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@playwright/test',
+              importNames: ['test', 'expect'],
+              message:
+                "Import test/expect from test/e2e/helpers/test.ts, whose fixture fails a test on Solid dev diagnostics (types may still come from '@playwright/test').",
+            },
+          ],
+        },
+      ],
     },
   },
   {

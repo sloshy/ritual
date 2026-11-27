@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -10,7 +10,7 @@ import {
 import { SETUP_TOKEN_PARAM } from '../../../src/admin/validation'
 import { getAdminAuthFile } from '../helpers/workspace'
 
-const ADMIN_URL = 'http://localhost:8456'
+import { ADMIN_URL } from '../helpers/ports'
 
 async function ensureSetupRequired(): Promise<void> {
   // Delete the admin server's stored credentials (inside the synthetic

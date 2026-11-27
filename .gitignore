@@ -80,6 +80,7 @@ test-results/
 playwright-report/
 .playwright-cli/
 .e2e-state.json
+test/e2e/.solid-diagnostics-report.ndjson
 test/e2e/.auth/
 
 # Dev files

@@ -44,6 +44,8 @@ For each such finding, explain precisely WHY it cannot catch a regression, and p
 - Flag copy-pasted test bodies that differ only in input/expected values — recommend parameterization.
 - Distinguish _meaningful_ duplication (worth extracting) from incidental similarity (leave alone). Do not over-DRY: shared helpers that obscure what each test verifies are themselves a defect. A test should read clearly in isolation; favor readability over maximal deduplication.
 - For Playwright, note repeated navigation/auth/mock-route setup that belongs in helpers; check that mock data comes from synthetic sources (the `test/e2e/helpers/mock-*.ts` helpers) and not real data files.
+- Playwright specs import `test` and `expect` from `test/e2e/helpers/test.ts`, whose fixture fails a test when the page prints a Solid dev diagnostic or throws an uncaught error. Flag a spec that imports them from `@playwright/test`, and flag `test.use({ allowDiagnostics: [...] })` unless the test provokes that error on purpose and says so.
+- Reactive UI behavior (signals, effects, async boundaries, actions) is tested in Playwright, not in unit tests: `bun test` runs Solid's server build, where effects never run. A unit test that asserts on Solid reactivity is a defect; a unit test of the plain module underneath is the right layer.
 
 ### 4. Coverage Quality (not quantity)
 

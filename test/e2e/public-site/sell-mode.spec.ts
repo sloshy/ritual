@@ -1,4 +1,5 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Locator, type Page } from '@playwright/test'
 import { mockPublicSiteCollectionForSell, type BuylistApiWatch } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
 import {

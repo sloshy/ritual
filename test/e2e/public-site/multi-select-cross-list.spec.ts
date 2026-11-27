@@ -1,4 +1,5 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Locator, type Page } from '@playwright/test'
 import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
 import { mockPublicSiteMultiSelectLists } from '../helpers/mock-public-site'
 

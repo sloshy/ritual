@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { mockPublicSiteDeckWithChangelog } from '../helpers/mock-public-site'
 
 test.describe('View Changes', () => {

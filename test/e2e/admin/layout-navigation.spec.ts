@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { SOURCE_OFFER } from '../../../src/config/version'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 

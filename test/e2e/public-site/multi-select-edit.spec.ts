@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { enterEditMode, openSelectionMenu, selectCard } from '../helpers/list-ui'
 import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
 

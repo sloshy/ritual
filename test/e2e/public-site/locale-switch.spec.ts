@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import type { Page } from '@playwright/test'
 import { LOCALE_STORAGE_KEY } from '../../../src/i18n/runtime'
 import { fulfillJson } from '../helpers/fulfill'

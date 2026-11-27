@@ -7,6 +7,8 @@ import { createSyntheticWorkspace } from './synthetic-workspace'
 import { killProcess, writeE2eState } from './workspace'
 import { E2E_SETUP_TOKEN } from './auth-helper'
 import { SETUP_TOKEN_ENV } from '../../../src/admin/setup-token'
+import { ADMIN_PORT, ADMIN_URL, SITE_PORT, SITE_URL } from './ports'
+import { REPORT_FILE, diagnosticsMode } from './solid-diagnostics'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -55,6 +57,11 @@ function killPort(port: number): void {
 const SKIP_SHARED_SERVERS_ENV = 'RITUAL_E2E_SKIP_SHARED_SERVERS'
 
 async function globalSetup(): Promise<void> {
+  // A report run starts from an empty report: the workers append to it.
+  if (diagnosticsMode() === 'report') {
+    fs.rmSync(REPORT_FILE, { force: true })
+    console.log(`[global-setup] Solid diagnostics report mode: writing ${REPORT_FILE}`)
+  }
   if (process.env[SKIP_SHARED_SERVERS_ENV] === '1') {
     console.log(`[global-setup] ${SKIP_SHARED_SERVERS_ENV}=1: no shared servers started.`)
     return
@@ -80,17 +87,18 @@ async function globalSetup(): Promise<void> {
   })
   console.log('[global-setup] Site built.')
 
-  // Kill any leftover servers on our ports
-  killPort(3456)
-  killPort(8456)
+  // Kill any leftover servers on this run's ports (only these: another
+  // checkout's run on other ports keeps its servers)
+  killPort(SITE_PORT)
+  killPort(ADMIN_PORT)
   // Brief pause to let ports release
   await new Promise((r) => setTimeout(r, 500))
 
   // Start the serve command (public site)
-  console.log('[global-setup] Starting public site server on :3456...')
+  console.log(`[global-setup] Starting public site server on :${SITE_PORT}...`)
   const serveProc = spawn(
     'bun',
-    ['run', 'index.ts', '--base-dir', workspaceDir, 'serve', '--port', '3456'],
+    ['run', 'index.ts', '--base-dir', workspaceDir, 'serve', '--port', String(SITE_PORT)],
     {
       cwd: repoRoot,
       stdio: ['pipe', 'pipe', 'inherit'],
@@ -105,7 +113,7 @@ async function globalSetup(): Promise<void> {
   // `--sell-mode` because the synthetic config does not enable it and sell mode
   // is off by default: without the flag the sell routes 404 and the editors'
   // sell surfaces (and the Refresh Cache page's buylist card) never render.
-  console.log('[global-setup] Starting admin server on :8456...')
+  console.log(`[global-setup] Starting admin server on :${ADMIN_PORT}...`)
   const adminProc = spawn(
     'bun',
     [
@@ -115,7 +123,7 @@ async function globalSetup(): Promise<void> {
       workspaceDir,
       'admin',
       '--port',
-      '8456',
+      String(ADMIN_PORT),
       '--refresh',
       'never',
       '--sell-mode',
@@ -141,8 +149,8 @@ async function globalSetup(): Promise<void> {
   console.log('[global-setup] Waiting for servers...')
   try {
     await Promise.all([
-      waitForServer('http://localhost:3456', 30_000),
-      waitForServer('http://localhost:8456/api/status', 120_000),
+      waitForServer(SITE_URL, 30_000),
+      waitForServer(`${ADMIN_URL}/api/status`, 120_000),
     ])
   } catch (error) {
     if (serveProc.pid !== undefined) killProcess(serveProc.pid)

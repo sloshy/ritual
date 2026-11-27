@@ -21,10 +21,23 @@ export function Greeting(props: GreetingProps): JSX.Element {
 
 type CompileResult = { entry: string; result: BuildOutput }
 
-async function build(source: string, options: SolidPluginOptions): Promise<CompileResult> {
+/** A hook in a plain `.ts` module, which only the source-names pass touches. */
+const HOOK = `import { createMemo, createSignal } from 'solid-js'
+export function useCounter(): () => number {
+  const [count] = createSignal(0)
+  const doubled = createMemo(() => count() * 2)
+  return doubled
+}
+`
+
+async function build(
+  source: string,
+  options: SolidPluginOptions,
+  fileName = 'greeting.tsx',
+): Promise<CompileResult> {
   const dir = await createWorkspace({ dirs: [], config: false })
   try {
-    const entry = path.join(dir, 'greeting.tsx')
+    const entry = path.join(dir, fileName)
     await fs.writeFile(entry, source)
     const result = await Bun.build({
       entrypoints: [entry],
@@ -66,5 +79,22 @@ describe('solidPlugin', () => {
     const code = await compile({ generate: 'ssr' })
     expect(code).toContain('ssr(')
     expect(code).not.toContain('template(')
+  })
+
+  test('a dev build names primitives and locates them, in plain .ts modules too', async () => {
+    const { result } = await build(HOOK, { generate: 'dom', dev: true }, 'counter.ts')
+    expect(result.success).toBe(true)
+    const code = await result.outputs[0]!.text()
+    expect(code).toContain('name: "useCounter.doubled"')
+    expect(code).toMatch(/loc: "[^"]*counter\.ts:4:19"/)
+  })
+
+  test('a dev build locates components and bindings; a production build does not', async () => {
+    const dev = await compile({ generate: 'dom', dev: true })
+    expect(dev).toMatch(/"[^"]*greeting\.tsx:\d+:\d+"/)
+    const production = await compile({ generate: 'dom' })
+    expect(production).not.toMatch(/greeting\.tsx:\d+:\d+/)
+    const { result } = await build(HOOK, { generate: 'dom' }, 'counter.ts')
+    expect(await result.outputs[0]!.text()).not.toContain('useCounter.doubled')
   })
 })

@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test'
+import { expect } from './test'
+import { type Page } from '@playwright/test'
 
 /**
  * Add the first suggestion for `query` to the trade page's left ("Your cards")

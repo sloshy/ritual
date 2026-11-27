@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { mockPublicSiteCollection } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
 

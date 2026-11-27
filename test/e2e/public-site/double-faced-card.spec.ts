@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { mockPublicSiteDeckWithDoubleFacedCard } from '../helpers/mock-public-site'
 
 // The synthetic deck has a double-faced card ("Werewolf Front // Werewolf Back",

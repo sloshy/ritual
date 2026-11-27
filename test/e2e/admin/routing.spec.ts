@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '../helpers/test'
+import { type Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { selectList } from '../helpers/editor-nav'
 import { SYNTHETIC_COLLECTION_SLUG, SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'

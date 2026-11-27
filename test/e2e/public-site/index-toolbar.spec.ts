@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from '../helpers/test'
 import { mockPublicSiteIndexLists } from '../helpers/mock-public-site'
 
 const NAME = '.deck-cover .cover-info h2'
