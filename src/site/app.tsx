@@ -1,3 +1,4 @@
+import '../ui/dev-attribution'
 import { render, type JSX } from '@solidjs/web'
 import {
   createSignal,

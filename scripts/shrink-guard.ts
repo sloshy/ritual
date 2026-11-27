@@ -15,8 +15,11 @@
  *   bun run scripts/shrink-guard.ts --staged   # index vs HEAD
  *
  * Run by `scripts/precommit.ts` in every mode. `RITUAL_ADMIT_RATCHET_GROWTH=1`
- * lets growth through, for the one commit that upgrades `solid-js` or
- * `eslint-plugin-solid` into new codes or rules — never to land new debt.
+ * lets growth through, for the one commit that brings in a dependency upgrade
+ * (`solid-js` or `eslint-plugin-solid` with new codes or rules) or a newly
+ * enabled diagnostics source (such as turning on Solid's attribution engine,
+ * which reports codes the plain dev build cannot) — never to land new debt
+ * from a code change.
  */
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'

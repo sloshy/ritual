@@ -1,3 +1,4 @@
+import '../../ui/dev-attribution'
 import { Dynamic, render } from '@solidjs/web'
 import {
   type Component,

@@ -70,6 +70,7 @@ src/generated/
 /locales/*.json.tmp
 
 **/.claude/agent-memory/
+.claude/worktrees/
 
 
 # Personal files

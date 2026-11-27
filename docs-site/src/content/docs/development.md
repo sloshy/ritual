@@ -135,6 +135,8 @@ bun run test:e2e
 
 Both sites are built from source for the run, so they use Solid's development build, which prints a diagnostic (`[CODE] message`) to the browser console when code misuses the reactive system. Every spec imports `test` and `expect` from `test/e2e/helpers/test.ts` rather than from `@playwright/test` (lint enforces it); that module's fixture fails a test whose page printed a Solid diagnostic or threw an uncaught error. A spec that provokes an error on purpose opts out for that code with `test.use({ allowDiagnostics: ['PAGE_ERROR'] })`.
 
+The suite also turns on Solid's attribution engine, which reports structural problems the plain dev build cannot see, such as an effect that copies one signal into another (`EFFECT_RELAY_TEAR`) or a list that rebuilds every row on a refetch (`UNSTABLE_LIST_IDENTITY`). It costs about 8% of the suite's time; `RITUAL_E2E_ATTRIBUTION=0` turns it off for a run. Findings that depend on timing or machine load (`SILENT_HOLD`, `HOT_SCOPE_TIME` and the rest of `ADVISORY_CODES` in `test/e2e/helpers/solid-diagnostics.ts`) never fail a test; a report run lists them separately. To see the same findings by hand in `serve --build` or `admin`, set `globalThis.__ritualSolidAttribution__ = {}` before the app loads (from the console, then reload). Production bundles carry no attribution code.
+
 Diagnostics that predate the fixture are listed per Playwright project in `test/e2e/solid-diagnostics-allowlist.json`, which only shrinks. To see what the suite prints today, and to drop the entries that no longer occur:
 
 ```bash

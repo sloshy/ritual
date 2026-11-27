@@ -80,6 +80,8 @@ export default [
       'coverage/**',
       'docs-site/**',
       'research/**',
+      // Agent worktrees: whole other checkouts, linted from their own root.
+      '.claude/worktrees/**',
       // Scratch folders unit tests create and delete; lint runs beside them.
       'test/temp/**',
       '.admin-dist/**',

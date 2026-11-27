@@ -14,12 +14,20 @@
  * (`test/e2e/solid-diagnostics-allowlist.json`, which only shrinks) nor the
  * test's own `allowDiagnostics` was reported.
  *
+ * Every page also asks the dev bundle for Solid's attribution engine
+ * (`src/ui/dev-attribution.ts`), which adds the attribution-only codes. Its
+ * structural ones (`EFFECT_RELAY_TEAR`, `UNSTABLE_LIST_IDENTITY`, …) are
+ * enforced like the rest; its timing verdicts (`ADVISORY_CODES` in
+ * `./solid-diagnostics.ts`) are collected by report runs and never fail a test.
+ *
  * A test that provokes a finding on purpose opts out of that one code:
  *
  *   test.use({ allowDiagnostics: ['PAGE_ERROR'] })
  *
  * `RITUAL_E2E_DIAGNOSTICS=report` fails nothing and appends what each test saw
- * to the report file instead; `scripts/e2e-diagnostics.ts` aggregates it.
+ * to the report file instead; `scripts/e2e-diagnostics.ts` aggregates it. A
+ * report run also collects the findings the engine reports on Solid's
+ * structured channel only (`info` severity), apart from the console ones.
  */
 import fs from 'node:fs'
 import {
@@ -32,8 +40,13 @@ import {
 import {
   ALLOWLIST_FILE,
   FindingCollector,
+  ATTRIBUTION_ENV,
+  ATTRIBUTION_FLAG,
   PAGE_ERROR,
   REPORT_FILE,
+  STRUCTURED_DIAGNOSTIC_TAG,
+  isAdvisory,
+  parseStructuredEvent,
   diagnosticsMode,
   isKnownCode,
   readAllowlist,
@@ -55,6 +68,20 @@ type DiagnosticsFixtures = {
 
 const MODE = diagnosticsMode()
 const ALLOWLIST = readAllowlist()
+
+/**
+ * Whether pages ask for Solid's attribution engine: always in a report run,
+ * and in an enforcing run unless `RITUAL_E2E_ATTRIBUTION=0`.
+ */
+const ATTRIBUTION: boolean = MODE === 'report' || process.env[ATTRIBUTION_ENV] !== '0'
+
+/** What the init script sets on `globalThis` before the bundle runs (see `src/ui/dev-attribution.ts`). */
+type AttributionRequest = { flag: string; structured: boolean }
+
+/** Runs in every page before its scripts: asks the dev bundle for the attribution engine. */
+function requestAttribution({ flag, structured }: AttributionRequest): void {
+  ;(globalThis as Record<string, unknown>)[flag] = { structured }
+}
 
 /** Console types a Solid report can arrive as (`console.warn` / `console.error`). */
 const REPORTED_TYPES: ReadonlySet<string> = new Set(['warning', 'error'])
@@ -125,7 +152,15 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
         if (!isKnownCode(code)) throw new Error(`allowDiagnostics: unknown code ${code}`)
       }
       const collector = new FindingCollector()
+      const structured = new FindingCollector()
       const onConsole = (message: ConsoleMessage): void => {
+        if (message.type() === 'debug') {
+          const text = message.text()
+          if (!text.startsWith(`${STRUCTURED_DIAGNOSTIC_TAG} `)) return
+          const finding = parseStructuredEvent(text.slice(STRUCTURED_DIAGNOSTIC_TAG.length + 1))
+          if (typeof finding !== 'string') structured.add(finding.code, finding.text)
+          return
+        }
         if (!REPORTED_TYPES.has(message.type())) return
         const text = message.text()
         const code = solidCodeOf(text)
@@ -136,15 +171,20 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
         // A diagnostic the runtime throws instead of logging keeps its own code.
         collector.add(solidCodeOf(error.message) ?? PAGE_ERROR, error.stack ?? error.message)
       }
+      const request: AttributionRequest = { flag: ATTRIBUTION_FLAG, structured: MODE === 'report' }
+      const prepare = async (prepared: BrowserContext): Promise<void> => {
+        await prepared.addInitScript(tagUnlocatedReports)
+        if (ATTRIBUTION) await prepared.addInitScript(requestAttribution, request)
+      }
       const watched = new Set<BrowserContext>()
       const watch = (watchedContext: BrowserContext): void => {
         if (watched.has(watchedContext)) return
         watched.add(watchedContext)
-        if (watchedContext !== context) void watchedContext.addInitScript(tagUnlocatedReports)
+        if (watchedContext !== context) void prepare(watchedContext)
         watchedContext.on('console', onConsole)
         watchedContext.on('weberror', onWebError)
       }
-      await context.addInitScript(tagUnlocatedReports)
+      await prepare(context)
       watch(context)
       browser.on('context', watch)
       try {
@@ -165,13 +205,17 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
           file: testInfo.titlePath[0] ?? testInfo.file,
           title: testInfo.titlePath.slice(1).join(' › '),
           codes: findings,
+          structured: structured.findings(),
           allowed: allowDiagnostics,
         }
         fs.appendFileSync(REPORT_FILE, `${JSON.stringify(record)}\n`)
         return
       }
       const allowed = new Set([...Object.keys(ALLOWLIST[project] ?? {}), ...allowDiagnostics])
-      const unexpected = findings.filter((finding) => !allowed.has(finding.code))
+      // Advisory codes are timing verdicts: collected by report runs, never enforced.
+      const unexpected = findings.filter(
+        (finding) => !isAdvisory(finding.code) && !allowed.has(finding.code),
+      )
       if (unexpected.length === 0) return
       const message = describeUnexpected(project, unexpected, collector)
       // A test that already failed keeps its own error as the headline.

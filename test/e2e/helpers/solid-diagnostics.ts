@@ -65,6 +65,89 @@ export function isKnownCode(code: string): boolean {
   return code === PAGE_ERROR || SOLID_CODES.has(code)
 }
 
+/**
+ * The attribution engine's codes that never fail a test and are never
+ * allowlisted. Each is a verdict over a time threshold (a hold, a flight, a
+ * fallback, a re-run window, a compute budget) or over a graph size the
+ * suite's own data and pacing decide — so with 600 tests sharing a machine
+ * they appear and vanish with load, and enforcing them would flake. A report
+ * run still collects them, and `scripts/e2e-diagnostics.ts` lists them in a
+ * section of their own: they are the worklist for the data-loading and
+ * mutation work, not a regression gate. Every other code is structural (it
+ * says what the code *is*) and is enforced like the rest.
+ */
+export const ADVISORY_CODES: ReadonlySet<string> = new Set([
+  'SILENT_HOLD',
+  'LONG_HOLD',
+  'UNTRACKED_ASYNC_HANDLER',
+  'ABANDONED_FLIGHTS',
+  'FALLBACK_FLASH',
+  'STACKED_HOLDS',
+  'OPTIMISTIC_REVERTED',
+  'ASYNC_WATERFALL',
+  'HOT_SCOPE_RERUNS',
+  'HOT_SCOPE_FANOUT',
+  'HOT_SCOPE_TIME',
+  'HUGE_FAN_OUT',
+  'HUGE_FAN_IN',
+  'WIDE_SCOPE_DEPS',
+  'GRAPH_GROWTH',
+  'WASTED_RECOMPUTE',
+])
+
+for (const code of ADVISORY_CODES) {
+  // A renamed or retired code would otherwise silently become structural.
+  if (!SOLID_CODES.has(code)) throw new Error(`ADVISORY_CODES: ${code} is not a Solid diagnostic`)
+}
+
+export function isAdvisory(code: string): boolean {
+  return ADVISORY_CODES.has(code)
+}
+
+/**
+ * The tag `src/ui/dev-attribution.ts` puts on a structured-channel finding it
+ * forwards as `console.debug(tag, json)` (the same string; a unit test pins
+ * them together, since importing that module here would evaluate it).
+ */
+export const STRUCTURED_DIAGNOSTIC_TAG = '[ritual:solid-structured]'
+
+/** The global a page sets to ask a development bundle for the attribution engine. */
+export const ATTRIBUTION_FLAG = '__ritualSolidAttribution__'
+
+/** `RITUAL_E2E_ATTRIBUTION=0` turns the attribution engine off for an enforcing run. */
+export const ATTRIBUTION_ENV = 'RITUAL_E2E_ATTRIBUTION'
+
+/** A structured-channel finding, rendered like a console report. */
+export type StructuredFinding = { code: string; text: string }
+
+/** The structured event fields the fixture renders back into a console-shaped text. */
+type StructuredEvent = {
+  code?: unknown
+  message?: unknown
+  ownerPath?: unknown
+  loc?: unknown
+}
+
+/**
+ * A forwarded structured-channel event as `[CODE] message` text with the same
+ * `in` / `at` lines a console report carries, so it groups the same way — or
+ * the reason it is not one.
+ */
+export function parseStructuredEvent(json: string): StructuredFinding | string {
+  let event: StructuredEvent
+  try {
+    event = JSON.parse(json) as StructuredEvent
+  } catch {
+    return 'not JSON'
+  }
+  if (typeof event.code !== 'string' || !SOLID_CODES.has(event.code)) return 'no Solid code'
+  const message = typeof event.message === 'string' ? event.message : ''
+  let text = message.startsWith(`[${event.code}]`) ? message : `[${event.code}] ${message}`
+  if (Array.isArray(event.ownerPath)) text += `\n  in ${event.ownerPath.join(' › ')}`
+  if (typeof event.loc === 'string') text += `\n  at ${event.loc}`
+  return { code: event.code, text }
+}
+
 const CODE_PREFIX = /^\[([A-Z][A-Z0-9_]*)\]/
 
 /**
@@ -143,6 +226,12 @@ export type ReportRecord = {
   file: string
   title: string
   codes: CodeFindings[]
+  /**
+   * Findings the attribution engine reported on Solid's structured channel
+   * only (`info` severity, below the console thresholds). Report runs only;
+   * kept apart from `codes`, which is what the console showed.
+   */
+  structured: CodeFindings[]
   /** Codes the test allowed for itself with `allowDiagnostics`; excluded from the allowlist. */
   allowed: string[]
 }
@@ -206,6 +295,9 @@ export function parseAllowlist(raw: string): Allowlist | string {
     const entry: Record<string, number> = {}
     for (const [code, count] of Object.entries(codes as Record<string, unknown>)) {
       if (!isKnownCode(code)) return `project ${JSON.stringify(project)}: unknown code ${code}`
+      if (isAdvisory(code)) {
+        return `project ${JSON.stringify(project)}: ${code} is advisory and is never allowlisted`
+      }
       if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
         return `project ${JSON.stringify(project)}, code ${code}: expected a count`
       }

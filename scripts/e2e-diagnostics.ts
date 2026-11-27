@@ -19,15 +19,21 @@
  * committed allowlist that grew against `HEAD`.
  *
  * Codes a test allowed for itself with `allowDiagnostics` are left out of the
- * allowlist: they are that test's business, not the project's.
+ * allowlist: they are that test's business, not the project's. So are the
+ * advisory codes (`ADVISORY_CODES`): the output lists them per project in two
+ * sections of their own — the ones the console showed, and the `info`
+ * findings the attribution engine reported on Solid's structured channel
+ * only — as the worklist they are, never as allowlist entries.
  */
 import fs from 'node:fs'
 import {
   ALLOWLIST_FILE,
   REPORT_FILE,
+  isAdvisory,
   readAllowlist,
   serializeAllowlist,
   type Allowlist,
+  type CodeFindings,
   type LocationCount,
   type ReportRecord,
 } from '../test/e2e/helpers/solid-diagnostics'
@@ -39,9 +45,16 @@ type CodeSummary = {
   locations: Map<string, LocationCount>
 }
 
+type CodeTable = Map<string, CodeSummary>
+
 type ProjectSummary = {
   tests: number
-  codes: Map<string, CodeSummary>
+  /** Structural console findings: what the allowlist holds and an enforcing run fails on. */
+  codes: CodeTable
+  /** Advisory console findings (`ADVISORY_CODES`): timing verdicts, never enforced. */
+  advisory: CodeTable
+  /** Findings the attribution engine reported on the structured channel only. */
+  structured: CodeTable
 }
 
 function readReport(): ReportRecord[] {
@@ -58,52 +71,64 @@ function readReport(): ReportRecord[] {
     .map((line) => JSON.parse(line) as ReportRecord)
 }
 
+function addFinding(table: CodeTable, finding: CodeFindings): void {
+  let code = table.get(finding.code)
+  if (code === undefined) {
+    code = { count: 0, tests: 0, locations: new Map() }
+    table.set(finding.code, code)
+  }
+  code.count += finding.count
+  code.tests++
+  for (const location of finding.locations) {
+    const existing = code.locations.get(location.key)
+    if (existing !== undefined) existing.count += location.count
+    else code.locations.set(location.key, { ...location })
+  }
+}
+
 function summarize(records: ReportRecord[]): Map<string, ProjectSummary> {
   const projects = new Map<string, ProjectSummary>()
   for (const record of records) {
     let project = projects.get(record.project)
     if (project === undefined) {
-      project = { tests: 0, codes: new Map() }
+      project = { tests: 0, codes: new Map(), advisory: new Map(), structured: new Map() }
       projects.set(record.project, project)
     }
     project.tests++
     const allowed = new Set(record.allowed)
     for (const finding of record.codes) {
       if (allowed.has(finding.code)) continue
-      let code = project.codes.get(finding.code)
-      if (code === undefined) {
-        code = { count: 0, tests: 0, locations: new Map() }
-        project.codes.set(finding.code, code)
-      }
-      code.count += finding.count
-      code.tests++
-      for (const location of finding.locations) {
-        const existing = code.locations.get(location.key)
-        if (existing !== undefined) existing.count += location.count
-        else code.locations.set(location.key, { ...location })
-      }
+      addFinding(isAdvisory(finding.code) ? project.advisory : project.codes, finding)
     }
+    for (const finding of record.structured ?? []) addFinding(project.structured, finding)
   }
   return projects
+}
+
+function printTable(heading: string, table: CodeTable, top: number): void {
+  console.log(`  ${heading}`)
+  if (table.size === 0) console.log('    (none)')
+  const codes = [...table].sort(([, a], [, b]) => b.count - a.count)
+  for (const [code, summary] of codes) {
+    console.log(
+      `    ${code}: ${summary.count} in ${summary.tests} tests, ${summary.locations.size} locations`,
+    )
+    if (top === 0) continue
+    const locations = [...summary.locations.values()].sort((a, b) => b.count - a.count)
+    for (const location of locations.slice(0, top)) {
+      const headline = (location.example.split('\n')[0] ?? '').slice(0, 160)
+      console.log(`      ${String(location.count).padStart(5)}  ${location.key}`)
+      if (headline !== location.key) console.log(`             ${headline}`)
+    }
+  }
 }
 
 function print(projects: Map<string, ProjectSummary>, top: number): void {
   for (const [name, project] of [...projects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     console.log(`\n${name} (${project.tests} tests)`)
-    if (project.codes.size === 0) console.log('  (no diagnostics)')
-    const codes = [...project.codes].sort(([, a], [, b]) => b.count - a.count)
-    for (const [code, summary] of codes) {
-      console.log(
-        `  ${code}: ${summary.count} in ${summary.tests} tests, ${summary.locations.size} locations`,
-      )
-      if (top === 0) continue
-      const locations = [...summary.locations.values()].sort((a, b) => b.count - a.count)
-      for (const location of locations.slice(0, top)) {
-        const headline = (location.example.split('\n')[0] ?? '').slice(0, 160)
-        console.log(`    ${String(location.count).padStart(5)}  ${location.key}`)
-        if (headline !== location.key) console.log(`           ${headline}`)
-      }
-    }
+    printTable('structural (allowlisted, enforced):', project.codes, top)
+    printTable('advisory (console, never enforced):', project.advisory, top)
+    printTable('advisory (structured channel only, info):', project.structured, top)
   }
 }
 
