@@ -6,7 +6,7 @@
  */
 
 import type { JSX } from '@solidjs/web'
-import { createContext, onSettled, useContext, For, Show, type Component } from 'solid-js'
+import { createContext, onCleanup, useContext, For, Show, type Component } from 'solid-js'
 import { type Finish, displayFinish } from '../../../card/finish-condition'
 import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardLanguage } from '../../../card/card-language'
@@ -49,7 +49,8 @@ export type PreviewHandlers = {
 /**
  * Hover handlers that preview `card` — spread onto anything standing for one
  * card (a thumbnail, a card name, a planned move), so the whole wizard hovers
- * the same way. A hook: call it during rendering, like any other context read.
+ * the same way. A hook: call it in a component or flow-callback body and spread
+ * the result, so the owner that drops the preview is that row's.
  *
  * A row that unmounts under the cursor — the picker's query filtered it out,
  * the pick queue advanced, the step changed — never fires its `mouseleave`, so
@@ -58,7 +59,7 @@ export type PreviewHandlers = {
 export function useCardPreviewHandlers(card: () => ScryfallCard | null): PreviewHandlers {
   const preview = useCardPreview()
   let showing = false
-  onSettled(() => () => {
+  onCleanup(() => {
     if (showing) preview.hide()
   })
   return {
@@ -78,8 +79,9 @@ export type CardThumbProps = { card: ScryfallCard | null; name: string }
 /** A small card image, or an empty placeholder box when the printing is not cached. */
 export const CardThumb: Component<CardThumbProps> = (props) => {
   const url = (): string | null => (props.card ? getCardImageUrl(props.card) : null)
+  const preview = useCardPreviewHandlers(() => props.card)
   return (
-    <span class="swap-wizard-thumb" {...useCardPreviewHandlers(() => props.card)}>
+    <span class="swap-wizard-thumb" {...preview}>
       <Show when={url()}>{(src) => <img src={src()} alt={props.name} loading="lazy" />}</Show>
     </span>
   )

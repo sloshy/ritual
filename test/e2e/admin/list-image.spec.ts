@@ -158,6 +158,31 @@ test.describe('collection cover image', () => {
     })
   })
 
+  test('text typed and dismissed with Escape inside the preview pause is gone on reopen', async ({
+    page,
+  }) => {
+    await captureMetadata(page, 'collection/cover-binder')
+    await openImageCollection(page)
+
+    const modal = await openImageModal(page)
+    await modal.locator('label', { hasText: 'Image on the web' }).click()
+    await modal.locator('#list-image-value').fill('https://example.test/cover.png')
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await expect(modal).not.toBeVisible()
+
+    // Escape straight after typing, inside the field's 500ms commit pause.
+    const editing = await openImageModal(page)
+    await editing.locator('#list-image-value').fill('https://example.test/typo.png')
+    await page.keyboard.press('Escape')
+    await expect(editing).not.toBeVisible()
+
+    const reopened = await openImageModal(page)
+    await expect(reopened.locator('input[name="list-image-mode"][value="url"]')).toBeChecked()
+    await expect(reopened.locator('#list-image-value')).toHaveValue(
+      'https://example.test/cover.png',
+    )
+  })
+
   test('refuses a path that escapes the art directory, and clears back to automatic', async ({
     page,
   }) => {

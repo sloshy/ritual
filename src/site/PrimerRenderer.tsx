@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, type Component } from 'solid-js'
+import { createMemo, For, Match, Switch, type Component } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { PrimerHeading } from '../list/primer-parser'
 import { useT } from '../ui/i18n'
@@ -58,81 +58,127 @@ type InlineProps = {
   onOpenModal: (cardName: string) => void
 }
 
+/** One piece of a primer line: plain text, emphasis, a card link or an embed. */
+type InlineToken =
+  | { kind: 'text'; text: string }
+  | { kind: 'bold'; text: string }
+  | { kind: 'italic'; text: string }
+  | { kind: 'card'; name: string }
+  | { kind: 'youtube'; videoId: string }
+
+/** Split one line of primer text into its inline tokens. */
+function tokenizeInline(text: string): InlineToken[] {
+  const tokens: InlineToken[] = []
+  const tokenRe = /(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|\*[^*]+\*)/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  const pushText = (str: string) => {
+    if (str) tokens.push({ kind: 'text', text: str })
+  }
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    pushText(text.slice(lastIndex, match.index))
+    const token = match[0]
+
+    if (token.startsWith('[[youtube:')) {
+      tokens.push({ kind: 'youtube', videoId: token.slice('[[youtube:'.length, -2).trim() })
+    } else if (token.startsWith('[[')) {
+      tokens.push({ kind: 'card', name: token.slice(2, -2).trim() })
+    } else if (token.startsWith('**')) {
+      tokens.push({ kind: 'bold', text: token.slice(2, -2) })
+    } else if (token.startsWith('*')) {
+      tokens.push({ kind: 'italic', text: token.slice(1, -1) })
+    } else {
+      pushText(token)
+    }
+
+    lastIndex = match.index + token.length
+  }
+
+  pushText(text.slice(lastIndex))
+  return tokens
+}
+
 // Component (not a plain function) so Solid establishes a rendering boundary per segment.
+// The memo holds plain tokens, never DOM: only a change to the text rebuilds the
+// segment's nodes, and a card link reads `props.cards` where it is used, so a
+// change to the cards record restyles a link without reloading an embedded video.
 const InlineContent: Component<InlineProps> = (props) => {
   const t = useT()
-  const parts = createMemo(() => {
-    const text = props.text
-    const parts: Array<JSX.Element | string> = []
-    const tokenRe = /(\[\[[^\]]+\]\]|\*\*[^*]+\*\*|\*[^*]+\*)/g
-    let lastIndex = 0
-    let match: RegExpExecArray | null
+  const tokens = createMemo(() => tokenizeInline(props.text))
+  return (
+    <For each={tokens()}>
+      {(token) => (
+        <Switch>
+          <Match when={token.kind === 'text' ? token : undefined}>{(part) => part().text}</Match>
+          <Match when={token.kind === 'bold' ? token : undefined}>
+            {(part) => <strong>{part().text}</strong>}
+          </Match>
+          <Match when={token.kind === 'italic' ? token : undefined}>
+            {(part) => <em>{part().text}</em>}
+          </Match>
+          <Match when={token.kind === 'youtube' ? token : undefined}>
+            {(part) => (
+              <div class="primer-youtube">
+                <iframe
+                  src={`https://www.youtube.com/embed/${part().videoId}`}
+                  title={t('site.primer.youtubeTitle')}
+                  allowfullscreen
+                  // i18n-exempt: a Permissions Policy feature list (browser feature tokens), not prose
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                />
+              </div>
+            )}
+          </Match>
+          <Match when={token.kind === 'card' ? token : undefined}>
+            {(part) => (
+              <PrimerCardLink
+                name={part().name}
+                cards={props.cards}
+                onOpenModal={props.onOpenModal}
+              />
+            )}
+          </Match>
+        </Switch>
+      )}
+    </For>
+  )
+}
 
-    const pushText = (str: string) => {
-      if (str) parts.push(str)
-    }
+type PrimerCardLinkProps = {
+  /** The card name as the primer spells it. */
+  name: string
+  cards: Record<string, ScryfallCard | null>
+  onOpenModal: (cardName: string) => void
+}
 
-    while ((match = tokenRe.exec(text)) !== null) {
-      pushText(text.slice(lastIndex, match.index))
-      const token = match[0]
-
-      if (token.startsWith('[[youtube:')) {
-        const videoId = token.slice('[[youtube:'.length, -2).trim()
-        parts.push(
-          <div class="primer-youtube">
-            <iframe
-              src={`https://www.youtube.com/embed/${videoId}`}
-              title={t('site.primer.youtubeTitle')}
-              allowfullscreen
-              // i18n-exempt: a Permissions Policy feature list (browser feature tokens), not prose
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            />
-          </div>,
-        )
-      } else if (token.startsWith('[[')) {
-        // Card link: [[Card Name]]
-        const cardName = token.slice(2, -2).trim()
-        const cardKey = Object.keys(props.cards).find(
-          (k) => k.toLowerCase() === cardName.toLowerCase(),
-        )
-        // Resolve once here so both handlers share the same reference without
-        // duplicating the expression.
-        const resolvedName = cardKey ?? cardName
-        parts.push(
-          <span
-            class={[
-              'primer-card-link',
-              cardKey ? 'primer-card-link--found' : 'primer-card-link--missing',
-            ]}
-            role="button"
-            aria-label={t('site.primer.openCard', { name: cardName })}
-            tabindex={0}
-            onClick={() => props.onOpenModal(resolvedName)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                props.onOpenModal(resolvedName)
-              }
-            }}
-          >
-            {cardName}
-          </span>,
-        )
-      } else if (token.startsWith('**')) {
-        parts.push(<strong>{token.slice(2, -2)}</strong>)
-      } else if (token.startsWith('*')) {
-        parts.push(<em>{token.slice(1, -1)}</em>)
-      } else {
-        pushText(token)
-      }
-
-      lastIndex = match.index + token.length
-    }
-
-    pushText(text.slice(lastIndex))
-    return parts
-  })
-  return <>{parts()}</>
+/** A `[[Card Name]]` link, matched case-insensitively against the primer's cards. */
+const PrimerCardLink: Component<PrimerCardLinkProps> = (props) => {
+  const t = useT()
+  const cardKey = (): string | undefined =>
+    Object.keys(props.cards).find((k) => k.toLowerCase() === props.name.toLowerCase())
+  const open = (): void => props.onOpenModal(cardKey() ?? props.name)
+  return (
+    <span
+      class={[
+        'primer-card-link',
+        cardKey() ? 'primer-card-link--found' : 'primer-card-link--missing',
+      ]}
+      role="button"
+      aria-label={t('site.primer.openCard', { name: props.name })}
+      tabindex={0}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          open()
+        }
+      }}
+    >
+      {props.name}
+    </span>
+  )
 }
 
 // ---------------------------------------------------------------------------

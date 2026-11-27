@@ -39,6 +39,9 @@ export interface TradePrintingPickerProps {
 
 const PRINTINGS_PAGE_SIZE = 8
 
+/** The printing chosen in the picker and the finish chosen for it, set together. */
+type PickerSelection = { printing: ScryfallCard; finish: Finish }
+
 interface PickerItemProps {
   printing: ScryfallCard
   desired: boolean
@@ -129,12 +132,23 @@ const PickerItem: Component<PickerItemProps> = (props) => {
 
 export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) => {
   const { t, locale } = useI18n()
-  const [selectedPrinting, setSelectedPrinting] = createSignal<ScryfallCard | null>(null)
-  // Picking a different printing resets the finish to that printing's default.
-  const [selectedFinish, setSelectedFinish] = createSignal<Finish>(() => {
-    const p = selectedPrinting()
-    return p ? defaultFinishForCard(p) : 'nonfoil'
-  })
+  // One value, so a finish clicked on a printing not yet selected is written
+  // with that printing rather than replaced by its default a flush later.
+  const [selection, setSelection] = createSignal<PickerSelection | null>(null)
+  const selectedPrinting = createMemo(() => selection()?.printing ?? null)
+  const selectedFinish = (): Finish => selection()?.finish ?? 'nonfoil'
+  // Picking a different printing starts at that printing's default finish;
+  // picking the selected one again keeps the finish already chosen.
+  const selectPrinting = (printing: ScryfallCard): void => {
+    setSelection((current) =>
+      current?.printing === printing
+        ? current
+        : { printing, finish: defaultFinishForCard(printing) },
+    )
+  }
+  const selectFinish = (printing: ScryfallCard, finish: Finish): void => {
+    setSelection({ printing, finish })
+  }
   const [filterText, setFilterText] = createSignal('')
   // A new set of printings or a new filter starts over on the first page.
   const [page, setPage] = createSignal(() => {
@@ -148,7 +162,8 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
   // stamps that language (the object itself carries it) and whose Back returns
   // to the list. A deliberate pick of an alternate-language object *alongside*
   // a default-language one is badged in the list and needs no notice.
-  // Picking a different printing dismisses a pending notice.
+  // Picking a different printing dismisses a pending notice; a finish change on
+  // the same printing does not (the memo it reads stays equal).
   const [languageNotice, setLanguageNotice] = createSignal<CardLanguage | null>(() => {
     selectedPrinting()
     return null
@@ -261,11 +276,8 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
                 currency={props.currency}
                 selectedPrinting={selectedPrinting()}
                 selectedFinish={selectedFinish()}
-                onSelectPrinting={setSelectedPrinting}
-                onSelectFinish={(p, f) => {
-                  setSelectedPrinting(p)
-                  setSelectedFinish(f)
-                }}
+                onSelectPrinting={selectPrinting}
+                onSelectFinish={selectFinish}
                 onTooltipEnter={(src, sideways) => tip.setTooltip({ src, sideways })}
                 onTooltipLeave={() => tip.setTooltip(null)}
               />
@@ -305,7 +317,7 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
                 <button class="btn btn-success" onClick={handleConfirm}>
                   {t('site.trade.addAction')}
                 </button>
-                <button class="btn btn-secondary" onClick={props.onClose}>
+                <button class="btn btn-secondary" onClick={() => props.onClose()}>
                   {t('ui.dialog.cancel')}
                 </button>
               </div>

@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect, createSignal, onCleanup, onSettled, Show, For } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, For } from 'solid-js'
 import { useT } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
 import type { ApiMessage } from '../../../api/result'
@@ -63,7 +63,8 @@ export function BuildSite(): JSX.Element {
       setOutput((lines) => [...lines, ...arrived].slice(-OUTPUT_TAIL_LINES))
     })
   }
-  onSettled(() => () => {
+  // The frame is requested by a stream handler, so only its cancel is registered here.
+  onCleanup(() => {
     if (flushHandle !== null) cancelAnimationFrame(flushHandle)
   })
 

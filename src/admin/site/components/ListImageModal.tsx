@@ -1,4 +1,4 @@
-import { type Component, createEffect, createSignal, For, Show } from 'solid-js'
+import { type Component, createSignal, For, Show } from 'solid-js'
 import { Modal } from '../../../ui/Modal'
 import { useT } from '../../../ui/i18n'
 import type { ListType } from '../../../list/list-type'
@@ -61,49 +61,34 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
   // opens, the list changes, or the stored cover itself changes — the panel's
   // contents are unmounted while it is closed, but the state above it is not,
   // and a load landing while the dialog is open would otherwise leave the
-  // previous list's cover on screen.
-  const [mode, setMode] = createSignal<ListImageMode>(() => {
+  // previous list's cover on screen. `subject` is that trigger set, read in one
+  // place by every seed.
+  const subject = (): ListImageRef | undefined => {
     void props.open
     void props.slug
-    return listImageMode(props.image)
-  })
+    return props.image
+  }
+  const [mode, setMode] = createSignal<ListImageMode>(() => listImageMode(subject()))
   const [cardId, setCardId] = createSignal<number | null>(() => {
-    void props.open
-    void props.slug
-    const image = props.image
+    const image = subject()
     return image !== undefined && 'card' in image ? image.card : null
   })
   const [saving, setSaving] = createSignal(false)
   // Held unrendered and rendered in the JSX, so a language switch relabels it.
   const [error, setError] = createSignal<ApiActionMessage | null>(() => {
-    void props.open
-    void props.slug
-    void props.image
+    void subject()
     return null
   })
   const heldText = useApiText()
   // The file/url half is shared with the custom-art dialog; it reads the same
-  // text through whichever of the two modes is selected.
+  // text through whichever of the two modes is selected. Its seed reads the
+  // subject too, so reopening the dialog also drops a commit the field's
+  // debounce still holds for text typed before it closed.
   const artMode = (): CardArtMode => (mode() === 'url' ? 'url' : 'file')
-  const field = createArtRefField(artMode, () => '')
-
-  // The field's text is re-seeded through its own `set`, which also drops a
-  // commit its debounce still holds for the previous list's text.
-  createEffect(
-    () => {
-      void props.open
-      void props.slug
-      const image = props.image
-      return image === undefined
-        ? ''
-        : 'file' in image
-          ? image.file
-          : 'url' in image
-            ? image.url
-            : ''
-    },
-    (text) => field.set(text),
-  )
+  const field = createArtRefField(artMode, () => {
+    const image = subject()
+    return image === undefined ? '' : 'file' in image ? image.file : 'url' in image ? image.url : ''
+  })
 
   /** The card the picker is pointed at, for its preview. */
   const selectedCard = (): ListImageCardOption | undefined =>

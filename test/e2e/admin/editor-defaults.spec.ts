@@ -163,6 +163,22 @@ test.describe('Admin Editor — Add Card Defaults', () => {
     await expect(page.locator('.modal-heading-flex')).toContainText('FDN', { timeout: 5_000 })
   })
 
+  test('a finish picked while the sets field holds uncommitted text keeps that text', async ({
+    page,
+  }) => {
+    await page.locator('.btn-defaults').click()
+    const setsInput = page.locator('#defaults-sets')
+    await setsInput.fill('FDN')
+    // Dispatched rather than clicked, so the sets field never blurs and its text
+    // is still an uncommitted draft when the finish default changes.
+    const foilRadio = page.locator('.editor-defaults-option', { hasText: /Foil/ }).locator('input')
+    await foilRadio.dispatchEvent('click')
+    await expect(page.locator('.editor-defaults-option', { hasText: /Foil/ })).toHaveClass(
+      /editor-defaults-option--selected/,
+    )
+    await expect(setsInput).toHaveValue('FDN')
+  })
+
   test('defaults persist across reload via localStorage', async ({ page }) => {
     await page.locator('.btn-defaults').click()
     const foilOption = page.locator('.editor-defaults-option', { hasText: /Foil/ })

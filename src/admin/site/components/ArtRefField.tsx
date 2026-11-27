@@ -61,8 +61,6 @@ export type ArtRefFieldState = {
    * answered more precisely.
    */
   previewUrl: Accessor<string | null>
-  /** Replace the field's contents outright (e.g. reseeding on a mode switch). */
-  set: (value: string) => void
 }
 
 /**
@@ -70,7 +68,9 @@ export type ArtRefFieldState = {
  * the radio group that picks it lives in the dialog above the field: switching
  * it re-reads the same text through the other half of the grammar, which is what
  * turns a typo'd URL into a refusal without the user retyping anything.
- * `initial` seeds the field's text.
+ * `initial` seeds the field's text, and every change of what it reads re-seeds
+ * it: the typed draft and any commit its debounce still holds are dropped with
+ * the old subject.
  */
 export function createArtRefField(
   mode: Accessor<CardArtMode>,
@@ -81,13 +81,16 @@ export function createArtRefField(
   // `<img>` at whatever is typed, and an uncommitted draft would fire a request
   // for every prefix of a path or URL. Saving reads the draft, so a click
   // straight after typing still writes what is on screen.
-  const input = useDebouncedInput(value, setValue, ART_PREVIEW_DEBOUNCE_MS)
+  const input = useDebouncedInput(value, setValue, {
+    delayMs: ART_PREVIEW_DEBOUNCE_MS,
+    resetOn: initial,
+  })
   const parsed = createMemo<CardArtInput>(() => readCardArtValue(mode(), input.draft()))
   const previewUrl = createMemo(() => {
     const committed = readCardArtValue(mode(), value())
     return committed.state === 'valid' ? cardArtDisplayUrl(committed.art) : null
   })
-  return { input, parsed, previewUrl, set: (next) => input.commit(next) }
+  return { input, parsed, previewUrl }
 }
 
 type ArtRefFieldProps = {

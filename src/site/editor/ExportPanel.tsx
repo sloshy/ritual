@@ -7,7 +7,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onSettled,
+  onCleanup,
 } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
 import { formatChange } from '../../changes/change-message'
@@ -117,7 +117,7 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
     props.open ? null : (prev ?? null),
   )
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
-  onSettled(() => () => {
+  onCleanup(() => {
     if (copiedTimer !== null) clearTimeout(copiedTimer)
   })
   const [saved, setSaved] = createSignal<boolean>((prev) => (props.open ? false : (prev ?? false)))

@@ -24,6 +24,9 @@ export function useMediaQuery(query: string): Accessor<boolean> {
   const [matches, setMatches] = createSignal(mql.matches)
   onSettled(() => {
     const onChange = () => setMatches(mql.matches)
+    // Re-read on subscribing: a change between the seed and settle fired before
+    // this listener existed.
+    onChange()
     mql.addEventListener('change', onChange)
     return () => mql.removeEventListener('change', onChange)
   })

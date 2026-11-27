@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onSettled } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import type { Accessor } from 'solid-js'
 
 export type DebouncedInput = {
@@ -23,6 +23,17 @@ export type DebouncedInput = {
   reset: () => void
 }
 
+/** How {@link useDebouncedInput} waits and what else re-syncs it. */
+export type DebouncedInputOptions = {
+  /** The pause, in milliseconds, before a typed value commits (default 250). */
+  delayMs?: number
+  /**
+   * A key whose every change does what {@link DebouncedInput.reset} does, for a
+   * downstream reset `external` may not see.
+   */
+  resetOn?: Accessor<unknown>
+}
+
 /**
  * Bridges a text input to a slower downstream update (here, the card-filter store,
  * which re-filters and re-renders the whole grid on every change). The input reflects
@@ -34,16 +45,13 @@ export type DebouncedInput = {
  * that clears the price — the draft re-syncs to it and any pending commit is dropped so
  * a just-cleared value can't be re-applied. A commit still pending when the field
  * unmounts (the Filters menu closes mid-type) is flushed, not lost.
- *
- * `resetOn`, when given, is a key whose every change does what
- * {@link DebouncedInput.reset} does, for a downstream reset `external` may not see.
  */
 export function useDebouncedInput(
   external: Accessor<string>,
   commit: (value: string) => void,
-  delayMs = 250,
-  resetOn?: Accessor<unknown>,
+  options: DebouncedInputOptions = {},
 ): DebouncedInput {
+  const { delayMs = 250, resetOn } = options
   // Re-syncs to an external change (reset, URL restore, currency reset).
   const [draft, setDraft] = createSignal(() => {
     resetOn?.()
@@ -64,7 +72,9 @@ export function useDebouncedInput(
     commit(draft())
   }
 
-  onSettled(() => flush)
+  // The timer starts in a handler, so only its teardown is registered here: a
+  // commit still pending when the field goes away is flushed, not dropped.
+  onCleanup(flush)
 
   // The draft follows an external change; a commit still pending for the now-stale
   // draft is dropped with it.

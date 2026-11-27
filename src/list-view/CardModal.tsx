@@ -419,7 +419,8 @@ export const CardModal: Component<CardModalProps> = (props) => {
                     {(category, i) => (
                       <span
                         class={[
-                          'modal-tag modal-card-category',
+                          'modal-tag',
+                          'modal-card-category',
                           { 'modal-card-category--primary': i() === 0 },
                         ]}
                         role="listitem"

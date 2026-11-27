@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createSignal, onSettled } from 'solid-js'
+import { type Accessor, createEffect, createSignal, onCleanup } from 'solid-js'
 
 export type DialogModalControls = {
   /** Ref setter for the native `<dialog>` element. */
@@ -93,7 +93,7 @@ export function useDialogModal(
   // callback cannot register a cleanup of its own): each new panel element
   // replaces the one being watched.
   let observer: ResizeObserver | undefined
-  onSettled(() => () => observer?.disconnect())
+  onCleanup(() => observer?.disconnect())
 
   const setPanel = (el: HTMLElement): void => {
     panel = el

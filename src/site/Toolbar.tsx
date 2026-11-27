@@ -449,7 +449,7 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
         type="button"
         class={['toolbar-toggle', { active: props.reverseGroups }]}
         aria-pressed={props.reverseGroups ? 'true' : 'false'}
-        onClick={props.onReverseGroupsChange}
+        onClick={() => props.onReverseGroupsChange()}
       >
         <span aria-hidden="true">↑↓</span> {t('site.toolbar.reverseSections')}
       </button>

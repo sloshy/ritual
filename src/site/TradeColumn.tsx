@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { useT } from '../ui/i18n'
 import type { MessageKey } from '../i18n/messages/en'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -133,7 +133,7 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
     clearTimeout(pendingHide)
     pendingHide = undefined
   }
-  onSettled(() => cancelPendingHide)
+  onCleanup(cancelPendingHide)
 
   const sortedCards = createMemo(() => sortTradeCards(props.cards, props.sort))
   const totalPrice = createMemo(() => props.cards.reduce((s, c) => s + (c.price ?? 0) * c.qty, 0))
@@ -306,7 +306,7 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
             >
               <For each={props.autocompleteItems}>
                 {(item) => {
-                  const thumb = createMemo(() => suggestionThumb(item))
+                  const thumb = (): string | null => suggestionThumb(item)
                   return (
                     <div
                       class="search-suggest-row"

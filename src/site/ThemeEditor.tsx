@@ -438,7 +438,7 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
               <button
                 type="button"
                 class="theme-editor-btn theme-editor-btn-link"
-                onClick={props.onReset}
+                onClick={() => props.onReset()}
               >
                 {t('site.theme.resetVar')}
               </button>

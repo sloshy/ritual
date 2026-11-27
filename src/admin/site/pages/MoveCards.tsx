@@ -5,7 +5,7 @@ import {
   listIdentityKey,
   type ListInfo,
 } from '../../../list/list-identity'
-import { Show, Switch, Match, For, createSignal, createMemo, onSettled } from 'solid-js'
+import { Show, Switch, Match, For, createSignal, createMemo, onCleanup } from 'solid-js'
 import { useApiText } from '../hooks/useApiAction'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useT, useTKey } from '../../../ui/i18n'
@@ -91,9 +91,9 @@ export function MoveCards(): JSX.Element {
     pendingLeave()?.cancel?.()
     setPendingLeave({ proceed, cancel: onCancel })
   }
-  onSettled(() =>
-    guard.register({ attempt: guardedNavigate, isDirty: () => session.pendingCount() > 0 }),
-  )
+  // Registered in the body, not at settle: a navigation attempted before the
+  // page settles must already be guarded.
+  onCleanup(guard.register({ attempt: guardedNavigate, isDirty: () => session.pendingCount() > 0 }))
 
   const leaveMessage = createMemo(() =>
     t('admin.move.unsavedWarning', { count: session.pendingCount() }),

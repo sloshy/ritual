@@ -1,5 +1,5 @@
 import type { Accessor, Component } from 'solid-js'
-import { createSignal, createMemo, For, Show, createEffect, onSettled } from 'solid-js'
+import { createSignal, createMemo, For, Show, createEffect, onSettled, onCleanup } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -182,7 +182,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
     },
   )
 
-  onSettled(() => () => {
+  onCleanup(() => {
     if (copyToastTimer !== null) clearTimeout(copyToastTimer)
   })
 

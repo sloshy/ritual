@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { type Component, For, Show, createSignal, createMemo, onSettled } from 'solid-js'
+import { type Component, For, Show, createSignal, createMemo, onCleanup } from 'solid-js'
 import type { UseEditorDefaultsResult } from '../useEditorDefaults'
 import { swapNeighbour } from '../../util/array'
 import type { ManagerRow, SectionInfo } from '../editor-config'
@@ -209,7 +209,9 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
     buttons[(index + delta) % buttons.length]?.focus()
   }
 
-  onSettled(() => () => props.barRef?.(undefined))
+  // The bar is handed out by a ref callback during render, so only its release
+  // is registered here.
+  onCleanup(() => props.barRef?.(undefined))
 
   return (
     <div class="editor-action-dock">
@@ -319,7 +321,8 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           <input
             type="text"
             class={[
-              'form-input section-manager-input',
+              'form-input',
+              'section-manager-input',
               { 'form-input--invalid': Boolean(duplicateOf()) },
             ]}
             placeholder={t('ui.editor.newSectionName')}

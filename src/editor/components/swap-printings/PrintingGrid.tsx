@@ -95,12 +95,13 @@ export const PrintingGrid: Component<PrintingGridProps> = (props) => {
             {(printing) => {
               const imageUrl = getCardImageUrl(printing)
               const finishes = printingFinishes(printing)
+              const preview = useCardPreviewHandlers(() => printing)
               return (
                 <div class="swap-wizard-grid-tile">
                   <button
                     type="button"
                     class="printing-select-card btn-unstyled"
-                    {...useCardPreviewHandlers(() => printing)}
+                    {...preview}
                     onClick={() => props.onChoose(printing, defaultPrintingFinish(printing))}
                   >
                     <Show when={imageUrl}>

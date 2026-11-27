@@ -130,9 +130,7 @@ export const ChangelogModal: Component<ChangelogModalProps> = (props) => {
                                 const src = imageUrl()
                                 if (src) setTooltip({ src, sideways: false })
                               }}
-                              onMouseLeave={() => {
-                                if (imageUrl()) setTooltip(null)
-                              }}
+                              onMouseLeave={() => setTooltip(null)}
                             >
                               {segment.value}
                             </span>

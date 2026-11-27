@@ -1,4 +1,4 @@
-import { createEffect } from 'solid-js'
+import { createEffect, deep } from 'solid-js'
 import type { CardLabelSelection } from '../card/card-labels'
 import type { GroupBy, SortBy } from '../list-view/card-sorting'
 import { SELL_MODE_FILTER_KEYS, type CardFilters } from './card-filters'
@@ -125,20 +125,6 @@ export function stripCurrentShareList(
     else delete next[key]
   }
   return next
-}
-
-/**
- * A plain copy of the filter store, arrays included, read field by field. Read
- * in a tracking scope it subscribes to every field and every array member, so
- * new CardFilters fields are picked up without editing a list, and what it
- * returns can be read later without touching the store.
- */
-function plainFilters(filters: CardFilters): CardFilters {
-  const copy: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(filters)) {
-    copy[key] = Array.isArray(value) ? [...(value as unknown[])] : value
-  }
-  return copy as unknown as CardFilters
 }
 
 function currentHashParams(): URLSearchParams {
@@ -285,7 +271,10 @@ export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSync
       // The flag is a signal, so the first pick re-runs this effect even when
       // the source value itself did not change.
       ...(storeIsExplicit() ? { priceSource: activeStore() } : {}),
-      filters: plainFilters(filters.filters),
+      // A tracking snapshot: it subscribes to every field and array member, so a
+      // new CardFilters field is picked up without editing a list, and the apply
+      // reads a plain copy without touching the store.
+      filters: deep(filters.filters),
     }),
     (state) => {
       syncStateToUrl(state, defaults)

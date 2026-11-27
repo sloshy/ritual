@@ -298,14 +298,14 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
           <div class="selection-modal-action-buttons">
             <button
               type="button"
-              class={['btn btn-secondary', copy.stateClass('text')]}
+              class={['btn', 'btn-secondary', copy.stateClass('text')]}
               onClick={() => void copy.copyText()}
             >
               {copy.label('text')}
             </button>
             <button
               type="button"
-              class={['btn btn-secondary', copy.stateClass('csv')]}
+              class={['btn', 'btn-secondary', copy.stateClass('csv')]}
               onClick={() => void copy.copyCsv()}
             >
               {copy.label('csv')}
@@ -313,7 +313,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
             <Show when={cartBuyer()}>
               <button
                 type="button"
-                class={['btn btn-secondary', copy.stateClass('cart')]}
+                class={['btn', 'btn-secondary', copy.stateClass('cart')]}
                 onClick={() => void copy.copyCart()}
               >
                 {copy.label('cart')}

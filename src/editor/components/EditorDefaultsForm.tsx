@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js'
+import { type Component, createMemo, createSignal, For, Show } from 'solid-js'
 import {
   type Condition,
   FINISH_NAMES,
@@ -33,12 +33,14 @@ export const EditorDefaultsForm: Component<EditorDefaultsFormProps> = (props) =>
   const t = useT()
   const tKey = useTKey()
   // `setsInput` is a draft input value that commits to the canonical state on
-  // blur/Enter, and follows the committed sets whenever the defaults change.
-  // The action bar mounts/unmounts this form via a <Show>, so an uncommitted
-  // draft is discarded when the panel is closed.
-  const [setsInput, setSetsInput] = createSignal(() =>
-    formatSetCodesForDisplay(props.defaults.defaults().sets),
-  )
+  // blur/Enter, and follows the committed sets whenever they change. The memo in
+  // front is what keeps a change to another default (the finish, the language)
+  // from resetting a draft typed but not yet committed: its equality gate stops
+  // an unchanged formatted value from re-seeding the draft. The action bar
+  // mounts/unmounts this form via a <Show>, so an uncommitted draft is discarded
+  // when the panel is closed.
+  const committedSets = createMemo(() => formatSetCodesForDisplay(props.defaults.defaults().sets))
+  const [setsInput, setSetsInput] = createSignal(() => committedSets())
 
   // `props.defaults.defaults` is already a memoized accessor; wrap it in a plain
   // function so reads stay reactive without adding a redundant memo node.

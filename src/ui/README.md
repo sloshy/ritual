@@ -47,7 +47,7 @@ Before writing `createEffect`, go down this list and stop at the first that fits
 3. An async memo, a store created from a function, or a projection, when the value comes from a request.
 4. A writable derivation, `createSignal(() => source())`, when local state starts from, or resets with, something else: a draft seeded from a prop, a dialog field that clears when its subject changes. Remounting with `<Show keyed>` is the other way to reset a subtree.
 5. The event handler or action that causes the change, when "X happened, so also do Y".
-6. `onSettled`, for one-time setup after the first render. Return the teardown.
+6. `onSettled`, for setup that starts after the first render. Return the teardown.
 7. `createEffect`, only at an imperative boundary: `localStorage`, `document`, observers, timers, focus, scroll, a third-party widget.
 
 An effect whose apply phase writes a signal or store is a relay (`EFFECT_RELAY_TEAR`): everything reading the copy paints one flush behind everything reading the source. The only effects that write state are the ones that measure the outside world (layout, a media query, the clock).
@@ -68,7 +68,7 @@ For selection over many rows, use a keyed projection (`createProjection`, `draft
 - `<For>` keys by identity by default; give it `keyed={(row) => row.id}` when rows are re-fetched objects. `<For keyed={false}>` is for positional lists and `<Repeat>` for a count.
 - `dynamic(() => Component)` from `@solidjs/web`, not `<Dynamic>`.
 - Inputs are not controlled. Typing lives in a draft signal written from `onInput`; commit on change or submit. When a handler rejects or rewrites input, also set `event.currentTarget.value`.
-- Component setup and teardown go in `onSettled(() => { …; return cleanup })`. `onCleanup` is for cleanup inside a computation (a memo, an effect compute, an async run).
+- Setup that can start once the first render has settled, together with its teardown (subscribe and unsubscribe, start and stop a timer), goes in `onSettled(() => { …; return teardown })`. Teardown alone, for something created during setup, in a ref callback or later in a handler, is `onCleanup` in the body; so is the release of anything that must exist before the first render settles (a navigation guard, the router's listener). Never `onSettled(() => () => teardown)`: that teardown is registered only if the component reaches settle, and one discarded behind a `<Loading>` fallback never does.
 
 ## Reading data
 

@@ -107,14 +107,16 @@ const ReviewRow: Component<ReviewRowProps> = (props) => {
   const t = useT()
   const plan = (): CardSwapPlan => props.plan()
   const target = (): CardSwapPlan['target'] => props.plan().target
+  // Both target cells preview the same card, so they share one set of handlers.
+  const targetPreview = useCardPreviewHandlers(() => target().card)
   return (
     <tr>
-      <td {...useCardPreviewHandlers(() => target().card)}>
+      <td {...targetPreview}>
         <span class="swap-wizard-row-title">{target().cardName}</span>
         <span class="swap-wizard-qty">{t('ui.swap.quantity', { count: target().quantity })}</span>
         <FlagChips flags={plan().flags} />
       </td>
-      <td {...useCardPreviewHandlers(() => target().card)}>
+      <td {...targetPreview}>
         <TargetPrinting target={target()} />
       </td>
       <td>
@@ -128,8 +130,9 @@ const ReviewRow: Component<ReviewRowProps> = (props) => {
                 // One read per line: the row's label, chips and preview must
                 // agree on the printing this allocation brings in.
                 const printing = allocationPrinting(allocation)
+                const preview = useCardPreviewHandlers(() => printing?.card ?? null)
                 return (
-                  <li {...useCardPreviewHandlers(() => printing?.card ?? null)}>
+                  <li {...preview}>
                     <span class="swap-wizard-qty">
                       {t('ui.swap.quantity', { count: allocation.count })}
                     </span>{' '}

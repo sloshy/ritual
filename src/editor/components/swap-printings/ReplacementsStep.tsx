@@ -95,29 +95,32 @@ export const ReplacementsStep: Component<ReplacementsStepProps> = (props) => {
                                 </span>
                               }
                             >
-                              {(chosen) => (
-                                <span {...useCardPreviewHandlers(() => chosen().card)}>
-                                  <span class="swap-wizard-printing">
-                                    {t('ui.swap.replacements.chosen', {
-                                      count: row.count,
-                                      printing: printingLabel(
-                                        chosen().set,
-                                        chosen().collectorNumber,
-                                      ),
-                                    })}
+                              {(chosen) => {
+                                const preview = useCardPreviewHandlers(() => chosen().card)
+                                return (
+                                  <span {...preview}>
+                                    <span class="swap-wizard-printing">
+                                      {t('ui.swap.replacements.chosen', {
+                                        count: row.count,
+                                        printing: printingLabel(
+                                          chosen().set,
+                                          chosen().collectorNumber,
+                                        ),
+                                      })}
+                                    </span>
+                                    <FinishChip finish={chosen().finish} />
+                                    <LanguageChip language={chosen().language} />
+                                    <PriceText
+                                      price={props.priceOf(
+                                        chosen().card,
+                                        chosen().finish,
+                                        chosen().language,
+                                      )}
+                                      currency={props.currency}
+                                    />
                                   </span>
-                                  <FinishChip finish={chosen().finish} />
-                                  <LanguageChip language={chosen().language} />
-                                  <PriceText
-                                    price={props.priceOf(
-                                      chosen().card,
-                                      chosen().finish,
-                                      chosen().language,
-                                    )}
-                                    currency={props.currency}
-                                  />
-                                </span>
-                              )}
+                                )
+                              }}
                             </Show>
                           </span>
                         </span>

@@ -48,12 +48,9 @@ export const QuickFilter: Component<QuickFilterProps> = (props) => {
   // "Clear all" resets a store value this field may already have written its
   // own default into, so the field's external sync can't see it. The reset
   // epoch drops the pending commit instead, or it would re-apply the cleared query.
-  const input = useDebouncedInput(
-    name,
-    (value) => props.filters.update({ name: value }),
-    undefined,
-    () => props.filters.resetEpoch(),
-  )
+  const input = useDebouncedInput(name, (value) => props.filters.update({ name: value }), {
+    resetOn: () => props.filters.resetEpoch(),
+  })
 
   // Put the tab away when the query is gone from both ends — the committed
   // store value and the not-yet-committed draft. That covers "Clear all" and a

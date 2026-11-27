@@ -116,15 +116,18 @@ export const SummaryStep: Component<SummaryStepProps> = (props) => {
           </p>
           <ul class="swap-wizard-review-lines swap-wizard-muted">
             <For each={changedDeltas()}>
-              {(delta) => (
-                <li {...useCardPreviewHandlers(() => delta.card)}>
-                  {t('ui.swap.summary.cardDelta', {
-                    name: delta.cardName,
-                    before: money(delta.before),
-                    after: money(delta.after),
-                  })}
-                </li>
-              )}
+              {(delta) => {
+                const preview = useCardPreviewHandlers(() => delta.card)
+                return (
+                  <li {...preview}>
+                    {t('ui.swap.summary.cardDelta', {
+                      name: delta.cardName,
+                      before: money(delta.before),
+                      after: money(delta.after),
+                    })}
+                  </li>
+                )
+              }}
             </For>
           </ul>
         </section>
@@ -138,11 +141,9 @@ type ReplacementLineProps = { move: SwapMove; replacement: ChosenPrinting }
 /** The printing a source list gets back for a pinning move's copies. */
 const ReplacementLine: Component<ReplacementLineProps> = (props) => {
   const t = useT()
+  const preview = useCardPreviewHandlers(() => props.replacement.card)
   return (
-    <li
-      class="swap-wizard-replacement-line"
-      {...useCardPreviewHandlers(() => props.replacement.card)}
-    >
+    <li class="swap-wizard-replacement-line" {...preview}>
       <span class="swap-wizard-move swap-wizard-move--replacement">↩</span>{' '}
       {t('ui.swap.summary.replacementLine', {
         count: props.move.count,
@@ -160,8 +161,9 @@ type MoveLineProps = { move: SwapMove }
 
 const MoveLine: Component<MoveLineProps> = (props) => {
   const t = useT()
+  const preview = useCardPreviewHandlers(() => props.move.card)
   return (
-    <li {...useCardPreviewHandlers(() => props.move.card)}>
+    <li {...preview}>
       <span class={['swap-wizard-move', `swap-wizard-move--${props.move.direction}`]}>
         {props.move.direction === 'in' ? '+' : '−'}
       </span>{' '}

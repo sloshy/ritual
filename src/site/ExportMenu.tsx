@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { Show, createSignal, onSettled } from 'solid-js'
+import { Show, createSignal, onCleanup } from 'solid-js'
 import { MenuButton } from '../ui/MenuButton'
 import { useT } from '../ui/i18n'
 import type { MessageKey } from '../i18n/messages/en'
@@ -100,7 +100,7 @@ export const ExportMenu: Component<ExportMenuProps> = (props) => {
       timer = null
     }, FEEDBACK_MS)
   }
-  onSettled(() => () => {
+  onCleanup(() => {
     if (timer !== null) clearTimeout(timer)
   })
 

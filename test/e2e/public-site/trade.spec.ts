@@ -274,6 +274,35 @@ test.describe('Trade Page', () => {
     )
   })
 
+  test('printing picker: a finish clicked on an unselected printing is the finish added', async ({
+    page,
+  }) => {
+    await mockPickerPrintings(page, [
+      {
+        ...PICKER_BASE_PRINTING,
+        finishes: ['nonfoil', 'foil'],
+        prices: { ...PICKER_BASE_PRINTING.prices, usd: '10.00', usd_foil: '50.00' },
+      },
+    ])
+    await page.goto('#/trade')
+    await scryfallAddToRight(page, 'Mana')
+
+    const modal = page.locator('.trade-picker-modal')
+    const item = modal.locator('.trade-picker-item').first()
+    await expect(item).not.toHaveClass(/trade-picker-item-selected/)
+    // Straight to the finish, without selecting the printing first.
+    const foil = item.getByRole('button', { name: 'foil', exact: true })
+    await foil.click()
+    await expect(foil).toHaveClass(/active/)
+    await modal.locator('button', { hasText: 'Add to Trade' }).click()
+    await expect(modal).not.toBeVisible()
+
+    // The row is priced as the foil it was added as, not the nonfoil default.
+    await expect(page.locator('.trade-col[data-side="right"] .trade-row-price')).toContainText(
+      '50.00',
+    )
+  })
+
   test('printing picker: pressing Escape closes the picker', async ({ page }) => {
     await page.goto('#/trade')
 

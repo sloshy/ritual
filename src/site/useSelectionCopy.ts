@@ -1,4 +1,4 @@
-import { createSignal, onSettled, type Accessor } from 'solid-js'
+import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { SelectedCard } from '../list-view/useCardSelection'
 import { selectionToText, selectionToCsv } from '../list-view/selection-export'
 import { selectionToCartCsv } from './sell-value'
@@ -73,7 +73,7 @@ export function useSelectionCopy(getCards: () => SelectedCard[]): SelectionCopy 
       timer = null
     }, 1500)
   }
-  onSettled(() => () => {
+  onCleanup(() => {
     if (timer !== null) clearTimeout(timer)
   })
 

@@ -120,7 +120,7 @@ export const SelectionMenu: Component<SelectionMenuProps> = (props) => {
             <button
               type="button"
               ref={toggle.setButtonRef}
-              class={['toolbar-toggle active', props.buttonClass ?? 'selection-menu-btn']}
+              class={['toolbar-toggle', 'active', props.buttonClass ?? 'selection-menu-btn']}
               aria-expanded={toggle.open() ? 'true' : 'false'}
               aria-haspopup="true"
               onClick={toggle.toggleOpen}

@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createEffect, createMemo, onSettled, Show, For } from 'solid-js'
+import { createSignal, createEffect, createMemo, onCleanup, Show, For } from 'solid-js'
 import { Modal } from '../../ui/Modal'
 import {
   type Finish,
@@ -319,8 +319,9 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     },
   )
 
-  // Cleanup debounce timer on unmount
-  onSettled(() => () => {
+  // The debounce timer starts in an input handler, so only its teardown is
+  // registered here.
+  onCleanup(() => {
     if (searchTimeout) clearTimeout(searchTimeout)
   })
 

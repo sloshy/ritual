@@ -54,12 +54,11 @@ function useFadingMessage<TMessage>(
     const value = source()
     return value === null ? null : { value, leaving: false }
   })
-  let fadeTimer: ReturnType<typeof setTimeout> | undefined
-  let dropTimer: ReturnType<typeof setTimeout> | undefined
-
   createEffect(source, (value) => {
     if (value === null) return
-    fadeTimer = setTimeout(() => {
+    // Declared per run, so each run's cleanup clears its own timers.
+    let dropTimer: ReturnType<typeof setTimeout> | undefined
+    const fadeTimer = setTimeout(() => {
       setCurrent((prev) => (prev === null ? null : { ...prev, leaving: true }))
       dropTimer = setTimeout(() => setCurrent(null), FADE_MS)
     }, VISIBLE_MS)

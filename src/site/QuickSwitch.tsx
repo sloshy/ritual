@@ -356,8 +356,10 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
     ]
   })
 
-  // A result list that shrinks past the highlighted row moves it back to the top.
+  // Opening the dialog highlights the top row, and a result list that shrinks
+  // past the highlighted row moves it back there.
   const [activeIndex, setActiveIndex] = createSignal<number>((prev) => {
+    if (!props.open) return 0
     const index = prev ?? 0
     return index >= filtered().length ? 0 : index
   })
@@ -366,7 +368,6 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
     () => props.open,
     (isOpen) => {
       if (!isOpen) return
-      setActiveIndex(0)
       inputEl?.focus()
       if (!detailFetchStarted) {
         const decks = props.decks()

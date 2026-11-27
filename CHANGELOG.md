@@ -293,6 +293,9 @@ release changes a file format or a generated file, it ships the change as a
 - **Security:** the admin login's per-address lockout now counts an IPv6 client by its /64, as the
   MCP OAuth sign-in already did, so moving to another address inside one prefix no longer gets a
   fresh set of attempts. The audit log still records each full address.
+- On the trade page, picking a finish (foil, etched) straight from a printing in the printing
+  picker, without first clicking the printing itself, now adds that finish; it used to add the
+  printing's default finish instead.
 
 ## [1.0.0] - 2026-11-25
 

@@ -42,8 +42,10 @@ type ListLabelsModalProps = {
 export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
   const t = useT()
   const tKey = useTKey()
-  // Re-seeded from the list's stored labels each time the modal opens (or the
-  // list changes).
+  // Re-seeded from the list's stored labels each time the modal opens, the list
+  // changes, or the stored labels change: the slug moves when a list is
+  // selected and its data lands later, so seeding on the slug alone would keep
+  // the previous list's labels.
   const [selected, setSelected] = createSignal<CardLabel[]>(() => {
     void props.open
     void props.slug
@@ -51,9 +53,11 @@ export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
   })
   const [saving, setSaving] = createSignal(false)
   // Held unrendered and rendered in the JSX, so a language switch relabels it.
+  // A landing load clears a stale save error as well.
   const [error, setError] = createSignal<ApiActionMessage | null>(() => {
     void props.open
     void props.slug
+    void props.labels
     return null
   })
   const heldText = useApiText()

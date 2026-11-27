@@ -92,7 +92,8 @@ export const PrintingStep: Component<PrintingStepProps> = (props) => {
                 return (
                   <button
                     class={[
-                      'printing-select-card btn-unstyled',
+                      'printing-select-card',
+                      'btn-unstyled',
                       { 'printing-select-card--highlighted': cellIdx() === props.highlightIndex },
                     ]}
                     // A tile is a commit, so it goes dead with the rest of
