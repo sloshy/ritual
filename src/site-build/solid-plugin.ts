@@ -72,15 +72,21 @@ export function solidPlugin(options: SolidPluginOptions): BunPlugin {
           if (file.includes(`${path.sep}node_modules${path.sep}`)) return undefined
           const { transform, transformSourceNames } = await import('@solidjs/compiler')
           const source = await Bun.file(file).text()
-          const isJsx = JSX_FILE.test(file)
+          let named = source
+          if (dev) {
+            try {
+              named = transformSourceNames(source, { filename: file, root: PROJECT_ROOT }).code
+            } catch (cause) {
+              throw new Error(
+                t('cli.buildSite.sourceNamesFailed', { file, reason: getErrorMessage(cause) }),
+                { cause },
+              )
+            }
+          }
+          if (!JSX_FILE.test(file)) return { loader: loaderFor(file), contents: named }
           let code: string
           try {
-            const named = dev
-              ? transformSourceNames(source, { filename: file, root: PROJECT_ROOT }).code
-              : source
-            code = isJsx
-              ? transform(named, { filename: file, root: PROJECT_ROOT, generate, dev }).code
-              : named
+            code = transform(named, { filename: file, root: PROJECT_ROOT, generate, dev }).code
           } catch (cause) {
             throw new Error(
               t('cli.buildSite.jsxCompileFailed', { file, reason: getErrorMessage(cause) }),

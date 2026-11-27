@@ -95,6 +95,21 @@ describe('solidPlugin', () => {
     const production = await compile({ generate: 'dom' })
     expect(production).not.toMatch(/greeting\.tsx:\d+:\d+/)
     const { result } = await build(HOOK, { generate: 'dom' }, 'counter.ts')
+    expect(result.success).toBe(true)
     expect(await result.outputs[0]!.text()).not.toContain('useCounter.doubled')
+  })
+
+  test('a dev build names the plain .ts file the source-names pass rejects', async () => {
+    const { entry, result } = await build(
+      // It parses only modules that import Solid; this one does, and is cut short.
+      "import { createSignal } from 'solid-js'\nconst [count] = createSignal(0\n",
+      { generate: 'dom', dev: true },
+      'broken.ts',
+    )
+    expect(result.success).toBe(false)
+    const messages = result.logs.map((log) => log.message).join('\n')
+    expect(messages).toContain('Could not add the development source names to')
+    expect(messages).toContain(entry)
+    expect(messages).not.toContain('Could not compile the JSX')
   })
 })

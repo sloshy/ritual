@@ -1005,6 +1005,10 @@ export const cliInfraMeta = {
     description:
       "Build failure: Solid's JSX compiler rejected one of Ritual's own web-app source files while building the site or admin app from source. {file} is the source file's path and {reason} the compiler's own message (both verbatim, untranslated).",
   },
+  'cli.buildSite.sourceNamesFailed': {
+    description:
+      "Build failure in a development build of the site or admin app from source: Solid's compiler could not parse one of Ritual's own web-app source files to record the names and source locations its debugging messages point at. {file} is the source file's path and {reason} the compiler's own message (both verbatim, untranslated).",
+  },
   'cli.buildSite.spaBuildFailed': {
     description:
       'Build failure: bundling the public site\'s web app failed. The bundler\'s own diagnostics are printed above it. "SPA" is the single-page web app; {ext} is the file extension being built (".js" or ".css"), kept verbatim.',

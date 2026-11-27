@@ -540,6 +540,8 @@ export const cliInfraMessages = {
   'cli.buildSite.themeFileInvalid': "{source} '{path}': {reason}",
   'cli.buildSite.spaBuildFailed': 'Site SPA {ext} build failed',
   'cli.buildSite.jsxCompileFailed': 'Could not compile the JSX in {file}: {reason}',
+  'cli.buildSite.sourceNamesFailed':
+    'Could not add the development source names to {file}: {reason}',
   'cli.buildSite.spaBuildNoOutput': 'Site SPA build produced no {ext} output',
   'cli.buildSite.outDirBlank': '{flag} requires a directory path.',
   'cli.buildSite.outDirIsBase':

@@ -42,10 +42,14 @@ const DIRECTIVE =
 
 /**
  * The inline ESLint directives in `source` that would switch off or reconfigure
- * `ritual/no-untranslated-literal`: an `eslint-disable*` naming it or naming no
- * rule at all, or an `eslint` config comment naming it.
+ * a protected rule (by default `ritual/no-untranslated-literal`; `namesRule`
+ * picks others): an `eslint-disable*` naming it or naming no rule at all, or an
+ * `eslint` config comment naming it.
  */
-function forbiddenDirectives(source: string): string[] {
+function forbiddenDirectives(
+  source: string,
+  namesRule: (rules: string) => boolean = (rules) => rules.includes('no-untranslated-literal'),
+): string[] {
   // Every directive spells `eslint`, so a file without it needs no parse — which
   // keeps the whole-`src/` scan to the handful of files that mention it.
   if (!source.includes('eslint')) return []
@@ -61,11 +65,15 @@ function forbiddenDirectives(source: string): string[] {
     if (match === null) continue
     const [, keyword = '', body = ''] = match
     const rules = (body.split(/(?:^|\s)--(?:\s|$)/)[0] ?? '').trim()
-    const namesRule = rules.includes('no-untranslated-literal')
     const blanket = keyword.startsWith('eslint-disable') && rules.length === 0
-    if (namesRule || blanket) found.push(comment.value.trim())
+    if (namesRule(rules) || blanket) found.push(comment.value.trim())
   }
   return found
+}
+
+/** Whether a directive's rule list names an `eslint-plugin-solid` rule. */
+function namesSolidRule(rules: string): boolean {
+  return /(?:^|[\s,])solid\//.test(rules)
 }
 
 /** The persistence fence: modules that must never import `src/i18n` (see AGENTS.md). */
@@ -690,6 +698,35 @@ describe('lint-rule vocabulary', () => {
       for (const directive of forbiddenDirectives(source)) violations.push(`${file}: ${directive}`)
     }
     expect(violations).toEqual([])
+  })
+
+  /**
+   * The `eslint-plugin-solid` violations that predate the preset live in
+   * `eslint-suppressions.json`, which only shrinks. An inline `eslint-disable`
+   * naming a `solid/` rule in the web sources would be a second, unbounded
+   * escape from it.
+   */
+  test('no inline directive in the web sources names a solid/ rule', async () => {
+    const webSources = ['src/site/', 'src/list-view/', 'src/editor/', 'src/ui/', 'src/admin/site/']
+    const violations: string[] = []
+    for (const file of sourceFiles()) {
+      if (!webSources.some((dir) => file.startsWith(dir))) continue
+      const source = await Bun.file(path.join(ROOT, file)).text()
+      for (const directive of forbiddenDirectives(source, namesSolidRule)) {
+        violations.push(`${file}: ${directive}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test.each([
+    ['// eslint-disable-next-line solid/reactivity -- x', true],
+    ['/* eslint-disable solid/prefer-structured-class, no-console */', true],
+    ['/* eslint solid/style-prop: off */', true],
+    ['// eslint-disable-next-line no-control-regex -- solid/ in the reason only', false],
+  ])('the solid directive scan judges %p', (comment, forbidden) => {
+    const source = `const a = 1\n${comment}\nconst b = 2\n`
+    expect(forbiddenDirectives(source, namesSolidRule).length > 0).toBe(forbidden)
   })
 
   test.each([

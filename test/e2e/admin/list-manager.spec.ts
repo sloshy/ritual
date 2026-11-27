@@ -3,6 +3,8 @@ import { type Page, type Route } from '@playwright/test'
 import { DECK_FORMAT_KEYS } from '../../../src/list/deck-format'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
+import { MOCK_CONFIG } from '../helpers/mock-admin'
+import type { ConfigResponse } from '../../../src/admin/api/config'
 import type { ListDeleteResponse, ListRenameResponse } from '../../../src/admin/api/list-lifecycle'
 
 type ListItem = { slug: string; name: string }
@@ -41,25 +43,19 @@ function freshSite(): SiteState {
  * synthetic state rather than touching the real ritual.config.json.
  */
 async function installConfigMock(page: Page, site: SiteState): Promise<void> {
-  const config = () => ({
-    decksDir: './decks',
-    collectionsDir: './collections',
-    wantedDir: './wanted',
-    // Always present in the real response; without it the price view's seed throws.
-    priceSources: ['tcgplayer'],
-    admin: {},
-    site,
-  })
+  // Typed as the real response over the shared mock config, so a field the
+  // real server always sends cannot go missing here unnoticed.
+  const config = (): ConfigResponse => ({ success: true, config: { ...MOCK_CONFIG, site } })
   await page.route('**/api/config', async (route) => {
     const method = route.request().method()
     if (method === 'GET') {
-      await fulfillJsonRoute(route, { success: true, config: config() })
+      await fulfillJsonRoute(route, config())
       return
     }
     if (method === 'PUT') {
       const body = JSON.parse(route.request().postData() ?? '{}') as ConfigPutBody
       if (body.site) Object.assign(site, body.site)
-      await fulfillJsonRoute(route, { success: true, config: config() })
+      await fulfillJsonRoute(route, config())
       return
     }
     await route.fallback()

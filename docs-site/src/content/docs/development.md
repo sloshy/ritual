@@ -133,17 +133,20 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
-Both sites are built from source for the run, so they use Solid's development build, which prints a diagnostic (`[CODE] message`) to the browser console when code misuses the reactive system. Every spec imports `test` and `expect` from `test/e2e/helpers/test.ts` rather than from `@playwright/test` (lint enforces it); that module's fixture fails a test whose page printed a Solid diagnostic or threw an uncaught error. A spec that provokes an error on purpose opts out for that code with `test.use({ allowDiagnostics: ['PAGE_ERROR'] })`.
+Both sites are built from source for the run, so they use Solid's development build, which prints a diagnostic (`[CODE] message`) to the browser console when code misuses the reactive system. Every spec imports `test` and `expect` from `test/e2e/helpers/test.ts` rather than from `@playwright/test` (lint enforces it); that module's fixture fails a test whose page printed a Solid diagnostic or threw an uncaught error. A spec that provokes an error on purpose opts out for that code with `test.use({ allowDiagnostics: ['PAGE_ERROR'] })`; that is the only way to allow a page error, which can never go on the allowlist below. `test/e2e/public-site/diagnostics-fixture.spec.ts` tests the fixture itself: it provokes a diagnostic and an error in a page, a popup and a second browser context, and checks all three were heard.
 
-The suite also turns on Solid's attribution engine, which reports structural problems the plain dev build cannot see, such as an effect that copies one signal into another (`EFFECT_RELAY_TEAR`) or a list that rebuilds every row on a refetch (`UNSTABLE_LIST_IDENTITY`). It costs about 8% of the suite's time; `RITUAL_E2E_ATTRIBUTION=0` turns it off for a run. Findings that depend on timing or machine load (`SILENT_HOLD`, `HOT_SCOPE_TIME` and the rest of `ADVISORY_CODES` in `test/e2e/helpers/solid-diagnostics.ts`) never fail a test; a report run lists them separately. To see the same findings by hand in `serve --build` or `admin`, set `globalThis.__ritualSolidAttribution__ = {}` before the app loads (from the console, then reload). Production bundles carry no attribution code.
+The suite also turns on Solid's attribution engine, which reports structural problems the plain dev build cannot see, such as an effect that copies one signal into another (`EFFECT_RELAY_TEAR`) or a list that rebuilds every row on a refetch (`UNSTABLE_LIST_IDENTITY`). `RITUAL_E2E_ATTRIBUTION=0` turns it off for a run (the variable takes `0`, `1`, `true` or `false`; anything else fails the run). Findings that depend on timing or machine load (`SILENT_HOLD`, `HOT_SCOPE_TIME` and the rest of `ADVISORY_CODES` in `test/e2e/helpers/solid-diagnostics.ts`) never fail a test; a report run lists them separately. To see the same findings by hand in `serve --build` or `admin`, set `globalThis.__ritualSolidAttribution__ = {}` before the app loads (from the console, then reload). Production bundles carry no attribution code.
 
 Diagnostics that predate the fixture are listed per Playwright project in `test/e2e/solid-diagnostics-allowlist.json`, which only shrinks. To see what the suite prints today, and to drop the entries that no longer occur:
 
 ```bash
 RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e      # collect; fails nothing
 bun run scripts/e2e-diagnostics.ts --top 20         # counts and the top locations per code
-bun run scripts/e2e-diagnostics.ts --write --check  # rewrite the allowlist to what was seen
+bun run scripts/e2e-diagnostics.ts --check          # fail on a stale entry, an unlisted code or any page error
+bun run scripts/e2e-diagnostics.ts --write          # rewrite the allowlist to what was seen
 ```
+
+After a partial run (`--project`), `--write` keeps the entries of the projects it did not see and `--check` fails, naming them.
 
 The servers listen on ports 3456 (public site) and 8456 (admin). To run the suite in two checkouts at once (git worktrees, say), give each its own ports, and cap the workers if the machine is busy:
 
@@ -189,7 +192,7 @@ bun run check-format  # Check formatting
 
 For format-on-save, point your editor at `bun fmt` or at any Prettier-compatible formatter; both read the same `.prettierrc`.
 
-The browser apps are written in Solid 2. Their conventions (where state lives, how data is read and changed, which effects are allowed) are in [`src/ui/README.md`](https://github.com/sloshy/ritual/blob/main/src/ui/README.md), and `eslint-plugin-solid`'s `v2` config checks the web sources as part of `bun run lint`. Violations that predate it are recorded in `eslint-suppressions.json` (ESLint's bulk suppressions), which only shrinks: after fixing some, run `bun run lint --prune-suppressions`, and never add entries with `--suppress-rule` or `--suppress-all`. `scripts/shrink-guard.ts`, part of every pre-commit mode, fails when that file or the Playwright diagnostics allowlist grows.
+The browser apps are written in Solid 2. Their conventions (where state lives, how data is read and changed, which effects are allowed) are in [`src/ui/README.md`](https://github.com/sloshy/ritual/blob/main/src/ui/README.md), and `eslint-plugin-solid`'s `v2` config checks the web sources as part of `bun run lint`. Violations that predate it are recorded in `eslint-suppressions.json` (ESLint's bulk suppressions), which only shrinks: after fixing some, run `bun run lint --prune-suppressions`, and never add entries with `--suppress-rule` or `--suppress-all`. An inline `eslint-disable` comment may not name a `solid/` rule either; a unit test checks. `scripts/shrink-guard.ts`, part of every pre-commit mode, fails when that file or the Playwright diagnostics allowlist grows.
 
 ## Pre-commit Hook
 

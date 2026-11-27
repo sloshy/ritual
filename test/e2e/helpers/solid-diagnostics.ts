@@ -41,8 +41,6 @@ export function diagnosticsMode(): DiagnosticsMode {
   )
 }
 
-type DiagnosticDefinition = { code: string }
-
 /** Every code Solid's dev runtime can report, read from the installed `solid-js`. */
 function loadSolidCodes(): ReadonlySet<string> {
   const require = createRequire(import.meta.url)
@@ -51,9 +49,13 @@ function loadSolidCodes(): ReadonlySet<string> {
   const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
   if (!Array.isArray(parsed)) throw new Error(`${file}: expected an array of diagnostics`)
   const codes = new Set<string>()
-  for (const entry of parsed as DiagnosticDefinition[]) {
-    if (typeof entry.code !== 'string') throw new Error(`${file}: an entry has no code`)
-    codes.add(entry.code)
+  for (const entry of parsed as unknown[]) {
+    const code: unknown =
+      typeof entry === 'object' && entry !== null
+        ? (entry as Record<string, unknown>).code
+        : undefined
+    if (typeof code !== 'string') throw new Error(`${file}: an entry has no code`)
+    codes.add(code)
   }
   return codes
 }
@@ -117,16 +119,21 @@ export const ATTRIBUTION_FLAG = '__ritualSolidAttribution__'
 /** `RITUAL_E2E_ATTRIBUTION=0` turns the attribution engine off for an enforcing run. */
 export const ATTRIBUTION_ENV = 'RITUAL_E2E_ATTRIBUTION'
 
+/**
+ * `RITUAL_E2E_ATTRIBUTION` as a boolean: unset or empty is on; `1`/`true` on,
+ * `0`/`false` off; anything else throws rather than guessing.
+ */
+export function attributionRequested(
+  raw: string | undefined = process.env[ATTRIBUTION_ENV],
+): boolean {
+  const value = raw?.trim().toLowerCase()
+  if (value === undefined || value === '' || value === '1' || value === 'true') return true
+  if (value === '0' || value === 'false') return false
+  throw new Error(`${ATTRIBUTION_ENV} must be 0, 1, true or false, got ${JSON.stringify(raw)}`)
+}
+
 /** A structured-channel finding, rendered like a console report. */
 export type StructuredFinding = { code: string; text: string }
-
-/** The structured event fields the fixture renders back into a console-shaped text. */
-type StructuredEvent = {
-  code?: unknown
-  message?: unknown
-  ownerPath?: unknown
-  loc?: unknown
-}
 
 /**
  * A forwarded structured-channel event as `[CODE] message` text with the same
@@ -134,28 +141,42 @@ type StructuredEvent = {
  * the reason it is not one.
  */
 export function parseStructuredEvent(json: string): StructuredFinding | string {
-  let event: StructuredEvent
+  let parsed: unknown
   try {
-    event = JSON.parse(json) as StructuredEvent
+    parsed = JSON.parse(json)
   } catch {
     return 'not JSON'
   }
-  if (typeof event.code !== 'string' || !SOLID_CODES.has(event.code)) return 'no Solid code'
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'not an object'
+  const event = parsed as Record<string, unknown>
+  const code = event.code
+  if (typeof code !== 'string' || !SOLID_CODES.has(code)) return 'no Solid code'
   const message = typeof event.message === 'string' ? event.message : ''
-  let text = message.startsWith(`[${event.code}]`) ? message : `[${event.code}] ${message}`
-  if (Array.isArray(event.ownerPath)) text += `\n  in ${event.ownerPath.join(' › ')}`
+  let text = message.startsWith(`[${code}]`) ? message : `[${code}] ${message}`
+  const ownerPath = event.ownerPath
+  if (Array.isArray(ownerPath) && ownerPath.every((owner) => typeof owner === 'string')) {
+    text += `\n  in ${ownerPath.join(' › ')}`
+  }
   if (typeof event.loc === 'string') text += `\n  at ${event.loc}`
-  return { code: event.code, text }
+  return { code, text }
 }
 
 const CODE_PREFIX = /^\[([A-Z][A-Z0-9_]*)\]/
 
 /**
- * The two-line footer the runtime appends to the first report of each code
- * (the docs page, then the repair guide). For a code the runtime throws
+ * The footer the runtime appends to the first report of each code (the docs
+ * page, the repair guide, and for cost and responsiveness codes a pointer to
+ * the attribution engine). For a code the runtime throws
  * instead of logging, it arrives as a console entry of its own.
  */
-const FOOTER_LINE = /^\[[A-Z][A-Z0-9_]*\] (?:what it means and how to fix it:|agent repair guide:)/
+export const FOOTER_PHRASES: readonly string[] = [
+  'what it means and how to fix it:',
+  'agent repair guide:',
+  'deeper evidence:',
+]
+
+// The phrases are plain words and colons: nothing to escape.
+const FOOTER_LINE = new RegExp(`^\\[[A-Z][A-Z0-9_]*\\] (?:${FOOTER_PHRASES.join('|')})`)
 
 /**
  * The Solid code a console line or thrown message opens with, or undefined
@@ -232,8 +253,10 @@ export type ReportRecord = {
    * kept apart from `codes`, which is what the console showed.
    */
   structured: CodeFindings[]
+  /** Forwarded structured-channel events the fixture could not read (counted, not dropped). */
+  malformedStructured: number
   /** Codes the test allowed for itself with `allowDiagnostics`; excluded from the allowlist. */
-  allowed: string[]
+  allowed: readonly string[]
 }
 
 /** Per-test collector: counts findings by code and location, keeping one example of each. */
@@ -298,6 +321,9 @@ export function parseAllowlist(raw: string): Allowlist | string {
       if (isAdvisory(code)) {
         return `project ${JSON.stringify(project)}: ${code} is advisory and is never allowlisted`
       }
+      if (code === PAGE_ERROR) {
+        return `project ${JSON.stringify(project)}: ${PAGE_ERROR} is never allowlisted`
+      }
       if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
         return `project ${JSON.stringify(project)}, code ${code}: expected a count`
       }
@@ -306,6 +332,26 @@ export function parseAllowlist(raw: string): Allowlist | string {
     allowlist[project] = entry
   }
   return allowlist
+}
+
+/**
+ * The findings that fail a test: every one that is not advisory (a timing
+ * verdict, never enforced), not on the project's allowlist entry, and not
+ * allowed by the test itself. `PAGE_ERROR` is never on an allowlist entry
+ * (`parseAllowlist` refuses it), so only the test can allow it.
+ */
+export function unexpectedFindings(
+  findings: readonly CodeFindings[],
+  allowlistEntry: Readonly<Record<string, number>> | undefined,
+  allowDiagnostics: readonly string[],
+): CodeFindings[] {
+  const allowed = new Set(allowDiagnostics)
+  return findings.filter(
+    (finding) =>
+      !isAdvisory(finding.code) &&
+      !allowed.has(finding.code) &&
+      (finding.code === PAGE_ERROR || allowlistEntry?.[finding.code] === undefined),
+  )
 }
 
 /** Read the checked-in allowlist; a missing file is an empty one, a malformed one throws. */

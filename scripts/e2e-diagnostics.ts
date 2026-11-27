@@ -10,11 +10,14 @@
  *   bun run scripts/e2e-diagnostics.ts --check       # fail on stale or missing entries
  *   bun run scripts/e2e-diagnostics.ts --write       # rewrite the allowlist to what was seen
  *
- * `--check` and `--write` are only meaningful after a **full** report run: a
- * code a partial run never reached reads as stale. `--check` fails when the
+ * `--check` and `--write` are meant for a **full** report run. After a
+ * partial one (`--project admin`), `--write` keeps the allowlist entries of
+ * the projects the report has no records for, and `--check` fails naming them. `--check` fails when the
  * allowlist holds a code the run did not see (the fix landed: delete the entry,
  * or `--write`) and when the run saw a code the allowlist lacks (it would fail
- * an enforcing run). `--write` drops what was fixed and records what was seen;
+ * an enforcing run), and whenever any uncaught page error (`PAGE_ERROR`) was
+ * seen: no allowlist can hold one. It always compares against the allowlist
+ * as it was before a `--write` in the same call. `--write` drops what was fixed and records what was seen;
  * `scripts/shrink-guard.ts` (run by every precommit mode) refuses a
  * committed allowlist that grew against `HEAD`.
  *
@@ -26,83 +29,31 @@
  * only — as the worklist they are, never as allowlist entries.
  */
 import fs from 'node:fs'
+import { parseArgs } from 'node:util'
+import {
+  checkAllowlist,
+  checkPassed,
+  observedAllowlist,
+  parseReport,
+  type CodeTable,
+  type ProjectSummary,
+  summarize,
+} from '../test/e2e/helpers/diagnostics-report'
 import {
   ALLOWLIST_FILE,
   REPORT_FILE,
-  isAdvisory,
   readAllowlist,
   serializeAllowlist,
-  type Allowlist,
-  type CodeFindings,
-  type LocationCount,
-  type ReportRecord,
 } from '../test/e2e/helpers/solid-diagnostics'
 
-type CodeSummary = {
-  count: number
-  /** Tests that reported the code at least once. */
-  tests: number
-  locations: Map<string, LocationCount>
-}
-
-type CodeTable = Map<string, CodeSummary>
-
-type ProjectSummary = {
-  tests: number
-  /** Structural console findings: what the allowlist holds and an enforcing run fails on. */
-  codes: CodeTable
-  /** Advisory console findings (`ADVISORY_CODES`): timing verdicts, never enforced. */
-  advisory: CodeTable
-  /** Findings the attribution engine reported on the structured channel only. */
-  structured: CodeTable
-}
-
-function readReport(): ReportRecord[] {
+function readReportFile(): string {
   if (!fs.existsSync(REPORT_FILE)) {
     console.error(
       `No report at ${REPORT_FILE}. Run the suite with RITUAL_E2E_DIAGNOSTICS=report first.`,
     )
     process.exit(1)
   }
-  return fs
-    .readFileSync(REPORT_FILE, 'utf8')
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as ReportRecord)
-}
-
-function addFinding(table: CodeTable, finding: CodeFindings): void {
-  let code = table.get(finding.code)
-  if (code === undefined) {
-    code = { count: 0, tests: 0, locations: new Map() }
-    table.set(finding.code, code)
-  }
-  code.count += finding.count
-  code.tests++
-  for (const location of finding.locations) {
-    const existing = code.locations.get(location.key)
-    if (existing !== undefined) existing.count += location.count
-    else code.locations.set(location.key, { ...location })
-  }
-}
-
-function summarize(records: ReportRecord[]): Map<string, ProjectSummary> {
-  const projects = new Map<string, ProjectSummary>()
-  for (const record of records) {
-    let project = projects.get(record.project)
-    if (project === undefined) {
-      project = { tests: 0, codes: new Map(), advisory: new Map(), structured: new Map() }
-      projects.set(record.project, project)
-    }
-    project.tests++
-    const allowed = new Set(record.allowed)
-    for (const finding of record.codes) {
-      if (allowed.has(finding.code)) continue
-      addFinding(isAdvisory(finding.code) ? project.advisory : project.codes, finding)
-    }
-    for (const finding of record.structured ?? []) addFinding(project.structured, finding)
-  }
-  return projects
+  return fs.readFileSync(REPORT_FILE, 'utf8')
 }
 
 function printTable(heading: string, table: CodeTable, top: number): void {
@@ -127,66 +78,73 @@ function print(projects: Map<string, ProjectSummary>, top: number): void {
   for (const [name, project] of [...projects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     console.log(`\n${name} (${project.tests} tests)`)
     printTable('structural (allowlisted, enforced):', project.codes, top)
+    printTable('uncaught page errors (never allowlisted):', project.pageErrors, top)
     printTable('advisory (console, never enforced):', project.advisory, top)
     printTable('advisory (structured channel only, info):', project.structured, top)
-  }
-}
-
-function observedAllowlist(projects: Map<string, ProjectSummary>): Allowlist {
-  const allowlist: Allowlist = {}
-  for (const [name, project] of projects) {
-    if (project.codes.size === 0) continue
-    allowlist[name] = Object.fromEntries(
-      [...project.codes].map(([code, summary]) => [code, summary.count]),
-    )
-  }
-  return allowlist
-}
-
-/** Allowlisted codes the run did not see, and seen codes the allowlist lacks. */
-function check(projects: Map<string, ProjectSummary>): boolean {
-  const allowlist = readAllowlist()
-  const stale: string[] = []
-  const missing: string[] = []
-  for (const [project, codes] of Object.entries(allowlist)) {
-    for (const code of Object.keys(codes)) {
-      if (!projects.get(project)?.codes.has(code)) stale.push(`${project} ${code}`)
+    if (project.malformedStructured > 0) {
+      console.log(`  unreadable structured-channel events: ${project.malformedStructured}`)
     }
   }
-  for (const [project, summary] of projects) {
-    for (const code of summary.codes.keys()) {
-      if (allowlist[project]?.[code] === undefined) missing.push(`${project} ${code}`)
-    }
-  }
-  if (stale.length > 0) {
-    console.error(
-      `\nStale allowlist entries (not seen in this run; delete them or run --write):\n  ${stale.join('\n  ')}`,
-    )
-  }
-  if (missing.length > 0) {
-    console.error(
-      `\nCodes seen but not allowlisted (an enforcing run fails on them; fix the cause):\n  ${missing.join('\n  ')}`,
-    )
-  }
-  return stale.length === 0 && missing.length === 0
 }
 
-const args = process.argv.slice(2)
-const topIndex = args.indexOf('--top')
-const top = topIndex === -1 ? 0 : Number(args[topIndex + 1] ?? '10')
+function printList(heading: string, items: string[]): void {
+  if (items.length > 0) console.error(`\n${heading}:\n  ${items.join('\n  ')}`)
+}
+
+/** The flags `parseArgs` reads. */
+type Flags = { top?: string; check?: boolean; write?: boolean }
+
+let values: Flags
+try {
+  values = parseArgs({
+    options: {
+      top: { type: 'string' },
+      check: { type: 'boolean' },
+      write: { type: 'boolean' },
+    },
+    strict: true,
+    allowPositionals: false,
+  }).values
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  console.error('Usage: bun run scripts/e2e-diagnostics.ts [--top N] [--check] [--write]')
+  process.exit(2)
+}
+const top = values.top === undefined ? 0 : Number(values.top)
 if (!Number.isInteger(top) || top < 0) {
   console.error('--top takes a non-negative integer')
+  process.exit(2)
+}
+
+const { records, problems } = parseReport(readReportFile())
+if (problems.length > 0) {
+  console.error(`${REPORT_FILE} has unreadable lines:\n  ${problems.join('\n  ')}`)
   process.exit(1)
 }
-
-const projects = summarize(readReport())
+const projects = summarize(records)
 print(projects, top)
 
-if (args.includes('--write')) {
-  fs.writeFileSync(ALLOWLIST_FILE, serializeAllowlist(observedAllowlist(projects)))
+// Read once, before any write: `--check` judges the allowlist the run was enforced against.
+const allowlist = readAllowlist()
+if (values.write === true) {
+  fs.writeFileSync(ALLOWLIST_FILE, serializeAllowlist(observedAllowlist(projects, allowlist)))
   console.log(`\nWrote ${ALLOWLIST_FILE}`)
 }
-if (args.includes('--check')) {
-  if (!check(projects)) process.exit(1)
+if (values.check === true) {
+  const result = checkAllowlist(projects, allowlist)
+  printList(
+    'Stale allowlist entries (not seen in this run; delete them or run --write)',
+    result.stale,
+  )
+  printList(
+    'Codes seen but not allowlisted (an enforcing run fails on them; fix the cause)',
+    result.missing,
+  )
+  printList('Allowlisted projects this report has no records for (a partial run?)', result.unrun)
+  printList(
+    'Uncaught page errors (never allowlisted; fix them or allow them per test)',
+    result.pageErrors,
+  )
+  if (!checkPassed(result)) process.exit(1)
   console.log('\nAllowlist matches the run.')
 }

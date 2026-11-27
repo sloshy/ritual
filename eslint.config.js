@@ -21,6 +21,13 @@ const WEB_SOURCES = [
   'src/admin/site/**/*.{ts,tsx}',
 ]
 
+/** A rule's severity raised to `error`, its options kept; `off` stays off. */
+function raiseToError(entry) {
+  const [level, ...options] = Array.isArray(entry) ? entry : [entry]
+  if (level === 0 || level === 'off') return 'off'
+  return options.length > 0 ? ['error', ...options] : 'error'
+}
+
 /**
  * `eslint-plugin-solid`'s `v2` preset, every rule it turns on raised to
  * `error`: a warning neither fails the run nor can be bulk-suppressed, and the
@@ -30,10 +37,7 @@ const WEB_SOURCES = [
  * fix is followed by `bun run lint --prune-suppressions`.
  */
 const SOLID_RULES = Object.fromEntries(
-  Object.entries(solidV2.rules).map(([rule, level]) => [
-    rule,
-    level === 0 || level === 'off' ? 'off' : 'error',
-  ]),
+  Object.entries(solidV2.rules).map(([rule, entry]) => [rule, raiseToError(entry)]),
 )
 
 const RULES_DIR = path.join(import.meta.dirname, 'eslint-rules')
@@ -308,27 +312,28 @@ export default [
     },
   },
   {
+    // The whole preset (plugins, settings, language options), restricted to the
+    // web sources, with its rules raised.
+    ...solidV2,
     files: WEB_SOURCES,
-    plugins: solidV2.plugins,
-    settings: solidV2.settings,
     rules: SOLID_RULES,
   },
   {
     // Every spec and helper takes `test` / `expect` from the shared module, so
     // the Solid diagnostics fixture runs for every test.
-    files: ['test/e2e/**/*.ts'],
+    files: ['test/e2e/**/*.{ts,tsx,mts}'],
     ignores: ['test/e2e/helpers/test.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           paths: [
-            {
-              name: '@playwright/test',
+            ...['@playwright/test', 'playwright/test'].map((name) => ({
+              name,
               importNames: ['test', 'expect'],
               message:
                 "Import test/expect from test/e2e/helpers/test.ts, whose fixture fails a test on Solid dev diagnostics (types may still come from '@playwright/test').",
-            },
+            })),
           ],
         },
       ],

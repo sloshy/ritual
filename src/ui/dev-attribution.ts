@@ -34,15 +34,41 @@ export type SolidAttributionRequest = {
 }
 
 declare global {
-  var __ritualSolidAttribution__: SolidAttributionRequest | undefined
+  /** Set by the page, so typed as what a page could put there: anything. */
+  var __ritualSolidAttribution__: unknown
 }
+
+/** The global a page sets; `test/e2e/helpers/solid-diagnostics.ts` names the same one. */
+export const ATTRIBUTION_FLAG = '__ritualSolidAttribution__'
 
 /** The tag of a forwarded structured-channel finding; the fixture matches it. */
 export const STRUCTURED_DIAGNOSTIC_TAG = '[ritual:solid-structured]'
 
+/** The page's request, or undefined when it made none (or set something that is not one). */
+function readRequest(): SolidAttributionRequest | undefined {
+  const raw: unknown = globalThis.__ritualSolidAttribution__
+  if (typeof raw !== 'object' || raw === null) return undefined
+  return { structured: (raw as Record<string, unknown>).structured === true }
+}
+
+/**
+ * Whether this is a development bundle. The builds replace
+ * `process.env.NODE_ENV` with a literal, and in a browser there is no
+ * `process` at all — so `typeof process` would read as "no" in every bundle,
+ * the development one included. The `try` is what keeps an unbundled load
+ * (no `process`, nothing replaced) from throwing instead.
+ */
+function isDevelopmentBuild(): boolean {
+  try {
+    return process.env.NODE_ENV === 'development'
+  } catch {
+    return false
+  }
+}
+
 function enableRequestedAttribution(): void {
-  if (process.env.NODE_ENV !== 'development') return
-  const request = globalThis.__ritualSolidAttribution__
+  if (!isDevelopmentBuild()) return
+  const request = readRequest()
   if (request === undefined) return
   // `log: false`: the default pretty-prints every re-run to the console, a
   // why-chain per run, which would bury the findings. Every threshold keeps

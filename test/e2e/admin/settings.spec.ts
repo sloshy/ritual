@@ -146,7 +146,7 @@ test.describe('Settings Page', () => {
   }) => {
     // Serve a config that already has a cacheFeedUrl set, so clearing it is a
     // real state transition rather than a no-op on an already-empty field.
-    await fulfillJson(page, '**/api/config', (route: Route) => ({
+    await fulfillJson(page, '**/api/config', (route: Route): ConfigResponse => ({
       success: true,
       config:
         route.request().method() === 'GET'
@@ -195,7 +195,7 @@ test.describe('Settings Page', () => {
   test('clearing a stored cache folder sends an empty string, returning to the shared cache', async ({
     page,
   }) => {
-    await fulfillJson(page, '**/api/config', (route: Route) => ({
+    await fulfillJson(page, '**/api/config', (route: Route): ConfigResponse => ({
       success: true,
       config:
         route.request().method() === 'GET' ? { ...MOCK_CONFIG, cacheDir: 'cache' } : MOCK_CONFIG,
