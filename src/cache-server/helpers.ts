@@ -76,17 +76,25 @@ export function getInitialPriceRefreshAt(
   return lastUpdatedAt + cadenceMs
 }
 
+/** Waits out a task's start delay; a test passes one it resolves itself. */
+export type StaggerSleep = (ms: number) => Promise<void>
+
+/**
+ * Starts task `i` after `i * staggerMs` and reports each one as it settles,
+ * in completion order — not start order.
+ */
 export async function runStaggeredTasksInCompletionOrder<T>(
   tasks: Array<() => Promise<T>>,
   staggerMs: number,
   onSuccess: (result: T, index: number) => void | Promise<void>,
   onError: (error: unknown, index: number) => void | Promise<void>,
+  sleep: StaggerSleep = Bun.sleep,
 ): Promise<void> {
   const pending: PendingStaggeredTask<T>[] = tasks.map((run, index) => ({
     index,
     promise: (async () => {
       if (index > 0) {
-        await Bun.sleep(index * staggerMs)
+        await sleep(index * staggerMs)
       }
       return run()
     })()

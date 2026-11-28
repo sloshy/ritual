@@ -74,31 +74,118 @@ describe('cache-server staleness checks', () => {
     expect(getInitialPriceRefreshAt(DAY_MS, freshTimestamp, now, 0)).toBe(freshTimestamp + DAY_MS)
   })
 
+  /** A task the test starts watching and settles itself, so no real timer decides an order. */
+  type HeldTask = {
+    name: string
+    /** Resolves when the helper calls the task. */
+    began: PromiseWithResolvers<void>
+    /** The task's own promise: the test resolves or rejects it. */
+    done: PromiseWithResolvers<string>
+    run: () => Promise<string>
+  }
+  /** A stagger delay the helper asked for, and the function that ends it. */
+  type HeldSleep = { ms: number; wake: () => void }
+
+  function holdTasks(names: string[]): HeldTask[] {
+    return names.map((name): HeldTask => {
+      const began = Promise.withResolvers<void>()
+      const done = Promise.withResolvers<string>()
+      return {
+        name,
+        began,
+        done,
+        run: () => {
+          began.resolve()
+          return done.promise
+        },
+      }
+    })
+  }
+
   test('runs staggered refresh tasks and emits completion order', async () => {
-    const order: string[] = []
-    await runStaggeredTasksInCompletionOrder(
-      [
-        async () => {
-          await Bun.sleep(80)
-          return 'first'
-        },
-        async () => {
-          await Bun.sleep(10)
-          return 'second'
-        },
-        async () => {
-          await Bun.sleep(10)
-          return 'third'
-        },
-      ],
+    // Every delay and every task is settled by the test, so the asserted order
+    // never rests on real timers (a stalled event loop once let the slow task
+    // win the race).
+    const held = holdTasks(['first', 'second', 'third'])
+    const sleeps: HeldSleep[] = []
+    const started: string[] = []
+    const reported: string[] = []
+    let report = Promise.withResolvers<void>()
+
+    const run = runStaggeredTasksInCompletionOrder(
+      held.map((task) => () => {
+        started.push(task.name)
+        return task.run()
+      }),
       20,
-      async (result) => {
-        order.push(result)
+      (result, index) => {
+        reported.push(`${index}:${result}`)
+        report.resolve()
+      },
+      (error, index) => {
+        reported.push(`${index}:error ${String(error)}`)
+        report.resolve()
+      },
+      (ms) => {
+        const sleep = Promise.withResolvers<void>()
+        sleeps.push({ ms, wake: sleep.resolve })
+        return sleep.promise
+      },
+    )
+
+    // The first task starts at once; the others wait out `index * staggerMs`.
+    expect(started).toEqual(['first'])
+    expect(sleeps.map((sleep) => sleep.ms)).toEqual([20, 40])
+    for (const sleep of sleeps) sleep.wake()
+    await Promise.all(held.map((task) => task.began.promise))
+    expect(started).toEqual(['first', 'second', 'third'])
+
+    for (const index of [1, 2, 0]) {
+      const task = held[index]!
+      task.done.resolve(task.name)
+      await report.promise
+      report = Promise.withResolvers<void>()
+    }
+    await run
+
+    expect(reported).toEqual(['1:second', '2:third', '0:first'])
+  })
+
+  test('reports a failed staggered task and keeps running the others', async () => {
+    const held = holdTasks(['first', 'second', 'third'])
+    const succeeded: string[] = []
+    const failed: string[] = []
+    let report = Promise.withResolvers<void>()
+    const failure = new Error('refresh failed')
+
+    const run = runStaggeredTasksInCompletionOrder(
+      held.map((task) => task.run),
+      20,
+      (result, index) => {
+        succeeded.push(`${index}:${result}`)
+        report.resolve()
+      },
+      (error, index) => {
+        failed.push(`${index}:${error === failure ? 'the failure' : String(error)}`)
+        report.resolve()
       },
       async () => {},
     )
+    await Promise.all(held.map((task) => task.began.promise))
 
-    expect(order).toEqual(['second', 'third', 'first'])
+    held[1]!.done.reject(failure)
+    await report.promise
+    report = Promise.withResolvers<void>()
+    for (const index of [0, 2]) {
+      const task = held[index]!
+      task.done.resolve(task.name)
+      await report.promise
+      report = Promise.withResolvers<void>()
+    }
+    await run
+
+    expect(failed).toEqual(['1:the failure'])
+    expect(succeeded).toEqual(['0:first', '2:third'])
   })
 })
 
