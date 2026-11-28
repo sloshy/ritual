@@ -536,6 +536,27 @@ export async function streamUrl(page: Page): Promise<string> {
   })
 }
 
+/** The mock event stream as the page sees it, with the mark {@link markCurrentStream} sets. */
+type MarkedStreamWindow = { __mockEventSource?: { url: string; marked?: boolean } }
+
+/** Mark the stream the page has open, so {@link newStreamUrl} can tell a later one apart. */
+export async function markCurrentStream(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const stream = (window as unknown as MarkedStreamWindow).__mockEventSource
+    if (stream) stream.marked = true
+  })
+}
+
+/** The URL of a stream opened since {@link markCurrentStream}; null when none was. */
+export async function newStreamUrl(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const stream = (window as unknown as MarkedStreamWindow).__mockEventSource
+    if (!stream || stream.marked === true) return null
+    stream.marked = true
+    return stream.url
+  })
+}
+
 /**
  * One `progress` frame of the cache refresh stream, exactly as the route sends
  * it: the engine's stage (and percentage), plus the line as English with its

@@ -1,11 +1,14 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, onSettled, Show } from 'solid-js'
-import type { ArchidektLoginStatus } from '../../../auth/interfaces'
+import { createMemo, Show } from 'solid-js'
 import { ArchidektLoginForm, ArchidektSessionAlert } from '../components/ArchidektSession'
 import { formatDuration } from '../../../util/duration'
 import { formatDateTime } from '../../../ui/format'
 import { useT } from '../../../ui/i18n'
 import type { TranslateFn } from '../../../i18n/t'
+import { reloaded } from '../../../ui/action'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import * as api from '../api'
 import { PageHeading } from '../components/PageHeading'
 
 /**
@@ -27,68 +30,41 @@ function describeExpiry(t: TranslateFn, expiration: string | null, valid: boolea
 
 export function ArchidektLogin(): JSX.Element {
   const t = useT()
-  const [status, setStatus] = createSignal<ArchidektLoginStatus | null>(null)
-  const [statusLoading, setStatusLoading] = createSignal(true)
-
-  const loadStatus = async (): Promise<void> => {
-    setStatusLoading(true)
-    try {
-      const resp = await fetch('/api/login/archidekt', { credentials: 'same-origin' })
-      if (resp.ok) {
-        setStatus((await resp.json()) as ArchidektLoginStatus)
-      }
-    } catch {
-      // Leave the previous status in place; the login form still works.
-    } finally {
-      setStatusLoading(false)
-    }
-  }
-
-  onSettled(() => {
-    void loadStatus()
-  })
+  const status = createMemo(() => api.archidektStatus())
 
   return (
     <div>
       <PageHeading page="archidekt-login" />
       <p class="page-desc">{t('admin.archidektPage.desc')}</p>
 
-      <Show
-        when={!statusLoading()}
-        fallback={<p class="text-muted">{t('admin.archidektPage.checking')}</p>}
-      >
-        <Show
-          when={status()}
-          fallback={<p class="text-muted">{t('admin.archidektPage.statusUnavailable')}</p>}
-        >
-          {(s) => (
-            <div class="archidekt-status">
-              <ArchidektSessionAlert status={s()} />
-              <Show when={s().loggedIn}>
-                <dl class="archidekt-status-list">
-                  <div class="archidekt-status-row">
-                    <dt>{t('admin.archidektPage.accessToken')}</dt>
-                    <dd class={s().accessTokenValid ? 'text-secondary' : 'text-muted'}>
-                      {describeExpiry(t, s().accessTokenExpiration, s().accessTokenValid)}
-                    </dd>
-                  </div>
-                  <div class="archidekt-status-row">
-                    <dt>{t('admin.archidektPage.refreshToken')}</dt>
-                    <dd class={s().refreshTokenValid ? 'text-secondary' : 'text-muted'}>
-                      {describeExpiry(t, s().refreshTokenExpiration, s().refreshTokenValid)}
-                    </dd>
-                  </div>
-                </dl>
-                <Show when={!s().accessTokenValid && s().refreshTokenValid}>
-                  <p class="text-muted">{t('admin.archidektPage.willRefresh')}</p>
-                </Show>
-              </Show>
-            </div>
-          )}
-        </Show>
-      </Show>
+      {/* Only the status waits on the request: the form below works even when
+          the status cannot be read. */}
+      <LoadBoundary fallback={<LoadingNote>{t('admin.archidektPage.checking')}</LoadingNote>}>
+        <div class="archidekt-status">
+          <ArchidektSessionAlert status={status()} />
+          <Show when={status().loggedIn}>
+            <dl class="archidekt-status-list">
+              <div class="archidekt-status-row">
+                <dt>{t('admin.archidektPage.accessToken')}</dt>
+                <dd class={status().accessTokenValid ? 'text-secondary' : 'text-muted'}>
+                  {describeExpiry(t, status().accessTokenExpiration, status().accessTokenValid)}
+                </dd>
+              </div>
+              <div class="archidekt-status-row">
+                <dt>{t('admin.archidektPage.refreshToken')}</dt>
+                <dd class={status().refreshTokenValid ? 'text-secondary' : 'text-muted'}>
+                  {describeExpiry(t, status().refreshTokenExpiration, status().refreshTokenValid)}
+                </dd>
+              </div>
+            </dl>
+            <Show when={!status().accessTokenValid && status().refreshTokenValid}>
+              <p class="text-muted">{t('admin.archidektPage.willRefresh')}</p>
+            </Show>
+          </Show>
+        </div>
+      </LoadBoundary>
 
-      <ArchidektLoginForm onLoggedIn={() => void loadStatus()} />
+      <ArchidektLoginForm onLoggedIn={() => reloaded(status)} />
     </div>
   )
 }

@@ -65,6 +65,7 @@ import type {
   SelectedMoveResponse,
 } from '../api/move'
 import type { SellRefreshResponse } from '../api/sell'
+import type { SyncRunRefusal } from '../api/sync-route'
 import type { DeckListItem, DecksListResponse, StatusResponse } from '../api/status'
 import type { TotpSetupResponse, TotpStatusResponse } from '../api/totp'
 import type { WantedListItem, WantedListsListResponse } from '../api/wanted-list'
@@ -410,6 +411,20 @@ export function deckSyncStatus(): Promise<DeckSyncStatusResponse> {
 /** `POST /api/deck-sync`: one run without progress streaming. */
 export function runDeckSync(request: DeckSyncRequest): Promise<DeckSyncRunSuccess> {
   return adminSend<DeckSyncRunSuccess>('POST', '/api/deck-sync', request)
+}
+
+/** Whether a sync run's body is the refusal of a run that never started. */
+function isSyncRunRefusal(body: unknown): body is SyncRunRefusal {
+  return isRecord(body) && body.success === false && typeof body.loginRequired === 'boolean'
+}
+
+/**
+ * Whether a refused sync run ({@link runDeckSync}, {@link runCollectionSync})
+ * asks for a fresh Archidekt login. A run that threw answers a plain error
+ * body, which carries no `loginRequired`.
+ */
+export function syncRunNeedsLogin(error: unknown): boolean {
+  return error instanceof AdminApiError && isSyncRunRefusal(error.body) && error.body.loginRequired
 }
 
 /** `GET /api/collection-sync`: the collections, the account and the sync settings. */

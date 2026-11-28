@@ -1,13 +1,7 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onFlush, Show } from 'solid-js'
 import type { ArchidektLoginStatus } from '../../../auth/interfaces'
-import type {
-  DeckSyncDoneEvent,
-  DeckSyncErrorEvent,
-  DeckSyncRequest,
-  DeckSyncRunResponse,
-  DeckSyncStatusResponse,
-} from '../../api/deck-sync'
+import type { DeckSyncDoneEvent, DeckSyncErrorEvent, DeckSyncRequest } from '../../api/deck-sync'
 import type { DeckSyncEvent, SyncableDeck, UnreadableDeck } from '../../../deck-sync/engine'
 import { unreadableConsequence, type SyncDirection } from '../../../sync/common'
 import { deckItemLines, describeDeckCardChange } from '../../../deck-sync/describe'
@@ -15,6 +9,13 @@ import { useT } from '../../../ui/i18n'
 import { indeterminateRef } from '../../../ui/indeterminate'
 import type { TranslateFn } from '../../../i18n/t'
 import { formatDateTime } from '../../../ui/format'
+import { reloaded } from '../../../ui/action'
+import { sameItems } from '../../../ui/equals'
+import { keepingLast } from '../../../ui/keeping-last'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
 import { ArchidektLoginForm, ArchidektSessionAlert } from '../components/ArchidektSession'
 import { StatusAlerts } from '../components/StatusAlerts'
 import {
@@ -67,20 +68,34 @@ function runLabel(t: TranslateFn, action: SyncAction, all: boolean, count: numbe
     : t('admin.sync.pushDecks', { count })
 }
 
+/** A deck's last sync as a full date and time, for the hover title beside its relative age. */
+function syncedAtTitle(lastSynced: string | null): string | undefined {
+  return lastSynced === null ? undefined : formatDateTime(lastSynced)
+}
+
 export function DeckSync(): JSX.Element {
   const t = useT()
-  const [decks, setDecks] = createSignal<SyncableDeck[]>([])
-  const [archidekt, setArchidekt] = createSignal<ArchidektLoginStatus | null>(null)
-  const [loading, setLoading] = createSignal(true)
-  // A flag rather than the rendered text, so the alert relabels on a language switch.
-  const [loadFailed, setLoadFailed] = createSignal(false)
+  // Keeps its last value on a failed re-read: the boundary holds the run's log.
+  const sync = createMemo(keepingLast(() => api.deckSyncStatus()))
+  const decks = (): SyncableDeck[] => sync().decks
+  const archidekt = (): ArchidektLoginStatus => sync().archidekt
 
   const [direction, setDirection] = createSignal<SyncDirection>('pull')
   const [changeFilter, setChangeFilter] = createSignal<ChangeFilterChoice>('all')
   const [dryRun, setDryRun] = createSignal(false)
   const [syncPrintings, setSyncPrintings] = createSignal(false)
   const [syncCategories, setSyncCategories] = createSignal(false)
-  const [selected, setSelected] = createSignal<string[]>([])
+  /** The user's own choice of decks; null until they touch a checkbox, which means "all of them". */
+  const [chosen, setChosen] = createSignal<string[] | null>(null)
+  /** Every deck until the user chooses, then their choice minus decks that have gone away. */
+  const selected = createMemo(
+    (): string[] => {
+      const slugs = decks().map((deck) => deck.slug)
+      const own = chosen()
+      return own === null ? slugs : own.filter((slug) => slugs.includes(slug))
+    },
+    { equals: sameItems },
+  )
 
   const [phase, setPhase] = createSignal<SyncRunPhase>('idle')
   const [runDecks, setRunDecks] = createSignal<SyncRunItem[]>([])
@@ -97,52 +112,21 @@ export function DeckSync(): JSX.Element {
   let stream: SyncStream | null = null
   onCleanup(() => stream?.close())
 
-  // Only the first load seeds the selection with every deck; later reloads (after
-  // a run, or after signing in) preserve whatever the user has chosen — including
-  // an empty selection.
-  let selectionSeeded = false
-
-  const loadStatus = async (): Promise<void> => {
-    try {
-      const resp = await fetch('/api/deck-sync', { credentials: 'same-origin' })
-      if (!resp.ok) {
-        setLoadFailed(true)
-        return
-      }
-      const data = (await resp.json()) as DeckSyncStatusResponse
-      const slugs = data.decks.map((deck) => deck.slug)
-      // One logical update, so the list and its selection never render mismatched.
-      setDecks(data.decks)
-      setArchidekt(data.archidekt)
-      setLoadFailed(false)
-      setSelected((current) =>
-        selectionSeeded ? current.filter((slug) => slugs.includes(slug)) : slugs,
-      )
-      selectionSeeded = true
-    } catch {
-      setLoadFailed(true)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  onSettled(() => {
-    void loadStatus()
-  })
-
   const isSelected = (slug: string): boolean => selected().includes(slug)
   const allSelected = (): boolean => decks().length > 0 && selected().length === decks().length
-  const loginRequired = (): boolean => archidekt()?.loginRequired !== false
+  const loginRequired = (): boolean => archidekt().loginRequired
   const running = (): boolean => phase() === 'running'
 
   const toggleDeck = (slug: string): void => {
-    setSelected((current) =>
-      current.includes(slug) ? current.filter((s) => s !== slug) : [...current, slug],
-    )
+    const all = decks().map((deck) => deck.slug)
+    setChosen((own) => {
+      const current = own ?? all
+      return current.includes(slug) ? current.filter((s) => s !== slug) : [...current, slug]
+    })
   }
 
   const toggleAll = (): void => {
-    setSelected(allSelected() ? [] : decks().map((deck) => deck.slug))
+    setChosen(allSelected() ? [] : decks().map((deck) => deck.slug))
   }
 
   /** The most recent sync across all decks, for the page-level summary line. */
@@ -177,13 +161,17 @@ export function DeckSync(): JSX.Element {
     setPhase('done')
     setSummary(outcome)
     // Refresh the listing so each deck's "last synced" reflects the run.
-    void loadStatus()
+    // Started after this frame's flush, so the run's result is not held until
+    // the status re-read lands.
+    onFlush(() => void reloaded(sync))
   }
 
   const failRun = (message: RunNotice, needsLogin: boolean): void => {
     setPhase('error')
     setRunError(message)
-    if (needsLogin) void loadStatus()
+    // Started after this frame's flush, so the run's result is not held until
+    // the status re-read lands.
+    if (needsLogin) onFlush(() => void reloaded(sync))
   }
 
   /**
@@ -210,21 +198,14 @@ export function DeckSync(): JSX.Element {
     syncCategories: syncCategories(),
   })
 
-  /** Sync without progress streaming, used when `EventSource` cannot connect. */
+  /**
+   * Sync without progress streaming, used when `EventSource` cannot connect.
+   * Its outcome is the run's phase, shared with the stream path, which
+   * `finishRun` and `failRun` write.
+   */
   const runWithoutStream = async (request: DeckSyncRequest): Promise<void> => {
     try {
-      const resp = await fetch('/api/deck-sync', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      })
-      const data = (await resp.json()) as DeckSyncRunResponse
-      if (!data.success) {
-        // A run that threw answers the plain error body, with no `loginRequired`.
-        failRun(noticeMessage(data), 'loginRequired' in data && data.loginRequired)
-        return
-      }
+      const data = await api.runDeckSync(request)
       // One render for the whole report rather than one per deck.
       for (const result of data.report.decks) {
         // The lines the stream logs for the deck, in its order — the count
@@ -245,8 +226,11 @@ export function DeckSync(): JSX.Element {
       // same confirmation the streamed one does.
       if (!request.ignoreUnreadableLines) setUnreadable(data.report.unreadable)
       finishRun(data.summary)
-    } catch {
-      failRun(apiMessage('admin.deckSync.failed'), false)
+    } catch (error) {
+      failRun(
+        noticeMessage(failureMessage(error, apiMessage('admin.deckSync.failed'))),
+        api.syncRunNeedsLogin(error),
+      )
     }
   }
 
@@ -270,6 +254,9 @@ export function DeckSync(): JSX.Element {
    * without being shown first.
    */
   const handleSync = (ignoreUnreadableLines = false): void => {
+    // An empty deck list on the wire means every deck, so an empty selection
+    // never starts a run (the unreadable-lines confirm can be reached with one).
+    if (selected().length === 0) return
     setPhase('running')
     setRunDecks([])
     setRunLog([])
@@ -277,8 +264,6 @@ export function DeckSync(): JSX.Element {
     setRunError(null)
     setUnreadable([])
 
-    // Snapshotted before the stream opens, so the JSON fallback re-issues the
-    // same run even if the controls change while the stream is failing.
     const request = buildRequest(ignoreUnreadableLines)
     stream = openSyncStream<DeckSyncEvent, DeckSyncDoneEvent, DeckSyncErrorEvent>(
       streamUrl(request),
@@ -314,21 +299,13 @@ export function DeckSync(): JSX.Element {
       <PageHeading page="deck-sync" />
       <p class="page-desc">{t('admin.deckSync.desc')}</p>
 
-      <Show when={!loading()} fallback={<p class="text-muted">{t('admin.deckSync.loading')}</p>}>
-        <Show when={archidekt()}>
-          {(status) => (
-            <div class="archidekt-status">
-              <ArchidektSessionAlert status={status()} />
-              <Show when={status().loginRequired}>
-                <ArchidektLoginForm onLoggedIn={() => void loadStatus()} />
-              </Show>
-            </div>
-          )}
-        </Show>
-
-        <Show when={loadFailed()}>
-          <div class="alert alert-error">{t('admin.deckSync.loadFailed')}</div>
-        </Show>
+      <LoadBoundary fallback={<LoadingNote>{t('admin.deckSync.loading')}</LoadingNote>}>
+        <div class="archidekt-status">
+          <ArchidektSessionAlert status={archidekt()} />
+          <Show when={loginRequired()}>
+            <ArchidektLoginForm onLoggedIn={() => reloaded(sync)} />
+          </Show>
+        </div>
 
         <Show
           when={decks().length > 0}
@@ -377,23 +354,21 @@ export function DeckSync(): JSX.Element {
                 })}
               </span>
             </li>
-            <For each={decks()}>
+            {/* Keyed by slug: every status reload hands back fresh objects for the same decks. */}
+            <For each={decks()} keyed={(deck) => deck.slug}>
               {(deck) => (
                 <li class="sync-select-row">
                   <label class="sync-select-label">
                     <input
                       type="checkbox"
-                      checked={isSelected(deck.slug)}
+                      checked={isSelected(deck().slug)}
                       disabled={running()}
-                      onChange={() => toggleDeck(deck.slug)}
+                      onChange={() => toggleDeck(deck().slug)}
                     />
-                    <span class="sync-select-name">{deck.name}</span>
+                    <span class="sync-select-name">{deck().name}</span>
                   </label>
-                  <span
-                    class="sync-select-meta"
-                    title={deck.lastSynced ? formatDateTime(deck.lastSynced) : undefined}
-                  >
-                    {lastSyncedLabel(deck.lastSynced)}
+                  <span class="sync-select-meta" title={syncedAtTitle(deck().lastSynced)}>
+                    {lastSyncedLabel(deck().lastSynced)}
                   </span>
                 </li>
               )}
@@ -436,9 +411,8 @@ export function DeckSync(): JSX.Element {
           >
             {running() ? t('admin.sync.syncing') : actionLabel()}
           </button>
-          {/* Only when a login form is actually rendered above — a status that
-              failed to load leaves the load error to explain the disabled button. */}
-          <Show when={archidekt()?.loginRequired === true}>
+          {/* Only when a login form is actually rendered above. */}
+          <Show when={loginRequired()}>
             <p class="text-muted">{t('admin.deckSync.signInPrompt')}</p>
           </Show>
 
@@ -450,14 +424,14 @@ export function DeckSync(): JSX.Element {
               leadKey="admin.sync.unreadableDecks"
               consequence={unreadableConsequence('deck', direction())}
               confirmLabel={t('admin.deckSync.confirmUnreadable')}
-              disabled={running()}
+              disabled={running() || selected().length === 0}
               onConfirm={() => handleSync(true)}
             />
           </Show>
 
           <SyncRunLog notes={runLog()} items={runDecks()} />
         </Show>
-      </Show>
+      </LoadBoundary>
     </div>
   )
 }

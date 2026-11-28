@@ -38,10 +38,13 @@ export type SyncRunOutcome<TReport> =
  */
 export type SyncRunResponse<TReport> =
   | (ApiMessage & { success: true; report: TReport; summary: SyncSummary })
-  | (ApiMessage & { success: false; loginRequired: boolean })
+  | SyncRunRefusal
   // A run that threw: the route's last-resort `errorResponse` body, whose
   // params may nest and which carries no `loginRequired`.
   | ApiErrorResponse
+
+/** A run endpoint's answer for a run that never started: why, and whether a fresh Archidekt login would let it. */
+export type SyncRunRefusal = ApiMessage & { success: false; loginRequired: boolean }
 
 /** `event: done` payload — the same shape the JSON endpoint returns. */
 export type SyncDoneEvent<TReport> = ApiMessage & { report: TReport; summary: SyncSummary }

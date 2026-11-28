@@ -1,9 +1,12 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, Match, Switch } from 'solid-js'
+import { action, createSignal, Match, Switch } from 'solid-js'
 import type { ArchidektLoginStatus } from '../../../auth/interfaces'
 import { useT } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
-import { useApiAction } from '../hooks/useApiAction'
+import type { SyncMessage } from '../../../sync/message'
+import { call } from '../../../ui/action'
+import * as api from '../api'
+import { createNotice } from '../notice'
 import { StatusAlerts } from './StatusAlerts'
 
 interface SessionAlertProps {
@@ -37,8 +40,12 @@ export function ArchidektSessionAlert(props: SessionAlertProps): JSX.Element {
 }
 
 interface LoginFormProps {
-  /** Called after a successful sign-in, so the host page can reload its status. */
-  onLoggedIn: () => void
+  /**
+   * Called after a successful sign-in, so the host page can reload its status.
+   * The form stays busy until the returned promise settles, so its "Logging
+   * in…" lasts until the new session is on screen. Must not reject.
+   */
+  onLoggedIn: () => Promise<void>
 }
 
 /**
@@ -49,30 +56,33 @@ export function ArchidektLoginForm(props: LoginFormProps): JSX.Element {
   const t = useT()
   const [username, setUsername] = createSignal('')
   const [password, setPassword] = createSignal('')
-  const { status, error, loading, run } = useApiAction()
+  const notice = createNotice()
 
-  const handleLogin = async (e: Event): Promise<void> => {
-    e.preventDefault()
-    if (!username() || !password()) return
-    const ok = await run(
-      '/api/login/archidekt',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username(), password: password() }),
-      },
-      apiMessage('admin.archidekt.loginFailed'),
-    )
-    if (ok) {
-      setPassword('')
-      props.onLoggedIn()
+  const signIn = action(function* (credentials: api.ArchidektCredentials) {
+    notice.begin()
+    let message: SyncMessage | null
+    try {
+      message = yield* call(api.archidektLogin(credentials))
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.archidekt.loginFailed'))
+      return
     }
+    yield props.onLoggedIn()
+    notice.succeed(message)
+    setPassword('')
+  })
+
+  const handleLogin = (e: Event): void => {
+    e.preventDefault()
+    if (notice.busy()) return
+    if (!username() || !password()) return
+    void signIn({ username: username(), password: password() })
   }
 
   return (
     <>
-      <StatusAlerts status={status()} error={error()} />
-      <form onSubmit={(e) => void handleLogin(e)} class="form-container">
+      <StatusAlerts status={notice.status()} error={notice.error()} />
+      <form onSubmit={handleLogin} class="form-container">
         <div>
           <label class="form-label">{t('admin.archidekt.usernameLabel')}</label>
           <input
@@ -94,9 +104,9 @@ export function ArchidektLoginForm(props: LoginFormProps): JSX.Element {
         <button
           type="submit"
           class="btn btn-primary"
-          disabled={loading() || !username() || !password()}
+          disabled={notice.busy() || !username() || !password()}
         >
-          {loading() ? t('admin.archidekt.loggingIn') : t('admin.archidekt.login')}
+          {notice.busy() ? t('admin.archidekt.loggingIn') : t('admin.archidekt.login')}
         </button>
       </form>
     </>

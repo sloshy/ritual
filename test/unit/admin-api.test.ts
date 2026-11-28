@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as api from '../../src/admin/site/api'
-import type { AdminFailureCause } from '../../src/admin/site/api-client'
+import { AdminApiError, type AdminFailureCause } from '../../src/admin/site/api-client'
 import type { StatusResponse } from '../../src/admin/api/status'
 import type {
   CollectionFullLoadResult,
@@ -357,5 +357,35 @@ describe('listDetail', () => {
       name: 'Binder',
       reason: 'Failed to fetch',
     })
+  })
+})
+
+describe('syncRunNeedsLogin', () => {
+  /** A refused run as the transport throws it, carrying `body`. */
+  function refusal(body: unknown): AdminApiError {
+    return new AdminApiError(apiMessage('admin.deckSync.failed'), {
+      status: 401,
+      reason: 'HTTP 401',
+      body,
+      worded: true,
+    })
+  }
+
+  test('a refusal that asks for a login needs one', () => {
+    expect(
+      api.syncRunNeedsLogin(refusal({ success: false, message: 'Log in', loginRequired: true })),
+    ).toBe(true)
+  })
+
+  test('a refusal that does not ask for a login, or says nothing about it, needs none', () => {
+    expect(
+      api.syncRunNeedsLogin(refusal({ success: false, message: 'No', loginRequired: false })),
+    ).toBe(false)
+    expect(api.syncRunNeedsLogin(refusal({ success: false, message: 'Threw' }))).toBe(false)
+  })
+
+  test('a body that is not a record, or an error from outside the transport, needs none', () => {
+    expect(api.syncRunNeedsLogin(refusal('not json'))).toBe(false)
+    expect(api.syncRunNeedsLogin(new Error('loginRequired'))).toBe(false)
   })
 })

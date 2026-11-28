@@ -1,7 +1,9 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import {
   ARCHIDEKT_LOGGED_IN,
   ARCHIDEKT_SESSION_EXPIRED,
@@ -13,6 +15,8 @@ import {
   MOCK_CSV_THRESHOLD,
   MOCK_PULL_TARGET,
   MOCK_SYNC_COLLECTION_LISTS,
+  markCurrentStream,
+  newStreamUrl,
   streamUrl,
   type CollectionSyncMocks,
 } from '../helpers/mock-admin'
@@ -854,5 +858,144 @@ test.describe('Sync Collection Page', () => {
     await expect(page.locator('.alert-success')).toContainText('Signed in as testuser')
     await expect(page.locator('form.form-container')).toHaveCount(0)
     await expect(syncButton(page)).toBeEnabled()
+  })
+
+  test('a status that cannot be read offers Try again', async ({ page }) => {
+    await mockCollectionSyncApi(page)
+    const status = await failFirst(page, '**/api/collection-sync')
+    await gotoSyncCollection(page)
+
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Could not load collection lists.')
+    await expect(syncButton(page)).toHaveCount(0)
+
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveCount(0)
+    await expect(page.locator('.sync-last-run-value')).toHaveText('3 hours ago')
+    await expect(syncButton(page)).toBeEnabled()
+    expect(status.reads()).toBe(2)
+  })
+
+  test('a failed status re-read after a run keeps the page and its log', async ({ page }) => {
+    await openPage(page)
+    await syncButton(page).click()
+    await emitStreamEvent(
+      page,
+      'progress',
+      itemResult({
+        name: BLUE!.name,
+        status: 'synced',
+        outcome: 'changed',
+        added: 2,
+        removed: 0,
+        pending: 0,
+      }),
+    )
+    await expect(runRow(page, BLUE!.name)).toHaveAttribute('data-status', 'synced')
+
+    // The re-read the finished run asks for fails.
+    const reread = await failFirst(page, '**/api/collection-sync')
+    const failedRead = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api/collection-sync') &&
+        r.request().method() === 'GET' &&
+        r.status() === 500,
+    )
+    await emitStreamEvent(page, 'done', {
+      message: 'Pulled +2 added, -0 removed.',
+      report: DONE_REPORT,
+    })
+    await (await failedRead).finished()
+    expect(reread.reads()).toBe(1)
+
+    // The page is still alive: its controls answer.
+    await page.locator('.sync-scope .segmented-option:has-text("Selected lists")').click()
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').check()
+    await expect(syncButton(page)).toHaveText('Pull 1 list')
+    await expect(page.locator('main .load-failed')).toHaveCount(0)
+    await expect(page.locator('.sync-run-status .alert-success')).toContainText('Pulled +2 added')
+    await expect(runRow(page, BLUE!.name)).toHaveAttribute('data-status', 'synced')
+  })
+
+  test('a chosen list that goes away drops out of the scope and the priority', async ({ page }) => {
+    const mocks = await openPage(page)
+    await page.locator('.sync-scope .segmented-option:has-text("Selected lists")').click()
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').check()
+    await listRow(page, LONG!.name).locator('input[type="checkbox"]').check()
+    const priority = page.locator('.sync-priority')
+    await priority.locator('.sync-priority-option', { hasText: LONG!.name }).click()
+    await expect(priority.locator('.sync-priority-chip .sync-priority-name')).toHaveText([
+      LONG!.name,
+    ])
+    await expect(syncButton(page)).toHaveText('Pull 2 lists')
+
+    mocks.setLists([BLUE!])
+    await syncButton(page).click()
+    await endRun(page)
+
+    await expect(listRow(page, LONG!.name)).toHaveCount(0)
+    await expect(syncButton(page)).toHaveText('Pull 1 list')
+    await expect(priority.locator('.sync-priority-chip')).toHaveCount(0)
+  })
+
+  test('the unreadable-lines confirm syncs nothing once every list is unticked', async ({
+    page,
+  }) => {
+    await openPage(page)
+    await page.locator('.sync-scope .segmented-option:has-text("Selected lists")').click()
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').check()
+    await syncButton(page).click()
+    await emitStreamEvent(
+      page,
+      'progress',
+      unreadableLinesFrame([
+        {
+          name: BLUE!.name,
+          file: `${BLUE!.slug}.md`,
+          warnings: [skippedLineWarning('junk')],
+        },
+      ]),
+    )
+    await endRun(page)
+    const confirm = page.locator('.sync-unreadable button')
+    await expect(confirm).toBeEnabled()
+
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').uncheck()
+    await markCurrentStream(page)
+    // A disabled button ignores the click; an enabled one would open a run
+    // with no list named, which the server reads as the whole collection.
+    await confirm.click({ force: true })
+    expect(await newStreamUrl(page)).toBeNull()
+    await expect(confirm).toBeDisabled()
+
+    // Ticking a list again makes the confirm a run of that list.
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').check()
+    await confirm.click()
+    const url = new URL((await newStreamUrl(page))!, 'http://localhost')
+    expect(url.searchParams.getAll('list')).toEqual([BLUE!.slug])
+    expect(url.searchParams.get('ignoreUnreadableLines')).toBe('true')
+  })
+
+  test('a finished run shows at once while the status re-reads', async ({ page }) => {
+    await openPage(page)
+    await page.locator('.sync-scope .segmented-option:has-text("Selected lists")').click()
+    await listRow(page, BLUE!.name).locator('input[type="checkbox"]').check()
+    await listRow(page, LONG!.name).locator('input[type="checkbox"]').check()
+    await syncButton(page).click()
+    const reread = await holdRoute(page, '**/api/collection-sync', { method: 'GET' })
+    await emitStreamEvent(page, 'done', {
+      message: 'Pulled +2 added, -0 removed.',
+      report: DONE_REPORT,
+    })
+    await reread.arrived
+
+    // Still held: the result does not wait for the status.
+    await expect(page.locator('.sync-run-status .alert-success')).toContainText('Pulled +2 added')
+    await expect(syncButton(page)).toBeEnabled()
+
+    reread.release()
+    // The controls answer once it lands (a change made while it is out lands with it).
+    await listRow(page, LONG!.name).locator('input[type="checkbox"]').uncheck()
+    await expect(syncButton(page)).toHaveText('Pull 1 list')
   })
 })

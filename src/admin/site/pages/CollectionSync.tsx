@@ -1,13 +1,11 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onFlush, Show } from 'solid-js'
 import type { ArchidektLoginStatus } from '../../../auth/interfaces'
 import type {
   CollectionSyncDoneEvent,
   CollectionSyncErrorEvent,
   CollectionSyncList,
   CollectionSyncRequest,
-  CollectionSyncRunResponse,
-  CollectionSyncStatusResponse,
 } from '../../api/collection-sync'
 import type {
   CollectionSyncCsv,
@@ -31,6 +29,13 @@ import { PAGE_DISPLAY } from '../routing'
 import { unreadableConsequence, type SyncDirection } from '../../../sync/common'
 import { reasonMessage, syncRef, type SyncText } from '../../../sync/message'
 import { apiMessage } from '../../../api/result'
+import { reloaded } from '../../../ui/action'
+import { sameItems } from '../../../ui/equals'
+import { keepingLast } from '../../../ui/keeping-last'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
 import { doneNotice, noticeMessage, useRunNotice, type RunNotice } from '../sync-text'
 import { AmbiguousRemovalsPanel, RemovalPriorityPicker } from '../components/AmbiguousRemovals'
 import { ArchidektLoginForm, ArchidektSessionAlert } from '../components/ArchidektSession'
@@ -159,26 +164,59 @@ export function CollectionSync(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
   const tSegments = useTSegments()
-  const [lists, setLists] = createSignal<CollectionSyncList[]>([])
-  const [archidekt, setArchidekt] = createSignal<ArchidektLoginStatus | null>(null)
-  const [lastSynced, setLastSynced] = createSignal<string | null>(null)
-  const [pullTarget, setPullTarget] = createSignal('')
+  // Keeps its last value on a failed re-read: the boundary holds the run's log.
+  const sync = createMemo(keepingLast(() => api.collectionSyncStatus()))
+  const lists = (): CollectionSyncList[] => sync().lists
+  const archidekt = (): ArchidektLoginStatus => sync().archidekt
+  const lastSynced = (): string | null => sync().lastSynced
+  const pullTarget = (): string => sync().pullTarget
   // How many new printings a push would add one at a time; the server owns the
   // number, and the CSV control explains itself with it.
-  const [csvThreshold, setCsvThreshold] = createSignal(0)
-  const [loading, setLoading] = createSignal(true)
-  // A flag rather than the rendered text, so the alert relabels on a language switch.
-  const [loadFailed, setLoadFailed] = createSignal(false)
+  const csvThreshold = (): number => sync().csvThreshold
 
   const [direction, setDirection] = createSignal<SyncDirection>('pull')
   const [scope, setScope] = createSignal<ScopeChoice>('all')
   const [changeFilter, setChangeFilter] = createSignal<ChangeFilterChoice>('all')
-  const [selected, setSelected] = createSignal<string[]>([])
-  const [into, setInto] = createSignal('')
+  // The user's own picks. What a run uses is derived from them and the latest
+  // status below, so a list that has since gone away drops out of each.
+  /** The lists the user ticked; `[]` is none (the scope signal carries "all"). */
+  const [chosenLists, setChosenLists] = createSignal<string[]>([])
+  /** The pull target the user picked; null until they pick one. */
+  const [chosenInto, setChosenInto] = createSignal<string | null>(null)
   // The lists an ambiguous removal may take copies from, in priority order. The
   // browser cannot be prompted mid-run, so this is the only way a pull places
   // one — without it such a removal stops the run.
-  const [removalPriority, setRemovalPriority] = createSignal<string[]>([])
+  const [chosenPriority, setChosenPriority] = createSignal<string[]>([])
+
+  /** The chosen lists that still exist. */
+  const selected = createMemo(
+    (): string[] => {
+      const slugs = lists().map((list) => list.slug)
+      return chosenLists().filter((slug) => slugs.includes(slug))
+    },
+    { equals: sameItems },
+  )
+  /**
+   * The removal priority, minus lists that are gone: a list that is gone can
+   * hand over no copies, and leaving it in would fail every later run on an
+   * unknown name.
+   */
+  const removalPriority = createMemo(
+    (): string[] => {
+      const slugs = lists().map((list) => list.slug)
+      return chosenPriority().filter((slug) => slugs.includes(slug))
+    },
+    { equals: sameItems },
+  )
+  /**
+   * The pull target. The configured one until the user picks another, and again
+   * when their pick is gone (a renamed or deleted list), which would otherwise
+   * leave the control showing one destination while the next run used another.
+   */
+  const into = createMemo((): string => {
+    const own = chosenInto()
+    return own === null || !offeredTarget(own, lists(), pullTarget()) ? pullTarget() : own
+  })
   // How a push's new cards reach Archidekt. On by default: a browser cannot be
   // asked mid-run, and the alternative refuses outright above the threshold
   // rather than spending a search per card.
@@ -206,68 +244,28 @@ export function CollectionSync(): JSX.Element {
   let stream: SyncStream | null = null
   onCleanup(() => stream?.close())
 
-  const loadStatus = async (): Promise<void> => {
-    try {
-      const resp = await fetch('/api/collection-sync', { credentials: 'same-origin' })
-      if (!resp.ok) {
-        setLoadFailed(true)
-        return
-      }
-      const data = (await resp.json()) as CollectionSyncStatusResponse
-      const slugs = data.lists.map((list) => list.slug)
-      // One logical update, so the lists and the selection never render mismatched.
-      setLists(data.lists)
-      setArchidekt(data.archidekt)
-      setLastSynced(data.lastSynced)
-      setPullTarget(data.pullTarget)
-      setCsvThreshold(data.csvThreshold)
-      setLoadFailed(false)
-      // A reload (after a run, or after signing in) keeps whatever the user
-      // picked, minus lists that have since gone away.
-      setSelected((current) => current.filter((slug) => slugs.includes(slug)))
-      // Same for the priority: a list that is gone can hand over no copies,
-      // and leaving it in would fail every later run on an unknown name.
-      setRemovalPriority((current) => current.filter((slug) => slugs.includes(slug)))
-      // The configured target seeds the picker, but never overrides a choice
-      // the user has already made — unless that choice is gone (a renamed or
-      // deleted list), which would otherwise leave the control showing one
-      // destination while the next run used another.
-      setInto((current) =>
-        current === '' || !offeredTarget(current, data.lists, data.pullTarget)
-          ? data.pullTarget
-          : current,
-      )
-    } catch {
-      setLoadFailed(true)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  onSettled(() => {
-    void loadStatus()
-  })
-
   const isSelected = (slug: string): boolean => selected().includes(slug)
-  const loginRequired = (): boolean => archidekt()?.loginRequired !== false
+  const loginRequired = (): boolean => archidekt().loginRequired
   const running = (): boolean => phase() === 'running'
   /** A run needs somewhere to sync from: every list, or at least one chosen one. */
   const scopeEmpty = (): boolean => scope() === 'lists' && selected().length === 0
 
   const toggleList = (slug: string): void => {
-    const deselecting = isSelected(slug)
-    setSelected((current) => (deselecting ? current.filter((s) => s !== slug) : [...current, slug]))
+    const next = setChosenLists((own) =>
+      own.includes(slug) ? own.filter((s) => s !== slug) : [...own, slug],
+    )
     // A list the run no longer compares can hold no ambiguous copies, so
     // leaving it ranked would offer an answer that resolves nothing and fails
     // the run instead.
-    if (deselecting) setRemovalPriority((current) => current.filter((s) => s !== slug))
+    if (!next.includes(slug)) setChosenPriority((own) => own.filter((s) => s !== slug))
   }
 
   /** Narrowing the scope narrows the priority with it, for the same reason. */
   const chooseScope = (next: ScopeChoice): void => {
     setScope(next)
     if (next === 'lists') {
-      setRemovalPriority((current) => current.filter((slug) => selected().includes(slug)))
+      const scoped = selected()
+      setChosenPriority((own) => own.filter((slug) => scoped.includes(slug)))
     }
   }
 
@@ -353,13 +351,17 @@ export function CollectionSync(): JSX.Element {
     setCsvOutcome(report?.csv ?? null)
     // Refresh the status so "last synced" — and any list a pull created —
     // reflects the run.
-    void loadStatus()
+    // Started after this frame's flush, so the run's result is not held until
+    // the status re-read lands.
+    onFlush(() => void reloaded(sync))
   }
 
   const failRun = (message: RunNotice, needsLogin: boolean): void => {
     setPhase('error')
     setRunError(message)
-    if (needsLogin) void loadStatus()
+    // Started after this frame's flush, so the run's result is not held until
+    // the status re-read lands.
+    if (needsLogin) onFlush(() => void reloaded(sync))
   }
 
   /** The lists a run is scoped to; empty means the whole collection, server-side. */
@@ -376,39 +378,44 @@ export function CollectionSync(): JSX.Element {
   const csvRequested = (): true | undefined =>
     direction() === 'push' && csvUpload() ? true : undefined
 
-  /** Sync without progress streaming, used when `EventSource` cannot connect. */
-  const runWithoutStream = async (ignoreUnreadableLines: boolean): Promise<void> => {
+  /**
+   * The request a run issues, snapshotted once in {@link handleSync} and handed
+   * to both transports, so the streamed run and the JSON fallback that fires
+   * when the stream never connects cannot read the controls at two different
+   * moments and issue two different runs. Typed against the endpoint's own
+   * contract, so a renamed field is a compile error here rather than a 400 at
+   * runtime.
+   */
+  const buildRequest = (ignoreUnreadableLines: boolean): CollectionSyncRequest => {
+    const priority = scopedPriority()
+    const target = into()
+    return {
+      direction: direction(),
+      lists: scopedLists(),
+      only: changeFilterParam(changeFilter()),
+      // A push writes nothing locally, so it has no target to be told about;
+      // an empty target leaves the choice to the configured one.
+      into: direction() === 'pull' && target !== '' ? target : undefined,
+      // Omitted when empty, so the request says "no strategy" rather than
+      // naming an empty one.
+      removalPriority: priority.length > 0 ? priority : undefined,
+      csv: csvRequested(),
+      dryRun: dryRun(),
+      ignoreUnreadableLines,
+      // `allowRemoveAll` is not offered here: emptying every list (or the
+      // account) stays a deliberate CLI or API call, and the refusal's reason
+      // names the flag that allows it.
+    }
+  }
+
+  /**
+   * Sync without progress streaming, used when `EventSource` cannot connect.
+   * Its outcome is the run's phase, shared with the stream path, which
+   * `finishRun` and `failRun` write.
+   */
+  const runWithoutStream = async (request: CollectionSyncRequest): Promise<void> => {
     try {
-      // Typed against the endpoint's own contract, so a renamed field is a
-      // compile error here rather than a 400 at runtime.
-      const body: CollectionSyncRequest = {
-        direction: direction(),
-        lists: scopedLists(),
-        only: changeFilterParam(changeFilter()),
-        // A push writes nothing locally, so it has no target to be told about.
-        into: direction() === 'pull' ? into() : undefined,
-        // Omitted when empty, so the request says "no strategy" rather than
-        // naming an empty one.
-        removalPriority: scopedPriority().length > 0 ? scopedPriority() : undefined,
-        csv: csvRequested(),
-        dryRun: dryRun(),
-        ignoreUnreadableLines,
-        // `allowRemoveAll` is not offered here: emptying every list (or the
-        // account) stays a deliberate CLI or API call, and the refusal's reason
-        // names the flag that allows it.
-      }
-      const resp = await fetch('/api/collection-sync', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = (await resp.json()) as CollectionSyncRunResponse
-      if (!data.success) {
-        // A run that threw answers the plain error body, with no `loginRequired`.
-        failRun(noticeMessage(data), 'loginRequired' in data && data.loginRequired)
-        return
-      }
+      const data = await api.runCollectionSync(request)
       // One render for the whole report rather than one per list.
       const report = data.report
       const describe = replayDescribe(describeCollectionCardChange)
@@ -453,27 +460,29 @@ export function CollectionSync(): JSX.Element {
       ])
       // The report carries the unreadable lists too, so this path offers the
       // same confirmation the streamed one does.
-      if (!ignoreUnreadableLines) setUnreadable(data.report.unreadable)
+      if (!request.ignoreUnreadableLines) setUnreadable(data.report.unreadable)
       finishRun(data.summary, data.report)
-    } catch {
-      failRun(apiMessage('admin.collectionSync.failed'), false)
+    } catch (error) {
+      failRun(
+        noticeMessage(failureMessage(error, apiMessage('admin.collectionSync.failed'))),
+        api.syncRunNeedsLogin(error),
+      )
     }
   }
 
-  const streamUrl = (ignoreUnreadableLines: boolean): string => {
-    const params = new URLSearchParams({ direction: direction() })
+  const streamUrl = (request: CollectionSyncRequest): string => {
+    const params = new URLSearchParams({ direction: request.direction })
     // No `list` params means "every collection list" server-side, which also
     // covers lists created since this page loaded.
-    for (const slug of scopedLists()) params.append('list', slug)
-    const only = changeFilterParam(changeFilter())
-    if (only) params.set('only', only)
-    if (direction() === 'pull' && into() !== '') params.set('into', into())
+    for (const slug of request.lists) params.append('list', slug)
+    if (request.only) params.set('only', request.only)
+    if (request.into !== undefined) params.set('into', request.into)
     // One param per list, appended in order: `getAll` on the server reads them
     // back in exactly this order, which is what makes it a priority.
-    for (const slug of scopedPriority()) params.append('removalPriority', slug)
-    if (csvRequested()) params.set('csv', 'true')
-    if (dryRun()) params.set('dryRun', 'true')
-    if (ignoreUnreadableLines) params.set('ignoreUnreadableLines', 'true')
+    for (const slug of request.removalPriority ?? []) params.append('removalPriority', slug)
+    if (request.csv) params.set('csv', 'true')
+    if (request.dryRun) params.set('dryRun', 'true')
+    if (request.ignoreUnreadableLines) params.set('ignoreUnreadableLines', 'true')
     return `/api/collection-sync/stream?${params.toString()}`
   }
 
@@ -484,6 +493,9 @@ export function CollectionSync(): JSX.Element {
    * read is never rewritten (nor treated as the truth) without being shown first.
    */
   const handleSync = (ignoreUnreadableLines = false): void => {
+    // An empty list scope on the wire means every list, so an empty selection
+    // never starts a run (the unreadable-lines confirm can be reached with one).
+    if (scopeEmpty()) return
     setPhase('running')
     setRunLists([])
     setRunLog([])
@@ -493,8 +505,9 @@ export function CollectionSync(): JSX.Element {
     setAmbiguous([])
     setCsvOutcome(null)
 
+    const request = buildRequest(ignoreUnreadableLines)
     stream = openSyncStream<CollectionSyncEvent, CollectionSyncDoneEvent, CollectionSyncErrorEvent>(
-      streamUrl(ignoreUnreadableLines),
+      streamUrl(request),
       {
         progress: (event) => handleSyncEvent(event, ignoreUnreadableLines),
         done: (event) =>
@@ -515,12 +528,12 @@ export function CollectionSync(): JSX.Element {
           }
           // Never connected: retry once over plain JSON so a proxy that buffers
           // server-sent events doesn't make the page unusable.
-          void runWithoutStream(ignoreUnreadableLines)
+          void runWithoutStream(request)
         },
       },
     )
     // `EventSource` could not even be constructed — the same fallback applies.
-    if (!stream) void runWithoutStream(ignoreUnreadableLines)
+    if (!stream) void runWithoutStream(request)
   }
 
   return (
@@ -528,24 +541,13 @@ export function CollectionSync(): JSX.Element {
       <PageHeading page="collection-sync" />
       <p class="page-desc">{t('admin.collectionSync.desc')}</p>
 
-      <Show
-        when={!loading()}
-        fallback={<p class="text-muted">{t('admin.collectionSync.loading')}</p>}
-      >
-        <Show when={archidekt()}>
-          {(status) => (
-            <div class="archidekt-status">
-              <ArchidektSessionAlert status={status()} />
-              <Show when={status().loginRequired}>
-                <ArchidektLoginForm onLoggedIn={() => void loadStatus()} />
-              </Show>
-            </div>
-          )}
-        </Show>
-
-        <Show when={loadFailed()}>
-          <div class="alert alert-error">{t('admin.collectionSync.loadFailed')}</div>
-        </Show>
+      <LoadBoundary fallback={<LoadingNote>{t('admin.collectionSync.loading')}</LoadingNote>}>
+        <div class="archidekt-status">
+          <ArchidektSessionAlert status={archidekt()} />
+          <Show when={loginRequired()}>
+            <ArchidektLoginForm onLoggedIn={() => reloaded(sync)} />
+          </Show>
+        </div>
 
         <p class="sync-last-run">
           {t('admin.sync.lastSyncedLabel')}{' '}
@@ -580,19 +582,20 @@ export function CollectionSync(): JSX.Element {
             fallback={<p class="text-muted">{t('admin.collectionSync.noLists')}</p>}
           >
             <ul class="sync-select-list sync-scope-lists">
-              <For each={lists()}>
+              {/* Keyed by slug: every status reload hands back fresh objects for the same lists. */}
+              <For each={lists()} keyed={(list) => list.slug}>
                 {(list) => (
                   <li class="sync-select-row">
                     <label class="sync-select-label">
                       <input
                         type="checkbox"
-                        checked={isSelected(list.slug)}
+                        checked={isSelected(list().slug)}
                         disabled={running()}
-                        onChange={() => toggleList(list.slug)}
+                        onChange={() => toggleList(list().slug)}
                       />
-                      <span class="sync-select-name">{list.name}</span>
+                      <span class="sync-select-name">{list().name}</span>
                     </label>
-                    <span class="sync-select-meta">{list.slug}</span>
+                    <span class="sync-select-meta">{list().slug}</span>
                   </li>
                 )}
               </For>
@@ -633,16 +636,16 @@ export function CollectionSync(): JSX.Element {
             class="form-input sync-pull-target"
             aria-label={t('admin.collectionSync.intoLabel')}
             disabled={running()}
-            onChange={(e) => setInto(e.currentTarget.value)}
+            onChange={(e) => setChosenInto(e.currentTarget.value)}
           >
             {/* Selected per option rather than through the <select>'s own value:
                 every status reload rebuilds the option list, which would reset a
                 value binding that only tracks `into()` — leaving the control
                 naming one destination while the next run used another. */}
-            <For each={targetOptions()}>
+            <For each={targetOptions()} keyed={(option) => option.value}>
               {(option) => (
-                <option value={option.value} selected={isChosenTarget(option)}>
-                  {option.label}
+                <option value={option().value} selected={isChosenTarget(option())}>
+                  {option().label}
                 </option>
               )}
             </For>
@@ -653,7 +656,7 @@ export function CollectionSync(): JSX.Element {
           <RemovalPriorityPicker
             lists={priorityLists()}
             value={removalPriority()}
-            onChange={setRemovalPriority}
+            onChange={setChosenPriority}
             disabled={running()}
             dryRun={dryRun()}
           />
@@ -690,9 +693,8 @@ export function CollectionSync(): JSX.Element {
         >
           {running() ? t('admin.sync.syncing') : actionLabel()}
         </button>
-        {/* Only when a login form is actually rendered above — a status that
-            failed to load leaves the load error to explain the disabled button. */}
-        <Show when={archidekt()?.loginRequired === true}>
+        {/* Only when a login form is actually rendered above. */}
+        <Show when={loginRequired()}>
           {/* The link sits mid-sentence, so the message renders as segments and
               only the {link} parameter becomes an anchor. */}
           <p class="text-muted">
@@ -732,13 +734,13 @@ export function CollectionSync(): JSX.Element {
             leadKey="admin.sync.unreadableLists"
             consequence={unreadableConsequence('collection', direction())}
             confirmLabel={t('admin.collectionSync.confirmUnreadable')}
-            disabled={running()}
+            disabled={running() || scopeEmpty()}
             onConfirm={() => handleSync(true)}
           />
         </Show>
 
         <SyncRunLog notes={runLog()} items={runLists()} />
-      </Show>
+      </LoadBoundary>
     </div>
   )
 }

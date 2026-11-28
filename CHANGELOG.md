@@ -228,6 +228,13 @@ release changes a file format or a generated file, it ships the change as a
   custom art right after removing one gives every new copy that art. Before, only the copy that
   restored the removed one got it; the others showed no custom art, or art left over from a card
   removed earlier.
+- In the admin site, the Archidekt Login, Sync Decks and Sync Collection pages show a Try again
+  button when they cannot load their status. Before, a failed load left an error (or, on
+  Archidekt Login, a note) with no way to retry short of reloading the browser. The Audit Log
+  shows the same button when it cannot load, and its Refresh now keeps the table on screen,
+  dimmed, until the new entries arrive, instead of blanking the page.
+- Admin, Sync Decks and Sync Collection: confirming a sync past unreadable lines after unticking
+  every deck or list no longer syncs all of them.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you

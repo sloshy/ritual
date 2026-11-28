@@ -1,7 +1,9 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import {
   ARCHIDEKT_LOGGED_IN,
   ARCHIDEKT_SESSION_EXPIRED,
@@ -11,10 +13,13 @@ import {
   unreadableLinesFrame,
   mockDeckSyncApi,
   mockSyncDecks,
+  markCurrentStream,
+  newStreamUrl,
   streamUrl,
   type DeckSyncMocks,
 } from '../helpers/mock-admin'
 import type { ArchidektLoginStatus } from '../../../src/auth/interfaces'
+import type { SyncableDeck } from '../../../src/deck-sync/engine'
 
 /**
  * Sync Decks page state transitions: what the deck selection sends to the
@@ -23,6 +28,15 @@ import type { ArchidektLoginStatus } from '../../../src/auth/interfaces'
  */
 
 const [WINOTA, SOLDIERS] = mockSyncDecks()
+
+/** A deck the status starts reporting after the page loaded. */
+const FRESH: SyncableDeck = {
+  slug: 'fresh-brew',
+  name: 'Fresh Brew',
+  sourceId: '333',
+  sourceUrl: 'https://archidekt.com/decks/333',
+  lastSynced: null,
+}
 
 async function gotoSyncDecks(page: Page): Promise<void> {
   await page.locator('.admin-sidebar .admin-nav-item:has-text("Sync Decks")').click()
@@ -42,6 +56,15 @@ async function openPage(page: Page, archidekt?: ArchidektLoginStatus): Promise<D
   const mocks = await mockDeckSyncApi(page, archidekt)
   await gotoSyncDecks(page)
   return mocks
+}
+
+/** End the current run and wait for the status re-read it asks for to land. */
+async function endRun(page: Page): Promise<void> {
+  await emitStreamEvent(page, 'done', {
+    message: 'Pulled 0 decks.',
+    report: { direction: 'pull', decks: [], failedCount: 0 },
+  })
+  await expect(syncButton(page)).toBeEnabled()
 }
 
 /** Start a run and read the URL the page opened its stream with. */
@@ -399,5 +422,169 @@ test.describe('Sync Decks Page', () => {
     await expect(page.locator('.alert-success')).toContainText('Signed in as testuser')
     await expect(page.locator('form.form-container')).toHaveCount(0)
     await expect(syncButton(page)).toBeEnabled()
+  })
+
+  test('a status that cannot be read offers Try again', async ({ page }) => {
+    await mockDeckSyncApi(page)
+    const status = await failFirst(page, '**/api/deck-sync')
+    await gotoSyncDecks(page)
+
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Could not load Archidekt decks.')
+    await expect(syncButton(page)).toHaveCount(0)
+
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveCount(0)
+    await expect(deckRow(page, WINOTA!.name)).toBeVisible()
+    await expect(syncButton(page)).toBeEnabled()
+    expect(status.reads()).toBe(2)
+  })
+
+  test('a failed status re-read after a run keeps the page and its log', async ({ page }) => {
+    await openPage(page)
+    await syncButton(page).click()
+    await emitStreamEvent(page, 'progress', {
+      kind: 'item-result',
+      result: { name: WINOTA!.name, status: 'synced' },
+    })
+    const winotaRun = page.locator('.sync-run-item', { hasText: WINOTA!.name })
+    await expect(winotaRun).toHaveAttribute('data-status', 'synced')
+
+    // The re-read the finished run asks for fails.
+    const reread = await failFirst(page, '**/api/deck-sync')
+    const failedRead = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api/deck-sync') && r.request().method() === 'GET' && r.status() === 500,
+    )
+    await emitStreamEvent(page, 'done', {
+      message: 'Pulled 1 deck.',
+      report: { direction: 'pull', decks: [], failedCount: 0 },
+    })
+    await (await failedRead).finished()
+    expect(reread.reads()).toBe(1)
+
+    // The page is still alive: its controls answer.
+    await deckRow(page, SOLDIERS!.name).locator('input[type="checkbox"]').uncheck()
+    await expect(syncButton(page)).toHaveText('Pull 1 deck')
+    await expect(page.locator('main .load-failed')).toHaveCount(0)
+    await expect(page.locator('.sync-run-status .alert-success')).toContainText('Pulled 1 deck.')
+    await expect(winotaRun).toHaveAttribute('data-status', 'synced')
+  })
+
+  test('with no deck touched, a deck that appears in a later status is selected too', async ({
+    page,
+  }) => {
+    const mocks = await openPage(page)
+    mocks.setDecks([WINOTA!, SOLDIERS!, FRESH])
+    await syncButton(page).click()
+    await endRun(page)
+
+    await expect(deckRow(page, FRESH.name)).toBeVisible()
+    await expect(page.locator('.sync-select-list input:checked')).toHaveCount(4)
+    await expect(syncButton(page)).toHaveText('Pull all decks')
+  })
+
+  test('after the user chooses, a deck that appears later is not selected', async ({ page }) => {
+    const mocks = await openPage(page)
+    await deckRow(page, SOLDIERS!.name).locator('input[type="checkbox"]').uncheck()
+    mocks.setDecks([WINOTA!, SOLDIERS!, FRESH])
+    await syncButton(page).click()
+    await endRun(page)
+
+    await expect(deckRow(page, FRESH.name).locator('input[type="checkbox"]')).not.toBeChecked()
+    await expect(deckRow(page, WINOTA!.name).locator('input[type="checkbox"]')).toBeChecked()
+    await expect(syncButton(page)).toHaveText('Pull 1 deck')
+  })
+
+  test('a selected deck that goes away drops out of the selection', async ({ page }) => {
+    const mocks = await mockDeckSyncApi(page, ARCHIDEKT_LOGGED_IN, [WINOTA!, SOLDIERS!, FRESH])
+    await gotoSyncDecks(page)
+    await deckRow(page, FRESH.name).locator('input[type="checkbox"]').uncheck()
+    await expect(syncButton(page)).toHaveText('Pull 2 decks')
+
+    mocks.setDecks([WINOTA!, FRESH])
+    await syncButton(page).click()
+    await endRun(page)
+
+    await expect(deckRow(page, SOLDIERS!.name)).toHaveCount(0)
+    await expect(syncButton(page)).toHaveText('Pull 1 deck')
+  })
+
+  test('the unreadable-lines confirm syncs nothing once every deck is unticked', async ({
+    page,
+  }) => {
+    await openPage(page)
+    await syncButton(page).click()
+    await emitStreamEvent(
+      page,
+      'progress',
+      unreadableLinesFrame([
+        {
+          name: WINOTA!.name,
+          file: `${WINOTA!.slug}.md`,
+          warnings: [skippedLineWarning('junk')],
+        },
+      ]),
+    )
+    await endRun(page)
+    const confirm = page.locator('.sync-unreadable button')
+    await expect(confirm).toBeEnabled()
+
+    await page.locator('.sync-select-row--all input[type="checkbox"]').uncheck()
+    await markCurrentStream(page)
+    // A disabled button ignores the click; an enabled one would open a run
+    // with no deck named, which the server reads as every deck.
+    await confirm.click({ force: true })
+    expect(await newStreamUrl(page)).toBeNull()
+    await expect(confirm).toBeDisabled()
+
+    // Ticking a deck again makes the confirm a run of that deck.
+    await deckRow(page, WINOTA!.name).locator('input[type="checkbox"]').check()
+    await confirm.click()
+    const url = new URL((await newStreamUrl(page))!, 'http://localhost')
+    expect(url.searchParams.getAll('deck')).toEqual([WINOTA!.slug])
+    expect(url.searchParams.get('ignoreUnreadableLines')).toBe('true')
+  })
+
+  test('a fallback run refused for a login shows the refusal and the login form', async ({
+    page,
+  }) => {
+    const mocks = await openPage(page)
+    await fulfillJson(
+      page,
+      '**/api/deck-sync',
+      { success: false, message: 'Your Archidekt login has expired.', loginRequired: true },
+      { method: 'POST', status: 401 },
+    )
+    // The status re-read the refusal asks for reports the expired session.
+    mocks.setArchidekt(ARCHIDEKT_SESSION_EXPIRED)
+    await syncButton(page).click()
+    await emitStreamConnectionError(page)
+
+    await expect(page.locator('.sync-run-status .alert-error')).toContainText(
+      'Your Archidekt login has expired.',
+    )
+    await expect(page.locator('form.form-container')).toBeVisible()
+    await expect(syncButton(page)).toBeDisabled()
+  })
+
+  test('a finished run shows at once while the status re-reads', async ({ page }) => {
+    await openPage(page)
+    await syncButton(page).click()
+    const reread = await holdRoute(page, '**/api/deck-sync', { method: 'GET' })
+    await emitStreamEvent(page, 'done', {
+      message: 'Pulled 2 decks.',
+      report: { direction: 'pull', decks: [], failedCount: 0 },
+    })
+    await reread.arrived
+
+    // Still held: the result does not wait for the status.
+    await expect(page.locator('.sync-run-status .alert-success')).toContainText('Pulled 2 decks.')
+    await expect(syncButton(page)).toBeEnabled()
+
+    reread.release()
+    // The controls answer once it lands (a change made while it is out lands with it).
+    await deckRow(page, SOLDIERS!.name).locator('input[type="checkbox"]').uncheck()
+    await expect(syncButton(page)).toHaveText('Pull 1 deck')
   })
 })
