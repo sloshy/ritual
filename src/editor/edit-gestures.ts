@@ -211,16 +211,17 @@ export function moveCardsToSection<TData, TCardEntry>(
 
 /**
  * Rename a category across the whole list (`rename-category`). Validated
- * against the resolved order the Manage modal shows, so a rename onto a
- * category cards use but `order` never named is refused rather than silently
- * merging two.
+ * against the resolved order of the replayed record (`replayedCategories`:
+ * the Manage modal's vocabulary plus what a gone card's pending or stored
+ * entry holds), so a rename onto a category any card uses, even one whose
+ * line is gone and may come back, is refused rather than silently merging two.
  */
 export function renameCategory<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
   from: CardCategory,
   to: CardCategory,
 ): CategoryEditOutcome {
-  const message = categoryRenameError(categoryManagerOrder(tx.categoriesRecord()), to, from)
+  const message = categoryRenameError(categoryManagerOrder(tx.replayedCategories()), to, from)
   if (message !== null) return { kind: 'refused', error: { kind: 'invalid-category', message } }
   const outcome = tx.addChange({ action: 'rename-category', category: from, newCategory: to })
   return outcome.kind === 'refused'
@@ -229,26 +230,27 @@ export function renameCategory<TData, TCardEntry>(
 }
 
 /**
- * Remove a category: one `set-categories` per card the record says held it,
- * then a `set-category-order` without it. A card whose lines are all gone
- * still gets its event: a re-add before the save would otherwise bring the
- * category back with it (the server prunes the categories of a card that stays
- * gone). The record is read once, before the first edit.
+ * Remove a category: one `set-categories` per card the replayed record says
+ * held it, then a `set-category-order` without it, built from the record the
+ * server would write. A card whose lines are all gone still gets its event,
+ * dormant: a re-add before the save would otherwise bring the category back
+ * with it. Both records are read once, before the first edit.
  */
 export function removeCategory<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
   category: CardCategory,
 ): CategoryEditOutcome {
-  const record = tx.categoriesRecord()
+  const live = tx.liveCategories()
+  const replayed = tx.replayedCategories()
   let refusedEdits = 0
-  for (const entry of orderedCategoryEntries(record)) {
+  for (const entry of orderedCategoryEntries(replayed)) {
     if (!hasCardCategory(entry.categories, category)) continue
     const edited = tx.setCategories(entry.name, withoutCardCategory(entry.categories, category))
     if (edited.kind === 'refused') refusedEdits++
   }
   const ordered = tx.addChange({
     action: 'set-category-order',
-    order: removeCategoryFromRecord(record, category).order,
+    order: removeCategoryFromRecord(live, category).order,
   })
   if (ordered.kind === 'refused') {
     return { kind: 'refused', error: { kind: 'engine', reason: ordered.reason } }

@@ -39,14 +39,16 @@ import { applyArtActions, artWritten, stageArt } from './editor-art'
 import {
   adoptMetadata,
   allocateCardId,
-  categoriesRecordOf,
   changesWithoutLatestEdit,
   discard,
   importChanges,
+  liveCategoriesOf,
+  liveChangesOf,
   recordEvent,
   recordLatest,
   recordTags,
   originalDataFor,
+  replayedCategoriesOf,
   restoreSession,
   sectionOrderOf,
   undo,
@@ -80,10 +82,16 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
   readonly ops: EditorModelOps<TData>
   readonly data: TData
   readonly baseline: TData
+  /** The whole pending list, dormant category events included. */
   readonly changes: readonly ChangeEvent[]
+  /** The pending changes without the dormant ones (`liveChangesOf`): what the badge counts and a save sends. */
+  readonly liveChanges: readonly ChangeEvent[]
   readonly listLabels: readonly CardLabel[] | undefined
   sectionOrder(): readonly string[]
-  categoriesRecord(): CardCategoriesRecord
+  /** The record the list shows and a save writes (`liveCategoriesOf`): cards with a line only. */
+  liveCategories(): CardCategoriesRecord
+  /** The record with every pending category event replayed, gone cards included (`replayedCategoriesOf`). */
+  replayedCategories(): CardCategoriesRecord
 
   allocateId(): number
   /** Record `change` (cancelling a pending opposite instead) and apply it. Its set code is stored lowercase. */
@@ -117,7 +125,10 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
   setLabel(cardName: string, labels: LabelOverride, cardId?: number): LatestOutcome
   /**
    * Name-keyed: the original is the card's categories in the record replayed
-   * without the pending `set-categories` this edit would replace or cancel.
+   * without the pending `set-categories` this edit would replace or cancel,
+   * and the edit holds when the replayed record (`replayedCategoriesOf`, gone
+   * cards included) gives the card the categories asked for. A card with no
+   * line takes the edit too, as a dormant event.
    */
   setCategories(cardName: string, categories: readonly CardCategory[]): LatestOutcome
   /** `edit.cardId` is filled as for the latest-wins setters. */
@@ -290,11 +301,15 @@ export function createEditTransaction<TData, TCardEntry>(
     get changes() {
       return current.log.changes
     },
+    get liveChanges() {
+      return liveChangesOf(current, ops)
+    },
     get listLabels() {
       return current.listLabels
     },
     sectionOrder: () => sectionOrderOf(current, ops),
-    categoriesRecord: () => categoriesRecordOf(current),
+    liveCategories: () => liveCategoriesOf(current, ops),
+    replayedCategories: () => replayedCategoriesOf(current),
 
     allocateId: () => take(allocateCardId(current)),
     addChange: (change, apply) => record(change, { apply }),
@@ -416,7 +431,7 @@ export function createEditTransaction<TData, TCardEntry>(
             )
           },
           holds: (after) =>
-            sameCardCategories(cardCategoriesOf(categoriesRecordOf(after), cardName), categories),
+            sameCardCategories(cardCategoriesOf(replayedCategoriesOf(after), cardName), categories),
         }),
       ),
     setTags: (edit) =>

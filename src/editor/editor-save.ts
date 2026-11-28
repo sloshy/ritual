@@ -7,17 +7,23 @@
  * out any the engine refuses. While the request is out the sent changes are
  * frozen: an edit that takes one back is recorded as a change of its own. Edits
  * made meanwhile stay pending and are replayed over what was saved; a save is
- * an undo boundary.
+ * an undo boundary. A dormant `set-categories` (its card has no line) is not
+ * sent; a landed save leaves every on-screen card's categories as they were
+ * ({@link settledCategoryLog}).
  */
 
 import type { ChangeEvent } from '../changes/change-event'
-import { replaySectionOrder } from '../changes/change-event'
+import { createSetCategoriesChange, replaySectionOrder } from '../changes/change-event'
+import { foldCategoryCardName } from '../card/card-categories'
 import { applyChangesCollectingMisses, type UnmatchedChange } from '../changes/apply-batch'
 import type { SaveEffect } from '../changes/save-effects'
 import { allocateId, claimId, clonePool, type ReadonlyCardIdPool } from '../card/card-id'
-import { applyCategoryChangesToRecord } from '../list/card-categories-record'
+import {
+  applyCategoryChangesToRecord,
+  type CardCategoriesRecord,
+} from '../list/card-categories-record'
 import { recordWithoutCardNames } from './category-edits'
-import { NO_FROZEN_CHANGES, dropChanges, loadChanges } from './change-log'
+import { NO_FROZEN_CHANGES, dropChanges, loadChanges, type ChangeLog } from './change-log'
 import {
   planArtFlush,
   renumberStagedArt,
@@ -29,7 +35,10 @@ import {
 import {
   NO_IN_FLIGHT_IDS,
   carriedLineIds,
+  dormantChangeIds,
+  foldedLineNames,
   poolAfterLines,
+  replayedCategoriesOf,
   replayOver,
   replayStep,
   type EditorModelOps,
@@ -45,7 +54,10 @@ export type SaveTicket<TData> = {
   readonly slug: string
   readonly contentHash: string
   readonly continueSession: boolean
-  /** The events posted: the pending list at begin minus what the replay refused. Never empty. */
+  /**
+   * The events posted: the pending list at begin minus what the replay refused
+   * and minus the dormant events. Never empty.
+   */
   readonly sent: readonly ChangeEvent[]
   /** The baseline with `sent` applied: the next baseline when the save lands. */
   readonly replayed: TData
@@ -55,7 +67,11 @@ export type SaveTicket<TData> = {
 
 export type BeginSaveOutcome<TData> =
   | { kind: 'ready'; ticket: SaveTicket<TData> }
-  /** Nothing is pending, or everything pending was refused (and has been dropped from the returned state). */
+  /**
+   * Nothing is pending (the state comes back by identity), or everything
+   * pending was refused (and has been dropped from the returned state) or is
+   * dormant (and stays).
+   */
   | ({ kind: 'nothing-to-save' } & ReplayDrop)
   /** A save of this load is already out: the state is returned as it was. */
   | { kind: 'saving' }
@@ -67,24 +83,29 @@ export type BeginSaveOutcome<TData> =
  * it was (data, log, pool and art by
  * identity: the caller publishes nothing else before its request) beside a
  * ticket; the changes the replay refused are dropped at settle, whatever the
- * answer. With nothing to post, the refused changes are dropped from the
- * returned state now. While a save is out, another does not begin. A list with
- * every line removed saves like any other.
+ * answer. The dormant events are neither sent nor frozen: they stay pending.
+ * With nothing to post, the refused changes are dropped from the returned
+ * state now, and with none refused either the state comes back by identity.
+ * While a save is out, another does not begin. A list with every line removed
+ * saves like any other.
  */
 export function beginSave<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
   ops: EditorModelOps<TData>,
 ): Step<TData, TCardEntry, BeginSaveOutcome<TData>> {
   if (state.saving) return { state, outcome: { kind: 'saving' } }
-  if (state.log.changes.length === 0) {
-    return { state, outcome: { kind: 'nothing-to-save', refused: [] } }
-  }
   const checked = applyChangesCollectingMisses(state.baseline, state.log.changes, ops.applyChange, {
     listLabels: state.listLabels,
   })
   const refusedIds = new Set(checked.unmatched.map((item) => item.change.id))
-  const sent = state.log.changes.filter((change) => !refusedIds.has(change.id))
+  const dormant = dormantChangeIds(ops, checked.data, state.log.changes)
+  const sent = state.log.changes.filter(
+    (change) => !refusedIds.has(change.id) && !dormant.has(change.id),
+  )
   if (sent.length === 0) {
+    if (refusedIds.size === 0) {
+      return { state, outcome: { kind: 'nothing-to-save', refused: [] } }
+    }
     const step = replayStep(state, ops, state.log, false)
     return { state: step.state, outcome: { kind: 'nothing-to-save', refused: step.refused } }
   }
@@ -265,6 +286,57 @@ export function planSaveArtFlush<TData>(
   return planArtFlush(state.art, plan.effects, held)
 }
 
+/**
+ * The pending list a landed save leaves, with its category events settled.
+ * The invariant: a landed save does not change the categories of any card
+ * that has a line on screen, and what stays pending is the least that keeps it
+ * so over the new baseline. By folded card name, for the `set-categories`
+ * events of `log` (the pending list replayed over the saved file):
+ *
+ * - a name with a line in the saved file (`inFile`, its folded line names):
+ *   its events stay as they are. They were all recorded after the sent ones;
+ *   a name off the screen only through a removal the save did not send keeps
+ *   its events, dormant.
+ * - a name with no line in the file nor on screen (`data`): its events go.
+ *   The save pruned the name and nothing shows it.
+ * - a name with no line in the file but a line on screen (removed, the
+ *   removal sent, re-added while the save was out): to the server it is a new
+ *   card holding nothing. Its events go, and when it holds categories in
+ *   `before` (the replayed record of the state the save is settled on) one
+ *   new `set-categories` carrying them, spelled as `before` spells the name,
+ *   is appended at the end. This holds for a name with no pending event too.
+ *
+ * Pure apart from the new event's id and timestamp.
+ */
+export function settledCategoryLog<TData, TCardEntry>(
+  ops: EditorModelOps<TData>,
+  before: CardCategoriesRecord,
+  inFile: ReadonlySet<string>,
+  data: TData,
+  log: ChangeLog<TCardEntry>,
+): ChangeLog<TCardEntry> {
+  const onScreen = foldedLineNames(ops, data)
+  const dropped = new Set(
+    log.changes
+      .filter(
+        (change) =>
+          change.action === 'set-categories' && !inFile.has(foldCategoryCardName(change.cardName)),
+      )
+      .map((change) => change.id),
+  )
+  const appended: ChangeEvent[] = []
+  for (const key of onScreen) {
+    if (inFile.has(key)) continue
+    const entry = before.cards.get(key)
+    if (entry === undefined || entry.categories.length === 0) continue
+    appended.push(createSetCategoriesChange(entry.name, entry.categories))
+  }
+  const kept = dropChanges(log, dropped)
+  return appended.length === 0
+    ? kept
+    : { changes: [...kept.changes, ...appended], undoStack: kept.undoStack }
+}
+
 /** The commit's answer, as far as the model reads it. */
 export type SaveResult =
   | {
@@ -282,7 +354,10 @@ export type SettleSaveOutcome =
   | { kind: 'failed'; droppedRefused: number }
   | ({
       kind: 'saved'
-      /** Edits made while the request was out; still pending, replayed over the new baseline. */
+      /**
+       * The live changes left pending (edits made while the request was out,
+       * replayed over the new baseline); a kept dormant event is not counted.
+       */
       stillPending: number
       droppedRefused: number
       /**
@@ -298,9 +373,12 @@ export type SettleSaveOutcome =
  * replays whatever is still pending over it — the edits made while the request
  * was out — so with nothing left the data is the new baseline. An in-flight
  * edit that took a sent change back is one of them, and the next save sends
- * it. A failed save leaves the sent changes pending beside the in-flight ones,
- * as they were recorded. Every answer for this load clears `saving` and
- * empties `inFlightIds` and `sentChangeIds`.
+ * it. The category events left are then settled so that no card with a line
+ * on screen changes what it holds ({@link settledCategoryLog}). `stillPending`
+ * counts the live changes. A failed save leaves the sent
+ * changes pending beside the in-flight ones, as they were recorded, and drops
+ * no dormant event. Every answer for this load clears `saving` and empties
+ * `inFlightIds` and `sentChangeIds`.
  *
  * A failed save collapses nothing: an in-flight edit of a field the save was
  * sending leaves two pending events for it, both sent by the next save as
@@ -351,16 +429,18 @@ export function settleSave<TData, TCardEntry>(
     baseline = ops.renumberLine(baseline, line.from, line.to, line.cardName)
   }
   const replayed = replayOver(baseline, state.listLabels, ops, loadChanges(remaining))
+  const inFile = foldedLineNames(ops, baseline)
+  const log = settledCategoryLog(
+    ops,
+    replayedCategoriesOf(state),
+    inFile,
+    replayed.data,
+    replayed.log,
+  )
+  const dormant = dormantChangeIds(ops, replayed.data, log.changes)
   // Lines the replay over the saved baseline no longer holds give their ids back.
   const pool = clonePool(
-    poolAfterLines(
-      ops,
-      state.data,
-      replayed.data,
-      plan.pool,
-      replayed.log.changes,
-      NO_IN_FLIGHT_IDS,
-    ).pool,
+    poolAfterLines(ops, state.data, replayed.data, plan.pool, log.changes, NO_IN_FLIGHT_IDS).pool,
   )
   for (const id of ops.cardNamesById(replayed.data).keys()) claimId(pool, id)
   // Every number the file holds stays claimed, even when no line here carries
@@ -370,7 +450,8 @@ export function settleSave<TData, TCardEntry>(
     if (effect.action !== 'removed') claimId(pool, effect.cardId)
     if (effect.previousCardId !== undefined) claimId(pool, effect.previousCardId)
   }
-  const stillPending = replayed.log.changes.length
+  // The live changes: a kept dormant event is not pending until its card has a line.
+  const stillPending = log.changes.filter((change) => !dormant.has(change.id)).length
   // The server renumbers a line only when two claimed one `&N`; the editor's
   // copy still holds the old number, and only a re-read with nothing pending
   // fixes it — so a renumbering with edits pending is owed to a later settle.
@@ -382,13 +463,15 @@ export function settleSave<TData, TCardEntry>(
       ...settled,
       baseline,
       data: replayed.data,
-      log: replayed.log,
+      log,
       pool,
       baselineSectionOrder: replaySectionOrder(state.baselineSectionOrder, ticket.sent),
-      // The server's word wins on pruning: names it dropped are gone from the file.
+      // The answer's prunes also name what the other lists a cross-list move
+      // rewrote pruned: only a name this saved file holds no line of leaves
+      // this baseline.
       baselineCategories: recordWithoutCardNames(
         applyCategoryChangesToRecord(state.baselineCategories, ticket.sent),
-        result.prunedCategories,
+        result.prunedCategories.filter((name) => !inFile.has(foldCategoryCardName(name))),
       ),
       contentHash: result.contentHash,
       hasSavedThisSession: true,

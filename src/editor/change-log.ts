@@ -3,6 +3,12 @@
  * value. Every function takes a log and returns the next one; nothing here
  * writes to a log it was given. The editor model (`editor-model.ts`) keeps the
  * log beside the data it describes.
+ *
+ * The gone-card category fold ({@link foldGoneCardCategories}, an entry's
+ * `displacedChanges` and `revivedChanges`) is the `useCardChanges` shell's
+ * path, for the hosts that call it. The editor model never folds: it keeps a
+ * gone card's `set-categories` in the pending list, dormant, so those fields
+ * are never set on a model state.
  */
 
 import type { ArtRestore } from './pending-art'
@@ -32,14 +38,17 @@ export type UndoEntry<T = unknown> = {
    * `set-categories` events folded out of the pending list because this
    * operation took the last line of their card's name — the web half of the
    * CLI's `FoldOptions.goneCardName` (`src/commands/session/edit-undo.ts`).
-   * Restored verbatim when this entry is undone.
+   * Restored verbatim when this entry is undone. Set only by the shell's fold
+   * ({@link foldGoneCardCategories}); the editor model keeps such events
+   * pending, dormant.
    */
   displacedChanges?: ChangeEvent[]
   /**
    * The events this operation brought back into the pending list from the
    * displaced changes of the change it cancelled (a re-add that cancels a
    * removal brings back what the removal folded). Undoing this entry takes
-   * them out again and files them back on that change's entry.
+   * them out again and files them back on that change's entry. The shell's
+   * path only, as for `displacedChanges`.
    */
   revivedChanges?: ChangeEvent[]
   /**
@@ -91,11 +100,11 @@ export const NO_FROZEN_CHANGES: ReadonlySet<string> = Object.freeze(new Set<stri
  * naming both halves. A change whose id is in `frozen` (one a save is sending)
  * is never taken out: an opposite of it is appended like any other edit. A
  * cancelled change whose own undo entry holds displaced events (a removal that
- * folded its card's `set-categories`) gives them back: they return to the
- * pending list where the cancelled change stood, and leave that entry
- * (`revivedChanges`). Known gap: they come back after anything recorded
- * between them and the removal (a category rename), not before it (bug list
- * "bugs to fix before done", entry 19, which replaces this fold).
+ * folded its card's `set-categories` on the shell's path) gives them back:
+ * they return to the pending list where the cancelled change stood, and leave
+ * that entry (`revivedChanges`). Known gap on that path: they come back after
+ * anything recorded between them and the removal (a category rename), not
+ * before it. The editor model never folds, so its entries hold none.
  */
 export function recordChange<T>(
   log: ChangeLog<T>,
@@ -331,10 +340,9 @@ export function recordTagEdit<T>(
  * the event that followed it (`cancelledBefore`; appended when the entry names
  * none or that event is no longer pending), and any displaced changes return,
  * appended: undo is last-in-first-out, so nothing recorded after this entry is
- * still pending. Known gap: they come back after anything recorded between
- * them and this entry's change (a category rename), not before it (bug list
- * "bugs to fix before done", entry 19, which replaces this fold). Null when
- * the stack is empty.
+ * still pending. Known gap on the shell's path, the only one that folds: they
+ * come back after anything recorded between them and this entry's change (a
+ * category rename), not before it. Null when the stack is empty.
  */
 export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
   const entry = log.undoStack.at(-1)
@@ -371,10 +379,11 @@ export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
 }
 
 /**
- * Drop pending changes by id — the ones a replay could not apply. Undo entries
- * naming a dropped change in either slot go with it, and a dropped change is
- * taken out of every entry's displaced changes. Returns `log` itself for an
- * empty set.
+ * Drop pending changes by id — the ones a replay could not apply, or a landed
+ * save's still-dormant category events. Undo entries naming a dropped change
+ * in either slot go with it, and a dropped change is taken out of every
+ * entry's displaced and revived changes (set on the shell's path only).
+ * Returns `log` itself for an empty set.
  */
 export function dropChanges<T>(log: ChangeLog<T>, changeIds: ReadonlySet<string>): ChangeLog<T> {
   if (changeIds.size === 0) return log
@@ -420,25 +429,13 @@ function withoutChangesIn<T>(
 }
 
 /**
- * Drop the pending `set-categories` events for `cardName` — a card whose last
- * line a step that pushes no undo entry of its own took away — with every undo
- * entry naming one (`dropChanges`). Returns `log` itself when nothing matches.
- */
-export function dropGoneCardCategories<T>(log: ChangeLog<T>, cardName: string): ChangeLog<T> {
-  const key = foldCategoryCardName(cardName)
-  return dropChanges(
-    log,
-    new Set(log.changes.filter((change) => isSetCategoriesFor(change, key)).map((c) => c.id)),
-  )
-}
-
-/**
- * Fold the pending `set-categories` events for `cardName` out of the pending
- * list, attaching them to the last undo entry — the removal or move that took
- * the list's last line of that name. A `set-categories` carries no `cardId`, so
- * an id-keyed cancel can never reach it. With no entry to attach to, the events
- * still leave (the card is gone); they simply cannot be restored. Returns `log`
- * itself when nothing matches.
+ * The `useCardChanges` shell's path: fold the pending `set-categories` events
+ * for `cardName` out of the pending list, attaching them to the last undo
+ * entry — the removal or move that took the list's last line of that name.
+ * The editor model never calls it: it keeps those events pending, dormant. A
+ * `set-categories` carries no `cardId`, so an id-keyed cancel can never reach
+ * it. With no entry to attach to, the events still leave (the card is gone);
+ * they simply cannot be restored. Returns `log` itself when nothing matches.
  */
 export function foldGoneCardCategories<T>(log: ChangeLog<T>, cardName: string): ChangeLog<T> {
   const key = foldCategoryCardName(cardName)

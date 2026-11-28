@@ -337,7 +337,7 @@ describe('a replacement put in place must take effect', () => {
     tx.addChange({ action: 'rename-category', category: 'Burn', newCategory: 'Fire' })
 
     expect(tx.setCategories('Sol Ring', ['Burn']).kind).toBe('recorded')
-    expect(tx.categoriesRecord().cards.get('sol ring')?.categories).toEqual(['Burn'])
+    expect(tx.liveCategories().cards.get('sol ring')?.categories).toEqual(['Burn'])
     expect(tx.changes.map((c) => c.action)).toEqual(['rename-category', 'set-categories'])
   })
 })

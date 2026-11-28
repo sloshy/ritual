@@ -3,7 +3,6 @@ import {
   EMPTY_CHANGE_LOG,
   consolidateUnfrozen,
   dropChanges,
-  dropGoneCardCategories,
   foldGoneCardCategories,
   loadChanges,
   popUndo,
@@ -427,23 +426,6 @@ describe('foldGoneCardCategories', () => {
 
     expect(foldGoneCardCategories(log, 'Rhystic Study')).toBe(log)
     expect(log.undoStack[0]).not.toHaveProperty('displacedChanges')
-  })
-})
-
-describe('dropGoneCardCategories', () => {
-  test('drops the name’s set-categories and their undo entries, filing nothing', () => {
-    const assigned = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
-    const unrelated = recordAll(assigned, { action: 'add-section', section: 'Trades' })
-    const dropped = dropGoneCardCategories(unrelated, 'sol ring')
-
-    expect(dropped.changes.map((c) => c.action)).toEqual(['add-section'])
-    expect(dropped.undoStack).toHaveLength(1)
-    expect(dropped.undoStack[0]).not.toHaveProperty('displacedChanges')
-  })
-
-  test('matching nothing returns the log itself', () => {
-    const log = recordAll(EMPTY_CHANGE_LOG, { action: 'add-section', section: 'Trades' })
-    expect(dropGoneCardCategories(log, 'Sol Ring')).toBe(log)
   })
 })
 

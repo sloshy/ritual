@@ -2,12 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import {
   adoptMetadata,
   allocateCardId,
-  categoriesRecordOf,
+  liveCategoriesOf,
   NO_IN_FLIGHT_IDS,
   createEditorState,
   discard,
   importChanges,
   isDirty,
+  liveChangesOf,
   recordEvent,
   recordTags,
   latestEditFor,
@@ -27,7 +28,6 @@ import {
 import { NO_ART_FLUSH, stagedArtOf } from '../../../src/editor/editor-art'
 import { createEditTransaction } from '../../../src/editor/edit-transaction'
 import { addCopies, removeCategory } from '../../../src/editor/edit-gestures'
-import { categoryManagerOrder } from '../../../src/editor/category-edits'
 import { structurallyEqual } from '../../../src/editor/same-lines'
 import { loadChanges } from '../../../src/editor/change-log'
 import {
@@ -58,7 +58,7 @@ import {
   deckOf,
   deepFreeze,
   expectArtFollowsLines,
-  expectDataIsReplay,
+  expectModelInvariants,
   expectPoolCoversLines,
   flatEntries,
   flatLoad,
@@ -83,16 +83,6 @@ import {
  */
 
 type FlatState = EditorState<FlatData, FlatData[number]>
-
-/** Both line invariants, and that the data is the replay of the log. */
-function expectConsistent<TData extends FlatData | DeckData>(
-  state: EditorState<TData, unknown>,
-  ops: EditorModelOps<TData>,
-): void {
-  expectDataIsReplay(state, ops)
-  expectPoolCoversLines(state, ops)
-  expectArtFollowsLines(state, ops)
-}
 
 /** Remove a flat entry as the flat controller does: the event carries the printing, the apply its file position. */
 function removeEntry(state: FlatState, cardId: number) {
@@ -146,7 +136,7 @@ describe('createEditorState', () => {
     // The gap the lines leave is what the next card gets.
     expect(allocateCardId(state).outcome).toBe(2)
     expect(state.baselineSectionOrder).toEqual(['Main', 'Binder'])
-    expect(categoriesRecordOf(state).cards.get('sol ring')?.categories).toEqual(['Ramp'])
+    expect(liveCategoriesOf(state, FLAT).cards.get('sol ring')?.categories).toEqual(['Ramp'])
     expect(state.listLabels).toEqual(['trade'])
     expect(state.contentHash).toBe('abc')
     expect(state.load.slug).toBe('test-list')
@@ -158,7 +148,7 @@ describe('createEditorState', () => {
     expect(state.inFlightIds).toBe(NO_IN_FLIGHT_IDS)
     expect(state.art.saved.get(4)).toEqual(RING)
     expect([...state.art.savedIds]).toEqual([1, 4])
-    expect(isDirty(state)).toBe(false)
+    expect(isDirty(state, FLAT)).toBe(false)
   })
 
   test('marks every load with a fresh marker, even for the same load', () => {
@@ -172,13 +162,13 @@ describe('recorded edits', () => {
     const state = binderState()
     const step = recordEvent(state, FLAT, { record: BRAINSTORM })
 
-    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [], goneCardNames: [] })
+    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
     if (step.outcome.kind !== 'recorded') throw new Error('unreachable')
     expect(step.state.log.changes).toEqual([step.outcome.change])
     expect(step.state.data.map((e) => e.name)).toEqual(['Lightning Bolt', 'Sol Ring', 'Brainstorm'])
     // An id the pool never handed out is claimed once its line exists.
     expect(poolIds(step.state)).toEqual([1, 2, 3])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('a set-finish applies the very event it records', () => {
@@ -190,7 +180,7 @@ describe('recorded edits', () => {
     if (step.outcome.kind !== 'recorded') throw new Error('unreachable')
     expect(step.state.log.changes).toEqual([step.outcome.change])
     expect(step.state.data.find((e) => e.cardId === 2)?.finish).toBe('foil')
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 })
 
@@ -290,7 +280,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
     expect(replayOf(step.state, FLAT).find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
     // With the un-foil pending, the original is still the add's value.
     expect(original(step.state)).toBe('foil')
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('B3: re-adding a removed line restores the line the file has, note and position', () => {
@@ -307,7 +297,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
     expect(step.state.data[0]?.note).toBe('mint')
     // The id drawn for the re-add is the line's, which came back.
     expect(poolIds(step.state)).toEqual([1, 2])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('restoring a finish while a pending set-printing also set it shows the replay', () => {
@@ -331,7 +321,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
 
     expect(step.outcome.kind).toBe('cancelled')
     expect(step.state.data.find((e) => e.cardId === 2)?.finish).toBe('etched')
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('a latest-wins edit that replaces a pending one aimed elsewhere replays', () => {
@@ -348,7 +338,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
     // No id: the transaction aims it at the name's first line, &3.
     tx.setPrinting('Sol Ring', { set: 'm21', collectorNumber: '252' })
 
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
     expect(tx.data.map((e) => [e.cardId, e.set])).toEqual([
       [3, 'm21'],
       [4, 'cmr'],
@@ -392,7 +382,7 @@ describe('an apply other than the event is taken only when the event leaves the 
 
     expect(step.outcome.kind).toBe('recorded')
     expect(step.state.data.map((e) => e.finish)).toEqual(['nonfoil'])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('is taken when the lines are interchangeable, whichever position goes', () => {
@@ -400,7 +390,7 @@ describe('an apply other than the event is taken only when the event leaves the 
 
     expect(step.outcome.kind).toBe('recorded')
     expect(step.state.data).toHaveLength(1)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('is taken when the removal cancels the add of the very line it takes', () => {
@@ -413,7 +403,7 @@ describe('an apply other than the event is taken only when the event leaves the 
     expect(step.outcome.kind).toBe('cancelled')
     expect(step.state.data.map((e) => e.finish)).toEqual(['foil'])
     expect(step.state.log.changes).toEqual([])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('is refused when the removal would cancel the add of another line', () => {
@@ -453,7 +443,7 @@ describe('an apply other than the event is taken only when the event leaves the 
 
     expect(step.outcome.kind).toBe('recorded')
     expect(step.state.data.map((e) => e.name)).toEqual(['Sol Ring', 'Lightning Bolt'])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 })
 
@@ -500,47 +490,6 @@ describe('structurallyEqual', () => {
   })
 })
 
-describe('a re-add that cancels a removal brings back what the removal folded (D1)', () => {
-  test('the revived categories go where the removal stood, before a later rename', () => {
-    const tx = createEditTransaction(binderState(), FLAT)
-    tx.setCategories('Sol Ring', ['Burn'])
-    tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 })
-    tx.addChange({ action: 'rename-category', category: 'Burn', newCategory: 'Fire' })
-
-    expect(tx.addCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 }).kind).toBe('cancelled')
-    expect(tx.changes.map((c) => c.action)).toEqual(['set-categories', 'rename-category'])
-    const record = tx.categoriesRecord()
-    expect(record.cards.get('sol ring')?.categories).toEqual(['Fire'])
-    expect(categoryManagerOrder(record)).not.toContain('Burn')
-    expectConsistent(tx.state, FLAT)
-  })
-
-  test('brings back the categories the removal folded, and undo folds them again', () => {
-    const tx = createEditTransaction(binderState(), FLAT)
-    tx.setCategories('Sol Ring', ['Ramp'])
-    const sol = { set: 'c21', collectorNumber: '263', cardId: 2 }
-    tx.removeCard('Sol Ring', sol)
-    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
-
-    expect(tx.addCard('Sol Ring', sol).kind).toBe('cancelled')
-    expect(withoutStamps(tx.changes)).toEqual([
-      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp'] },
-    ])
-    expect(tx.data.map((e) => e.name)).toEqual(['Lightning Bolt', 'Sol Ring'])
-    expect(categoriesRecordOf(tx.state).cards.get('sol ring')?.categories).toEqual(['Ramp'])
-    expectConsistent(tx.state, FLAT)
-
-    // Undoing the re-add takes the line and its categories away again ...
-    expect(tx.undo().kind).toBe('undone')
-    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
-    expectConsistent(tx.state, FLAT)
-    // ... and undoing the removal brings both back.
-    expect(tx.undo().kind).toBe('undone')
-    expect(tx.changes.map((c) => c.action)).toEqual(['set-categories'])
-    expectConsistent(tx.state, FLAT)
-  })
-})
-
 describe('line effects (D10, I1, I2)', () => {
   test('removing a flat entry releases its id, which the next add gets', () => {
     const step = removeEntry(binderState(), 1)
@@ -548,7 +497,7 @@ describe('line effects (D10, I1, I2)', () => {
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [1] })
     expect(poolIds(step.state)).toEqual([2])
     expect(allocateCardId(step.state).outcome).toBe(1)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('decrementing a deck line of quantity 2 releases nothing', () => {
@@ -557,9 +506,9 @@ describe('line effects (D10, I1, I2)', () => {
       record: { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
     })
 
-    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [], goneCardNames: [] })
+    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
     expect(poolIds(step.state)).toEqual([1])
-    expectConsistent(step.state, DECK)
+    expectModelInvariants(step.state, DECK)
   })
 
   test('B1: decrementing one of two lines of a card frees neither id', () => {
@@ -575,7 +524,7 @@ describe('line effects (D10, I1, I2)', () => {
     expect(step.state.data.sections.map((s) => s.cards[0]?.quantity)).toEqual([1, 1])
     // The next card added is given a number no line holds.
     expect(allocateCardId(step.state).outcome).toBe(3)
-    expectConsistent(step.state, DECK)
+    expectModelInvariants(step.state, DECK)
   })
 
   test('taking a deck line’s last copy releases its id, which the next add gets', () => {
@@ -587,9 +536,9 @@ describe('line effects (D10, I1, I2)', () => {
       record: { action: 'remove', cardName: 'Sol Ring', cardId: 2 },
     })
 
-    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [2], goneCardNames: [] })
+    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [2] })
     expect(allocateCardId(step.state).outcome).toBe(2)
-    expectConsistent(step.state, DECK)
+    expectModelInvariants(step.state, DECK)
   })
 
   test('an id a pending add still carries stays claimed after its line leaves (I2)', () => {
@@ -609,36 +558,7 @@ describe('line effects (D10, I1, I2)', () => {
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
     expect(step.state.log.changes.map((c) => c.action)).toEqual(['add', 'add-tag', 'remove'])
     expect(poolIds(step.state)).toEqual([1, 2, 7])
-    expectConsistent(step.state, FLAT)
-  })
-
-  test("removing a name's last line folds its pending categories onto the removal", () => {
-    const categorized = recordLatestEdit(binderState(), FLAT, (changes) =>
-      consolidateSetCategories(changes, 'Sol Ring', ['Ramp'], undefined),
-    ).state
-    const step = removeEntry(categorized, 2)
-
-    expect(step.outcome).toMatchObject({ kind: 'recorded', goneCardNames: ['Sol Ring'] })
-    expect(step.state.log.changes.map((c) => c.action)).toEqual(['remove'])
-    expect(step.state.log.undoStack.at(-1)?.displacedChanges).toMatchObject([
-      { action: 'set-categories', cardName: 'Sol Ring' },
-    ])
-    expectConsistent(step.state, FLAT)
-  })
-
-  test('removing one of two lines of a name folds nothing', () => {
-    const data = flatEntries(
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 },
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2 },
-    )
-    const start = stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT)
-    const categorized = recordLatestEdit(start, FLAT, (changes) =>
-      consolidateSetCategories(changes, 'Sol Ring', ['Ramp'], undefined),
-    ).state
-    const step = removeEntry(categorized, 2)
-
-    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [2], goneCardNames: [] })
-    expect(step.state.log.changes.map((c) => c.action)).toEqual(['set-categories', 'remove'])
+    expectModelInvariants(step.state, FLAT)
   })
 })
 
@@ -652,7 +572,7 @@ describe('staged art follows its line (I3)', () => {
 
     tx.undo()
     expect(stagedArtOf(tx.state.art, 2)).toEqual(BOLT_ART)
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
   })
 
   test('art staged on an added line and then removed does not reach the card an import gives its id', () => {
@@ -668,7 +588,7 @@ describe('staged art follows its line (I3)', () => {
 
     expect(tx.data.find((e) => e.cardId === id)?.name).toBe('Ponder')
     expect(stagedArtOf(tx.state.art, id)).toBeUndefined()
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
   })
 
   test('an import keeps art on an unchanged baseline line and drops art on an id that now names another card', () => {
@@ -696,7 +616,7 @@ describe('staged art follows its line (I3)', () => {
 
     expect(stagedArtOf(tx.state.art, 3)).toBeUndefined()
     expect(stagedArtOf(tx.state.art, 2)).toEqual(BOLT_ART)
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
   })
 
   test('an import that hands a saved-art id to another card stages a clear for it', () => {
@@ -760,7 +680,7 @@ describe('staged art follows its line (I3)', () => {
 
     expect(step.state.data.find((e) => e.cardId === 2)?.name).toBe('Sol Ring')
     expect(step.state.art.staged.size).toBe(0)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('an import that leaves a saved-art id on the same card stages nothing', () => {
@@ -784,7 +704,7 @@ describe('staged art follows its line (I3)', () => {
 
     // The undo leaves the later edit alone, but the line it was for is gone.
     expect(stagedArtOf(tx.state.art, 3)).toBeUndefined()
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
   })
 
   test('undoing a later edit leaves an add’s re-staged art standing on its line', () => {
@@ -817,7 +737,7 @@ describe('undo', () => {
     expect(poolIds(back)).toEqual([1, 2])
     // The entry keeps the editor's card type: what the removal took is readable as-is.
     expect(outcome.entry.removedCardData?.note).toBe('mint')
-    expectConsistent(back, FLAT)
+    expectModelInvariants(back, FLAT)
   })
 
   test('undoing a move-from reclaims the card id, as undoing a removal does', () => {
@@ -829,7 +749,7 @@ describe('undo', () => {
 
     expect(outcome.claimedIds).toEqual([2])
     expect(poolIds(state)).toEqual([1, 2])
-    expectConsistent(state, FLAT)
+    expectModelInvariants(state, FLAT)
   })
 
   test('undoing an add frees its id', () => {
@@ -839,7 +759,7 @@ describe('undo', () => {
 
     expect(outcome.releasedIds).toEqual([3])
     expect(poolIds(state)).toEqual([1, 2])
-    expectConsistent(state, FLAT)
+    expectModelInvariants(state, FLAT)
   })
 
   test('undoing an add whose line is still there (an increment) releases nothing', () => {
@@ -852,7 +772,7 @@ describe('undo', () => {
     expect(outcome.releasedIds).toEqual([])
     expect(state.data.sections[0]?.cards[0]?.quantity).toBe(1)
     expect(poolIds(state)).toEqual([4])
-    expectConsistent(state, DECK)
+    expectModelInvariants(state, DECK)
   })
 
   test('restoring a decrement the line outlives (its cancelling add undone) releases nothing', () => {
@@ -871,7 +791,7 @@ describe('undo', () => {
     expect(outcome.releasedIds).toEqual([])
     expect(outcome.claimedIds).toEqual([])
     expect(state.data.sections[0]?.cards[0]?.quantity).toBe(2)
-    expectConsistent(state, DECK)
+    expectModelInvariants(state, DECK)
   })
 
   test('undoing a move-to that merged onto a line still in the list releases nothing', () => {
@@ -883,7 +803,7 @@ describe('undo', () => {
 
     expect(outcome.releasedIds).toEqual([])
     expect(outcome.claimedIds).toEqual([])
-    expectConsistent(state, DECK)
+    expectModelInvariants(state, DECK)
   })
 
   test('restoring a removal whose line is gone releases its id', () => {
@@ -900,7 +820,7 @@ describe('undo', () => {
 
     expect(outcome.releasedIds).toEqual([1])
     expect(poolIds(state)).toEqual([2])
-    expectConsistent(state, FLAT)
+    expectModelInvariants(state, FLAT)
   })
 
   test('undoing a removal that cancelled a pending add reclaims the add’s id', () => {
@@ -914,7 +834,7 @@ describe('undo', () => {
     expect(outcome.claimedIds).toEqual([3])
     expect(state.data.map((e) => e.cardId)).toEqual([1, 2, 3])
     expect(poolIds(state)).toEqual([1, 2, 3])
-    expectConsistent(state, FLAT)
+    expectModelInvariants(state, FLAT)
   })
 
   test('one copy of a multi-copy deck add keeps the shared id until the last copy goes', () => {
@@ -931,7 +851,7 @@ describe('undo', () => {
     const last = undone(second.state, DECK)
     expect(last.outcome.releasedIds).toEqual([5])
     expect(last.state.data.sections[0]?.cards).toEqual([])
-    expectConsistent(last.state, DECK)
+    expectModelInvariants(last.state, DECK)
   })
 
   test('undoing a move-to releases its fresh destination id once no sibling still uses it', () => {
@@ -946,7 +866,7 @@ describe('undo', () => {
     const last = undone(first.state, DECK)
     expect(last.outcome.releasedIds).toEqual([50])
     expect(last.outcome.claimedIds).toEqual([])
-    expectConsistent(last.state, DECK)
+    expectModelInvariants(last.state, DECK)
   })
 
   test('a move-from without a cardId touches neither side of the pool', () => {
@@ -983,7 +903,7 @@ describe('undo', () => {
     expect(outcome.releasedIds).toEqual([allocated.outcome])
     expect(state.data.sections[0]?.cards).toMatchObject([{ name: 'Sol Ring', cardId: 5 }])
     expect(poolIds(state)).toEqual([5])
-    expectConsistent(state, DECK)
+    expectModelInvariants(state, DECK)
   })
 
   test('undoing a removal whose stale id fell back to a name match claims the line it took', () => {
@@ -997,7 +917,7 @@ describe('undo', () => {
 
     expect(outcome.claimedIds).toEqual([3])
     expect(poolIds(state)).toEqual([3])
-    expectConsistent(state, DECK)
+    expectModelInvariants(state, DECK)
   })
 
   test('a re-pin takes the first pin’s place, so the foil it allowed still replays after it', () => {
@@ -1025,7 +945,7 @@ describe('undo', () => {
       { action: 'set-finish', finish: 'foil' },
     ])
     expect(DECK.findFinish(repinned.state.data, 'Sol Ring', 9)).toBe('foil')
-    expectConsistent(repinned.state, DECK)
+    expectModelInvariants(repinned.state, DECK)
     // Undo returns the first pin, in its place.
     const { state: back } = undone(repinned.state, DECK)
     expect(withoutStamps(back.log.changes)).toMatchObject([
@@ -1033,7 +953,7 @@ describe('undo', () => {
       { action: 'set-finish', finish: 'foil' },
     ])
     expect(DECK.findFinish(back.data, 'Sol Ring', 9)).toBe('foil')
-    expectConsistent(back, DECK)
+    expectModelInvariants(back, DECK)
   })
 
   test('an edit of a re-added line leaves the removed line’s edit alone, and lands after the re-add', () => {
@@ -1056,7 +976,7 @@ describe('undo', () => {
 
     expect(tx.changes.map((c) => c.action)).toEqual(['set-finish', 'remove', 'add', 'set-finish'])
     expect(FLAT.findFinish(tx.data, 'Sol Ring', 2)).toBe('foil')
-    expectConsistent(tx.state, FLAT)
+    expectModelInvariants(tx.state, FLAT)
   })
 
   test('a set-section given a hand-picked original stays after a section rename it would otherwise jump', () => {
@@ -1077,7 +997,7 @@ describe('undo', () => {
     const sections = step.state.data.sections.filter((section) => section.name === 'C')
     expect(sections).toHaveLength(1)
     expect(sections[0]?.cards).toMatchObject([{ name: 'Sol Ring', cardId: 5 }])
-    expectConsistent(step.state, DECK)
+    expectModelInvariants(step.state, DECK)
   })
 
   test('moving a card into the section its own was renamed to cancels its pending move', () => {
@@ -1091,7 +1011,7 @@ describe('undo', () => {
     expect(tx.data.sections.find((section) => section.name === 'C')?.cards).toMatchObject([
       { name: 'Sol Ring', cardId: 5 },
     ])
-    expectConsistent(tx.state, DECK)
+    expectModelInvariants(tx.state, DECK)
   })
 
   test('an edit of a line made after an id-less edit of its name leaves that edit, and is appended', () => {
@@ -1123,14 +1043,15 @@ describe('undo', () => {
       'foil',
       'foil',
     ])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
-  test('undo puts a replaced event back in front of its neighbour, after a category fold moved things', () => {
+  test('undo puts a replaced event back in front of its neighbour, past a dormant category event', () => {
     // Pending: Brainstorm's categories, a pin of Sol Ring &5. Foil &5, re-pin
-    // it, remove Brainstorm's last line (folding its categories onto that
-    // undo entry), undo the removal (the categories come back at the end),
-    // undo the re-pin: the first pin returns in front of the foil it allows.
+    // it (in place), remove Brainstorm's last line (its categories go dormant
+    // where they stand, first), undo the removal, undo the re-pin: the first
+    // pin returns in front of the foil it allows, and the dormant event's
+    // place at the head of the list does not move it.
     const deck = deckOf({
       Main: [
         { quantity: 1, name: 'Brainstorm', cardId: 1 },
@@ -1157,18 +1078,25 @@ describe('undo', () => {
     const removed = recordEvent(state, DECK, {
       record: { action: 'remove', cardName: 'Brainstorm', cardId: 1 },
     })
-    expect(removed.outcome).toMatchObject({ kind: 'recorded', goneCardNames: ['Brainstorm'] })
+    expect(removed.outcome.kind).toBe('recorded')
+    expectModelInvariants(removed.state, DECK)
+    expect(removed.state.log.changes[0]).toMatchObject({ action: 'set-categories' })
+    expect(liveChangesOf(removed.state, DECK).map((c) => c.action)).toEqual([
+      'set-printing',
+      'set-finish',
+      'remove',
+    ])
     state = undone(removed.state, DECK).state
     const { state: back, outcome } = undone(state, DECK)
 
     expect(outcome.refused).toEqual([])
     expect(withoutStamps(back.log.changes)).toMatchObject([
+      { action: 'set-categories', cardName: 'Brainstorm' },
       { action: 'set-printing', set: 'c19' },
       { action: 'set-finish', finish: 'foil' },
-      { action: 'set-categories', cardName: 'Brainstorm' },
     ])
     expect(DECK.findFinish(back.data, 'Sol Ring', 5)).toBe('foil')
-    expectConsistent(back, DECK)
+    expectModelInvariants(back, DECK)
   })
 
   test('a change the replay after an undo refuses is dropped and reported', () => {
@@ -1204,7 +1132,7 @@ describe('undo', () => {
     tx.undo()
 
     expect(tx.changes).toEqual(before)
-    expectConsistent(tx.state, DECK)
+    expectModelInvariants(tx.state, DECK)
   })
 })
 
@@ -1224,7 +1152,7 @@ describe('recordTags', () => {
       { action: 'add-tag', cardName: 'Sol Ring', tag: 'staple', cardId: 2 },
     ])
     expect(step.state.log.undoStack).toHaveLength(2)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('taking back a tag added this session cancels its pending add', () => {
@@ -1311,7 +1239,7 @@ describe('importChanges', () => {
     expect(step.state.data.some((e) => e.name === 'Sol Ring')).toBe(false)
     expect(poolIds(step.state)).toEqual([1, 3])
     expect(step.state.log.undoStack).toEqual([])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('replaces pending edits: the old log and undo stack go, and a reused id is the new card’s', () => {
@@ -1327,7 +1255,7 @@ describe('importChanges', () => {
       ['Sol Ring', 2],
       ['Brainstorm', 3],
     ])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('keeps the id an imported copy that merged onto a deck line carries', () => {
@@ -1341,7 +1269,7 @@ describe('importChanges', () => {
     ])
 
     expect(step.state.data.sections[0]?.cards).toMatchObject([{ quantity: 2, cardId: 1 }])
-    expectConsistent(step.state, DECK)
+    expectModelInvariants(step.state, DECK)
   })
 
   test('is refused while a save is out', () => {
@@ -1371,7 +1299,7 @@ describe('importChanges', () => {
     const step = importChanges(settled, FLAT, forest)
 
     expect(step.state.data.find((e) => e.name === 'Forest')?.cardId).not.toBe(6)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 })
 
@@ -1391,7 +1319,7 @@ describe('restoreSession', () => {
     expect(changeCardNames(step.state.log.changes)).toEqual(['Brainstorm'])
     // The refused change's id names nothing: it is not held.
     expect(poolIds(step.state)).toEqual([1, 2, 7])
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('replaces a non-empty log', () => {
@@ -1402,7 +1330,7 @@ describe('restoreSession', () => {
 
     expect(changeCardNames(step.state.log.changes)).toEqual(['Brainstorm'])
     expect(step.state.data.some((e) => e.name === 'Sol Ring')).toBe(true)
-    expectConsistent(step.state, FLAT)
+    expectModelInvariants(step.state, FLAT)
   })
 
   test('replays in order, so a change an earlier one made possible applies', () => {
@@ -1459,7 +1387,7 @@ describe('discard', () => {
     expect(state.log.undoStack).toEqual([])
     expect(poolIds(state)).toEqual([1, 2])
     expect(state.art.staged.size).toBe(0)
-    expectConsistent(state, FLAT)
+    expectModelInvariants(state, FLAT)
   })
 
   test('returns the state itself when there is nothing to discard', () => {
@@ -1478,7 +1406,7 @@ describe('adoptMetadata', () => {
 
     const withLabels = adoptMetadata(edited, FLAT, { contentHash: 'h3', labels: ['sale'] }, true)
     expect(withLabels.listLabels).toEqual(['sale'])
-    expectConsistent(withLabels, FLAT)
+    expectModelInvariants(withLabels, FLAT)
   })
 
   test('new default labels replay the pending list, so the screen shows what the save writes', () => {

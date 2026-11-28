@@ -22,6 +22,18 @@
  * edit can neither cancel nor replace one, so an edit that takes a sent change
  * back is recorded as an event of its own, and the next save sends it.
  *
+ * A `set-categories` whose card has no line in `data` is **dormant**: it stays
+ * in the pending list where it was recorded, but it is not one of the pending
+ * changes ({@link liveChangesOf}): it does not make the list dirty, a save does
+ * not send it, and the categories record leaves it out. Dormancy is read off
+ * the data ({@link dormantChangeIds}), never stored, so however a line of that
+ * name comes back (a re-add, an undo, a cancelled removal), the event counts
+ * again from where it stands. A landed save does not change the categories of
+ * any card with a line on screen: a card's events stay while the saved file
+ * has a line of it, go when neither the file nor the screen has one (the save
+ * pruned the name), and a card back on screen that the file no longer holds
+ * gets one event carrying what it shows (`settledCategoryLog`).
+ *
  * The pool is only ever read through {@link ReadonlyCardIdPool}; every write
  * goes to a fresh clone, so an older state never sees ids from a later one.
  *
@@ -64,6 +76,7 @@ import { foldCategoryCardName } from '../card/card-categories'
 import type { CardArtRecord } from '../list/card-art'
 import {
   applyCategoryChangesToRecord,
+  pruneCardCategories,
   recordFromJson,
   type CardCategoriesJson,
   type CardCategoriesRecord,
@@ -74,8 +87,6 @@ import {
   NO_FROZEN_CHANGES,
   consolidateUnfrozen,
   dropChanges,
-  dropGoneCardCategories,
-  foldGoneCardCategories,
   loadChanges,
   popUndo,
   recordChange,
@@ -331,8 +342,86 @@ export function sectionOrderOf<TData>(
     : replaySectionOrder(state.baselineSectionOrder, state.log.changes)
 }
 
-/** The categories record: the on-disk one with the pending category events replayed. */
-export function categoriesRecordOf(state: EditorState<unknown>): CardCategoriesRecord {
+/** The folded card name of every line of `data`. Shared with `editor-save.ts`. */
+export function foldedLineNames<TData>(
+  ops: EditorModelOps<TData>,
+  data: TData,
+): ReadonlySet<string> {
+  return new Set(ops.cardNames(data).map(foldCategoryCardName))
+}
+
+/** The ids of the `set-categories` events among `changes` whose folded card name is not in `onLines`. */
+function dormantAmong(
+  onLines: ReadonlySet<string>,
+  changes: readonly ChangeEvent[],
+): ReadonlySet<string> {
+  return new Set(
+    changes
+      .filter(
+        (change) =>
+          change.action === 'set-categories' && !onLines.has(foldCategoryCardName(change.cardName)),
+      )
+      .map((change) => change.id),
+  )
+}
+
+/** `changes` without the ones `dormant` names; `changes` itself when it names none. */
+function withoutDormant(
+  changes: readonly ChangeEvent[],
+  dormant: ReadonlySet<string>,
+): readonly ChangeEvent[] {
+  return dormant.size === 0 ? changes : changes.filter((change) => !dormant.has(change.id))
+}
+
+/**
+ * The ids of the `set-categories` events among `changes` whose card has no
+ * line in `data` (by folded name): the dormant ones.
+ */
+export function dormantChangeIds<TData>(
+  ops: EditorModelOps<TData>,
+  data: TData,
+  changes: readonly ChangeEvent[],
+): ReadonlySet<string> {
+  return dormantAmong(foldedLineNames(ops, data), changes)
+}
+
+/**
+ * The pending changes: the pending list without its dormant events. What the
+ * changes badge counts, an export writes and a save sends. The pending list
+ * itself when none is dormant.
+ */
+export function liveChangesOf<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): readonly ChangeEvent[] {
+  return withoutDormant(state.log.changes, dormantChangeIds(ops, state.data, state.log.changes))
+}
+
+/**
+ * The categories record the list shows and a save writes: the on-disk one
+ * with the live category events replayed, and every stored card name with no
+ * line in the data left out, as the server's prune does (the vocabulary
+ * `order` is untouched). What the Manage list and a new category order read.
+ */
+export function liveCategoriesOf<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): CardCategoriesRecord {
+  const onLines = foldedLineNames(ops, state.data)
+  const live = withoutDormant(state.log.changes, dormantAmong(onLines, state.log.changes))
+  const record = applyCategoryChangesToRecord(state.baselineCategories, live)
+  return pruneCardCategories(record, onLines).categories
+}
+
+/**
+ * The categories record with every pending category event replayed, dormant
+ * ones included: what each card holds, a gone card's line once it comes back.
+ * What a category edit consolidates against and enumerates, and what the
+ * rename guard validates against.
+ */
+export function replayedCategoriesOf<TData>(
+  state: EditorState<TData, unknown>,
+): CardCategoriesRecord {
   return applyCategoryChangesToRecord(state.baselineCategories, state.log.changes)
 }
 
@@ -344,9 +433,12 @@ export function addedCardNamesOf<TData>(
   return addedCardNamesFrom(state.log.changes, (name) => ops.findCardId(state.baseline, name))
 }
 
-/** Whether anything is pending. */
-export function isDirty(state: EditorState<unknown>): boolean {
-  return state.log.changes.length > 0
+/** Whether anything is pending ({@link liveChangesOf}). */
+export function isDirty<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): boolean {
+  return liveChangesOf(state, ops).length > 0
 }
 
 /**
@@ -355,8 +447,11 @@ export function isDirty(state: EditorState<unknown>): boolean {
  * `undo` and `discard`, which can empty the pending list without a settle (a
  * settle reports it as `needsReload`).
  */
-export function reloadDue(state: EditorState<unknown>): boolean {
-  return state.reloadOwed && !isDirty(state)
+export function reloadDue<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): boolean {
+  return state.reloadOwed && !isDirty(state, ops)
 }
 
 // ---------------------------------------------------------------------------
@@ -366,11 +461,6 @@ export function reloadDue(state: EditorState<unknown>): boolean {
 export type LineEffects = {
   /** `&N`s whose line left the list in this step; each was released to the pool. */
   releasedIds: readonly number[]
-  /**
-   * Card names whose last line left; their pending `set-categories` were
-   * folded onto this step's undo entry, or dropped by a step that pushes none.
-   */
-  goneCardNames: readonly string[]
 }
 
 /** The engine would not take the edit: nothing was recorded and the state is unchanged. */
@@ -725,7 +815,7 @@ function fileArtRestores<TCardEntry>(
   return { changes: log.changes, undoStack: log.undoStack.with(-1, filed) }
 }
 
-/** The pool, log and art after a step moved the list from `before` to `after`, and what it did. */
+/** The pool, log and art after a step moved the list from `state.data` to `after`, and what it did. */
 type LineEffectsResult<TCardEntry> = {
   pool: ReadonlyCardIdPool
   log: ChangeLog<TCardEntry>
@@ -734,49 +824,32 @@ type LineEffectsResult<TCardEntry> = {
 }
 
 /**
- * Account for the lines a step changed: reconcile the pool with them
- * ({@link poolAfterLines}, against `log`'s pending list), drop the staged art
- * of every id that left (I3), and take the pending `set-categories` of every
- * card name whose last line left out of the pending list. With `fileOnEntry`
- * the step pushed the log's last undo entry: those events and the dropped art
- * are filed on it, so undoing the step brings them back with the line. Without
- * it the last entry belongs to an unrelated step, so the events are dropped
- * (the card has no line; the server prunes its categories).
+ * Account for the lines a step changed, from `state.data` to `after`:
+ * reconcile the pool with them ({@link poolAfterLines}, against `log`'s
+ * pending list) and drop the staged art of every id that left (I3). With
+ * `fileArtOnEntry` the step pushed the log's last undo entry: the dropped art
+ * is filed on it, so undoing the step brings it back with the line. The
+ * pending `set-categories` of a card whose last line left stay where they
+ * are, dormant.
  */
 function lineEffects<TData, TCardEntry>(
   ops: EditorModelOps<TData>,
-  before: TData,
-  after: TData,
   state: EditorState<TData, TCardEntry>,
+  after: TData,
   log: ChangeLog<TCardEntry>,
-  fileOnEntry: boolean,
+  fileArtOnEntry: boolean,
 ): LineEffectsResult<TCardEntry> {
   const { pool, releasedIds } = poolAfterLines(
     ops,
-    before,
+    state.data,
     after,
     state.pool,
     log.changes,
     state.inFlightIds,
   )
   const art = stagedArtOnLines(state.art, ops.cardNamesById(after))
-  const remaining = new Set(ops.cardNames(after).map(foldCategoryCardName))
-  const goneCardNames: string[] = []
-  const gone = new Set<string>()
-  for (const name of ops.cardNames(before)) {
-    const key = foldCategoryCardName(name)
-    if (remaining.has(key) || gone.has(key)) continue
-    gone.add(key)
-    goneCardNames.push(name)
-  }
-  let nextLog = log
-  for (const name of goneCardNames) {
-    nextLog = fileOnEntry
-      ? foldGoneCardCategories(nextLog, name)
-      : dropGoneCardCategories(nextLog, name)
-  }
-  if (fileOnEntry) nextLog = fileArtRestores(nextLog, art.restores)
-  return { pool, log: nextLog, art: art.art, effects: { releasedIds, goneCardNames } }
+  const nextLog = fileArtOnEntry ? fileArtRestores(log, art.restores) : log
+  return { pool, log: nextLog, art: art.art, effects: { releasedIds } }
 }
 
 /** The state with `data` and `log` replaced by a replay of `log`, and the step's line effects. */
@@ -788,18 +861,18 @@ export type ReplayStep<TData, TCardEntry> = {
 
 /**
  * Replay `log` over the baseline (with `listLabels`, by default the state's),
- * then account for the lines that came and went. `fileOnEntry` as for
+ * then account for the lines that came and went. `fileArtOnEntry` as for
  * {@link lineEffects}. Shared with `editor-save.ts`.
  */
 export function replayStep<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
   ops: EditorModelOps<TData>,
   log: ChangeLog<TCardEntry>,
-  fileOnEntry: boolean,
+  fileArtOnEntry: boolean,
   listLabels: readonly CardLabel[] | undefined = state.listLabels,
 ): ReplayStep<TData, TCardEntry> {
   const replayed = replayOver(state.baseline, listLabels, ops, log)
-  const lines = lineEffects(ops, state.data, replayed.data, state, replayed.log, fileOnEntry)
+  const lines = lineEffects(ops, state, replayed.data, replayed.log, fileArtOnEntry)
   return {
     state: {
       ...state,
@@ -866,7 +939,7 @@ export function recordEvent<TData, TCardEntry>(
       // The event's own result, positions included, as a replay will have it.
       applied = asRecorded
     }
-    const lines = lineEffects(ops, state.data, applied.data, state, recorded.log, true)
+    const lines = lineEffects(ops, state, applied.data, recorded.log, true)
     return {
       state: { ...state, data: applied.data, log: lines.log, pool: lines.pool, art: lines.art },
       outcome: { kind: 'recorded', change: recorded.change, ...lines.effects },
@@ -942,7 +1015,7 @@ export function recordLatest<TData, TCardEntry, A extends LatestWinsAction>(
   if (recorded.kind === 'added' && recorded.replaced === null) {
     const applied = applyOne(state, ops, recorded.change)
     if (applied.kind === 'refused') return { state, outcome: applied }
-    const lines = lineEffects(ops, state.data, applied.data, state, recorded.log, true)
+    const lines = lineEffects(ops, state, applied.data, recorded.log, true)
     return {
       state: { ...state, data: applied.data, log: lines.log, pool: lines.pool, art: lines.art },
       outcome: {
@@ -1173,8 +1246,9 @@ export function importChanges<TData, TCardEntry>(
 /**
  * Resume a change list captured from this same baseline, verbatim: every id
  * is kept as recorded. Changes the replay refuses are dropped; the pool is
- * rebuilt from the replayed lines and the ids the pending adds carry. Refused
- * while a save is out, as an import is.
+ * rebuilt from the replayed lines and the ids the pending adds carry.
+ * `restored` counts the live changes ({@link liveChangesOf}): a dormant event
+ * is restored but not counted. Refused while a save is out, as an import is.
  */
 export function restoreSession<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
@@ -1186,22 +1260,24 @@ export function restoreSession<TData, TCardEntry>(
     return { state, outcome: { kind: 'restored', restored: 0, refused: [] } }
   }
   const replayed = replayOver(state.baseline, state.listLabels, ops, loadChanges(restored))
+  const next: EditorState<TData, TCardEntry> = {
+    ...state,
+    data: replayed.data,
+    log: replayed.log,
+    pool: poolFor(ops, replayed.data, replayed.log.changes, state.inFlightIds),
+    art: stagedArtForLines(
+      state.art,
+      ops.cardNamesById(state.data),
+      ops.cardNamesById(replayed.data),
+      ops.cardNamesById(state.baseline),
+    ),
+  }
   return {
-    state: {
-      ...state,
-      data: replayed.data,
-      log: replayed.log,
-      pool: poolFor(ops, replayed.data, replayed.log.changes, state.inFlightIds),
-      art: stagedArtForLines(
-        state.art,
-        ops.cardNamesById(state.data),
-        ops.cardNamesById(replayed.data),
-        ops.cardNamesById(state.baseline),
-      ),
-    },
+    state: next,
     outcome: {
       kind: 'restored',
-      restored: replayed.log.changes.length,
+      // What the changes badge counts: the dormant events are not pending changes.
+      restored: liveChangesOf(next, ops).length,
       refused: replayed.refused,
     },
   }

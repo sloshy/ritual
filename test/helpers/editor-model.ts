@@ -7,7 +7,8 @@
 import { expect } from 'bun:test'
 import { cardNamesById, deckCardNamesById, type NamedEntryWithCardId } from '../../src/card/card-id'
 import type { Finish } from '../../src/card/finish-condition'
-import type { EditTransaction } from '../../src/editor/edit-transaction'
+import { createEditTransaction, type EditTransaction } from '../../src/editor/edit-transaction'
+import { beginSave, type SaveResult, type SaveTicket } from '../../src/editor/editor-save'
 import type { Card } from '../../src/card/card'
 import { applyChangesCollectingMisses, type MissReason } from '../../src/changes/apply-batch'
 import type {
@@ -19,6 +20,13 @@ import type {
 } from '../../src/changes/change-event'
 import type { SaveEffect } from '../../src/changes/save-effects'
 import type { CardArtRef } from '../../src/list/card-art'
+import {
+  applyCategoryChangesToRecord,
+  pruneCardCategories,
+  type CardCategoriesJson,
+  type CardCategoriesRecord,
+} from '../../src/list/card-categories-record'
+import { foldCategoryCardName } from '../../src/card/card-categories'
 import {
   applyChangeToCollection,
   toCollectionCardEntries,
@@ -334,6 +342,34 @@ export function binderEntries(): FlatData {
   )
 }
 
+/** A transaction over a fresh state of `entries`, with `categories` as the sidecar holds them. */
+export function flatTx(
+  entries: FlatData,
+  categories: CardCategoriesJson | null = null,
+): EditTransaction<FlatData, FlatData[number]> {
+  return createEditTransaction(
+    stateOf<FlatData, FlatData[number]>(flatLoad(entries, { categories }), FLAT),
+    FLAT,
+  )
+}
+
+/** The binder (Bolt `&1`, Sol Ring `&2`) with Sol Ring in Ramp and Burn, Lightning Bolt in Burn. */
+export function categorizedBinderTx(): EditTransaction<FlatData, FlatData[number]> {
+  return flatTx(binderEntries(), {
+    order: ['Ramp', 'Burn'],
+    cards: { 'Sol Ring': ['Ramp', 'Burn'], 'Lightning Bolt': ['Burn'] },
+  })
+}
+
+/** Add `cardName` in `printing` under a fresh id, asserting it is recorded (no removal it cancels). */
+export function addInAnotherPrinting<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  cardName: string,
+  printing: AddCardOptions,
+): void {
+  expect(tx.addCard(cardName, { ...printing, cardId: tx.allocateId() }).kind).toBe('recorded')
+}
+
 /** A fresh state over {@link binderEntries}. */
 export function binderState(
   ops: EditorModelOps<FlatData> = FLAT,
@@ -485,4 +521,69 @@ export function expectArtFollowsLines<TData>(
 /** The card each event names (`null` for a section or category event, or no event), in order. */
 export function changeCardNames(changes: readonly (ChangeEvent | null)[]): (string | null)[] {
   return changes.map((change) => (change !== null && 'cardName' in change ? change.cardName : null))
+}
+
+/** The model's invariants: the data is the replay of the log, the pool covers the lines (I1, I2), staged art follows its line (I3). */
+export function expectModelInvariants<TData extends FlatData | DeckData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): void {
+  expectDataIsReplay(state, ops)
+  expectPoolCoversLines(state, ops)
+  expectArtFollowsLines(state, ops)
+}
+
+/** A begun save: the state marked saving, and its ticket. */
+export type Begun<TData, TCardEntry> = {
+  state: EditorState<TData, TCardEntry>
+  ticket: SaveTicket<TData>
+}
+
+/**
+ * Begin, asserting there is something to post and that the state comes back
+ * unchanged apart from `saving` (data, log, pool and art by identity).
+ */
+export function begin<TData, TCardEntry>(
+  state: EditorState<TData, TCardEntry>,
+  ops: EditorModelOps<TData>,
+): Begun<TData, TCardEntry> {
+  const begun = beginSave(state, ops)
+  if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
+  expect(begun.state.saving).toBe(true)
+  expect(begun.state.data).toBe(state.data)
+  expect(begun.state.log).toBe(state.log)
+  expect(begun.state.pool).toBe(state.pool)
+  expect(begun.state.art).toBe(state.art)
+  return { state: begun.state, ticket: begun.outcome.ticket }
+}
+
+/** A landed save's answer: hash `hash-1`, `effects`, nothing pruned unless `extra` says so. */
+export function saved(effects: SaveEffect[] = [], extra: Partial<SaveResult> = {}): SaveResult {
+  return { kind: 'saved', contentHash: 'hash-1', effects, prunedCategories: [], ...extra }
+}
+
+/** What the simulated server holds after a landed save, and the answer it gives. */
+export type ServerLanding = { disk: CardCategoriesRecord; result: SaveResult }
+
+/**
+ * The categories half of the real save, simulated: the sent category events
+ * applied to `disk`, then every name with no line in the saved file
+ * (`ticket.replayed`) pruned, with the two functions the save route uses. The
+ * answer reports what the prune dropped, then `otherListsPruned`: the names
+ * the other lists a cross-list move rewrote pruned, which the real response
+ * merges into the same field.
+ */
+export function serverLanding<TData>(
+  disk: CardCategoriesRecord,
+  ops: EditorModelOps<TData>,
+  ticket: SaveTicket<TData>,
+  effects: SaveEffect[] = [],
+  otherListsPruned: readonly string[] = [],
+): ServerLanding {
+  const onLines = new Set(ops.cardNames(ticket.replayed).map(foldCategoryCardName))
+  const pruned = pruneCardCategories(applyCategoryChangesToRecord(disk, ticket.sent), onLines)
+  return {
+    disk: pruned.categories,
+    result: saved(effects, { prunedCategories: [...pruned.pruned, ...otherListsPruned] }),
+  }
 }
