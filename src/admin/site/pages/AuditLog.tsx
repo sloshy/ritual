@@ -5,7 +5,7 @@ import { useT, useTKey } from '../../../ui/i18n'
 import { auditReasonKey } from '../../audit-reasons'
 import { apiMessage, type ApiActionMessage } from '../../../api/result'
 import { readSyncMessage } from '../../../sync/message'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import { PageHeading } from '../components/PageHeading'
 import { formatDateTime } from '../../../ui/format'
 

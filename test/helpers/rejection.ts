@@ -4,6 +4,8 @@
  * expose as awaitable).
  */
 
+import { expect } from 'bun:test'
+import { AdminApiError } from '../../src/admin/site/api-client'
 import { ArchidektRequestError } from '../../src/auth/archidekt-reply'
 import type { SyncMessage } from '../../src/sync/message'
 import { CardCommandError } from '../../src/util/errors'
@@ -30,6 +32,14 @@ export async function requestFailureOf(run: Promise<unknown>): Promise<[SyncMess
   const error = await rejectionOf(run)
   if (!(error instanceof ArchidektRequestError)) throw error
   return [error.syncMessage, error.upstreamStatus]
+}
+
+/** What `run` rejected with, asserted to be an admin client failure. */
+export async function apiRejection(run: Promise<unknown>): Promise<AdminApiError> {
+  const error = await rejectionOf(run)
+  expect(error).toBeInstanceOf(AdminApiError)
+  if (!(error instanceof AdminApiError)) throw error
+  return error
 }
 
 /** The structured failure `run` rejected with; any other rejection is rethrown. */

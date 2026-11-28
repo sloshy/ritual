@@ -1,0 +1,361 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import * as api from '../../src/admin/site/api'
+import type { AdminFailureCause } from '../../src/admin/site/api-client'
+import type { StatusResponse } from '../../src/admin/api/status'
+import type {
+  CollectionFullLoadResult,
+  DeckFullLoadResult,
+  WantedFullLoadResult,
+} from '../../src/admin/api/load-results'
+import { apiMessage } from '../../src/api/result'
+import type { ListInfo } from '../../src/list/list-identity'
+import type { ListType } from '../../src/list/list-type'
+import type { MessageKey } from '../../src/i18n/messages/en'
+import type { SyncMessageParams } from '../../src/sync/message'
+import { apiRejection } from '../helpers/rejection'
+import { EXAMPLE_SOURCE_OFFER } from '../helpers/source-offer'
+import { stubFetch, type StubbedFetch, type StubRoute } from '../helpers/stub-fetch'
+
+let stub: StubbedFetch | undefined
+
+/** Serve every request under `/api` with `route`. */
+function serve(route: StubRoute): StubbedFetch {
+  stub = stubFetch({ '/api': route })
+  return stub
+}
+
+/** Answer every request with `body` at `status`. */
+function serveJson(body: unknown, status = 200): StubbedFetch {
+  return serve(() => Response.json(body, { status }))
+}
+
+function serveNetworkFailure(): StubbedFetch {
+  return serve(() => {
+    throw new TypeError('Failed to fetch')
+  })
+}
+
+afterEach(() => {
+  stub?.restore()
+  stub = undefined
+})
+
+const VALID_STATUS = {
+  ok: true,
+  setupRequired: false,
+  totpEnabled: true,
+  sellMode: false,
+  about: EXAMPLE_SOURCE_OFFER,
+} satisfies StatusResponse
+
+const BURN: ListInfo = { listType: 'deck', slug: 'burn', name: 'Burn' }
+const SERVER_SENTENCE = apiMessage('admin.list.nowHidden', { name: 'Burn' })
+
+describe('status', () => {
+  test('returns a well-formed status payload', async () => {
+    serveJson(VALID_STATUS)
+    expect(await api.status()).toEqual(VALID_STATUS)
+  })
+
+  test.each<[string, Record<string, unknown>]>([
+    ...Object.keys(VALID_STATUS).map((field): [string, Record<string, unknown>] => {
+      const body: Record<string, unknown> = { ...VALID_STATUS }
+      delete body[field]
+      return [`missing ${field}`, body]
+    }),
+    ['a string sellMode', { ...VALID_STATUS, sellMode: 'false' }],
+    ['a malformed source offer', { ...VALID_STATUS, about: { version: 1 } }],
+  ])('rejects a body with %s, keeping the real status', async (_label, body) => {
+    serveJson(body)
+    const failure = await apiRejection(api.status())
+    expect(failure.syncMessage.messageKey).toBe('admin.app.statusFailed')
+    expect(failure.status).toBe(200)
+    expect(failure.body).toEqual(body)
+  })
+})
+
+describe('hasSession', () => {
+  test('is true when the probe answers', async () => {
+    const sent = serveJson({ decks: [] })
+    expect(await api.hasSession()).toBe(true)
+    expect(sent.sent.map((request) => request.url)).toEqual(['/api/decks'])
+  })
+
+  test('is false for a 401', async () => {
+    serveJson({ success: false, message: 'Unauthorized' }, 401)
+    expect(await api.hasSession()).toBe(false)
+  })
+
+  test('is false, not a rejection, when the request never arrives', async () => {
+    serveNetworkFailure()
+    expect(await api.hasSession()).toBe(false)
+  })
+})
+
+describe('buylistStatus', () => {
+  test("maps the route's own no-feed refusal to null", async () => {
+    serveJson(
+      {
+        success: false,
+        message: 'No buylist feed yet',
+        messageKey: 'domain.cache.cardKingdom.missingApiAdvice',
+      },
+      503,
+    )
+    expect(await api.buylistStatus()).toBeNull()
+  })
+
+  test.each<[string, unknown, number]>([
+    ['a bare 503', {}, 503],
+    ['a 503 worded otherwise', { success: false, message: 'Service Unavailable' }, 503],
+    ['a 500', { success: false }, 500],
+  ])('throws %s', async (_label, body, status) => {
+    serveJson(body, status)
+    const error = await apiRejection(api.buylistStatus())
+    expect(error.status).toBe(status)
+  })
+})
+
+describe('listsOfType', () => {
+  test.each<[ListType, string, string]>([
+    ['deck', '/api/decks', 'decks'],
+    ['collection', '/api/collections', 'collections'],
+    ['wanted', '/api/wanted', 'wantedLists'],
+  ])('%s reads %s under %s', async (listType, url, key) => {
+    const rows = [{ slug: 'burn', name: 'Burn' }]
+    const sent = serveJson({ [key]: rows })
+    expect(await api.listsOfType(listType)).toEqual(rows)
+    expect(sent.sent.map((request) => request.url)).toEqual([url])
+  })
+
+  test('the failure names the list type, also when the caller forwards no fallback', async () => {
+    serveJson({}, 500)
+    for (const options of [undefined, { fallback: undefined }]) {
+      const error = await apiRejection(api.listsOfType('wanted', options))
+      expect(error.syncMessage.messageKey).toBe('admin.list.loadFailed')
+      expect(error.syncMessage.messageParams).toEqual({ listType: 'wanted' })
+    }
+  })
+
+  test("the caller's fallback replaces the default", async () => {
+    serveJson({}, 500)
+    const fallback = apiMessage('admin.app.loading')
+    const error = await apiRejection(api.listsOfType('wanted', { fallback }))
+    expect(error.syncMessage).toEqual(fallback)
+  })
+})
+
+describe('totp', () => {
+  test.each<[unknown, boolean]>([
+    [true, true],
+    [false, false],
+    ['true', false],
+    [undefined, false],
+  ])('totpStatus reads enabled %p as %p', async (enabled, expected) => {
+    serveJson({ enabled })
+    expect(await api.totpStatus()).toBe(expected)
+  })
+
+  test('totpSetup returns the secret and its URI', async () => {
+    serveJson({ success: true, secret: 'S3CR3T', uri: 'otpauth://totp/x' })
+    expect(await api.totpSetup()).toEqual({ secret: 'S3CR3T', uri: 'otpauth://totp/x' })
+  })
+
+  test.each<[string, Record<string, unknown>]>([
+    ['no secret', { success: true, uri: 'otpauth://totp/x' }],
+    ['no URI', { success: true, secret: 'S3CR3T' }],
+    ['an empty secret', { success: true, secret: '', uri: 'otpauth://totp/x' }],
+    ['an empty URI', { success: true, secret: 'S3CR3T', uri: '' }],
+  ])('totpSetup throws for a body with %s', async (_label, body) => {
+    serveJson(body)
+    const error = await apiRejection(api.totpSetup())
+    expect(error.syncMessage.messageKey).toBe('admin.totp.setupFailed')
+    expect(error.status).toBe(200)
+  })
+})
+
+describe('fallbacks built from the cause', () => {
+  test.each<
+    [string, () => Promise<unknown>, (cause: AdminFailureCause) => [MessageKey, SyncMessageParams]]
+  >([
+    [
+      'saveListMetadata',
+      () => api.saveListMetadata('deck', 'burn', { contentHash: 'h' }),
+      ({ status }) => ['admin.metadata.saveFailed', { status }],
+    ],
+    [
+      'saveCardArt',
+      () => api.saveCardArt('deck', 'burn', 1, null),
+      ({ status }) => ['admin.art.saveFailed', { status }],
+    ],
+    [
+      'history',
+      () => api.history(BURN),
+      ({ reason }) => ['admin.history.loadFailed', { name: 'Burn', reason }],
+    ],
+    [
+      'cardIndex',
+      () => api.cardIndex(),
+      ({ reason }) => ['admin.move.loadListsFailed', { reason }],
+    ],
+  ])('%s words a refusal from its status and reason', async (_label, call, expected) => {
+    serveJson({}, 500)
+    const error = await apiRejection(call())
+    const [key, params] = expected({ status: 500, reason: 'HTTP 500' })
+    expect(error.syncMessage.messageKey).toBe(key)
+    expect(error.syncMessage.messageParams).toEqual(params)
+  })
+})
+
+describe('endpoints that resolve the server sentence', () => {
+  test.each<[string, () => Promise<unknown>, string, string, unknown]>([
+    [
+      'createList',
+      () => api.createList('deck', { name: 'Burn', format: 'modern' }),
+      'POST',
+      '/api/deck/create',
+      { name: 'Burn', format: 'modern' },
+    ],
+    [
+      'renameList',
+      () => api.renameList('collection', 'my binder', 'Binder'),
+      'POST',
+      '/api/collection/my%20binder/rename',
+      { newName: 'Binder' },
+    ],
+    [
+      'deleteList',
+      () => api.deleteList('wanted', 'wish', 'Wish'),
+      'DELETE',
+      '/api/wanted/wish',
+      { confirmName: 'Wish' },
+    ],
+    [
+      'archidektLogin',
+      () => api.archidektLogin({ username: 'u', password: 'p' }),
+      'POST',
+      '/api/login/archidekt',
+      { username: 'u', password: 'p' },
+    ],
+    ['buildSite', () => api.buildSite(), 'POST', '/api/build-site', undefined],
+    ['refreshCache', () => api.refreshCache(), 'POST', '/api/cache/refresh', undefined],
+    [
+      'saveHistory',
+      () => api.saveHistory(BURN, []),
+      'POST',
+      '/api/history/deck/burn/save',
+      { sets: [] },
+    ],
+    [
+      'importDeck',
+      () => api.importDeck({ mode: 'text', content: '1 Sol Ring', overwrite: false }),
+      'POST',
+      '/api/import-deck',
+      { mode: 'text', content: '1 Sol Ring', overwrite: false },
+    ],
+  ])('%s sends its request', async (_label, call, method, url, body) => {
+    const sent = serveJson({ success: true })
+    await call()
+    expect(sent.sent).toHaveLength(1)
+    expect(sent.sent[0]).toMatchObject({ method, url })
+    expect(sent.sent[0]?.body).toEqual(body)
+  })
+
+  test("returns the server's sentence", async () => {
+    serveJson({ success: true, ...SERVER_SENTENCE })
+    expect(await api.buildSite()).toEqual(SERVER_SENTENCE)
+  })
+
+  test('returns null when there is none', async () => {
+    serveJson({ success: true })
+    expect(await api.buildSite()).toBeNull()
+  })
+})
+
+describe('listDetail', () => {
+  const CARD_DATA = {
+    cards: { 'lightning bolt': null },
+    printings: { 'Lightning Bolt': [] },
+    symbolMap: { '{R}': 'r.svg' },
+  } satisfies api.MoveCardData
+
+  const LOAD_BASE = {
+    success: true as const,
+    slug: 'x',
+    totalCount: 1,
+    warnings: [],
+    view: 'full' as const,
+    lowestPriceCards: {},
+    lowestPriceCardsEur: {},
+    lowestPriceCardsTix: {},
+    ...CARD_DATA,
+  }
+
+  const ENTRY = {
+    name: 'Lightning Bolt',
+    set: 'lea',
+    collectorNumber: '161',
+    effectiveLabels: [],
+  }
+
+  test('maps a deck body', async () => {
+    const deck = { name: 'Burn', sections: [] }
+    const body = { ...LOAD_BASE, deck, frontMatter: {} } satisfies DeckFullLoadResult
+    const sent = serveJson(body)
+    expect(await api.listDetail(BURN)).toEqual({
+      list: { type: 'deck', deck },
+      cardData: CARD_DATA,
+    })
+    expect(sent.sent.map((request) => request.url)).toEqual(['/api/deck/burn'])
+  })
+
+  test('maps a collection body with its section order', async () => {
+    const body = {
+      ...LOAD_BASE,
+      entries: [ENTRY],
+      sectionOrder: ['Binder', 'Box'],
+    } satisfies CollectionFullLoadResult
+    serveJson(body)
+    const list: ListInfo = { listType: 'collection', slug: 'binder', name: 'Binder' }
+    const detail = await api.listDetail(list)
+    expect(detail.list).toMatchObject({
+      type: 'collection',
+      entries: [ENTRY],
+      sectionOrder: ['Binder', 'Box'],
+    })
+    expect(detail.cardData).toEqual(CARD_DATA)
+  })
+
+  test.each<[string, string[] | undefined, string[]]>([
+    ['its section order', ['Want'], ['Want']],
+    ['no section order as none', undefined, []],
+  ])('maps a wanted body with %s', async (_label, sectionOrder, expected) => {
+    const wanted = { ...ENTRY, effectiveLabels: [], quantity: 1 }
+    const body = {
+      ...LOAD_BASE,
+      entries: [wanted],
+      ...(sectionOrder === undefined ? {} : { sectionOrder }),
+    } satisfies WantedFullLoadResult
+    const sent = serveJson(body)
+    const list: ListInfo = { listType: 'wanted', slug: 'wish list', name: 'Wish List' }
+    const detail = await api.listDetail(list)
+    expect(detail.list).toMatchObject({ type: 'wanted', entries: [wanted], sectionOrder: expected })
+    expect(sent.sent.map((request) => request.url)).toEqual(['/api/wanted/wish%20list'])
+  })
+
+  test('words a refusal and an unreachable server differently', async () => {
+    const list: ListInfo = { listType: 'collection', slug: 'binder', name: 'Binder' }
+    serveJson({}, 500)
+    const refused = await apiRejection(api.listDetail(list))
+    expect(refused.syncMessage.messageKey).toBe('admin.move.loadListFailed')
+    expect(refused.syncMessage.messageParams).toEqual({ name: 'Binder' })
+    stub?.restore()
+    serveNetworkFailure()
+    const unreachable = await apiRejection(api.listDetail(list))
+    expect(unreachable.syncMessage.messageKey).toBe('admin.move.loadListFailedReason')
+    expect(unreachable.syncMessage.messageParams).toEqual({
+      name: 'Binder',
+      reason: 'Failed to fetch',
+    })
+  })
+})

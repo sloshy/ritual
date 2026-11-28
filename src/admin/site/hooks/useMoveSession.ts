@@ -51,19 +51,7 @@ import {
   splitNameTerms,
 } from '../../../card/term-match'
 import { indexPrintingCard } from '../../../editor/card-data-utils'
-
-/** Merged Scryfall display data, accumulated across every list fetched this session. */
-export type MoveCardData = {
-  cards: Record<string, ScryfallCard | null>
-  printings: Record<string, ScryfallCard[]>
-  symbolMap: Record<string, string>
-}
-
-/** Freshly-loaded (pre-overlay) data for a single list, cached by list id. */
-type RichListData =
-  | { type: 'deck'; deck: DeckData }
-  | { type: 'collection'; entries: CollectionCardEntry[]; sectionOrder: string[] }
-  | { type: 'wanted'; entries: WantedListCardEntry[]; sectionOrder: string[] }
+import type { MoveCardData, RichListData } from '../api'
 
 /** The overlaid (pending-moves-applied) data passed to the standard list view. */
 export type ViewedListData =

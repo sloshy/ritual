@@ -8,7 +8,7 @@ import { formatDateTime, formatNumber } from '../../../ui/format'
 import { useT, useTSegments } from '../../../ui/i18n'
 import { apiMessage, type ApiActionMessage } from '../../../api/result'
 import { readSyncMessage, type SyncMessage } from '../../../sync/message'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import { COMMAND, commandLine } from '../../../util/cli-tokens'
 
 /**

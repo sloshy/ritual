@@ -50,9 +50,11 @@ export async function handleStatus(): Promise<Response> {
   return Response.json(body)
 }
 
-type DeckListItem = { slug: string; name: string }
+/** One row of `GET /api/decks`. */
+export type DeckListItem = { slug: string; name: string }
 
-interface DecksListResponse {
+/** `GET /api/decks` body. */
+export interface DecksListResponse {
   decks: DeckListItem[]
 }
 

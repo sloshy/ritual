@@ -7,11 +7,8 @@ import { apiMessage } from '../../api/result'
 import type { ApiActionMessage } from '../../api/result'
 import { readSyncMessage } from '../../sync/message'
 import type { CardArtSaveResponse } from '../api/art'
-import type {
-  DeckMetadataRequest,
-  FlatListMetadataRequest,
-  MetadataResponse,
-} from '../api/metadata'
+import type { MetadataResponse } from '../api/metadata'
+import type { ListMetadataBody } from './api'
 import type { ApiErrorResponse } from '../../api/http'
 
 /**
@@ -91,13 +88,6 @@ export async function putCardArt(
 export type ListMetadataWriteResult =
   | { ok: true; frontMatter: Record<string, unknown>; contentHash: string }
   | { ok: false; message: ApiActionMessage }
-
-/**
- * The body a metadata write sends, typed as the route's own request shapes so a
- * misspelled key — or `labels` on a wanted list — is a compile error here rather
- * than a 400 at runtime.
- */
-export type ListMetadataBody = DeckMetadataRequest | FlatListMetadataRequest
 
 /**
  * `PUT /api/metadata/:type/:slug` — write one or more front-matter keys of a

@@ -12,7 +12,7 @@ import {
 } from '../../../list/list-image'
 import type { ListImageCardOption } from '../list-image-cards'
 import { putListMetadata } from '../editor-backend'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { nestSync, syncMessage } from '../../../sync/message'
 import { ArtRefField, createArtRefField, type CardArtMode } from './ArtRefField'

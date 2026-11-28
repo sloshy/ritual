@@ -3,6 +3,9 @@ import type { Page, Route } from '@playwright/test'
 /** Computes a JSON payload for one intercepted request in {@link fulfillJson}. */
 export type JsonBodyProducer<T> = (route: Route) => T | Promise<T>
 
+/** An HTTP method as `route.request().method()` reports it: always upper case. */
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
 /** Options for {@link fulfillJson}. */
 export type FulfillJsonOptions = {
   /** HTTP status of the fulfilled response. Defaults to 200. */
@@ -11,7 +14,7 @@ export type FulfillJsonOptions = {
    * Only fulfill requests using this HTTP method; others fall back to the
    * next matching route handler and ultimately the network.
    */
-  method?: string
+  method?: HttpMethod
 }
 
 /** Fulfill an already-intercepted route with a JSON response. */

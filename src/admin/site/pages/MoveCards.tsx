@@ -6,7 +6,7 @@ import {
   type ListInfo,
 } from '../../../list/list-identity'
 import { Show, Switch, Match, For, createSignal, createMemo, onCleanup } from 'solid-js'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useT, useTKey } from '../../../ui/i18n'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'

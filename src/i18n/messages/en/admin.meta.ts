@@ -157,6 +157,10 @@ export const adminMeta = {
     description:
       'Last-resort error when a request failed and neither the caller nor the server supplied a reason.',
   },
+  'admin.app.statusFailed': {
+    description:
+      "Shown at start-up when the server's status could not be read; a Try again button follows.",
+  },
   'admin.layout.about': {
     description:
       'Small line at the foot of the admin navigation offering the source (the AGPL license asks for this). "Ritual" is the product name. {version} is a version number such as "1.2.0". {source} is a link whose text is admin.layout.sourceLink. {license} is the license identifier "AGPL-3.0-only", not translated.',

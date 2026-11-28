@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { ParentComponent } from 'solid-js'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { readSyncMessage } from '../../../sync/message'
 import { usePriceView } from '../hooks/usePriceView'

@@ -4,9 +4,11 @@ import { getCollectionsDir } from '../../config/ritual-config'
 import { parseTitleFromContent } from '../../list/section-format'
 import { isListMarkdownFile } from '../../list/list-file-name'
 
-type CollectionListItem = { slug: string; name: string }
+/** One row of `GET /api/collections`. */
+export type CollectionListItem = { slug: string; name: string }
 
-interface CollectionsListResponse {
+/** `GET /api/collections` body. */
+export interface CollectionsListResponse {
   collections: CollectionListItem[]
 }
 

@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 import { useT } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { readSyncMessage } from '../../../sync/message'
 

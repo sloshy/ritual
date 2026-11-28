@@ -5,7 +5,7 @@ import { readJsonObjectBody } from '../../api/http'
 import { apiMessage, type ApiMessage } from '../../api/result'
 
 /** `POST /api/totp/setup`: the new secret and its URI, or the refusal. */
-type TotpSetupResponse =
+export type TotpSetupResponse =
   { success: true; secret: string; uri: string } | (ApiMessage & { success: false })
 
 export function handleTotpSetup(): Promise<Response> {
@@ -98,7 +98,8 @@ export function handleTotpDisable(): Promise<Response> {
   })
 }
 
-interface TotpStatusResponse {
+/** `GET /api/totp/status` body. */
+export interface TotpStatusResponse {
   enabled: boolean
 }
 

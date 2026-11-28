@@ -1,8 +1,8 @@
 import { type Accessor, createMemo, createSignal } from 'solid-js'
 import { apiMessage, type ApiActionMessage } from '../../../api/result'
 import { isRecord } from '../../../util/json'
-import { useI18n } from '../../../ui/i18n'
-import { readSyncMessage, renderSyncMessage, type SyncMessage } from '../../../sync/message'
+import { useApiText } from '../api-text'
+import { readSyncMessage, type SyncMessage } from '../../../sync/message'
 
 export type UseApiActionResult = {
   status: Accessor<string | null>
@@ -36,19 +36,6 @@ function readApiResponse(raw: unknown): ApiActionParsed {
 type ApiActionParsed = {
   success: boolean
   carried: SyncMessage | null
-}
-
-/**
- * `const text = useApiText()` at the top of a component, then `text(held)` in
- * JSX: a held message rendered in the reader's language, tracking the locale
- * signal so a switch relabels it on screen.
- */
-export function useApiText(): (message: ApiActionMessage | null) => string | null {
-  const { locale } = useI18n()
-  return (message) => {
-    if (message === null) return null
-    return typeof message === 'string' ? message : renderSyncMessage(message, locale())
-  }
 }
 
 export function useApiAction(): UseApiActionResult {

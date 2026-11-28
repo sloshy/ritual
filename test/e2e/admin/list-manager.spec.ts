@@ -75,7 +75,7 @@ const LIST_TYPE_OF = {
  * exercised end-to-end without touching real files.
  */
 async function installManagerMocks(page: Page, state: ManagerState): Promise<void> {
-  const GET = { method: 'GET' }
+  const GET = { method: 'GET' } as const
   await fulfillJson(page, '**/api/decks', () => ({ decks: state.decks }), GET)
   await fulfillJson(page, '**/api/collections', () => ({ collections: state.collections }), GET)
   await fulfillJson(page, '**/api/wanted', () => ({ wantedLists: state.wantedLists }), GET)

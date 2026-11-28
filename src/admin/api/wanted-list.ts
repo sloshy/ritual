@@ -4,9 +4,11 @@ import { getWantedDir } from '../../config/ritual-config'
 import { parseTitleFromContent } from '../../list/section-format'
 import { isListMarkdownFile } from '../../list/list-file-name'
 
-type WantedListItem = { slug: string; name: string }
+/** One row of `GET /api/wanted`. */
+export type WantedListItem = { slug: string; name: string }
 
-interface WantedListsListResponse {
+/** `GET /api/wanted` body. */
+export interface WantedListsListResponse {
   wantedLists: WantedListItem[]
 }
 

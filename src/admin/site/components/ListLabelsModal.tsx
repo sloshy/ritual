@@ -9,7 +9,7 @@ import {
 import type { ListType } from '../../../list/list-type'
 import { useT, useTKey } from '../../../ui/i18n'
 import { putListMetadata } from '../editor-backend'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 
 type ListLabelsModalProps = {

@@ -19,7 +19,7 @@ import type { BundleImportResponse, BundleImportResult } from '../../api/import-
 import type { ApiErrorResponse } from '../../../api/http'
 import { PageHeading } from '../components/PageHeading'
 import { apiMessage } from '../../../api/result'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { prefixedMessage, readSyncMessage } from '../../../sync/message'
 import type { ParameterlessKey } from '../../../i18n/t'

@@ -1,26 +1,5 @@
-import { isRecord } from '../../util/json'
-import { isSourceOffer } from '../../config/source-offer'
 import type { StatusResponse } from '../api/status'
-
-/**
- * Whether an untyped body off the wire really is a status payload.
- *
- * Every field is declared non-optional, so asserting the parsed JSON into the
- * type would let an error envelope (or a server ahead of / behind this bundle)
- * masquerade as a status — with `sellMode` reading as `undefined` and every
- * sell surface silently disappearing. Same reasoning as `useApiAction`'s
- * refusal to cast, and `fetchRitualConfig`'s `data.success && data.config`.
- */
-function isStatusResponse(value: unknown): value is StatusResponse {
-  if (!isRecord(value)) return false
-  return (
-    typeof value.ok === 'boolean' &&
-    typeof value.setupRequired === 'boolean' &&
-    typeof value.totpEnabled === 'boolean' &&
-    typeof value.sellMode === 'boolean' &&
-    isSourceOffer(value.about)
-  )
-}
+import { isStatusResponse } from './api'
 
 /**
  * Fetch `GET /api/status` — the questions a client may ask before it has a

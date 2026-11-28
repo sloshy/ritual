@@ -4,7 +4,7 @@ import { useT } from '../../../ui/i18n'
 import type { CardArtRef } from '../../../list/card-art'
 import type { CardArtPrompt } from '../card-art-prompt'
 import { putCardArt } from '../editor-backend'
-import { useApiText } from '../hooks/useApiAction'
+import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { ArtRefField, createArtRefField, type CardArtMode } from './ArtRefField'
 
