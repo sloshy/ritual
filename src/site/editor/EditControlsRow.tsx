@@ -4,6 +4,7 @@ import { useT, useTSegments } from '../../ui/i18n'
 import { MenuButton, type MenuButtonItem } from '../../ui/MenuButton'
 import { useMobileLayout } from '../../ui/useMediaQuery'
 import type { EditChrome } from './edit-chrome'
+import { EmphasizedMessage } from '../../ui/EmphasizedMessage'
 
 /** The row's actions, in visual order. */
 type EditRowAction = 'swap-printings' | 'discard' | 'load-changes' | 'export'
@@ -89,15 +90,7 @@ export const EditControlsRow: Component<EditControlsRowProps> = (props) => {
           ✎
         </span>
         <span>
-          <For each={notice()}>
-            {(segment) =>
-              segment.kind === 'param' && segment.name === 'emphasis' ? (
-                <strong>{segment.value}</strong>
-              ) : (
-                segment.value
-              )
-            }
-          </For>
+          <EmphasizedMessage segments={notice()} param="emphasis" />
         </span>
       </div>
 

@@ -85,9 +85,22 @@ export type LocaleTag = string & { readonly [localeTagBrand]: true }
 /** A loaded dictionary for one locale, keyed by message key. */
 export type LocaleCatalog = Record<string, MessageValue>
 
+/** Literal text of a rendered message. */
+export type MessageTextSegment = { kind: 'text'; value: string }
+
+/** An interpolated parameter of a rendered message, with the name it was passed under. */
+export type MessageParamSegment = { kind: 'param'; name: string; value: string }
+
 /** A rendered message split into literal text and interpolated parameters. */
-export type MessageSegment =
-  { kind: 'text'; value: string } | { kind: 'param'; name: string; value: string }
+export type MessageSegment = MessageTextSegment | MessageParamSegment
+
+/** True when the segment is a parameter, and the one named `name` when a name is given. */
+export function isParamSegment(
+  segment: MessageSegment,
+  name?: string,
+): segment is MessageParamSegment {
+  return segment.kind === 'param' && (name === undefined || segment.name === name)
+}
 
 /**
  * True when the value is a {@link PluralForms} table.

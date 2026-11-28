@@ -89,11 +89,6 @@
       "count": 1
     }
   },
-  "src/site/useHeaderFit.ts": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/useListPage.ts": {
     "solid/reactivity": {
       "count": 1

@@ -366,7 +366,12 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
   const tKey = useTKey()
   let btnRef: HTMLButtonElement | undefined
   const Picker = dynamic(() => THEME_VAR_PICKERS[props.meta.type])
-  const [pos, setPos] = createSignal<PickerPos | null>(null)
+  // The last measurement while open; opening or closing forgets it, so the
+  // popover never renders at a previous position.
+  const [pos, setPos] = createSignal<PickerPos | null>(() => {
+    void props.isOpen
+    return null
+  })
 
   function updatePos() {
     if (!btnRef) return
@@ -382,10 +387,7 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
   createEffect(
     () => props.isOpen,
     (isOpen) => {
-      if (!isOpen) {
-        setPos(null)
-        return
-      }
+      if (!isOpen) return
       updatePos()
       const handler = () => updatePos()
       window.addEventListener('resize', handler)

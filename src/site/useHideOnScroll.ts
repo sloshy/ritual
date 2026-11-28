@@ -37,12 +37,14 @@ export type HideOnScrollOptions = {
 
 /** Hide-on-scroll-down, show-on-scroll-up for a sticky header. */
 export function useHideOnScroll(options: HideOnScrollOptions): Accessor<boolean> {
-  const [hidden, setHidden] = createSignal(false)
+  // The header starts shown each time hiding is enabled or disabled; only the
+  // scroll listener writes it.
+  const [hidden, setHidden] = createSignal<boolean>(() => {
+    options.enabled()
+    return false
+  })
   createEffect(options.enabled, (enabled) => {
-    if (!enabled) {
-      setHidden(false)
-      return
-    }
+    if (!enabled) return
     let state: HeaderScrollState = { hidden: false, lastY: window.scrollY }
     const onScroll = () => {
       // While pinned, keep re-anchoring at the current position, so releasing

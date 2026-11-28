@@ -10,6 +10,7 @@ import { useMobileLayout } from '../../ui/useMediaQuery'
 import { useT } from '../../ui/i18n'
 import { sectionDisplayNames } from '../../list/deck-format'
 import { canonicalSection } from '../section-edits'
+import { sameItems } from '../../ui/equals'
 
 type EditorActionBarProps = {
   changeCount: number
@@ -173,7 +174,9 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
   })
   // What each row reads as: a known board in the UI language, or the raw
   // heading when two of them are the same board.
-  const sectionLabels = createMemo(() => sectionDisplayNames(props.sections.map((s) => s.name)))
+  const sectionLabels = createMemo(() => sectionDisplayNames(props.sections.map((s) => s.name)), {
+    equals: sameItems,
+  })
   const canAddSection = () => trimmedName() !== '' && !duplicateOf()
 
   const submitNewSection = () => {
@@ -350,29 +353,31 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
         </Show>
 
         <ul class="section-manager-list">
-          <For each={props.sections}>
+          <For each={props.sections} keyed={(section) => section.name}>
             {(section, index) => (
               <li
                 class={[
                   'section-manager-row',
-                  { 'section-manager-row--clash': duplicateOf() === section.name },
+                  { 'section-manager-row--clash': duplicateOf() === section().name },
                 ]}
               >
-                <span class="section-manager-name">{sectionLabels()[index()] ?? section.name}</span>
-                <span class="section-manager-count">{section.count}</span>
+                <span class="section-manager-name">
+                  {sectionLabels()[index()] ?? section().name}
+                </span>
+                <span class="section-manager-count">{section().count}</span>
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm section-manager-rename"
-                  onClick={() => props.onRequestRename(section.name)}
+                  onClick={() => props.onRequestRename(section().name)}
                 >
                   {t('ui.editor.rename')}
                 </button>
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm section-manager-delete"
-                  disabled={section.count > 0}
-                  title={section.count > 0 ? t('ui.editor.deleteSectionDisabled') : undefined}
-                  onClick={() => props.onRemoveSection(section.name)}
+                  disabled={section().count > 0}
+                  title={section().count > 0 ? t('ui.editor.deleteSectionDisabled') : undefined}
+                  onClick={() => props.onRemoveSection(section().name)}
                 >
                   {t('ui.editor.delete')}
                 </button>
@@ -402,11 +407,11 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
         </Show>
 
         <ul class="section-manager-list">
-          <For each={props.categories}>
+          <For each={props.categories} keyed={(category) => category.name}>
             {(category, i) => (
               <li class="section-manager-row category-manager-row">
-                <span class="section-manager-name">{category.name}</span>
-                <span class="section-manager-count">{category.count}</span>
+                <span class="section-manager-name">{category().name}</span>
+                <span class="section-manager-count">{category().count}</span>
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm category-manager-up"
@@ -434,14 +439,14 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm category-manager-rename"
-                  onClick={() => props.onRequestRenameCategory(category.name)}
+                  onClick={() => props.onRequestRenameCategory(category().name)}
                 >
                   {t('ui.editor.rename')}
                 </button>
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm category-manager-remove"
-                  onClick={() => props.onRemoveCategory(category.name)}
+                  onClick={() => props.onRemoveCategory(category().name)}
                 >
                   {t('ui.editor.removeCategory')}
                 </button>

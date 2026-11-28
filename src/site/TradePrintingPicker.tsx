@@ -20,6 +20,7 @@ import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import { PrintingFilter } from '../ui/PrintingFilter'
 import { filterPrintingsByQuery } from '../card/collector-query'
+import { sameItems } from '../ui/equals'
 
 export interface TradePrintingPickerProps {
   cardName: string
@@ -180,27 +181,36 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
   // The collector query grammar shared with the CLI and the add-card grid:
   // set code by substring, collector number by prefix, `ds 12` / `mkm:123`
   // splitting into both halves.
-  const filteredPrintings = createMemo(() => filterPrintingsByQuery(filterText(), props.printings))
+  const filteredPrintings = createMemo(
+    () => filterPrintingsByQuery(filterText(), props.printings),
+    { equals: sameItems },
+  )
 
   // Wanted printings lead so they're on the first page rather than buried
   // several pages into a heavily reprinted card; the rest keep their order.
-  const orderedPrintings = createMemo(() => {
-    const printings = filteredPrintings()
-    if (desired().size === 0) return printings
-    const wanted: ScryfallCard[] = []
-    const rest: ScryfallCard[] = []
-    for (const printing of printings) (isDesired(printing) ? wanted : rest).push(printing)
-    return [...wanted, ...rest]
-  })
+  const orderedPrintings = createMemo(
+    () => {
+      const printings = filteredPrintings()
+      if (desired().size === 0) return printings
+      const wanted: ScryfallCard[] = []
+      const rest: ScryfallCard[] = []
+      for (const printing of printings) (isDesired(printing) ? wanted : rest).push(printing)
+      return [...wanted, ...rest]
+    },
+    { equals: sameItems },
+  )
 
   const totalPages = createMemo(() =>
     Math.max(1, Math.ceil(orderedPrintings().length / PRINTINGS_PAGE_SIZE)),
   )
 
-  const pagedPrintings = createMemo(() => {
-    const start = page() * PRINTINGS_PAGE_SIZE
-    return orderedPrintings().slice(start, start + PRINTINGS_PAGE_SIZE)
-  })
+  const pagedPrintings = createMemo(
+    () => {
+      const start = page() * PRINTINGS_PAGE_SIZE
+      return orderedPrintings().slice(start, start + PRINTINGS_PAGE_SIZE)
+    },
+    { equals: sameItems },
+  )
 
   const handleConfirm = () => {
     const p = selectedPrinting()

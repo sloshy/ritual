@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import { For, Show } from 'solid-js'
-import type { MessageSegment } from '../i18n/types'
+import { isParamSegment, type MessageSegment } from '../i18n/types'
 
 type LinkedMessageProps = {
   /** The rendered message, from `tSegments`. Pass the call itself so a locale change re-renders it. */
@@ -18,16 +18,16 @@ type LinkedMessageProps = {
  * unsaved edit session.
  */
 export function LinkedMessage(props: LinkedMessageProps): JSX.Element {
+  /** The link a segment renders as, when it is a parameter with one. */
+  const hrefOf = (segment: MessageSegment): string | undefined =>
+    isParamSegment(segment) ? props.hrefs[segment.name] : undefined
   return (
-    <For each={props.segments}>
+    <For each={props.segments} keyed={false}>
       {(segment) => (
-        <Show
-          when={segment.kind === 'param' ? props.hrefs[segment.name] : undefined}
-          fallback={segment.value}
-        >
+        <Show when={hrefOf(segment())} fallback={segment().value}>
           {(href) => (
             <a href={href()} target="_blank" rel="noopener noreferrer">
-              {segment.value}
+              {segment().value}
             </a>
           )}
         </Show>

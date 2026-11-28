@@ -227,13 +227,14 @@ export function useHeaderFit(options: HeaderFitOptions): Accessor<HeaderFold> {
   }
 
   let queued = false
+  function runQueued(): void {
+    queued = false
+    update()
+  }
   const schedule = () => {
     if (queued) return
     queued = true
-    queueMicrotask(() => {
-      queued = false
-      update()
-    })
+    queueMicrotask(runQueued)
   }
 
   onSettled(() => {

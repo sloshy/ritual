@@ -17,6 +17,7 @@ import { rarityName } from './printing-display'
 import { cardPricelessMarkerText } from './priceless'
 import { useT } from '../ui/i18n'
 import { findPrintingsAvailable, openFindPrintings } from './find-printings'
+import { sameItems } from '../ui/equals'
 // The one shared declaration: this component renders every page's meta table, so a
 // local copy could only ever drift from the tables it is handed.
 import type { MetaEntry } from './meta-entry'
@@ -112,8 +113,8 @@ export const CardModal: Component<CardModalProps> = (props) => {
 
   const isSideways = createMemo(() => isCardSideways(props.card))
 
-  const oracleTags = createMemo(() => props.card?.oracleTags ?? [])
-  const artTags = createMemo(() => props.card?.artTags ?? [])
+  const oracleTags = createMemo(() => props.card?.oracleTags ?? [], { equals: sameItems })
+  const artTags = createMemo(() => props.card?.artTags ?? [], { equals: sameItems })
   // Tags are baked onto cards at build time. A card the site was *not* built with
   // (e.g. added later via the editor's Scryfall search) — or one that genuinely has
   // no tags — carries neither list, so we surface an "incomplete cache" warning.

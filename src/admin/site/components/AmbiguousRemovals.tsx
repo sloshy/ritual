@@ -4,6 +4,7 @@ import type { CollectionSyncList } from '../../api/collection-sync'
 import { describeAmbiguousRemoval, type AmbiguousRemoval } from '../../../collection-sync/describe'
 import { useT, useTSegments } from '../../../ui/i18n'
 import { useSyncText } from '../sync-text'
+import { EmphasizedMessage } from '../../../ui/EmphasizedMessage'
 
 /**
  * The Sync Collection page's two surfaces for the one thing a pull cannot work
@@ -67,15 +68,12 @@ export function RemovalPriorityPicker(props: RemovalPriorityPickerProps): JSX.El
         {t('admin.priority.desc')}{' '}
         {/* The bolded consequence sits mid-sentence, so the follow-up renders as
             segments and only the emphasized parameter gets markup. */}
-        <For
-          each={tSegments(props.dryRun ? 'admin.priority.descPreview' : 'admin.priority.descRun', {
-            emphasis: t('admin.priority.failsAndWritesNothing'),
-          })}
-        >
-          {(segment) =>
-            segment.kind === 'param' ? <strong>{segment.value}</strong> : segment.value
-          }
-        </For>
+        <EmphasizedMessage
+          segments={tSegments(
+            props.dryRun ? 'admin.priority.descPreview' : 'admin.priority.descRun',
+            { emphasis: t('admin.priority.failsAndWritesNothing') },
+          )}
+        />
       </p>
 
       <Show
@@ -117,17 +115,17 @@ export function RemovalPriorityPicker(props: RemovalPriorityPickerProps): JSX.El
       <Switch>
         <Match when={remaining().length > 0}>
           <div class="sync-priority-options">
-            <For each={remaining()}>
+            <For each={remaining()} keyed={(list) => list.slug}>
               {(list) => (
                 <button
                   type="button"
                   class="sync-priority-option"
                   disabled={props.disabled}
-                  onClick={() => append(list.slug)}
+                  onClick={() => append(list().slug)}
                 >
-                  + {list.name}
-                  <Show when={list.name !== list.slug}>
-                    <span class="sync-priority-slug">{list.slug}</span>
+                  + {list().name}
+                  <Show when={list().name !== list().slug}>
+                    <span class="sync-priority-slug">{list().slug}</span>
                   </Show>
                 </button>
               )}
@@ -162,20 +160,13 @@ export function AmbiguousRemovalsPanel(props: AmbiguousRemovalsPanelProps): JSX.
         {/* The bolded clause sits mid-sentence, so the message is rendered as
             segments and the emphasized parameter is the one that gets markup —
             which leaves a translator free to move it. */}
-        <For
-          each={tSegments('admin.sync.ambiguousLead', {
+        <EmphasizedMessage
+          segments={tSegments('admin.sync.ambiguousLead', {
             count: props.removals.length,
             emphasis: t('admin.sync.nothingWritten'),
           })}
-        >
-          {(segment) =>
-            segment.kind === 'param' && segment.name === 'emphasis' ? (
-              <strong>{segment.value}</strong>
-            ) : (
-              segment.value
-            )
-          }
-        </For>
+          param="emphasis"
+        />
       </p>
       <ul class="sync-ambiguous-list">
         <For each={props.removals}>

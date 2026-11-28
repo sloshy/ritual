@@ -20,8 +20,13 @@ import {
   type CombinedListRef,
   type NamedListRef,
 } from '../list-view/combined-list'
+import { sameItems } from '../ui/equals'
+import { EmphasizedMessage } from '../ui/EmphasizedMessage'
 
-/** A single selectable list in the modal, flattened from the per-type summaries. */
+/**
+ * A single selectable list in the modal, flattened from the per-type summaries.
+ * {@link sameChoice} must compare every field a row renders.
+ */
 interface ListChoice {
   ref: NamedListRef
   cardCount: number
@@ -29,6 +34,24 @@ interface ListChoice {
   missing: number
   /** Whether {@link total} is an estimate (see `getSummaryEstimatedPriceCount`). */
   estimated: boolean
+}
+
+/** Two choices that render the same row: the same list with the same count and price. */
+function sameChoice(a: ListChoice, b: ListChoice): boolean {
+  return (
+    a.ref.type === b.ref.type &&
+    a.ref.slug === b.ref.slug &&
+    a.ref.name === b.ref.name &&
+    a.cardCount === b.cardCount &&
+    a.total === b.total &&
+    a.missing === b.missing &&
+    a.estimated === b.estimated
+  )
+}
+
+/** The `choices` memo's gate: a rebuild that yields the same rows, in order, is unchanged. */
+function sameChoices(a: readonly ListChoice[], b: readonly ListChoice[]): boolean {
+  return sameItems(a, b, sameChoice)
 }
 
 type CombineSort = 'name' | 'count' | 'type'
@@ -73,53 +96,61 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
   )
 
   // Every list except the one currently in view (which is always part of the combination).
-  const choices = createMemo<ListChoice[]>(() => {
-    const cur = props.current
-    const source = activeStore()
-    const out: ListChoice[] = []
-    const add = (
-      ref: NamedListRef,
-      summary: DeckSummary | CollectionSummary | WantedListSummary,
-      estimated: boolean,
-    ) => {
-      if (cur && cur.type === ref.type && cur.slug === ref.slug) return
-      out.push({
-        ref,
-        cardCount: summary.cardCount,
-        total: getSummaryTotalPrice(summary, source),
-        missing: getSummaryMissingPriceCount(summary, source),
-        estimated,
-      })
-    }
-    // Collection summaries carry no estimate (`listTypeEstimatesPrices`).
-    const estimated = (summary: DeckSummary | WantedListSummary): boolean =>
-      getSummaryEstimatedPriceCount(summary, source) > 0
-    for (const d of props.decks) {
-      add({ type: 'deck', slug: d.slug, name: d.name }, d, estimated(d))
-    }
-    for (const c of props.collections) {
-      add({ type: 'collection', slug: c.slug, name: c.name }, c, false)
-    }
-    for (const w of props.wantedLists) {
-      add({ type: 'wanted', slug: w.slug, name: w.name }, w, estimated(w))
-    }
-    return out
-  })
-
-  const sortedChoices = createMemo<ListChoice[]>(() => {
-    const list = [...choices()]
-    const s = sort()
-    list.sort((a, b) => {
-      if (s === 'count') return b.cardCount - a.cardCount || compareDisplay(a.ref.name, b.ref.name)
-      if (s === 'type') {
-        return (
-          TYPE_ORDER[a.ref.type] - TYPE_ORDER[b.ref.type] || compareDisplay(a.ref.name, b.ref.name)
-        )
+  const choices = createMemo<ListChoice[]>(
+    () => {
+      const cur = props.current
+      const source = activeStore()
+      const out: ListChoice[] = []
+      const add = (
+        ref: NamedListRef,
+        summary: DeckSummary | CollectionSummary | WantedListSummary,
+        estimated: boolean,
+      ) => {
+        if (cur && cur.type === ref.type && cur.slug === ref.slug) return
+        out.push({
+          ref,
+          cardCount: summary.cardCount,
+          total: getSummaryTotalPrice(summary, source),
+          missing: getSummaryMissingPriceCount(summary, source),
+          estimated,
+        })
       }
-      return compareDisplay(a.ref.name, b.ref.name)
-    })
-    return list
-  })
+      // Collection summaries carry no estimate (`listTypeEstimatesPrices`).
+      const estimated = (summary: DeckSummary | WantedListSummary): boolean =>
+        getSummaryEstimatedPriceCount(summary, source) > 0
+      for (const d of props.decks) {
+        add({ type: 'deck', slug: d.slug, name: d.name }, d, estimated(d))
+      }
+      for (const c of props.collections) {
+        add({ type: 'collection', slug: c.slug, name: c.name }, c, false)
+      }
+      for (const w of props.wantedLists) {
+        add({ type: 'wanted', slug: w.slug, name: w.name }, w, estimated(w))
+      }
+      return out
+    },
+    { equals: sameChoices },
+  )
+
+  const sortedChoices = createMemo<ListChoice[]>(
+    () => {
+      const list = [...choices()]
+      const s = sort()
+      list.sort((a, b) => {
+        if (s === 'count')
+          return b.cardCount - a.cardCount || compareDisplay(a.ref.name, b.ref.name)
+        if (s === 'type') {
+          return (
+            TYPE_ORDER[a.ref.type] - TYPE_ORDER[b.ref.type] ||
+            compareDisplay(a.ref.name, b.ref.name)
+          )
+        }
+        return compareDisplay(a.ref.name, b.ref.name)
+      })
+      return list
+    },
+    { equals: sameItems },
+  )
 
   const isChecked = (ref: CombinedListRef): boolean => all() || selected().has(listRefKey(ref))
 
@@ -168,11 +199,9 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
               <p class="combine-modal-subtitle">
                 {/* Segments, not a split sentence: the list name is emphasized
                     wherever the translator places it. */}
-                <For each={tSegments('site.combine.combiningWith', { name: cur().name })}>
-                  {(segment) =>
-                    segment.kind === 'param' ? <strong>{segment.value}</strong> : segment.value
-                  }
-                </For>
+                <EmphasizedMessage
+                  segments={tSegments('site.combine.combiningWith', { name: cur().name })}
+                />
               </p>
             )}
           </Show>
@@ -215,30 +244,30 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
           when={sortedChoices().length > 0}
           fallback={<div class="combine-modal-empty">{t('site.combine.empty')}</div>}
         >
-          <For each={sortedChoices()}>
+          <For each={sortedChoices()} keyed={(choice) => listRefKey(choice.ref)}>
             {(choice) => (
               <label class={['combine-modal-row', { 'is-disabled': all() }]}>
                 <input
                   type="checkbox"
-                  checked={isChecked(choice.ref)}
+                  checked={isChecked(choice().ref)}
                   disabled={all()}
-                  onChange={() => toggle(choice.ref)}
+                  onChange={() => toggle(choice().ref)}
                 />
-                <span class="combine-modal-row-name">{choice.ref.name}</span>
+                <span class="combine-modal-row-name">{choice().ref.name}</span>
                 <span class="combine-modal-row-type">
-                  <span aria-hidden="true">{LIST_TYPE_DISPLAY[choice.ref.type].icon}</span>{' '}
-                  {listTypeTitle(choice.ref.type)}
+                  <span aria-hidden="true">{LIST_TYPE_DISPLAY[choice().ref.type].icon}</span>{' '}
+                  {listTypeTitle(choice().ref.type)}
                 </span>
                 <span class="combine-modal-row-count">
-                  {t('domain.count.cards', { count: choice.cardCount })}
+                  {t('domain.count.cards', { count: choice().cardCount })}
                 </span>
                 <Show when={pricesEnabled()}>
                   <span class="combine-modal-row-price">
                     <TotalPrice
-                      amount={choice.total}
+                      amount={choice().total}
                       currency={props.currency}
-                      missing={choice.missing}
-                      estimated={choice.estimated}
+                      missing={choice().missing}
+                      estimated={choice().estimated}
                     />
                   </span>
                 </Show>

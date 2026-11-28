@@ -14,6 +14,7 @@ import { type Component, For, Show, createEffect, createProjection, createSignal
 import { paletteToVars, themeNames, themes, type ThemeName } from '../theme/themes'
 import { useI18n } from '../ui/i18n'
 import { useTheme } from './useTheme'
+import { EmphasizedMessage } from '../ui/EmphasizedMessage'
 
 type ThemePickerProps = {
   open: boolean
@@ -51,12 +52,10 @@ export const ThemePicker: Component<ThemePickerProps> = (props) => {
   // A projection keyed by theme name: a switch writes only the two keys whose
   // state flipped (old active, new active), so only those two menu rows
   // re-evaluate instead of every row.
-  let previousTheme: string | undefined
   const activeThemes = createProjection<Partial<Record<string, true>>>((draft) => {
     const current = theme.theme()
-    if (previousTheme !== undefined) delete draft[previousTheme]
+    for (const name of Object.keys(draft)) if (name !== current) delete draft[name]
     draft[current] = true
-    previousTheme = current
   }, {})
   const isActive = (name: ThemeName): boolean => activeThemes[name] === true
 
@@ -161,11 +160,9 @@ export const ThemePicker: Component<ThemePickerProps> = (props) => {
                   in bold mid-sentence, and a translator must be free to move it
                   anywhere in the sentence. */}
               <p class="theme-picker-confirm-msg">
-                <For each={tSegments('site.theme.discardMessage', { theme: target() })}>
-                  {(segment) =>
-                    segment.kind === 'param' ? <strong>{segment.value}</strong> : segment.value
-                  }
-                </For>
+                <EmphasizedMessage
+                  segments={tSegments('site.theme.discardMessage', { theme: target() })}
+                />
               </p>
               <div class="theme-picker-confirm-actions">
                 <button type="button" class="theme-picker-btn" onClick={cancelSwitch}>
