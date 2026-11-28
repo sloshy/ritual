@@ -15,6 +15,8 @@ import {
 } from '../helpers/mock-admin'
 import { SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
 import { fulfillJson } from '../helpers/fulfill'
+import { failFirst } from '../helpers/fail-first'
+import { holdRoute } from '../helpers/hold'
 import { syncMessage } from '../../../src/sync/message'
 import { apiMessage } from '../../../src/api/result'
 
@@ -96,6 +98,26 @@ test.describe('Cache Refresh Page', () => {
     await expect(main.locator('.alert-success')).toHaveText('Cache refreshed successfully')
     expect(mocks.postedRefreshes()).toBe(1)
   })
+
+  test('a failed plain refresh shows the server’s refusal', async ({ page }) => {
+    await mockCacheRefreshApi(page)
+    await failFirst(page, '**/api/cache/refresh', {
+      method: 'POST',
+      body: {
+        success: false,
+        ...syncMessage('domain.cache.downloadFailed', { error: 'socket hang up' }),
+      },
+    })
+    const main = page.locator('main')
+    await main.locator('button:has-text("Refresh Cache")').click()
+
+    await emitStreamConnectionError(page)
+    await expect(main.locator('.alert-error')).toHaveText(
+      'Card cache download failed: socket hang up',
+    )
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+    await expect(main.locator('button:has-text("Refresh Cache")')).toBeEnabled()
+  })
 })
 
 test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
@@ -137,6 +159,18 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
     return asked
   }
 
+  /**
+   * Open the re-quote deck, switch sell mode on, and wait for its one quote
+   * request. The mode actually landed, so that request is the engage's and not
+   * a stray from some other effect.
+   */
+  async function quoteDeckInSellMode(page: Page, asked: BuylistQuoteRequest[][]): Promise<void> {
+    await openDeckWithCards(page, DECK_SLUG)
+    await page.locator('.toolbar-sell-toggle').click()
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect.poll(() => asked.length).toBe(1)
+  }
+
   test.beforeEach(async ({ page }) => {
     await gotoAdminDashboard(page)
   })
@@ -162,6 +196,84 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
     await expect(card.locator('button:has-text("Refresh buylist")')).toBeEnabled()
   })
 
+  test('a failed feed status offers Try again inside the card', async ({ page }) => {
+    await mockBuylistApi(page)
+    // The first status read fails with nothing worded; every later one reaches the mock.
+    const status = await failFirst(page, '**/api/buylist/status')
+    await openCacheRefresh(page)
+    const card = page.locator('.cache-card')
+    const failed = card.locator('.load-failed.cache-card-error')
+    await expect(failed).toContainText('Failed to read the buylist status')
+    // The button sits outside the boundary: a refresh is still on offer.
+    await expect(card.locator('button:has-text("Refresh buylist")')).toBeEnabled()
+
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(card.locator('.cache-card-facts')).toContainText('149,978')
+    await expect(card.locator('.load-failed')).toHaveCount(0)
+    expect(status.reads()).toBe(2)
+  })
+
+  test('a refresh after a failed status read shows the fresh status', async ({ page }) => {
+    await mockBuylistApi(page)
+    const status = await failFirst(page, '**/api/buylist/status')
+    await openCacheRefresh(page)
+    const card = page.locator('.cache-card')
+    await expect(card.locator('.load-failed.cache-card-error')).toBeVisible()
+
+    await card.locator('button:has-text("Refresh buylist")').click()
+    await expect(card.locator('.cache-card-status')).toContainText('Buylist updated')
+    await expect(card.locator('.cache-card-facts')).toContainText('149,978')
+    await expect(card.locator('.load-failed')).toHaveCount(0)
+    expect(status.reads()).toBe(2)
+  })
+
+  test('a failed refresh shows the server’s words and leaves the status as it was', async ({
+    page,
+  }) => {
+    await mockBuylistApi(page, {
+      refreshFailure: syncMessage('domain.cache.cardKingdom.downloadHttpFailed', { status: 503 }),
+    })
+    let statusReads = 0
+    page.on('request', (request) => {
+      if (request.url().includes('/api/buylist/status')) statusReads += 1
+    })
+    await openCacheRefresh(page)
+    const card = page.locator('.cache-card')
+    await expect(card.locator('.cache-card-facts')).toContainText('149,978')
+    expect(statusReads).toBe(1)
+
+    await card.locator('button:has-text("Refresh buylist")').click()
+    await expect(card.locator('.cache-card-status')).toHaveText(
+      'Card Kingdom feed download failed: HTTP 503',
+    )
+    await expect(card.locator('button:has-text("Refresh buylist")')).toBeEnabled()
+    await expect(card.locator('.cache-card-facts')).toContainText('149,978')
+    await expect(card.locator('.cache-card-warnings')).toHaveCount(0)
+    // A failed download changed nothing on disk, so the status is not asked again.
+    expect(statusReads).toBe(1)
+  })
+
+  test('a refresh in flight disables the button and hides the last outcome', async ({ page }) => {
+    await mockBuylistApi(page)
+    await openCacheRefresh(page)
+    const card = page.locator('.cache-card')
+    const button = card.locator('button.btn-secondary')
+    await button.click()
+    await expect(card.locator('.cache-card-status')).toContainText('Buylist updated')
+
+    const held = await holdRoute(page, '**/api/sell/refresh*', { method: 'POST' })
+    await button.click()
+    await held.arrived
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveText('Downloading…')
+    await expect(card.locator('.cache-card-status')).toHaveCount(0)
+
+    held.release()
+    await expect(card.locator('.cache-card-status')).toContainText('Buylist updated')
+    await expect(button).toBeEnabled()
+    await expect(button).toHaveText('Refresh buylist')
+  })
+
   test('a refresh that brings down a new feed makes the editors re-quote', async ({ page }) => {
     // Quotes are answered (rather than left to the real server, whose synthetic
     // workspace has no feed) because only a *settled* printing is never asked
@@ -170,12 +282,7 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
     const asked = await recordQuoteRequests(page)
     await mockBuylistApi(page)
 
-    await openDeckWithCards(page, DECK_SLUG)
-    await page.locator('.toolbar-sell-toggle').click()
-    // The mode actually landed, so the request below is the engage's and not a
-    // stray from some other effect.
-    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
-    await expect.poll(() => asked.length).toBe(1)
+    await quoteDeckInSellMode(page, asked)
 
     await openCacheRefresh(page)
     await page.locator('.cache-card button:has-text("Refresh buylist")').click()
@@ -193,6 +300,40 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
     expect(asked[1]).toEqual(asked[0])
   })
 
+  test('a refresh pressed while the status loads shows both when they land', async ({ page }) => {
+    await mockBuylistApi(page)
+    const status = await holdRoute(page, '**/api/buylist/status', { method: 'GET' })
+    await openCacheRefresh(page)
+    await status.arrived
+    const card = page.locator('.cache-card')
+    await card.locator('button:has-text("Refresh buylist")').click()
+
+    status.release()
+    await expect(card.locator('.cache-card-status')).toContainText('Buylist updated')
+    await expect(card.locator('.cache-card-facts')).toContainText('149,978')
+    await expect(card.locator('.load-failed')).toHaveCount(0)
+  })
+
+  test('leaving the page during the download still makes the editors re-quote', async ({
+    page,
+  }) => {
+    const asked = await recordQuoteRequests(page)
+    await mockBuylistApi(page)
+    await quoteDeckInSellMode(page, asked)
+
+    await openCacheRefresh(page)
+    const download = await holdRoute(page, '**/api/sell/refresh*', { method: 'POST' })
+    await page.locator('.cache-card button:has-text("Refresh buylist")').click()
+    await download.arrived
+
+    // The card is gone by the time the download answers; the store is the
+    // app's, so the reset still runs and the open editor asks again.
+    await openDeckWithCards(page, DECK_SLUG)
+    download.release()
+    await expect.poll(() => asked.length).toBe(2)
+    expect(asked[1]).toEqual(asked[0])
+  })
+
   test('a refresh that changed nothing leaves the session’s quotes settled', async ({ page }) => {
     // The other side of the `if (data.refreshed)` gate: a still-fresh copy
     // changed no feed on disk, so the store is already quoting exactly it and
@@ -200,10 +341,7 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
     const asked = await recordQuoteRequests(page)
     await mockBuylistApi(page, { refresh: { refreshed: false } })
 
-    await openDeckWithCards(page, DECK_SLUG)
-    await page.locator('.toolbar-sell-toggle').click()
-    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
-    await expect.poll(() => asked.length).toBe(1)
+    await quoteDeckInSellMode(page, asked)
 
     await openCacheRefresh(page)
     await page.locator('.cache-card button:has-text("Refresh buylist")').click()
@@ -237,10 +375,7 @@ test.describe('Cache Refresh Page — Card Kingdom buylist', () => {
       },
     })
 
-    await openDeckWithCards(page, DECK_SLUG)
-    await page.locator('.toolbar-sell-toggle').click()
-    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
-    await expect.poll(() => asked.length).toBe(1)
+    await quoteDeckInSellMode(page, asked)
 
     await openCacheRefresh(page)
     const card = page.locator('.cache-card')

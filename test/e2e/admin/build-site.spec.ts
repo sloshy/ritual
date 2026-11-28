@@ -6,6 +6,8 @@ import {
   mockBuildSiteApi,
   streamUrl,
 } from '../helpers/mock-admin'
+import { failFirst } from '../helpers/fail-first'
+import { holdRoute } from '../helpers/hold'
 
 test.describe('Build Site Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -78,9 +80,40 @@ test.describe('Build Site Page', () => {
     // A connection-level failure before any frame: the build was never started
     // over the stream, so the page issues it over POST instead — exactly once.
     await emitStreamConnectionError(page)
-    await expect(main.locator('.alert-success')).toBeVisible({ timeout: 10_000 })
+    await expect(main.locator('.alert-success')).toHaveText('Site built successfully', {
+      timeout: 10_000,
+    })
     await expect(main.locator('.alert-error')).toHaveCount(0)
     expect(mocks.postedBuilds()).toBe(1)
+    await expect(main.locator('.btn-primary')).toBeEnabled()
+  })
+
+  test('a plain request that fails ends on the error alert', async ({ page }) => {
+    await mockBuildSiteApi(page)
+    // Answered with nothing worded, so the page's own wording shows.
+    await failFirst(page, '**/api/build-site', { method: 'POST' })
+    const main = page.locator('main')
+    await main.locator('.btn-primary').click()
+
+    await emitStreamConnectionError(page)
+    await expect(main.locator('.alert-error')).toHaveText('Failed to build site')
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+    await expect(main.locator('.btn-primary')).toBeEnabled()
+    await expect(main.locator('.progress-section')).toHaveCount(0)
+  })
+
+  test('the button stays disabled while the plain request is out', async ({ page }) => {
+    await mockBuildSiteApi(page)
+    const held = await holdRoute(page, '**/api/build-site', { method: 'POST' })
+    const main = page.locator('main')
+    await main.locator('.btn-primary').click()
+
+    await emitStreamConnectionError(page)
+    await held.arrived
+    await expect(main.locator('.btn-primary')).toBeDisabled()
+
+    held.release()
+    await expect(main.locator('.alert-success')).toHaveText('Site built successfully')
     await expect(main.locator('.btn-primary')).toBeEnabled()
   })
 })

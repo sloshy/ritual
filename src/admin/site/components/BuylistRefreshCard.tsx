@@ -1,13 +1,16 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, onSettled, For, Match, Show, Switch } from 'solid-js'
-import type { BuylistStatusResponse } from '../../../buylist'
-import type { ApiErrorResponse } from '../../../api/http'
+import { action, createMemo, createOptimistic, createSignal, For, Show } from 'solid-js'
 import type { SellRefreshResponse } from '../../api/sell'
 import { resetBuylistQuotes } from '../../../list-view/buylist-quotes'
 import { formatDateTime, formatNumber } from '../../../ui/format'
 import { useT, useTSegments } from '../../../ui/i18n'
-import { apiMessage, type ApiActionMessage } from '../../../api/result'
+import { call, reloaded } from '../../../ui/action'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import { apiMessage } from '../../../api/result'
 import { readSyncMessage, type SyncMessage } from '../../../sync/message'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
 import { useApiText } from '../api-text'
 import { COMMAND, commandLine } from '../../../util/cli-tokens'
 
@@ -23,120 +26,86 @@ import { COMMAND, commandLine } from '../../../util/cli-tokens'
  * (`?force=true`, so it downloads even when the copy is still fresh).
  */
 
-/**
- * How the card describes the cached feed: absent, present, or unreadable. An
- * error is held unrendered — the server's English plus its key, or the card's
- * own fallback — so it relabels when the reader switches language.
- */
-type FeedState =
-  | { kind: 'loading' }
-  | { kind: 'missing' }
-  | { kind: 'error'; message: ApiActionMessage }
-  | { kind: 'present'; status: BuylistStatusResponse }
+/** A refresh the server refused, or that never got an answer. */
+type RefreshFailed = { kind: 'failed'; message: SyncMessage }
 
-function formatStamp(epochMs: number): string {
-  return formatDateTime(epochMs)
+/**
+ * A refresh that ran: the outcome line, the failed download a stale feed stands
+ * in for, and the feed rows the download skipped.
+ */
+type RefreshDone = {
+  kind: 'done'
+  message: SyncMessage
+  staleFallback: SyncMessage | null
+  skippedRows: SyncMessage[]
+}
+
+/**
+ * What the last refresh reported. Every message is held unrendered, so it
+ * renders in the reader's language at display time.
+ */
+type RefreshOutcome = RefreshFailed | RefreshDone
+
+/** The outcome when the refresh ran, for the warnings only a run can report. */
+function doneOutcome(outcome: RefreshOutcome): RefreshDone | null {
+  return outcome.kind === 'done' ? outcome : null
 }
 
 export function BuylistRefreshCard(): JSX.Element {
   const t = useT()
   const tSegments = useTSegments()
   const heldText = useApiText()
-  const [state, setState] = createSignal<FeedState>({ kind: 'loading' })
-  const [refreshing, setRefreshing] = createSignal(false)
-  // The outcome line, the failed download a stale feed stands in for, and the
-  // feed rows the download skipped — held unrendered like the error above, so
-  // each renders in the reader's language at display time.
-  const [message, setMessage] = createSignal<ApiActionMessage | null>(null)
-  const [staleFallback, setStaleFallback] = createSignal<SyncMessage | null>(null)
-  const [skippedRows, setSkippedRows] = createSignal<SyncMessage[]>([])
+  // `null` is a workspace with no feed downloaded yet: an empty state offering
+  // the button, not an error.
+  const feed = createMemo(() => api.buylistStatus())
+  const [outcome, setOutcome] = createSignal<RefreshOutcome | null>(null)
+  const [refreshing, setRefreshing] = createOptimistic(false)
+  // The previous outcome hides while a download is running.
+  const shown = (): RefreshOutcome | null => (refreshing() ? null : outcome())
 
-  const loadStatus = async (): Promise<void> => {
-    try {
-      const response = await fetch('/api/buylist/status', { credentials: 'same-origin' })
-      if (response.status === 503) {
-        // Normal on a fresh workspace — nothing has been downloaded yet, which
-        // is an empty state offering the button, not an error.
-        setState({ kind: 'missing' })
-        return
-      }
-      const data = (await response.json()) as BuylistStatusResponse | ApiErrorResponse
-      if (!response.ok || data.success !== true) {
-        // `apiError` words every refusal in `message`; surfacing our own string
-        // instead would swallow the server's remedy text.
-        setState({
-          kind: 'error',
-          message: readSyncMessage(data) ?? apiMessage('admin.buylist.statusFailed'),
-        })
-        return
-      }
-      setState({ kind: 'present', status: data })
-    } catch {
-      setState({ kind: 'error', message: apiMessage('admin.buylist.statusFailed') })
-    }
-  }
-
-  onSettled(() => {
-    void loadStatus()
-  })
-
-  const failure = (): ApiActionMessage | null => {
-    const current = state()
-    return current.kind === 'error' ? current.message : null
-  }
-  const loadedStatus = (): BuylistStatusResponse | null => {
-    const current = state()
-    return current.kind === 'present' ? current.status : null
-  }
-
-  const handleRefresh = async (): Promise<void> => {
+  const refreshFeed = action(function* () {
     setRefreshing(true)
-    setMessage(null)
-    setStaleFallback(null)
-    setSkippedRows([])
+    let data: SellRefreshResponse
     try {
-      // `force=true`: this button is an explicit request, so it downloads even
-      // when the cached feed is still within its daily freshness window.
-      const response = await fetch('/api/sell/refresh?force=true', {
-        method: 'POST',
-        credentials: 'same-origin',
+      data = yield* call(api.refreshBuylist())
+    } catch (error) {
+      setOutcome({
+        kind: 'failed',
+        message: failureMessage(error, apiMessage('admin.buylist.refreshFailed')),
       })
-      const data = (await response.json()) as SellRefreshResponse | ApiErrorResponse
-      if (!response.ok || data.success !== true) {
-        setMessage(readSyncMessage(data) ?? apiMessage('admin.buylist.refreshFailed'))
-        return
-      }
-      // A new feed is on disk, so every quote the admin's client-side store
-      // already resolved is now against the *old* one — and that store marks an
-      // answered printing resolved forever, so an editor opened next would keep
-      // showing yesterday's offers for anything it had asked about before.
-      // Dropping the store is the whole point of a refresh; pages request on
-      // mount, so nothing else has to be told.
-      //
-      // Only on `refreshed: true`. The other two outcomes changed no feed: a
-      // still-fresh copy (`refreshed: false`) and a failed download that fell
-      // back to the stale cached one (`refreshed: false` + `staleFallback`)
-      // both leave the store quoting exactly the feed it already quoted, so
-      // clearing it would only buy a pointless round of re-requests.
-      if (data.refreshed) resetBuylistQuotes()
-      // That fallback answers 200 with `refreshed: false` — reading only
-      // `refreshed` would report it as "already fresh". Both fields are read as
-      // wire data: a message only when it is one.
-      const fallback = readSyncMessage(data.staleFallback)
-      setStaleFallback(fallback)
-      setSkippedRows((data.skippedRows ?? []).flatMap((row) => readSyncMessage(row) ?? []))
-      setMessage(
+      return
+    }
+    // That fallback answers 200 with `refreshed: false` — reading only
+    // `refreshed` would report it as "already fresh". Both fields are read as
+    // wire data: a message only when it is one.
+    const fallback = readSyncMessage(data.staleFallback)
+    setOutcome({
+      kind: 'done',
+      message:
         fallback !== null
           ? apiMessage('admin.buylist.notUpdated')
           : apiMessage('admin.buylist.updated', { count: data.productCount }),
-      )
-      await loadStatus()
-    } catch {
-      setMessage(apiMessage('admin.buylist.refreshFailed'))
-    } finally {
-      setRefreshing(false)
-    }
-  }
+      staleFallback: fallback,
+      skippedRows: (data.skippedRows ?? []).flatMap((row) => readSyncMessage(row) ?? []),
+    })
+    yield reloaded(feed)
+    // A new feed is on disk, so every quote the admin's client-side store
+    // already resolved is now against the *old* one — and that store marks an
+    // answered printing resolved forever, so an editor opened next would keep
+    // showing yesterday's offers for anything it had asked about before.
+    // Dropping the store is the whole point of a refresh; pages request on
+    // mount, so nothing else has to be told. The store is the app's, so this
+    // runs whatever page is open by the time the download is done.
+    //
+    // Only on `refreshed: true`. The other two outcomes changed no feed: a
+    // still-fresh copy (`refreshed: false`) and a failed download that fell
+    // back to the stale cached one (`refreshed: false` + `staleFallback`)
+    // both leave the store quoting exactly the feed it already quoted, so
+    // clearing it would only buy a pointless round of re-requests.
+    //
+    // Last, after the final yield: earlier, the write would wait for the status re-read.
+    if (data.refreshed) resetBuylistQuotes()
+  })
 
   return (
     <section class="cache-card">
@@ -154,20 +123,16 @@ export function BuylistRefreshCard(): JSX.Element {
         </For>
       </p>
 
-      {/* One arm per FeedState, so the states stay structurally exclusive. */}
-      <Switch>
-        <Match when={state().kind === 'missing'}>
-          <p class="cache-card-empty">{t('admin.buylist.empty')}</p>
-        </Match>
-        <Match when={failure()}>
-          {(held) => <p class="cache-card-error">{heldText(held())}</p>}
-        </Match>
-        <Match when={loadedStatus()}>
+      <LoadBoundary
+        fallback={<LoadingNote>{t('admin.app.loading')}</LoadingNote>}
+        failedClass="cache-card-error"
+      >
+        <Show when={feed()} fallback={<p class="cache-card-empty">{t('admin.buylist.empty')}</p>}>
           {(status) => (
             <dl class="cache-card-facts">
               <dt>{t('admin.buylist.downloadedLabel')}</dt>
               <dd>
-                {formatStamp(status().feedRetrievedAt)}
+                {formatDateTime(status().feedRetrievedAt)}
                 <Show when={status().stale}>
                   <span class="cache-card-stale"> {t('admin.buylist.stale')}</span>
                 </Show>
@@ -178,29 +143,39 @@ export function BuylistRefreshCard(): JSX.Element {
               <dd>{formatNumber(status().productCount)}</dd>
             </dl>
           )}
-        </Match>
-      </Switch>
+        </Show>
+      </LoadBoundary>
 
-      <Show when={message()}>{(held) => <p class="cache-card-status">{heldText(held())}</p>}</Show>
-      <Show when={staleFallback()}>
-        {(held) => (
-          <ul class="cache-card-warnings">
-            <li>{heldText(held())}</li>
-          </ul>
+      <Show when={shown()}>
+        {(current) => (
+          <>
+            <p class="cache-card-status">{heldText(current().message)}</p>
+            <Show when={doneOutcome(current())}>
+              {(done) => (
+                <>
+                  <Show when={done().staleFallback}>
+                    {(held) => (
+                      <ul class="cache-card-warnings">
+                        <li>{heldText(held())}</li>
+                      </ul>
+                    )}
+                  </Show>
+                  <Show when={done().skippedRows.length > 0}>
+                    <p class="cache-card-skipped-label">{t('admin.buylist.skippedRowsLabel')}</p>
+                    <ul class="cache-card-warnings cache-card-skipped">
+                      <For each={done().skippedRows}>{(row) => <li>{heldText(row)}</li>}</For>
+                    </ul>
+                  </Show>
+                </>
+              )}
+            </Show>
+          </>
         )}
       </Show>
-      <Show when={skippedRows().length > 0}>
-        <p class="cache-card-skipped-label">{t('admin.buylist.skippedRowsLabel')}</p>
-        <ul class="cache-card-warnings cache-card-skipped">
-          <For each={skippedRows()}>{(row) => <li>{heldText(row)}</li>}</For>
-        </ul>
-      </Show>
 
-      <button
-        class="btn btn-secondary"
-        onClick={() => void handleRefresh()}
-        disabled={refreshing() || state().kind === 'loading'}
-      >
+      {/* Outside the boundary, so it never reads the feed: a refresh is offered
+          while the status loads and after it failed to. */}
+      <button class="btn btn-secondary" onClick={() => void refreshFeed()} disabled={refreshing()}>
         {refreshing() ? t('admin.buylist.downloading') : t('admin.buylist.refresh')}
       </button>
     </section>

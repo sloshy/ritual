@@ -5,7 +5,9 @@ import { StatusAlerts } from '../components/StatusAlerts'
 import { PageHeading } from '../components/PageHeading'
 import { BuylistRefreshCard } from '../components/BuylistRefreshCard'
 import { sellModeEnabled } from '../sell-enabled'
-import { useApiAction } from '../hooks/useApiAction'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
+import { createNotice } from '../notice'
 import { useApiText } from '../api-text'
 import type { CacheRefreshEvent } from '../../../scryfall/progress'
 import type { ParameterlessKey } from '../../../i18n/t'
@@ -68,10 +70,12 @@ export function CacheRefresh(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
   const heldText = useApiText()
-  // The alerts hold what the server said unrendered (`useApiAction`): a keyed
-  // message — a lock time-out, the refreshed notice — renders in the reader's
-  // language and relabels when it switches.
-  const { status, error, run, setStatus, setError } = useApiAction()
+  // The alerts hold what the server said unrendered: a keyed message — a lock
+  // time-out, the refreshed notice — renders in the reader's language and
+  // relabels when it switches. Written by the stream callbacks and the
+  // plain-POST fallback alike; a run is not an action, so `busy` is never raised.
+  const notice = createNotice()
+  // The run's phase, shared by the stream path and the fallback; not a saving flag.
   const [stage, setStage] = createSignal<Stage>('idle')
   const [percentage, setPercentage] = createSignal(0)
   // The engine's progress lines arrive as English plus their key, and the
@@ -84,31 +88,23 @@ export function CacheRefresh(): JSX.Element {
   const finish = (message: ApiActionMessage | null): void => {
     setStage('done')
     setPercentage(100)
-    setStatus(message ?? apiMessage('admin.cache.refreshed'))
+    notice.succeed(message ?? apiMessage('admin.cache.refreshed'))
   }
 
   const fail = (message: ApiActionMessage | null): void => {
     setStage('error')
-    setError(message ?? apiMessage('admin.cache.streamFailed'))
+    notice.failWith(message ?? apiMessage('admin.cache.streamFailed'))
   }
 
   /** The refresh without a stream: one blocking request, no progress. */
   const fallbackRefresh = async (): Promise<void> => {
     setStage('download')
     setProgressMessage(apiMessage('admin.cache.fallbackProgress'))
-    const ok = await run(
-      '/api/cache/refresh',
-      { method: 'POST' },
-      apiMessage('admin.cache.refreshFailed'),
-    )
-    if (!ok) {
-      setStage('error')
-      return
+    try {
+      finish(await api.refreshCache())
+    } catch (error) {
+      fail(failureMessage(error, apiMessage('admin.cache.refreshFailed')))
     }
-    setStage('done')
-    setPercentage(100)
-    // The same notice the stream path shows when the server said nothing.
-    if (status() === null) setStatus(apiMessage('admin.cache.refreshed'))
   }
 
   const handleRefresh = (): void => {
@@ -117,8 +113,7 @@ export function CacheRefresh(): JSX.Element {
     setStage('connecting')
     setPercentage(0)
     setProgressMessage('')
-    setError(null)
-    setStatus(null)
+    notice.clear()
 
     stream = openSyncStream<CacheRefreshEvent, SyncMessage, SyncMessage>(
       '/api/cache/refresh/stream',
@@ -166,7 +161,7 @@ export function CacheRefresh(): JSX.Element {
     <div>
       <PageHeading page="cache-refresh" />
       <p class="page-desc">{t('admin.cache.desc')}</p>
-      <StatusAlerts status={status()} error={error()} />
+      <StatusAlerts status={notice.status()} error={notice.error()} />
 
       <Show when={isRunning()}>
         <div class="progress-section">

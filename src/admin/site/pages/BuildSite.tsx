@@ -5,7 +5,9 @@ import { apiMessage } from '../../../api/result'
 import type { ApiMessage } from '../../../api/result'
 import type { SyncMessage } from '../../../sync/message'
 import type { BuildSiteDoneEvent, BuildSiteStreamEvent } from '../../api/build-site'
-import { useApiAction } from '../hooks/useApiAction'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
+import { createNotice } from '../notice'
 import { StatusAlerts } from '../components/StatusAlerts'
 import { PageHeading } from '../components/PageHeading'
 import { openSyncStream, type SyncStream } from '../sync-stream'
@@ -36,12 +38,13 @@ function stepName(step: BuildStep): StepName {
 
 export function BuildSite(): JSX.Element {
   const t = useT()
-  // The alerts and the plain-POST fallback: `run` is what a page without a
-  // working event stream falls back to, and `setStatus`/`setError` are how the
-  // streamed run reports through the same alerts.
-  const { status, error, loading, run, setStatus, setError } = useApiAction()
+  // The run's outcome alerts, written by the stream callbacks and by the
+  // plain-POST fallback alike. A run is not an action, so `busy` is never raised.
+  const notice = createNotice()
 
-  const [streaming, setStreaming] = createSignal(false)
+  // The run's phase, shared by the stream path and the fallback: up from the
+  // click until the build reports done or failed.
+  const [running, setRunning] = createSignal(false)
   const [step, setStep] = createSignal<BuildStep | null>(null)
   const [output, setOutput] = createSignal<string[]>([])
 
@@ -75,20 +78,19 @@ export function BuildSite(): JSX.Element {
     logEl.scrollTop = logEl.scrollHeight
   })
 
-  const running = (): boolean => loading() || streaming()
-
-  const finish = (message: ApiMessage | null): void => {
-    setStreaming(false)
+  // The stream's done frame, or the fallback's success sentence (`null`: none given).
+  const finish = (message: ApiMessage | SyncMessage | null): void => {
+    setRunning(false)
     setStep((current) => (current ? { ...current, progress: current.total } : current))
-    setStatus(message ?? apiMessage('admin.api.buildSite.built'))
+    notice.succeed(message ?? apiMessage('admin.api.buildSite.built'))
   }
 
   // A refusal or failure; an error the build raised may carry nested params.
   const fail = (message: SyncMessage | string | null): void => {
-    setStreaming(false)
+    setRunning(false)
     // The alert carries the news; a bar frozen part way would read as "still going".
     setStep(null)
-    setError(message ?? apiMessage('admin.buildSite.failed'))
+    notice.failWith(message ?? apiMessage('admin.buildSite.failed'))
   }
 
   // Exhaustive on `kind`, so a frame this bundle does not recognize is ignored
@@ -106,19 +108,21 @@ export function BuildSite(): JSX.Element {
 
   /** The build without a stream: one blocking request, no steps or output. */
   const buildWithoutStream = async (): Promise<void> => {
-    setStreaming(false)
     setStep(null)
-    await run('/api/build-site', { method: 'POST' }, apiMessage('admin.buildSite.failed'))
+    try {
+      finish(await api.buildSite())
+    } catch (error) {
+      fail(failureMessage(error, apiMessage('admin.buildSite.failed')))
+    }
   }
 
   const handleBuild = (): void => {
     stream?.close()
     stream = null
-    setStreaming(true)
+    setRunning(true)
     setStep({ progress: 0, total: STEP_NAMES.length - 1 })
     setOutput([])
-    setStatus(null)
-    setError(null)
+    notice.clear()
     stream = openSyncStream<BuildSiteStreamEvent, BuildSiteDoneEvent, SyncMessage>(
       '/api/build-site/stream',
       {
@@ -150,7 +154,7 @@ export function BuildSite(): JSX.Element {
     <div>
       <PageHeading page="build-site" />
       <p class="page-desc">{t('admin.buildSite.desc')}</p>
-      <StatusAlerts status={status()} error={error()} />
+      <StatusAlerts status={notice.status()} error={notice.error()} />
 
       <Show when={step()}>
         {(current) => (

@@ -210,6 +210,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- On the admin Refresh Cache page, a Card Kingdom buylist status that cannot be read now offers
+  Try again inside the buylist card, instead of leaving the error up until the page is reopened.
 - In the list editors, picking a different printing for a card you had already pinned and set
   foil in the same session keeps the foil. The second pick used to be queued after the foil, so
   the save applied the foil to a card with no printing yet and dropped it.
