@@ -263,12 +263,10 @@ export function createRouting(attempt: NavigationAttempt): RoutingController {
   return { route, navKey, navigate, replace }
 }
 
-const RoutingContext = createContext<RoutingController>()
-
-export const RoutingProvider = RoutingContext
+export const RoutingContext = createContext<RoutingController>()
 
 /**
- * The router, from any component mounted under the app's {@link RoutingProvider}.
+ * The router, from any component mounted under the app's {@link RoutingContext}.
  * The context has no default, so a call outside the provider throws.
  */
 export function useRouting(): RoutingController {

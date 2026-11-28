@@ -64,7 +64,7 @@ const ROOT = path.resolve(import.meta.dir, '..')
 const DEMO_DIR = path.join(ROOT, 'demo')
 const OUT_DIR = path.join(ROOT, 'docs-site/src/assets/screenshots')
 const WEBP_QUALITY = 0.8
-/** The site's theme key in localStorage (`LS_THEME` in `src/site/useTheme.tsx`). */
+/** The site's theme key in localStorage (`LS_THEME` in `src/site/useTheme.ts`). */
 const THEME_STORAGE_KEY = 'ritual:theme'
 /** Throwaway credentials for the admin account created in the temporary copy. */
 const ADMIN_USER = 'docs'

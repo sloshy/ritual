@@ -10,7 +10,7 @@ import {
   Switch,
   Match,
 } from 'solid-js'
-import { type Page, RoutingProvider, createRouting } from './routing'
+import { type Page, RoutingContext, createRouting } from './routing'
 import { pendingPrintingPrompt } from '../../list-view/printing-prompt'
 import { TradePrintingPicker } from '../../site/TradePrintingPicker'
 import { pendingMovePrompt, closeMovePrompt } from '../../list-view/move-prompt'
@@ -19,7 +19,7 @@ import { CardArtModal } from './components/CardArtModal'
 import { pendingCardArtPrompt, closeCardArtPrompt } from './card-art-prompt'
 import { Layout } from './components/Layout'
 import { AuthGuard } from './components/AuthGuard'
-import { NavigationGuardProvider, createNavigationGuard } from '../../editor/navigation-guard'
+import { NavigationGuardContext, createNavigationGuard } from '../../editor/navigation-guard'
 import { Dashboard } from './pages/Dashboard'
 import { ImportDeck } from './pages/ImportDeck'
 import { ImportCsv } from './pages/ImportCsv'
@@ -42,9 +42,10 @@ import { adminListShareSource } from './share-source'
 import { setSellModeEnabled } from './sell-enabled'
 import { fetchStatus } from './status-api'
 import type { SourceOffer } from '../../config/source-offer'
-import { createI18nStore, I18nProvider, useI18n } from '../../ui/i18n'
+import { useI18n } from '../../ui/i18n'
 import { registerAdminMessages } from '../../i18n/register/admin'
-import { bootAdminLocale, useAdminLocale } from './hooks/useAdminLocale'
+import { useAdminLocale } from './hooks/useAdminLocale'
+import { AdminProviders } from './providers'
 
 // The English catalog is registered per surface, not imported by the runtime:
 // this is what keeps the CLI's `cli.*` / `help.*` inventory —
@@ -183,8 +184,8 @@ function App() {
         <AuthGuard onLogin={onLogin} isLogin totpEnabled={totpEnabled()} />
       </Match>
       <Match when={loggedIn()}>
-        <NavigationGuardProvider value={navigationGuard}>
-          <RoutingProvider value={routing}>
+        <NavigationGuardContext value={navigationGuard}>
+          <RoutingContext value={routing}>
             <Layout about={about()} onLogout={() => navigationGuard.attempt(() => void onLogout())}>
               {/* Keyed on the navigation, so arriving at a page — including the
                   one already open, at a different list — always starts it fresh,
@@ -219,27 +220,18 @@ function App() {
                 )}
               </Show>
             </Layout>
-          </RoutingProvider>
-        </NavigationGuardProvider>
+          </RoutingContext>
+        </NavigationGuardContext>
       </Match>
     </Switch>
   )
 }
 
-/**
- * The i18n store wraps the whole app: `useT()` reads its locale signal on every
- * call, so a language switch re-renders every translated string in one pass.
- * The boot resolution runs before the first render so the sign-in screen — which
- * mounts long before `/api/config` can be read — already speaks the remembered
- * language.
- */
 function Root() {
-  bootAdminLocale()
-  const i18nStore = createI18nStore()
   return (
-    <I18nProvider store={i18nStore}>
+    <AdminProviders>
       <App />
-    </I18nProvider>
+    </AdminProviders>
   )
 }
 

@@ -64,11 +64,7 @@ import { PickStep } from './swap-printings/PickStep'
 import { ReplacementsStep } from './swap-printings/ReplacementsStep'
 import { ReviewStep } from './swap-printings/ReviewStep'
 import { SummaryStep } from './swap-printings/SummaryStep'
-import {
-  CardPreviewProvider,
-  StepIndicator,
-  type CardPreviewControl,
-} from './swap-printings/shared'
+import { CardPreviewContext, StepIndicator, type CardPreviewControl } from './swap-printings/shared'
 
 export { swapTargetKey }
 
@@ -561,7 +557,7 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
         />
       }
     >
-      <CardPreviewProvider value={preview}>
+      <CardPreviewContext value={preview}>
         <Show when={ready()}>
           <div class="search-modal-header swap-wizard-header">
             <Show when={canGoBack()}>
@@ -726,7 +722,7 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
             </Show>
           </div>
         </Show>
-      </CardPreviewProvider>
+      </CardPreviewContext>
     </Modal>
   )
 }

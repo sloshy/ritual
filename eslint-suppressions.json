@@ -99,11 +99,6 @@
       "count": 1
     }
   },
-  "src/site/useTheme.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/ui/i18n.tsx": {
     "solid/reactivity": {
       "count": 1

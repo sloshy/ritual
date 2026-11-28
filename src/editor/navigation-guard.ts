@@ -33,15 +33,23 @@ export type NavigationGuardController = {
   register: (entry: NavigationGuardEntry) => () => void
 }
 
-const passthrough: NavigationGuardController = {
+/**
+ * A guard that never stands in the way: every navigation proceeds at once,
+ * nothing is ever dirty, and a registered editor is ignored. The public site's
+ * root provides it.
+ */
+export const inertNavigationGuard: NavigationGuardController = {
   attempt: (proceed) => proceed(),
   isDirty: () => false,
   register: () => () => {},
 }
 
-const NavigationGuardContext = createContext<NavigationGuardController>(passthrough)
-
-export const NavigationGuardProvider = NavigationGuardContext
+/**
+ * The app's navigation guard. Default-less: the public site's root provides
+ * {@link inertNavigationGuard}; the admin app provides its live guard around
+ * the signed-in shell.
+ */
+export const NavigationGuardContext = createContext<NavigationGuardController>()
 
 export const useNavigationGuard = (): NavigationGuardController =>
   useContext(NavigationGuardContext)

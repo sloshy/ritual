@@ -601,7 +601,7 @@ export function parseCustomTheme(value: unknown): CustomTheme | MessageParseErro
 // the build-time default on every page load.
 //
 // The localStorage keys here MUST stay in sync with `LS_THEME` and
-// `LS_CUSTOM_VARS` in `src/site/useTheme.tsx` — those constants own the
+// `LS_CUSTOM_VARS` in `src/site/useTheme.ts` — those constants own the
 // names; this script reads them.
 export const themeBootstrapScript = `
   try {

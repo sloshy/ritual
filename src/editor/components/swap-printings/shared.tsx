@@ -28,13 +28,11 @@ export type CardPreviewControl = {
   hide: () => void
 }
 
-/** No preview at all — what a step rendered outside the wizard's provider gets. */
-const NO_PREVIEW: CardPreviewControl = { show: () => {}, hide: () => {} }
-
-const CardPreviewContext = createContext<CardPreviewControl>(NO_PREVIEW)
-
-/** Wraps the wizard's steps so every card row can raise the shared preview. */
-export const CardPreviewProvider = CardPreviewContext
+/**
+ * Wraps the wizard's steps so every card row can raise the shared preview.
+ * Default-less: the steps render only under the wizard, which provides it.
+ */
+export const CardPreviewContext = createContext<CardPreviewControl>()
 
 /** The wizard's preview control, for a step that raises or clears it directly. */
 export function useCardPreview(): CardPreviewControl {

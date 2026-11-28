@@ -1,8 +1,8 @@
 // Runtime theme state for the public site.
 //
 // Owns:
-//   - the active theme name (built-in like "boros", a `--theme-file`-supplied
-//     custom name, or the special "custom" sentinel for in-browser edits),
+//   - the active theme name (built-in like "boros", or a `--theme-file`-supplied
+//     custom name),
 //   - the in-progress custom variable overrides (when the user is editing),
 //   - whether the editor toolbar is open.
 //
@@ -11,12 +11,11 @@
 // before the stylesheet resolves to prevent FOUC; this module rehydrates
 // the same state into Solid signals after the SPA mounts.
 
-import type { JSX } from '@solidjs/web'
-import { createContext, createEffect, createSignal, onCleanup, useContext } from 'solid-js'
+import { type Accessor, createContext, createEffect, createSignal, useContext } from 'solid-js'
 
 import type { ThemeCssVars, ThemeName } from '../theme/themes'
 
-// Keep these key names in sync with `themeBootstrapScript` in `src/themes.ts`.
+// Keep these key names in sync with `themeBootstrapScript` in `src/theme/themes.ts`.
 const LS_THEME = 'ritual:theme'
 const LS_CUSTOM_VARS = 'ritual:custom-vars'
 const LS_EDITOR_OPEN = 'ritual:theme-editor-open'
@@ -95,33 +94,31 @@ export function readCssVar(name: string): string {
   return resolved
 }
 
-// Apply the custom-vars dict as inline styles on `:root`. Inline styles
-// outrank any stylesheet rule, so overrides win regardless of which base
-// theme is active — and removing an entry from the dict makes that var fall
-// back to the active theme's stylesheet rule, not to the default theme.
-// Tracks the previously-applied keys so vars dropped between calls get
-// removed from the inline style rather than lingering. Seeded from the
-// bootstrap script's initial application so the very first `unsetVar` can
-// clean up vars set during pre-mount.
-const lastAppliedKeys = new Set<string>()
-function applyCustomVarsInline(vars: ThemeCssVars): void {
-  const html = document.documentElement
-  for (const key of lastAppliedKeys) {
-    if (!(key in vars)) {
-      html.style.removeProperty(key)
-      lastAppliedKeys.delete(key)
-    }
-  }
-  for (const [key, value] of Object.entries(vars)) {
-    html.style.setProperty(key, value)
-    lastAppliedKeys.add(key)
-  }
+/** The public site's theme state and the mutators the theme editor drives. */
+export type ThemeStore = {
+  /** The active base theme. */
+  theme: Accessor<ActiveTheme>
+  /** The in-browser overrides layered on top of the base theme, by CSS variable name. */
+  customVars: Accessor<ThemeCssVars>
+  /** Whether the theme editor is open. */
+  editorOpen: Accessor<boolean>
+  /** Switch the base theme, keeping any overrides. */
+  setTheme: (next: ActiveTheme) => void
+  /** Open or close the theme editor. */
+  setEditorOpen: (open: boolean) => void
+  /** Override one CSS variable. */
+  setVar: (name: string, value: string) => void
+  /** Drop one override, so the variable falls back to the base theme. */
+  unsetVar: (name: string) => void
+  /** Replace every override at once (importing JSON, resetting to a built-in theme). */
+  replaceCustomVars: (vars: ThemeCssVars) => void
+  /** Drop every override. */
+  clearCustomVars: () => void
+  /** Switch the base theme and drop every override in one flush. */
+  switchBaseTheme: (next: ActiveTheme) => void
 }
 
-export type ThemeStore = ReturnType<typeof createThemeStore>
-
-// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- ThemeStore is intentionally derived from this function's inferred shape via ReturnType so the two stay in sync.
-export function createThemeStore() {
+export function createThemeStore(): ThemeStore {
   // ---- Initial values from the bootstrap script in index.html ----
   const initialThemeAttr = document.documentElement.dataset.theme ?? 'default'
   const initialCustomVars = readCustomVarsFromStorage()
@@ -139,9 +136,28 @@ export function createThemeStore() {
     writeString(LS_THEME, null)
   }
 
-  // Seed the inline-keys tracker so unsetVar can clean up vars that the
-  // bootstrap script applied before this module mounted.
-  for (const key of Object.keys(initialCustomVars)) lastAppliedKeys.add(key)
+  // Apply the custom-vars dict as inline styles on `:root`. Inline styles
+  // outrank any stylesheet rule, so overrides win regardless of which base
+  // theme is active — and removing an entry from the dict makes that var fall
+  // back to the active theme's stylesheet rule, not to the default theme.
+  // Tracks the previously-applied keys so vars dropped between calls get
+  // removed from the inline style rather than lingering. Seeded from the
+  // bootstrap script's initial application so the very first `unsetVar` can
+  // clean up vars set before the store was created.
+  const lastAppliedKeys = new Set<string>(Object.keys(initialCustomVars))
+  function applyCustomVarsInline(vars: ThemeCssVars): void {
+    const html = document.documentElement
+    for (const key of lastAppliedKeys) {
+      if (!(key in vars)) {
+        html.style.removeProperty(key)
+        lastAppliedKeys.delete(key)
+      }
+    }
+    for (const [key, value] of Object.entries(vars)) {
+      html.style.setProperty(key, value)
+      lastAppliedKeys.add(key)
+    }
+  }
 
   // The data-theme attribute is updated synchronously inside this wrapper so
   // it lands in the DOM before any observer fires. Memos that call
@@ -173,14 +189,12 @@ export function createThemeStore() {
     { defer: true },
   )
 
+  // The returned cleanup runs before the next apply and when the store is
+  // disposed, so the body class never outlives the open editor.
   createEffect(editorOpen, (open) => {
     writeString(LS_EDITOR_OPEN, open ? '1' : null)
     document.body.classList.toggle('theme-editor-active', open)
-  })
-
-  // If the store is ever disposed, leave the body class clean.
-  onCleanup(() => {
-    document.body.classList.remove('theme-editor-active')
+    return () => document.body.classList.remove('theme-editor-active')
   })
 
   // ---- Editor mutators ----
@@ -247,16 +261,8 @@ export function createThemeStore() {
 // Context plumbing
 // ---------------------------------------------------------------------------
 
-const ThemeContext = createContext<ThemeStore>()
-
-type ThemeProviderProps = {
-  store: ThemeStore
-  children: JSX.Element
-}
-
-export function ThemeProvider(props: ThemeProviderProps): JSX.Element {
-  return <ThemeContext value={props.store}>{props.children}</ThemeContext>
-}
+/** The site's theme store. Default-less: the public site's root provides it. */
+export const ThemeContext = createContext<ThemeStore>()
 
 export function useTheme(): ThemeStore {
   return useContext(ThemeContext)

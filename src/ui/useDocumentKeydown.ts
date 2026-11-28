@@ -1,5 +1,4 @@
 import { type Accessor, createEffect } from 'solid-js'
-import { anchoredMenuOpen } from './useAnchoredMenu'
 
 /** Listener options for {@link useDocumentKeydown}. */
 export type DocumentKeydownOptions = {
@@ -22,12 +21,13 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 /**
  * Overlays that own the keyboard while they are up: `Modal` and `BottomSheet`
- * are native `<dialog>`s, and the surfaces that hand-roll their own backdrop
+ * are native `<dialog>`s, the surfaces that hand-roll their own backdrop
  * (Quick Switch, the theme editor, the trade printing picker) all carry
- * `role="dialog"`. Anchored menus are neither, hence the separate signal in
- * {@link isKeyboardClaimed}.
+ * `role="dialog"`, and an anchored popup menu, a plain positioned `<div>` that
+ * owns Escape and whose fields own the typing, carries `data-anchored-menu`
+ * (set by {@link import('./useAnchoredMenu').useAnchoredMenu}).
  */
-const OVERLAY_SELECTOR = 'dialog[open], [role="dialog"]'
+const OVERLAY_SELECTOR = 'dialog[open], [role="dialog"], [data-anchored-menu]'
 
 /**
  * Whether some overlay — a modal, a bottom sheet, an anchored menu — is holding
@@ -35,7 +35,7 @@ const OVERLAY_SELECTOR = 'dialog[open], [role="dialog"]'
  * panel is never what the user meant.
  */
 export function isKeyboardClaimed(): boolean {
-  return anchoredMenuOpen() || document.querySelector(OVERLAY_SELECTOR) !== null
+  return document.querySelector(OVERLAY_SELECTOR) !== null
 }
 
 /**

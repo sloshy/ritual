@@ -31,7 +31,7 @@ import type { ListRef } from '../changes/change-event'
 import { TradePage } from './TradePage'
 import { FindPage } from './FindPage'
 import { SearchResultsPage } from './SearchResultsPage'
-import { EditChromeProvider, useEditChrome } from './editor/edit-chrome'
+import { useEditChrome } from './editor/edit-chrome'
 import { EditControlsRow } from './editor/EditControlsRow'
 import { ExportPanel, type ExportListGroup, type ExportScope } from './editor/ExportPanel'
 import {
@@ -71,8 +71,7 @@ import { closeFindPrintings } from '../list-view/find-printings'
 import { FindPrintingsModal } from './FindPrintingsModal'
 import { pendingMovePrompt, closeMovePrompt } from '../list-view/move-prompt'
 import { MoveTargetPicker } from './MoveTargetPicker'
-import { createThemeStore, ThemeProvider, useTheme } from './useTheme'
-import { syncFaviconToTheme } from './useFavicon'
+import { useTheme } from './useTheme'
 import { FlameIcon } from './FlameIcon'
 import { ThemeEditor } from './ThemeEditor'
 import { MobileTabBar } from './MobileTabBar'
@@ -81,7 +80,8 @@ import { PriceStoreSelect } from '../list-view/PriceStoreSelect'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { SiteFooter } from './SiteFooter'
 import { NAV_DESTINATIONS, type NavActiveState } from './nav-destinations'
-import { createI18nStore, I18nProvider, useI18n } from '../ui/i18n'
+import { useI18n } from '../ui/i18n'
+import { SiteProviders } from './providers'
 import { registerSiteMessages } from '../i18n/register/site'
 import type { LocaleTag } from '../i18n/types'
 import { useMobileLayout } from '../ui/useMediaQuery'
@@ -1074,24 +1074,22 @@ function ErrorMessage(props: ErrorMessageProps) {
   return <div class="error-container">{props.message}</div>
 }
 
-function Root() {
-  const themeStore = createThemeStore()
-  syncFaviconToTheme(themeStore)
-  // The i18n store wraps everything, exactly like the theme store: `useT()`
-  // reads its locale signal on every call, so a language switch re-renders the
-  // whole tree rather than only the components that happen to remount.
-  const i18nStore = createI18nStore()
+/** The theme editor, while the theme store has it open. */
+function ThemeEditorMount(): JSX.Element {
+  const theme = useTheme()
   return (
-    <I18nProvider store={i18nStore}>
-      <ThemeProvider store={themeStore}>
-        <EditChromeProvider>
-          <Show when={themeStore.editorOpen()}>
-            <ThemeEditor />
-          </Show>
-          <App />
-        </EditChromeProvider>
-      </ThemeProvider>
-    </I18nProvider>
+    <Show when={theme.editorOpen()}>
+      <ThemeEditor />
+    </Show>
+  )
+}
+
+function Root() {
+  return (
+    <SiteProviders>
+      <ThemeEditorMount />
+      <App />
+    </SiteProviders>
   )
 }
 
