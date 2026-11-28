@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { mockChangeHistoryApi } from '../helpers/mock-admin'
+import { expectSameNode, markNode } from '../helpers/node-identity'
 
 type SaveBody = {
   sets: { timestamp: string; lines: string[]; events: unknown[]; trailing?: string[] }[]
@@ -185,4 +186,54 @@ test.describe('Change History page', () => {
     // The retimed set sorts to the top (newest first).
     await expect(page.locator('.history-set').first()).toContainText('March 1, 2026')
   })
+
+  test('reopening the time prompt during its exit seeds the new set’s stamp into the same field', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+
+    await page
+      .locator('.history-set', { hasText: JAN })
+      .locator('button:has-text("Edit time")')
+      .click()
+    const input = page.locator('#text-prompt-input')
+    await input.fill('not a time')
+    await markNode(input)
+
+    // Cancel, then ask for the other set's time before the exit animation
+    // ends. The closing dialog is still modal, so the page behind it is inert
+    // to pointer input and the second click is dispatched from script.
+    const probe = await page.evaluate(async (feb): Promise<ReopenProbe> => {
+      const dialog = document.querySelector<HTMLDialogElement>('dialog:has(#text-prompt-input)')
+      if (!dialog) throw new Error('no time prompt dialog')
+      const cancel = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')
+      if (!cancel) throw new Error('no Cancel button')
+      cancel.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const closing = dialog.classList.contains('is-closing')
+      const set = [...document.querySelectorAll('.history-set')].find((s) =>
+        s.textContent?.includes(feb),
+      )
+      const edit = [...(set?.querySelectorAll('button') ?? [])].find(
+        (b) => b.textContent === 'Edit time',
+      )
+      if (!edit) throw new Error('no Edit time button on the February set')
+      const stillOpen = dialog.open
+      edit.click()
+      return { closing, stillOpen }
+    }, FEB)
+    expect(probe.closing, 'the Cancel click started the exit animation').toBe(true)
+    expect(probe.stillOpen, 'the reopen landed within the exit animation').toBe(true)
+
+    const dialog = page.locator('dialog:has(#text-prompt-input)')
+    await expect(dialog).toHaveAttribute('open', '')
+    await expect(dialog).not.toHaveClass(/is-closing/)
+    await expect(input).toHaveValue('2026-02-01T00:00:00.000Z')
+    // The content stayed mounted through the exit.
+    await expectSameNode(input)
+  })
 })
+
+/** What the script that closes and reopens the prompt saw between the two clicks. */
+type ReopenProbe = { closing: boolean; stillOpen: boolean }

@@ -1,4 +1,4 @@
-import { type Component, Show, For, createSignal } from 'solid-js'
+import { type Component, Show, For, createMemo, createSignal } from 'solid-js'
 import {
   type ChangeBundle,
   type ChangeBundleListRef,
@@ -37,10 +37,18 @@ type ImportChangesDialogProps = {
  * that could not be matched.
  */
 export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) => {
-  const [text, setText] = createSignal('')
+  // Gated on its value, so a re-evaluated `open` expression that gives the same
+  // answer leaves the dialog's state alone.
+  const opened = createMemo(() => props.open)
+  // Each open starts empty; a close keeps what was shown for the exit animation.
+  const [text, setText] = createSignal<string>((prev) => (opened() ? '' : (prev ?? '')))
   // Held unrendered and worded in the JSX, so a language switch relabels it.
-  const [error, setError] = createSignal<SyncMessageRef | null>(null)
-  const [result, setResult] = createSignal<ImportResult | null>(null)
+  const [error, setError] = createSignal<SyncMessageRef | null>((prev) =>
+    opened() ? null : (prev ?? null),
+  )
+  const [result, setResult] = createSignal<ImportResult | null>((prev) =>
+    opened() ? null : (prev ?? null),
+  )
   const t = useT()
 
   const handleFile = async (input: HTMLInputElement) => {
@@ -107,11 +115,6 @@ export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) 
       onClose={props.onClose}
       size="md"
       panelClass="modal-panel--prompt import-dialog"
-      onOpen={() => {
-        setText('')
-        setError(null)
-        setResult(null)
-      }}
     >
       <h3>{t('ui.editor.importTitle')}</h3>
 

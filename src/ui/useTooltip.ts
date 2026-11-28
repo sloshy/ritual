@@ -1,4 +1,4 @@
-import { createSignal, onSettled } from 'solid-js'
+import { createMemo, createSignal, onSettled } from 'solid-js'
 import type { Accessor, Setter } from 'solid-js'
 
 /**
@@ -16,8 +16,21 @@ export type UseTooltipResult = {
   setTooltip: Setter<TooltipInfo | null>
 }
 
-export function useTooltip(): UseTooltipResult {
-  const [tooltip, setTooltip] = createSignal<TooltipInfo | null>(null)
+export type TooltipOptions = {
+  /**
+   * Sources whose change of value hides the preview, e.g. a wizard's step: the
+   * tile under the cursor is gone, so no `mouseleave` will clear it. A source
+   * that re-evaluates to the same value leaves a live preview alone.
+   */
+  resetOn?: readonly Accessor<unknown>[]
+}
+
+export function useTooltip(options?: TooltipOptions): UseTooltipResult {
+  const resetSources = (options?.resetOn ?? []).map((source) => createMemo(source))
+  const [tooltip, setTooltip] = createSignal<TooltipInfo | null>(() => {
+    for (const source of resetSources) source()
+    return null
+  })
   const [tooltipPos, setTooltipPos] = createSignal<TooltipPos>({ left: 0, top: 0 })
   let tooltipEl: HTMLDivElement | undefined
 

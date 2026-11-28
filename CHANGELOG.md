@@ -213,6 +213,9 @@ release changes a file format or a generated file, it ships the change as a
 - In the list editors, picking a different printing for a card you had already pinned and set
   foil in the same session keeps the foil. The second pick used to be queued after the foil, so
   the save applied the foil to a card with no printing yet and dropped it.
+- Dialogs on the public and admin sites keep their contents in place while they close. Before,
+  the contents of a closing dialog were removed and rebuilt for an instant as its exit animation
+  began.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you

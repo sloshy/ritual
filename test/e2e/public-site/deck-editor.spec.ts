@@ -331,6 +331,25 @@ test.describe('Public deck editor', () => {
     await expect(page.locator('.changes-badge')).toHaveCount(0)
   })
 
+  test('reopening Load Changes starts empty, without the last error', async ({ page }) => {
+    await page.locator('.btn-edit').click()
+    const loadChanges = page.locator('.edit-banner').getByRole('button', { name: 'Load Changes' })
+    await loadChanges.click()
+    const dialog = page.locator('dialog:has(.import-dialog)')
+    const textarea = dialog.locator('.import-dialog-textarea')
+    await textarea.fill('not a change bundle')
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(dialog.locator('.form-error')).toBeVisible()
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).not.toHaveAttribute('open')
+
+    await loadChanges.click()
+    await expect(dialog).toHaveAttribute('open', '')
+    await expect(textarea).toHaveValue('')
+    await expect(dialog.locator('.form-error')).toHaveCount(0)
+  })
+
   test('discard reverts pending changes', async ({ page }) => {
     await page.locator('.btn-edit').click()
 

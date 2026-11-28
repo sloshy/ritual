@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createSignal, onCleanup } from 'solid-js'
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 
 export type DialogModalControls = {
   /** Ref setter for the native `<dialog>` element. */
@@ -37,13 +37,16 @@ export type DialogModalControls = {
 /** The panel's rendered box, captured while open to pin it during the exit. */
 type PanelSize = { width: number; height: number }
 
+/** Where the dialog is in its open/close cycle: `leaving` is true from a close until the exit timer. */
+type DialogPhase = { open: boolean; leaving: boolean }
+
 type DialogModalOptions = {
   /**
-   * Runs right after the dialog is shown — e.g. to seed and focus an input.
-   * Invoked from the effect at open time, NOT tracked reactively: pass a stable
-   * wrapper that reads any current prop/signal values when called (as `Modal`
-   * does with `() => props.onOpen?.()`) rather than a raw reactive ref, or a
-   * later update to that value would be invisible here.
+   * Runs right after the dialog is shown, to focus its first field. It is a DOM
+   * callback, not a place to seed state: a field that starts afresh on each
+   * open is a writable derivation keyed on the open flag. Invoked from the
+   * effect at open time, not tracked: pass a stable wrapper (as `Modal` does
+   * with `() => props.onOpen?.()`).
    */
   onOpen?: () => void
   /**
@@ -81,7 +84,20 @@ export function useDialogModal(
   options: DialogModalOptions,
 ): DialogModalControls {
   let dialog: HTMLDialogElement | undefined
-  const [exiting, setExiting] = createSignal(false)
+
+  // Gate the owner's expression on its value: a prop such as
+  // `open={flow()?.step === 'quantity'}` re-evaluates on every change of
+  // `flow`, and only a real open/close may move the phase or re-run the effect.
+  const isOpen = createMemo(open)
+  const phase = createMemo<DialogPhase>((prev) => {
+    const nowOpen = isOpen()
+    return { open: nowOpen, leaving: prev !== undefined && prev.open && !nowOpen }
+  })
+  // True from the close until the exit timer clears it. It is derived from the
+  // phase, so it turns true in the same flush `open` turns false and the
+  // content never unmounts between the two; the timer's write is the end of
+  // the animation, and the next open or close recomputes it.
+  const [exiting, setExiting] = createSignal<boolean>(() => phase().leaving)
 
   // The panel's last measured size while open. Tracked with a ResizeObserver
   // rather than read at close time because by then Solid has already applied the
@@ -98,7 +114,7 @@ export function useDialogModal(
   const setPanel = (el: HTMLElement): void => {
     panel = el
     observer ??= new ResizeObserver((entries) => {
-      if (!open()) return
+      if (!isOpen()) return
       const rect = entries[0]?.target.getBoundingClientRect()
       if (rect && rect.height > 0) openSize = { width: rect.width, height: rect.height }
     })
@@ -117,36 +133,36 @@ export function useDialogModal(
     }
   }
 
-  createEffect(open, (isOpen, wasOpen) => {
-    if (!dialog) return
-    if (isOpen) {
-      // Reopening mid-exit just cancels the exit — the element never closed.
-      setExiting(false)
+  createEffect(isOpen, (nowOpen, wasOpen) => {
+    if (nowOpen) {
+      if (!dialog) return
       freezePanel(false)
+      // Reopening mid-exit leaves the element open; the exit timer is cleared
+      // with this effect's previous cleanup and `exiting` is already false.
       if (!dialog.open) dialog.showModal()
-      // Fire once per closed→open transition, including a reopen mid-exit where
-      // the element never actually closed but the new open still needs its
-      // content seeded and its input focused. Gate on the previous `open` value
-      // rather than on `dialog.open`: the effect re-runs whenever the owner's `open`
-      // expression re-evaluates, so keying off the element would both miss the
-      // mid-exit reopen and re-seed an already-open dialog on an unrelated update.
+      // Once per closed-to-open transition, including a reopen mid-exit.
       if (!wasOpen) options.onOpen?.()
       return
     }
-    if (!dialog.open) return
-    setExiting(true)
-    freezePanel(true)
-    const timer = setTimeout(() => {
-      dialog?.close()
-      setExiting(false)
-      freezePanel(false)
-    }, options.exitMs)
+    if (!wasOpen) return
+    // An element that is showing animates out for `exitMs`; one that never
+    // opened (or was already closed) ends its exit on the next task.
+    const shown = dialog?.open === true
+    if (shown) freezePanel(true)
+    const timer = setTimeout(
+      () => {
+        if (shown) dialog?.close()
+        setExiting(false)
+        freezePanel(false)
+      },
+      shown ? options.exitMs : 0,
+    )
     return () => clearTimeout(timer)
   })
 
   return {
     exiting,
-    mounted: () => open() || exiting(),
+    mounted: () => isOpen() || exiting(),
     setPanel,
     setDialog: (el) => {
       dialog = el

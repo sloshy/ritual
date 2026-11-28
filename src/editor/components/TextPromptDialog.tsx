@@ -21,7 +21,14 @@ type TextPromptDialogProps = {
  */
 export const TextPromptDialog: Component<TextPromptDialogProps> = (props) => {
   let inputRef: HTMLInputElement | undefined
-  const [value, setValue] = createSignal('')
+  // Gated on their values, so a re-evaluated `open` or `initialValue`
+  // expression that gives the same answer leaves the typed draft alone.
+  const opened = createMemo(() => props.open)
+  const initialValue = createMemo(() => props.initialValue)
+  // The initial value on each open; a close keeps the draft for the exit animation.
+  const [value, setValue] = createSignal<string>((prev) =>
+    opened() ? initialValue() : (prev ?? ''),
+  )
   const t = useT()
 
   const error = createMemo(() => props.validate?.(value()) ?? null)
@@ -39,11 +46,7 @@ export const TextPromptDialog: Component<TextPromptDialogProps> = (props) => {
       onClose={props.onCancel}
       size="md"
       panelClass="modal-panel--prompt text-prompt"
-      // Seed the draft and focus the input when the dialog opens.
-      onOpen={() => {
-        setValue(props.initialValue)
-        focusAndSelectOnOpen(() => inputRef)
-      }}
+      onOpen={() => focusAndSelectOnOpen(() => inputRef)}
     >
       <h3>{props.title}</h3>
       <div class="text-prompt-field">

@@ -27,7 +27,8 @@ export type ModalProps = {
   panelRef?: (el: HTMLDivElement) => void
   /** Accessible label for the dialog when it has no titled header. */
   'aria-label'?: string
-  /** Runs right after the dialog opens — e.g. to seed and focus an input. */
+  /** Runs right after the dialog opens, to focus its first field. State that starts afresh on
+   *  each open is a writable derivation keyed on `open`, not something seeded here. */
   onOpen?: () => void
   /**
    * Content rendered inside the `<dialog>` but *outside* the panel — so it sits in
@@ -60,7 +61,7 @@ export const Modal: Component<ModalProps> = (props) => {
   return (
     <dialog
       ref={dialog.setDialog}
-      class={[`modal-shell modal-shell--${placement()}`, { 'is-closing': dialog.exiting() }]}
+      class={['modal-shell', `modal-shell--${placement()}`, { 'is-closing': dialog.exiting() }]}
       aria-label={props['aria-label']}
       onCancel={(e) => {
         // Escape would close the element outright, skipping the exit animation —

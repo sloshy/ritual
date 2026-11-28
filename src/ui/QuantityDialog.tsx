@@ -1,4 +1,4 @@
-import { type Component, createSignal } from 'solid-js'
+import { type Component, createMemo, createSignal } from 'solid-js'
 import { focusAndSelectOnOpen } from './focus-on-open'
 import { Modal } from './Modal'
 import { clampQuantity } from './quantity'
@@ -25,7 +25,12 @@ export interface QuantityDialogProps {
  */
 export const QuantityDialog: Component<QuantityDialogProps> = (props) => {
   let inputRef: HTMLInputElement | undefined
-  const [count, setCount] = createSignal(1)
+  // Gated on their values, so a re-evaluated `open` or `total` expression that
+  // gives the same answer leaves the typed count alone.
+  const opened = createMemo(() => props.open)
+  const total = createMemo(() => props.total)
+  // All copies on each open; a close keeps the typed count for the exit animation.
+  const [count, setCount] = createSignal<number>((prev) => (opened() ? total() : (prev ?? 1)))
   const t = useT()
 
   const clampedCount = (): number => clampQuantity(count(), 1, props.total)
@@ -38,11 +43,7 @@ export const QuantityDialog: Component<QuantityDialogProps> = (props) => {
       onClose={props.onCancel}
       size="md"
       panelClass="modal-panel--prompt"
-      // Default to all copies each time the dialog opens.
-      onOpen={() => {
-        setCount(props.total)
-        focusAndSelectOnOpen(() => inputRef)
-      }}
+      onOpen={() => focusAndSelectOnOpen(() => inputRef)}
     >
       <h3>{props.title}</h3>
       <p class="dialog-message">{props.message}</p>
