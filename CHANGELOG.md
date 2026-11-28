@@ -187,6 +187,8 @@ release changes a file format or a generated file, it ships the change as a
   refuses to start without it and says how to set it). Changing the admin password, or turning
   TOTP on or off, revokes every OAuth grant at once, even on a running server; deleting
   `.logins/mcp-oauth.json` with the server stopped also forgets every registered client.
+- **A `--pending-opacity` theme variable** (Misc group in the theme editor, default `0.6`) sets
+  how far content dims while it stays on screen and newer data for it loads.
 
 ### Changed
 

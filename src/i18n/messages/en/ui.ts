@@ -25,6 +25,10 @@ export const uiMessages = {
   'ui.field.condition': 'Condition',
   'ui.field.quantity': 'Quantity',
 
+  // ── Loading boundaries shared by both SPAs (`src/ui/LoadFailed.tsx`) ──
+  'ui.load.failed': 'Failed to load data.',
+  'ui.load.retry': 'Try again',
+
   // ── Counted nouns ─────────────────────────────────────────────────────
 
   // ── Cross-list selection ──────────────────────────────────────────────

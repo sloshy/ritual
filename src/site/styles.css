@@ -571,16 +571,18 @@ body {
 }
 
 /* ===== Loading / Error States ===== */
-.loading-container {
+.error-container {
   display: flex;
   align-items: center;
   justify-content: center;
   min-height: 40vh;
+  color: var(--error);
+  font-size: 0.875rem;
 }
 
-.error-container {
-  display: flex;
-  align-items: center;
+/* LoadFailed's look when the caller passes no class of its own: the page's
+   error message, centred like the loading spinner it replaces. */
+.load-failed--default {
   justify-content: center;
   min-height: 40vh;
   color: var(--error);

@@ -3,6 +3,7 @@ import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   resetSearchDebounceMs,
   searchDebounceMs,
+  searchDebounceOverride,
   setSearchDebounceMs,
   type SearchDebounceOverride,
 } from '../../src/config/search-debounce'
@@ -33,6 +34,15 @@ describe('searchDebounceMs resolution', () => {
     overrideHost.__ritualSearchDebounceMs__ = 0
     setSearchDebounceMs(250)
     expect(searchDebounceMs()).toBe(0)
+  })
+
+  test('the override alone is undefined when unset, never the configured value', () => {
+    setSearchDebounceMs(250)
+    expect(searchDebounceOverride()).toBeUndefined()
+    overrideHost.__ritualSearchDebounceMs__ = 0
+    expect(searchDebounceOverride()).toBe(0)
+    overrideHost.__ritualSearchDebounceMs__ = '0' as unknown as number
+    expect(searchDebounceOverride()).toBeUndefined()
   })
 
   test('a non-finite override is ignored', () => {

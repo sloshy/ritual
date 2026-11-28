@@ -37,11 +37,20 @@ export function setSearchDebounceMs(ms: number): void {
   configuredDebounceMs = ms
 }
 
+/**
+ * The e2e override (`__ritualSearchDebounceMs__`), or undefined when none is
+ * set. Other delays read it to honour the same test seam without adopting the
+ * configured search debounce.
+ */
+export function searchDebounceOverride(): number | undefined {
+  const override = (globalThis as typeof globalThis & SearchDebounceOverride)
+    .__ritualSearchDebounceMs__
+  return typeof override === 'number' && Number.isFinite(override) ? override : undefined
+}
+
 /** Resolve the effective autocomplete debounce (see module doc for precedence). */
 export function searchDebounceMs(): number {
-  const override = (globalThis as unknown as SearchDebounceOverride).__ritualSearchDebounceMs__
-  if (typeof override === 'number' && Number.isFinite(override)) return override
-  return configuredDebounceMs ?? DEFAULT_SEARCH_DEBOUNCE_MS
+  return searchDebounceOverride() ?? configuredDebounceMs ?? DEFAULT_SEARCH_DEBOUNCE_MS
 }
 
 /** Clear any applied configured value. Intended for tests. */

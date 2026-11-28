@@ -574,3 +574,27 @@
   color: var(--text-secondary);
   cursor: pointer;
 }
+
+/* ===== Loading boundaries (src/ui/LoadBoundary.tsx and its fallbacks) ===== */
+
+/* LoadingSpinner: the spinner centred in the space its content will take. */
+.loading-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40vh;
+}
+
+/* LoadFailed: the message and its Try again button on one row. Each app styles
+   `.load-failed--default`, the look when the caller passes no class of its own. */
+.load-failed {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Content kept on screen while its new data loads. */
+.is-pending {
+  opacity: var(--pending-opacity);
+  transition: opacity 150ms;
+}

@@ -512,6 +512,9 @@ export const siteChromeMessages = {
   'site.themeVar.flameInner2.description': 'Mid glow of the flame’s inner core.',
   'site.themeVar.flameInner3.label': 'Flame core (base)',
   'site.themeVar.flameInner3.description': 'Saturated base of the flame’s inner core.',
+  'site.themeVar.pendingOpacity.label': 'Updating content dimming',
+  'site.themeVar.pendingOpacity.description':
+    'Opacity of content that stays on screen while its new data loads, from 0 (invisible) to 1 (not dimmed at all).',
   'site.themeVar.cardRadius.label': 'Card radius',
   'site.themeVar.cardRadius.description':
     'Corner rounding of card images, as a percentage of the card width, so it scales with the card at every display size.',

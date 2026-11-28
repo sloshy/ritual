@@ -630,6 +630,13 @@ export const themeVarMetadata: ThemeVarMeta[] = [
     type: 'length',
     unit: '%',
   },
+  {
+    name: '--pending-opacity',
+    label: 'site.themeVar.pendingOpacity.label',
+    description: 'site.themeVar.pendingOpacity.description',
+    group: 'misc',
+    type: 'opacity',
+  },
 ]
 
 // Lookup: group id → variables in that group.

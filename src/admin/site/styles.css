@@ -1306,6 +1306,19 @@
   margin-bottom: 0.5rem;
 }
 
+/* ----- Loading boundaries ----- */
+/* LoadFailed's look when the caller passes no class of its own: an error alert. */
+.load-failed--default {
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  border: 1px solid;
+  margin-bottom: 1rem;
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
+}
+
 /* ----- Audit Table ----- */
 .audit-header {
   display: flex;

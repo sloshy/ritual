@@ -1312,6 +1312,13 @@ export const siteChromeMeta = {
   'site.themeVar.flameInner3.description': {
     description: 'Tooltip for the `--flame-inner-3` swatch, explaining what the variable colors.',
   },
+  'site.themeVar.pendingOpacity.label': {
+    description:
+      'Theme editor label for how strongly content is dimmed while it is being replaced by newly loaded data.',
+  },
+  'site.themeVar.pendingOpacity.description': {
+    description: 'Theme editor tooltip for the `--pending-opacity` control.',
+  },
   'site.themeVar.cardRadius.label': {
     description: 'Swatch label for the `--card-radius` CSS variable in the theme editor.',
   },

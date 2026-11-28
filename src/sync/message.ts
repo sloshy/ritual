@@ -36,7 +36,7 @@
 import { languageLabel, type CardLanguage } from '../card/card-language'
 import { formatUnitList, listFormat, numberFormat } from '../i18n/format'
 import type { EnglishCatalog, MessageKey } from '../i18n/messages/en'
-import { currentLocale, DEFAULT_LOCALE } from '../i18n/runtime'
+import { appliedLocaleTag, currentLocale, DEFAULT_LOCALE } from '../i18n/runtime'
 import {
   isMessageKey,
   tDynamic,
@@ -454,9 +454,14 @@ export function isMessageParseError<T extends NoErrorImpostor<T>>(
  */
 export class SyncMessageError extends Error {
   readonly syncMessage: SyncMessage
-  /** `options` as `Error`'s own: a `cause` is kept the standard way. */
+  /**
+   * `options` as `Error`'s own: a `cause` is kept the standard way. `message`
+   * is worded in the applied locale read as plain state, not through the
+   * browser's reactive locale source: an error is built wherever a request
+   * fails, and a reactive read there would tie that request to the language.
+   */
   constructor(message: SyncMessage, options?: ErrorOptions) {
-    super(renderSyncMessage(message), options)
+    super(renderSyncMessage(message, appliedLocaleTag()), options)
     this.name = 'SyncMessageError'
     this.syncMessage = message
   }

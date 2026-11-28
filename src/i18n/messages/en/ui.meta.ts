@@ -1114,4 +1114,11 @@ export const uiMeta = {
     description:
       'Browser developer-console warning: the add-card defaults (preferred sets, finish, condition) this browser remembered for a list type were readable JSON but not an object ({ … }) of settings, so the editor starts with none.',
   },
+  'ui.load.failed': {
+    description:
+      'Shown in place of content whose data could not be loaded; a Try again button follows.',
+  },
+  'ui.load.retry': {
+    description: 'Button on a failed-load message; asks for the data again.',
+  },
 } as const satisfies MetaFor<typeof uiMessages>

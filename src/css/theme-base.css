@@ -60,6 +60,10 @@
      not its primary one. Unitless opacity, 0–1. */
   --card-secondary-opacity: 0.72;
 
+  /* How strongly content is dimmed while it stays on screen and its new data
+     loads (`.is-pending`). Unitless opacity, 0–1. */
+  --pending-opacity: 0.6;
+
   /* ---- Overlays ---- */
   --overlay-light: rgba(0, 0, 0, 0.5);
   --overlay-medium: rgba(0, 0, 0, 0.7);
