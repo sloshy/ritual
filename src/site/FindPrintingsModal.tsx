@@ -1,5 +1,5 @@
 import type { Accessor, Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, onCleanup, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { useT } from '../ui/i18n'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -7,7 +7,7 @@ import { LIST_TYPE_DISPLAY } from '../list/list-type'
 import { CardItem } from './CardItem'
 import { cardPricelessReason } from '../list-view/priceless'
 import { CARD_SIZE_WIDTHS } from '../list-view/card-sorting'
-import { seedCards, seedPrintings, sessionCacheVersion } from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import { requestCardNav } from './card-nav'
@@ -25,8 +25,7 @@ import {
   buildCombinedCards,
   listHref,
   loadCombinedDetails,
-  mergeCardMaps,
-  mergePrintingMaps,
+  seedFromDetails,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
 
@@ -54,6 +53,7 @@ export interface FindPrintingsModalProps {
  * {@link FIND_PRINTINGS_PROMPT} request.
  */
 export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const t = useT()
   const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
@@ -76,8 +76,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       loadCombinedDetails(refs, loadController.signal)
         .then((result) => {
           loadController = null
-          seedCards(mergeCardMaps(result))
-          seedPrintings(mergePrintingMaps(result))
+          seedFromDetails(sessionCache, result)
           setLoaded(result)
           setLoading(false)
         })
@@ -91,12 +90,11 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   const symbolMap = createMemo(() => mergeSymbolMaps(loaded() ?? []))
 
   // Rebuilt reactively so prices follow the header's store picker and an
-  // in-session "Update Prices" (sessionCacheVersion).
+  // in-session "Update Prices" (through `overlaid()`).
   const allCards = createMemo(() => {
-    sessionCacheVersion()
     const l = loaded()
     if (!l) return []
-    return buildCombinedCards(l, props.currency, props.useScryfallImgUrls)
+    return buildCombinedCards(sessionCache.overlaid(), l, props.currency, props.useScryfallImgUrls)
   })
 
   const groups = createMemo<FindPrintingsGroup[]>(() => {

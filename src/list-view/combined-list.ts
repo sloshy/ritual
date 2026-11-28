@@ -7,7 +7,7 @@ import { type ListType, isListType } from '../list/list-type'
 import { hasSpecificPrinting, findPrinting } from '../card/card-printing'
 import { effectiveLabels } from '../card/card-labels'
 import { isPricelessCard, pricelessFacts } from './priceless'
-import { overlayCard } from './session-cache'
+import type { CardOverlay, SessionCache } from './session-cache'
 import { resolveCardPreview } from '../card/image-sources'
 import { resolveWantedCardEntry } from './resolve-card'
 import { sourceCard, type SourceCardMaps } from './source-cards'
@@ -252,6 +252,7 @@ function entryLanguage(language: CardLanguage | undefined): CardLanguage | undef
 }
 
 function buildDeckCards(
+  overlay: CardOverlay,
   loaded: LoadedDeckDetail,
   currency: PriceCurrency,
   useScryfallImgUrls: boolean,
@@ -279,7 +280,7 @@ function buildDeckCards(
         : null
       // Unpinned rows follow the active USD source's own printing pick, the same
       // rule the deck page applies.
-      const card = overlayCard(matched ?? sourceCard(cardMaps, entry.name))
+      const card = overlay(matched ?? sourceCard(cardMaps, entry.name))
       // Resolved here because the combined view has no per-list context
       // downstream.
       const labels = effectiveLabels(entry.labels, detail.labels)
@@ -359,6 +360,7 @@ function buildDeckCards(
 }
 
 function buildCollectionCards(
+  overlay: CardOverlay,
   loaded: LoadedCollectionDetail,
   currency: PriceCurrency,
   useScryfallImgUrls: boolean,
@@ -371,7 +373,7 @@ function buildCollectionCards(
   return detail.entries.map((entry: CollectionCardEntry, index): CombinedCardData => {
     // Language-resolved: a `[ja]` entry displays its baked `@ja` object when
     // present, falling through to the printing's default object.
-    const card = overlayCard(lookupPrintingCard(detail.cards, entry))
+    const card = overlay(lookupPrintingCard(detail.cards, entry))
     // Resolved here because the combined view has no per-list context downstream.
     const labels = effectiveLabels(entry.labels, detail.labels)
     // A proxy is not a real card, and a copy wearing custom art is not the
@@ -448,6 +450,7 @@ function buildCollectionCards(
 }
 
 function buildWantedCards(
+  overlay: CardOverlay,
   loaded: LoadedWantedDetail,
   currency: PriceCurrency,
   useScryfallImgUrls: boolean,
@@ -456,7 +459,7 @@ function buildWantedCards(
   const { detail, ref, name } = loaded
   return detail.entries.map((entry: WantedListCardEntry, index): CombinedCardData => {
     const specific = hasSpecificPrinting(entry)
-    const card = resolveWantedCardEntry(entry, {
+    const card = resolveWantedCardEntry(overlay, entry, {
       cards: detail.cards,
       cardKingdom: detail.cardsCardKingdom,
       currency,
@@ -538,9 +541,12 @@ function buildWantedCards(
  * No cross-entry combining is applied — the lowest-common-denominator rule that
  * collections impose (each physical entry stands alone). Deck entries keep their
  * own per-line quantity. `fileOrder` is a global running ordinal so the "File
- * Order" sort lays lists out back-to-back in selection order.
+ * Order" sort lays lists out back-to-back in selection order. Every card is run
+ * through `overlay` (the session cache's), so a caller that should follow an
+ * in-session price refresh reads the cache's `version` in its memo.
  */
 export function buildCombinedCards(
+  overlay: CardOverlay,
   loaded: LoadedListDetail[],
   currency: PriceCurrency,
   useScryfallImgUrls: boolean,
@@ -548,10 +554,11 @@ export function buildCombinedCards(
   const out: CombinedCardData[] = []
   for (const list of loaded) {
     const base = out.length
-    if (list.kind === 'deck') out.push(...buildDeckCards(list, currency, useScryfallImgUrls, base))
+    if (list.kind === 'deck')
+      out.push(...buildDeckCards(overlay, list, currency, useScryfallImgUrls, base))
     else if (list.kind === 'collection')
-      out.push(...buildCollectionCards(list, currency, useScryfallImgUrls, base))
-    else out.push(...buildWantedCards(list, currency, useScryfallImgUrls, base))
+      out.push(...buildCollectionCards(overlay, list, currency, useScryfallImgUrls, base))
+    else out.push(...buildWantedCards(overlay, list, currency, useScryfallImgUrls, base))
   }
   return out
 }
@@ -564,7 +571,9 @@ export function mergeSymbolMaps(loaded: LoadedListDetail[]): Record<string, stri
 }
 
 /** Merge every loaded list's `cards` map, for seeding the shared session cache. */
-export function mergeCardMaps(loaded: LoadedListDetail[]): Record<string, ScryfallCard | null> {
+export function mergeCardMaps(
+  loaded: readonly LoadedListDetail[],
+): Record<string, ScryfallCard | null> {
   const merged: Record<string, ScryfallCard | null> = {}
   for (const list of loaded) {
     for (const [k, v] of Object.entries(list.detail.cards)) {
@@ -617,7 +626,9 @@ export function mergeBakedBuylists(loaded: LoadedListDetail[]): BakedBuylist | u
 }
 
 /** Merge every loaded list's `printings` map, for seeding the shared session cache. */
-export function mergePrintingMaps(loaded: LoadedListDetail[]): Record<string, ScryfallCard[]> {
+export function mergePrintingMaps(
+  loaded: readonly LoadedListDetail[],
+): Record<string, ScryfallCard[]> {
   const merged: Record<string, ScryfallCard[]> = {}
   for (const list of loaded) {
     for (const [k, v] of Object.entries(list.detail.printings)) {
@@ -625,4 +636,10 @@ export function mergePrintingMaps(loaded: LoadedListDetail[]): Record<string, Sc
     }
   }
   return merged
+}
+
+/** Seed the session cache with every loaded list's baked cards and printings. Writes no signal. */
+export function seedFromDetails(cache: SessionCache, loaded: readonly LoadedListDetail[]): void {
+  cache.seedCards(mergeCardMaps(loaded))
+  cache.seedPrintings(mergePrintingMaps(loaded))
 }

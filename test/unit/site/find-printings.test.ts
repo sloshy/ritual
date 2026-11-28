@@ -6,7 +6,7 @@ import {
 import { cardNavMatchesList } from '../../../src/site/card-nav'
 import { buildCombinedCards, type LoadedListDetail } from '../../../src/list-view/combined-list'
 import type { DeckDetail, CollectionDetail, WantedListDetail } from '../../../src/list/site-data'
-import { makeScryfallCard } from '../../test-utils'
+import { makeScryfallCard, noOverlay } from '../../test-utils'
 
 const ventsRtr = makeScryfallCard({
   id: 'vents-rtr',
@@ -99,7 +99,12 @@ function wantedDetail(): Extract<LoadedListDetail, { kind: 'wanted' }> {
 }
 
 function allCards() {
-  return buildCombinedCards([deckDetail(), collectionDetail(), wantedDetail()], 'usd', false)
+  return buildCombinedCards(
+    noOverlay,
+    [deckDetail(), collectionDetail(), wantedDetail()],
+    'usd',
+    false,
+  )
 }
 
 describe('buildFindPrintingsGroups', () => {

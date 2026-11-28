@@ -3,12 +3,7 @@ import type { Component } from 'solid-js'
 import { useListCategories } from './list-categories'
 import { createSignal, createMemo, For, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
-import {
-  seedCards,
-  seedPrintings,
-  overlayCard,
-  sessionCacheVersion,
-} from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { normalizeCardName } from '../card/term-match'
 import { useI18n, useT } from '../ui/i18n'
 import { ListDescriptionSection } from './ListDescription'
@@ -85,6 +80,7 @@ const COLLECTION_LABEL_FILTERS: readonly CardLabelSelection[] = labelFiltersFor(
 type CollectionPageProps = FlatListPageProps<CollectionCardEntry, BulkEditBundle>
 
 export const CollectionPage: Component<CollectionPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const { locale } = useI18n()
@@ -115,7 +111,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
    * default object regardless of language (see `currencyEntries`).
    */
   const entryCard = (entry: CollectionCardEntry): ScryfallCard | null =>
-    overlayCard(lookupPrintingCard(props.cards, entry))
+    sessionCache.overlaid()(lookupPrintingCard(props.cards, entry))
 
   // Aggregate copy counts per card variant for correct trade maxQty. Shared with
   // the combined view, which caps its unmerged tiles from the same groups.
@@ -183,10 +179,10 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   }
 
   const currencyEntries = createMemo((): CollectionCardEntry[] => {
-    sessionCacheVersion() // re-price after an in-session "Update Prices"
+    const overlay = sessionCache.overlaid() // re-price after an in-session "Update Prices"
     return props.entries.map((entry) => {
       const cardKey = printingKey(entry.set, entry.collectorNumber)
-      const card = overlayCard(props.cards[cardKey] ?? null)
+      const card = overlay(props.cards[cardKey] ?? null)
       if (!card) return entry
       // A proxy and a custom-art copy price at 0 in every currency — the same
       // rule the bake and the price report apply, restated here because this
@@ -270,8 +266,8 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     // Seed the session cache from this collection's baked card data so the
     // editor's card search and the trade page reuse it instead of re-fetching.
     seed: () => {
-      seedCards(props.cards)
-      seedPrintings(props.printings)
+      sessionCache.seedCards(props.cards)
+      sessionCache.seedPrintings(props.printings)
     },
     currency: () => props.currency,
     pricesDate: props.pricesDate,

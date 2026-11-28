@@ -1,11 +1,7 @@
 import { beforeEach, describe, test, expect, afterEach } from 'bun:test'
 import { autocompleteCardNames, fetchCardPrintings } from '../../../src/site/card-search'
 import { isAbortError } from '../../../src/util/errors'
-import {
-  getPrintingsByName,
-  resetSessionCache,
-  seedPrintings,
-} from '../../../src/list-view/session-cache'
+import { createSessionCache, type SessionCache } from '../../../src/list-view/session-cache'
 import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
 import { makeScryfallCard } from '../../test-utils'
 import { mapScryfallCard } from '../../../src/scryfall/card-utils'
@@ -19,6 +15,8 @@ import type { ScryfallCard } from '../../../src/scryfall/types'
  */
 
 let stubbed: StubbedFetch | undefined
+/** A fresh session cache per test, as each app creates one per tab. */
+let cache: SessionCache
 
 /** Per-endpoint Scryfall stubs. An omitted endpoint answers 404. */
 type ScryfallStubs = {
@@ -52,12 +50,12 @@ function cardList(...cards: ScryfallCard[]): Response {
 // files in the same process.
 beforeEach(() => {
   resetApiBase()
+  cache = createSessionCache()
 })
 
 afterEach(() => {
   stubbed?.restore()
   stubbed = undefined
-  resetSessionCache()
   resetApiBase()
 })
 
@@ -113,16 +111,16 @@ describe('fetchCardPrintings', () => {
 
     // Mapped as the card cache maps Scryfall's objects (see `mapScryfallCard`).
     const mapped = [bolt, boltReprint].map(mapScryfallCard)
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual(mapped)
-    expect(getPrintingsByName('Lightning Bolt')).toEqual(mapped)
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual(mapped)
+    expect(cache.printingsByName('Lightning Bolt')).toEqual(mapped)
     expect(requests).toHaveLength(1)
   })
 
   test('serves an already-cached name without hitting Scryfall', async () => {
-    seedPrintings({ 'Lightning Bolt': [bolt] })
+    cache.seedPrintings({ 'Lightning Bolt': [bolt] })
     const { sent: requests } = stubScryfall({})
 
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual([bolt])
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual([bolt])
     expect(requests).toEqual([])
   })
 
@@ -135,7 +133,7 @@ describe('fetchCardPrintings', () => {
     })
     stubScryfall({ search: () => cardList(plain, reversible) })
 
-    const printings = await fetchCardPrintings('Blood Crypt')
+    const printings = await fetchCardPrintings(cache, 'Blood Crypt')
     expect(printings.map((printing) => [printing.set, printing.name])).toEqual([
       ['rna', 'Blood Crypt'],
       ['ecl', 'Blood Crypt'],
@@ -144,7 +142,7 @@ describe('fetchCardPrintings', () => {
 
   test('asks for the folded name when given a doubled one (an older list line)', async () => {
     const { sent: requests } = stubScryfall({ search: () => cardList() })
-    await fetchCardPrintings('Blood Crypt // Blood Crypt')
+    await fetchCardPrintings(cache, 'Blood Crypt // Blood Crypt')
     expect(new URL(requests[0]!.url).searchParams.get('q')).toBe('!"Blood Crypt"')
   })
 
@@ -152,7 +150,7 @@ describe('fetchCardPrintings', () => {
     // Scryfall's exact search misses some names (tokens and other edge cases).
     const { sent: requests } = stubScryfall({ named: () => Response.json(bolt) })
 
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual([mapScryfallCard(bolt)])
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual([mapScryfallCard(bolt)])
     expect(requests.map((r) => r.url.split('?')[0])).toEqual([
       'https://api.scryfall.com/cards/search',
       'https://api.scryfall.com/cards/named',
@@ -161,8 +159,8 @@ describe('fetchCardPrintings', () => {
 
   test('resolves empty when neither lookup finds the card', async () => {
     stubScryfall({})
-    expect(await fetchCardPrintings('Not A Card')).toEqual([])
-    expect(getPrintingsByName('Not A Card')).toBeUndefined()
+    expect(await fetchCardPrintings(cache, 'Not A Card')).toEqual([])
+    expect(cache.printingsByName('Not A Card')).toBeUndefined()
   })
 
   test('a cancelled fetch rejects rather than resolving empty', async () => {
@@ -178,7 +176,7 @@ describe('fetchCardPrintings', () => {
 
     let caught: unknown
     try {
-      await fetchCardPrintings('Lightning Bolt', { signal: controller.signal })
+      await fetchCardPrintings(cache, 'Lightning Bolt', { signal: controller.signal })
     } catch (e) {
       caught = e
     }
@@ -238,18 +236,18 @@ describe('live-API dispatch', () => {
       printings: () => Response.json({ success: true, printings: [bolt] }),
     })
 
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual([bolt])
-    expect(getPrintingsByName('Lightning Bolt')).toEqual([bolt])
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual([bolt])
+    expect(cache.printingsByName('Lightning Bolt')).toEqual([bolt])
     expect(requests).toHaveLength(1)
     expect(requests[0]!.url).toContain('/api/card-printings?name=Lightning%20Bolt')
   })
 
   test('the session cache still answers first in API mode', async () => {
     setApiBase('')
-    seedPrintings({ 'Lightning Bolt': [bolt] })
+    cache.seedPrintings({ 'Lightning Bolt': [bolt] })
     const { sent: requests } = stubApi({})
 
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual([bolt])
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual([bolt])
     expect(requests).toEqual([])
   })
 
@@ -257,7 +255,7 @@ describe('live-API dispatch', () => {
     setApiBase('')
     stubApi({ printings: () => Response.json({ success: false, printings: [] }, { status: 500 }) })
 
-    expect(await fetchCardPrintings('Lightning Bolt')).toEqual([])
-    expect(getPrintingsByName('Lightning Bolt')).toBeUndefined()
+    expect(await fetchCardPrintings(cache, 'Lightning Bolt')).toEqual([])
+    expect(cache.printingsByName('Lightning Bolt')).toBeUndefined()
   })
 })

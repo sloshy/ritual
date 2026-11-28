@@ -1,4 +1,4 @@
-import { type Component, createSignal } from 'solid-js'
+import { type Component, createSignal, useContext } from 'solid-js'
 import type { DeckDetail } from '../../list/site-data'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { DeckData } from '../../list/deck'
@@ -19,7 +19,8 @@ import { useDeckEditController, DeckEditorBody } from './DeckEditController'
 import { deckToExportText } from '../../list/deck-text'
 import { cardCategoriesOf } from '../../list/card-categories-record'
 import { DeckPage } from '../DeckPage'
-import { siteSearch } from './site-search'
+import { SessionCacheContext } from '../../list-view/session-cache'
+import { createSiteSearch } from './site-search'
 import { createPublicSwapSourceProvider } from './swap-sources'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
@@ -47,6 +48,8 @@ type DeckEditViewProps = {
  * updated deck file.
  */
 export const DeckEditView: Component<DeckEditViewProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
+  const search = createSiteSearch(sessionCache)
   const defaults = useEditorDefaults('deck')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -64,7 +67,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     commit: () => Promise.resolve(undefined),
     listType: 'deck',
     moveTargets: () => props.moveTargets?.() ?? [],
-    swapSources: createPublicSwapSourceProvider(() => props.shareLists ?? []),
+    swapSources: createPublicSwapSourceProvider(sessionCache, () => props.shareLists ?? []),
 
     // `applyChangeToDeck` clones on edit, so handing the editor the baked deck
     // directly is safe — the original is never mutated and a discard reloads it.
@@ -85,7 +88,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       }),
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
-      backfillImportedCard(siteSearch, cardName, scryfallCard, cardActions.addCard),
+      backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
 
     applyChangePrinting: applyDeckChangePrinting,
     hasData: () => true,
@@ -138,7 +141,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
           // view below gets them: without these the two sides would price an
           // inherited `proxy` differently with zero edits made.
           listLabels={props.detail.labels}
-          search={siteSearch}
+          search={search}
           currency={props.currency}
           useScryfallImgUrls={props.detail.useScryfallImgUrls}
           showSave={false}

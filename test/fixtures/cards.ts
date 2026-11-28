@@ -13,6 +13,7 @@ import type { SelectedCard } from '../../src/list-view/useCardSelection'
 import type { CardKingdomCacheFile, CardKingdomProduct } from '../../src/cardkingdom'
 import type { PrintingQuoteFn, QuotePrinting } from '../../src/cardkingdom/quote'
 import type { BuylistQuote } from '../../src/buylist'
+import type { CardOverlay } from '../../src/list-view/session-cache'
 import { displayLanguage } from '../../src/card/card-language'
 
 /** Overrides for {@link makeScryfallCard}. `prices` may be partial; it is merged over all-null defaults. */
@@ -261,3 +262,13 @@ export function makeCardKingdomCacheFile(
     },
   }
 }
+
+function passThrough(card: ScryfallCard): ScryfallCard
+function passThrough(card: ScryfallCard | null): ScryfallCard | null
+function passThrough(card: ScryfallCard | null | undefined): ScryfallCard | null | undefined
+function passThrough(card: ScryfallCard | null | undefined): ScryfallCard | null | undefined {
+  return card
+}
+
+/** A session-cache overlay with nothing fetched: every card passes through as baked. */
+export const noOverlay: CardOverlay = passThrough

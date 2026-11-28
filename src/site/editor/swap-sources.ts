@@ -10,17 +10,16 @@ import {
   type NamedListRef,
   listRefKey,
   loadCombinedDetails,
-  mergeCardMaps,
-  mergePrintingMaps,
+  seedFromDetails,
 } from '../../list-view/combined-list'
-import { seedCards, seedPrintings } from '../../list-view/session-cache'
+import type { SessionCache } from '../../list-view/session-cache'
 import type {
   SwapSourceList,
   SwapSourceLoad,
   SwapSourceProvider,
 } from '../../editor/swap-printings'
 import { deckSectionsToSwapEntries, flatEntriesToSwapEntries } from '../../editor/swap-sources'
-import { siteSearch } from './site-search'
+import { fetchCardPrintings } from '../card-search'
 
 /**
  * One loaded list as the planner reads it. A baked collection entry's `finish`
@@ -49,27 +48,28 @@ function toSwapSourceList(loaded: LoadedListDetail): SwapSourceList {
 
 /**
  * Build the provider over every list on the site (`lists`, normally the
- * site's `allNamedLists`). The edited list is not dropped here: the editor's
+ * site's `allNamedLists`), seeding and reading the app's session cache
+ * (`cache`). The edited list is not dropped here: the editor's
  * swap controller filters it out, since only it knows which list is open. A
  * list that fails to load (`loadCombinedDetails` skips it, as the combined
  * view does) is reported in `failed` — every requested ref that came back
  * without a detail.
  */
 export function createPublicSwapSourceProvider(
+  cache: SessionCache,
   lists: () => readonly NamedListRef[],
 ): SwapSourceProvider {
   return {
     lists: () => [...lists()],
     load: async (refs, signal): Promise<SwapSourceLoad> => {
       const loaded = await loadCombinedDetails([...refs], signal)
-      seedCards(mergeCardMaps(loaded))
-      seedPrintings(mergePrintingMaps(loaded))
+      seedFromDetails(cache, loaded)
       const loadedKeys = new Set(loaded.map((detail) => listRefKey(detail.ref)))
       return {
         lists: loaded.map(toSwapSourceList),
         failed: refs.filter((ref) => !loadedKeys.has(listRefKey(ref))),
       }
     },
-    printings: (name) => siteSearch.printings(name),
+    printings: (name) => fetchCardPrintings(cache, name),
   }
 }

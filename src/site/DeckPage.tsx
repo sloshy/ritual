@@ -2,14 +2,9 @@ import { buylistFieldsFor } from '../list-view/buylist-quotes'
 import type { SellModeProps } from '../list-view/sell-mode'
 import { useListCategories } from './list-categories'
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js'
+import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
-import {
-  seedCards,
-  seedPrintings,
-  overlayCard,
-  sessionCacheVersion,
-} from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { normalizeCardName } from '../card/term-match'
 import { useI18n, useT, useTSegments } from '../ui/i18n'
 import type { Card } from '../card/card'
@@ -138,6 +133,7 @@ export interface DeckPageProps extends SellModeProps, ListPageCommonProps {
 }
 
 export const DeckPage: Component<DeckPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const t = useT()
   const tSegments = useTSegments()
   const { locale } = useI18n()
@@ -301,9 +297,9 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   const resolveEntryCard = (entry: Card): ScryfallCard | null => {
     if (!lowestPrice() && hasSpecificPrinting(entry)) {
       const match = findPrinting(props.printings[entry.name], entry.set, entry.collectorNumber)
-      if (match) return overlayCard(match)
+      if (match) return sessionCache.overlaid()(match)
     }
-    return overlayCard(activeCards()[entry.name] ?? null)
+    return sessionCache.overlaid()(activeCards()[entry.name] ?? null)
   }
 
   const handleModalAddToTrade = () => {
@@ -346,7 +342,6 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
   const allCards = createMemo((): CardData[] => {
-    sessionCacheVersion() // re-resolve card prices after an in-session "Update Prices"
     const result: CardData[] = []
     let order = 0
     for (const section of props.deck.sections) {
@@ -440,13 +435,14 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     sectionOrder,
     categoryOrder: () => props.categories?.order ?? [],
     seed: () => {
-      seedCards(props.cards)
-      seedPrintings(props.printings)
-      if (props.lowestPriceCards) seedCards(props.lowestPriceCards)
-      if (props.lowestPriceCardsEur) seedCards(props.lowestPriceCardsEur)
-      if (props.lowestPriceCardsTix) seedCards(props.lowestPriceCardsTix)
-      if (props.cardsCardKingdom) seedCards(props.cardsCardKingdom)
-      if (props.lowestPriceCardsCardKingdom) seedCards(props.lowestPriceCardsCardKingdom)
+      sessionCache.seedCards(props.cards)
+      sessionCache.seedPrintings(props.printings)
+      if (props.lowestPriceCards) sessionCache.seedCards(props.lowestPriceCards)
+      if (props.lowestPriceCardsEur) sessionCache.seedCards(props.lowestPriceCardsEur)
+      if (props.lowestPriceCardsTix) sessionCache.seedCards(props.lowestPriceCardsTix)
+      if (props.cardsCardKingdom) sessionCache.seedCards(props.cardsCardKingdom)
+      if (props.lowestPriceCardsCardKingdom)
+        sessionCache.seedCards(props.lowestPriceCardsCardKingdom)
     },
     currency: () => props.currency,
     pricesDate: props.pricesDate,
@@ -468,7 +464,6 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // so the modal describes and prices the same card the tile does rather than
   // the deck's representative for the name.
   const modalCard = createMemo((): ScryfallCard | null => {
-    sessionCacheVersion() // `resolveEntryCard` overlays refreshed prices; follow them
     if (!props.modalCardName) return null
     const entry = modalDeckEntry()
     return entry ? resolveEntryCard(entry) : (activeCards()[props.modalCardName] ?? null)

@@ -1,4 +1,4 @@
-import { type Component, createSignal } from 'solid-js'
+import { type Component, createSignal, useContext } from 'solid-js'
 import type { WantedListDetail, WantedListCardEntry } from '../../list/site-data'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef } from '../../changes/change-event'
@@ -15,7 +15,8 @@ import { applyWantedChangePrinting, wantedPrintingOf } from '../../editor/wanted
 import { WantedEditorBody } from './WantedEditorBody'
 import { frontMatterFor, wantedToMarkdown } from '../../list/list-export'
 import { WantedListPage } from '../WantedListPage'
-import { siteSearch } from './site-search'
+import { SessionCacheContext } from '../../list-view/session-cache'
+import { createSiteSearch } from './site-search'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
 import { safeFilename } from './safe-filename'
@@ -36,6 +37,8 @@ type WantedEditViewProps = {
 
 /** Public-site wanted-list editor — mirrors {@link DeckEditView} for the flat wanted list. */
 export const WantedEditView: Component<WantedEditViewProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
+  const search = createSiteSearch(sessionCache)
   const defaults = useEditorDefaults('wanted')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -69,7 +72,7 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
       }),
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
-      backfillImportedCard(siteSearch, cardName, scryfallCard, cardActions.addCard),
+      backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
 
     applyChangePrinting: applyWantedChangePrinting,
     hasData: (entries) => entries.length > 0,
@@ -131,7 +134,7 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
         <WantedEditorBody
           ctrl={ctrl}
           defaults={defaults}
-          search={siteSearch}
+          search={search}
           currency={props.currency}
           useScryfallImgUrls={props.detail.useScryfallImgUrls}
           name={props.detail.name}

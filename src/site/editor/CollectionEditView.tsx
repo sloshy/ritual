@@ -1,4 +1,4 @@
-import { type Component, createSignal } from 'solid-js'
+import { type Component, createSignal, useContext } from 'solid-js'
 import type { CollectionDetail, CollectionCardEntry } from '../../list/site-data'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef } from '../../changes/change-event'
@@ -15,7 +15,8 @@ import { applyCollectionChangePrinting, collectionPrintingOf } from '../../edito
 import { CollectionEditorBody } from './CollectionEditorBody'
 import { collectionToMarkdown, collectionToCsv, frontMatterFor } from '../../list/list-export'
 import { CollectionPage } from '../CollectionPage'
-import { siteSearch } from './site-search'
+import { SessionCacheContext } from '../../list-view/session-cache'
+import { createSiteSearch } from './site-search'
 import { createPublicSwapSourceProvider } from './swap-sources'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
@@ -37,6 +38,8 @@ type CollectionEditViewProps = {
 
 /** Public-site collection editor — mirrors {@link DeckEditView} for the flat collection list. */
 export const CollectionEditView: Component<CollectionEditViewProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
+  const search = createSiteSearch(sessionCache)
   const defaults = useEditorDefaults('collection')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -52,7 +55,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
     commit: () => Promise.resolve(undefined),
     listType: 'collection',
     moveTargets: () => props.moveTargets?.() ?? [],
-    swapSources: createPublicSwapSourceProvider(() => props.shareLists ?? []),
+    swapSources: createPublicSwapSourceProvider(sessionCache, () => props.shareLists ?? []),
 
     processLoadResponse: () => ({
       data: props.detail.entries,
@@ -71,7 +74,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
       }),
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
-      backfillImportedCard(siteSearch, cardName, scryfallCard, cardActions.addCard),
+      backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
 
     applyChangePrinting: applyCollectionChangePrinting,
     hasData: (entries) => entries.length > 0,
@@ -140,7 +143,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
         <CollectionEditorBody
           ctrl={ctrl}
           defaults={defaults}
-          search={siteSearch}
+          search={search}
           currency={props.currency}
           useScryfallImgUrls={props.detail.useScryfallImgUrls}
           name={props.detail.name}

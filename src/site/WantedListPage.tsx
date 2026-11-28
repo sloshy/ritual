@@ -1,9 +1,9 @@
 import { buylistFieldsFor } from '../list-view/buylist-quotes'
 import type { Component } from 'solid-js'
 import { useListCategories } from './list-categories'
-import { createSignal, createMemo, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
-import { seedCards, seedPrintings, sessionCacheVersion } from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { normalizeCardName } from '../card/term-match'
 import { useI18n, useT } from '../ui/i18n'
 import type { Finish } from '../card/finish-condition'
@@ -84,6 +84,7 @@ type WantedTradePicker = {
 type WantedListPageProps = FlatListPageProps<WantedListCardEntry, WantedBulkEditBundle>
 
 export const WantedListPage: Component<WantedListPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const t = useT()
   const { locale } = useI18n()
 
@@ -172,9 +173,9 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   }))
 
   const currencyEntries = createMemo((): WantedListCardEntry[] => {
-    sessionCacheVersion() // re-price after an in-session "Update Prices"
+    const overlay = sessionCache.overlaid() // re-price after an in-session "Update Prices"
     return props.entries.map((entry) => {
-      const card = resolveWantedCardEntry(entry, cardMaps())
+      const card = resolveWantedCardEntry(overlay, entry, cardMaps())
       if (!card) return entry
 
       // A copy wearing custom art is not the printing a price would be for, so
@@ -200,8 +201,9 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
   const allCards = createMemo((): CardData[] => {
+    const overlay = sessionCache.overlaid()
     return currencyEntries().map((entry) => {
-      const card = resolveWantedCardEntry(entry, cardMaps())
+      const card = resolveWantedCardEntry(overlay, entry, cardMaps())
       return {
         name: entry.name,
         quantity: 1,
@@ -251,9 +253,9 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     // Seed the session cache from this list's baked card data so the editor's
     // card search and the trade page reuse it instead of re-fetching.
     seed: () => {
-      seedCards(props.cards)
-      seedPrintings(props.printings)
-      if (props.cardsCardKingdom) seedCards(props.cardsCardKingdom)
+      sessionCache.seedCards(props.cards)
+      sessionCache.seedPrintings(props.printings)
+      if (props.cardsCardKingdom) sessionCache.seedCards(props.cardsCardKingdom)
     },
     currency: () => props.currency,
     pricesDate: props.pricesDate,
@@ -269,7 +271,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
 
   const modalCard = createMemo((): ScryfallCard | null => {
     if (!modalEntry()) return null
-    return resolveWantedCardEntry(modalEntry()!, cardMaps())
+    return resolveWantedCardEntry(sessionCache.overlaid(), modalEntry()!, cardMaps())
   })
 
   const modalAddToTrade = createMemo(() => {

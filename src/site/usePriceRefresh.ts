@@ -1,8 +1,9 @@
-import { createMemo, createSignal, type Accessor } from 'solid-js'
+import { createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
 import { apiActive } from '../list-view/api-base'
-import { getUpdatedAt, putFetchedCards, sessionCacheVersion } from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
+import { sameItems } from '../ui/equals'
 
 /** A card in a list, reduced to what price-refresh needs: its Scryfall id and display name. */
 export type PriceCardRef = {
@@ -57,12 +58,13 @@ export function outdatedCardNames(
 
 /**
  * Drives the "Update Prices" button and the price-staleness disclaimer on a public
- * list page. Refreshing batch-fetches the list's cards from Scryfall into the shared
- * session cache (which bumps {@link sessionCacheVersion}, so overlaid prices re-render);
+ * list page. Refreshing batch-fetches the list's cards from Scryfall into the app's
+ * session cache (which bumps its `version`, so overlaid prices re-render);
  * it is a no-op until the user presses the button. Cards left at the older build-time
  * price after a partial refresh are reported via {@link PriceRefresh.outdatedNames}.
  */
 export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
+  const sessionCache = useContext(SessionCacheContext)
   const [refreshing, setRefreshing] = createSignal(false)
 
   const refresh = (): void => {
@@ -84,7 +86,7 @@ export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
       if (names.length === 0) return
       setRefreshing(true)
       void batchFetchApiPrices(names)
-        .then((cards) => putFetchedCards(cards, Date.now()))
+        .then((cards) => sessionCache.putFetchedCards(cards, Date.now()))
         .finally(() => setRefreshing(false))
       return
     }
@@ -100,14 +102,14 @@ export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
     if (ids.length === 0) return
     setRefreshing(true)
     void batchFetchScryfall(ids)
-      .then((fetched) => putFetchedCards(fetched.values(), Date.now()))
+      .then((fetched) => sessionCache.putFetchedCards(fetched.values(), Date.now()))
       .finally(() => setRefreshing(false))
   }
 
-  const outdatedNames = createMemo<string[]>(() => {
-    sessionCacheVersion() // re-derive whenever a refresh lands
-    return outdatedCardNames(input.cards(), getUpdatedAt, input.pricesDate?.())
-  })
+  const outdatedNames = createMemo<string[]>(
+    () => outdatedCardNames(input.cards(), sessionCache.updatedAtOf(), input.pricesDate?.()),
+    { equals: sameItems },
+  )
 
   return { refresh, refreshing, outdatedNames }
 }

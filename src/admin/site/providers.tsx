@@ -1,6 +1,7 @@
 import type { JSX } from '@solidjs/web'
 import type { ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../../list-view/useCardSelection'
+import { createSessionCache, SessionCacheContext } from '../../list-view/session-cache'
 import { createI18nStore, I18nProvider } from '../../ui/i18n'
 import { bootAdminLocale } from './hooks/useAdminLocale'
 import { createPromptHost, PromptHostContext } from '../../ui/prompt-host'
@@ -10,7 +11,9 @@ import { EDITOR_SHELL_PROMPTS } from '../../editor/shell-prompts'
 import { CARD_ART_PROMPT } from './card-art-prompt'
 
 /**
- * The admin app's root stores, created once and provided to the whole app.
+ * The admin app's root stores, created once and provided to the whole app. The
+ * session cache is here because the admin editors mount the shared list pages,
+ * which overlay and seed it.
  *
  * The i18n store wraps everything: `useT()` reads its locale signal on every
  * call, so a language switch re-renders every translated string in one pass.
@@ -34,10 +37,13 @@ export function AdminProviders(props: ParentProps): JSX.Element {
     CARD_ART_PROMPT,
   ])
   const selection = createSelectionStore()
+  const sessionCache = createSessionCache()
   return (
     <I18nProvider store={i18nStore}>
       <PromptHostContext value={prompts}>
-        <CardSelectionContext value={selection}>{props.children}</CardSelectionContext>
+        <CardSelectionContext value={selection}>
+          <SessionCacheContext value={sessionCache}>{props.children}</SessionCacheContext>
+        </CardSelectionContext>
       </PromptHostContext>
     </I18nProvider>
   )

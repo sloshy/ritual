@@ -1,6 +1,7 @@
-import { createSignal, onCleanup } from 'solid-js'
+import { createSignal, onCleanup, useContext } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { autocompleteCardNames, fetchCardPrintings } from './card-search'
 import { isAbortError } from '../util/errors'
 import { t } from '../i18n/t'
@@ -27,6 +28,7 @@ export type UseCardSearchResult = {
  * starts or the page goes away.
  */
 export function useCardSearch(): UseCardSearchResult {
+  const sessionCache = useContext(SessionCacheContext)
   const [autocompleteResults, setAutocompleteResults] = createSignal<string[]>([])
   const [autocompleteLoading, setAutocompleteLoading] = createSignal(false)
   const [printings, setPrintings] = createSignal<ScryfallCard[]>([])
@@ -80,7 +82,9 @@ export function useCardSearch(): UseCardSearchResult {
     setPrintings([])
     setPrintingsLoading(true)
     try {
-      const results = await fetchCardPrintings(cardName, { signal: controller.signal })
+      const results = await fetchCardPrintings(sessionCache, cardName, {
+        signal: controller.signal,
+      })
       if (printingsController === controller) setPrintings(results)
     } catch (e) {
       if (isAbortError(e)) return

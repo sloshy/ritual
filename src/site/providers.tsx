@@ -2,6 +2,7 @@ import type { JSX } from '@solidjs/web'
 import type { ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../list-view/useCardSelection'
 import { inertNavigationGuard, NavigationGuardContext } from '../editor/navigation-guard'
+import { createSessionCache, SessionCacheContext } from '../list-view/session-cache'
 import { createI18nStore, I18nProvider } from '../ui/i18n'
 import { createPromptHost, PromptHostContext } from '../ui/prompt-host'
 import { MOVE_PROMPT } from '../list-view/move-prompt'
@@ -37,13 +38,16 @@ export function SiteProviders(props: ParentProps): JSX.Element {
     KEEP_TRADE_PROMPT,
   ])
   const selection = createSelectionStore()
+  const sessionCache = createSessionCache()
   return (
     <I18nProvider store={i18nStore}>
       <ThemeContext value={theme}>
         <PromptHostContext value={prompts}>
           <NavigationGuardContext value={inertNavigationGuard}>
             <CardSelectionContext value={selection}>
-              <EditChromeProvider>{props.children}</EditChromeProvider>
+              <SessionCacheContext value={sessionCache}>
+                <EditChromeProvider>{props.children}</EditChromeProvider>
+              </SessionCacheContext>
             </CardSelectionContext>
           </NavigationGuardContext>
         </PromptHostContext>

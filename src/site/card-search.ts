@@ -1,7 +1,7 @@
 import type { ScryfallCard, ScryfallList } from '../scryfall/types'
 import type { AutocompleteResponse } from '../api/autocomplete'
 import type { CardPrintingsResponse } from '../api/card-printings'
-import { getPrintingsByName, putFetchedPrintings } from '../list-view/session-cache'
+import type { SessionCache } from '../list-view/session-cache'
 import { promoteFullNameMatches } from '../card/term-match'
 import { foldRepeatedFaceNames, mapScryfallCard } from '../scryfall/card-utils'
 import { apiActive, apiUrl } from '../list-view/api-base'
@@ -44,7 +44,7 @@ export type CardSearchRequestOptions = {
  * matching the CLI and admin editor apply, since Scryfall's autocomplete
  * matches the query as one contiguous string; the public site surfaces
  * Scryfall's own results rather than approximating the local semantics with
- * extra requests, and its search UI says so (see `siteSearch`'s `sourceNote`).
+ * extra requests, and its search UI says so (see `createSiteSearch`'s `sourceNote`).
  * Scryfall ranks its suggestions by popularity, so a name the query already
  * spells out in full is floated to the top (see {@link promoteFullNameMatches}).
  */
@@ -73,20 +73,22 @@ export async function autocompleteCardNames(
 /**
  * All printings of an exact card name, newest first.
  *
- * Printings are read through the in-memory session cache: a name already shipped
- * in the list data (or fetched earlier this session) is reused instead of a new
- * request; fresh fetches are recorded back into the cache. With a live API the
+ * Printings are read through the in-memory session cache (`cache`): a name
+ * already shipped in the list data (or fetched earlier this session) is reused
+ * instead of a new request; fresh fetches are recorded back into the cache in
+ * the request's continuation, which bumps the cache's version. With a live API the
  * lookup is answered from the server's card cache. On Scryfall, the exact-name
  * search 404s for some names (tokens, edge cases), so a failed search falls back
  * to a fuzzy named lookup, which yields the single card it resolves to.
  */
 export async function fetchCardPrintings(
+  cache: SessionCache,
   cardName: string,
   options: CardSearchRequestOptions = {},
 ): Promise<ScryfallCard[]> {
   // A cache hit answers even an already-cancelled request: there is no network
   // work left to cancel, so there is nothing to reject.
-  const cached = getPrintingsByName(cardName)
+  const cached = cache.printingsByName(cardName)
   if (cached) return cached
 
   if (apiActive()) {
@@ -96,7 +98,7 @@ export async function fetchCardPrintings(
     )
     if (!resp?.ok) return []
     const data = (await resp.json()) as CardPrintingsResponse
-    return data.success ? cachePrintings(cardName, data.printings) : []
+    return data.success ? cachePrintings(cache, cardName, data.printings) : []
   }
 
   // Scryfall's raw objects are mapped as the cache maps them: a reversible
@@ -108,13 +110,13 @@ export async function fetchCardPrintings(
 
   if (search?.ok) {
     const data = (await search.json()) as ScryfallList<ScryfallCard>
-    return cachePrintings(cardName, (data.data ?? []).map(mapScryfallCard))
+    return cachePrintings(cache, cardName, (data.data ?? []).map(mapScryfallCard))
   }
 
   const namedUrl = `${SCRYFALL_API}/cards/named?fuzzy=${encodeURIComponent(cardName)}`
   const named = await get(namedUrl, options)
   if (!named?.ok) return []
-  return cachePrintings(cardName, [mapScryfallCard((await named.json()) as ScryfallCard)])
+  return cachePrintings(cache, cardName, [mapScryfallCard((await named.json()) as ScryfallCard)])
 }
 
 /**
@@ -131,7 +133,11 @@ async function get(url: string, options: CardSearchRequestOptions): Promise<Resp
   }
 }
 
-function cachePrintings(cardName: string, printings: ScryfallCard[]): ScryfallCard[] {
-  putFetchedPrintings(cardName, printings, Date.now())
+function cachePrintings(
+  cache: SessionCache,
+  cardName: string,
+  printings: ScryfallCard[],
+): ScryfallCard[] {
+  cache.putFetchedPrintings(cardName, printings, Date.now())
   return printings
 }

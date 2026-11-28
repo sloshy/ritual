@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js'
-import { seedCards, seedPrintings, sessionCacheVersion } from '../list-view/session-cache'
+import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { apiBase } from '../list-view/api-base'
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListType } from '../list/list-type'
@@ -19,8 +19,7 @@ import {
   loadCombinedDetails,
   mergeBakedBuylists,
   mergeSymbolMaps,
-  mergeCardMaps,
-  mergePrintingMaps,
+  seedFromDetails,
 } from '../list-view/combined-list'
 
 /**
@@ -47,6 +46,7 @@ interface CombinedListPageProps {
 }
 
 export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const { t, locale } = useI18n()
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
   const [error, setError] = createSignal(false)
@@ -71,8 +71,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
         try {
           const result = await loadCombinedDetails(refs, controller.signal)
           // Seed the shared session cache so the trade page reuses this data.
-          seedCards(mergeCardMaps(result))
-          seedPrintings(mergePrintingMaps(result))
+          seedFromDetails(sessionCache, result)
           setLoaded(result)
         } catch (e) {
           if (isAbortError(e)) return
@@ -129,10 +128,9 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
   const bakedBuylist = createMemo(() => mergeBakedBuylists(loaded() ?? []))
 
   const combinedCards = createMemo((): CombinedCardData[] => {
-    sessionCacheVersion() // re-price after an in-session "Update Prices"
     const l = loaded()
     if (!l) return []
-    return buildCombinedCards(l, props.currency, props.useScryfallImgUrls)
+    return buildCombinedCards(sessionCache.overlaid(), l, props.currency, props.useScryfallImgUrls)
   })
 
   const selectionLists = createMemo<SelectionListId[]>(() =>

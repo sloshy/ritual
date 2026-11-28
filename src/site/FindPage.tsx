@@ -12,7 +12,7 @@ import { LIST_TYPE_DISPLAY, listTypeTitle, type ListType } from '../list/list-ty
 import { CardItem } from './CardItem'
 import { CardModal } from '../list-view/CardModal'
 import { finishName, rarityName } from '../list-view/printing-display'
-import { seedCards, seedPrintings, sessionCacheVersion } from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import {
@@ -35,8 +35,7 @@ import {
   listRefKey,
   loadCombinedDetails,
   mergeBakedBuylists,
-  mergeCardMaps,
-  mergePrintingMaps,
+  seedFromDetails,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
 import { cardMatchKey, findMatchKey, parseSearchLines, partitionSearch } from '../card/find-search'
@@ -64,6 +63,7 @@ interface FindResultGroup {
 }
 
 export const FindPage: Component<FindPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const [text, setText] = createSignal('')
@@ -105,8 +105,12 @@ export const FindPage: Component<FindPageProps> = (props) => {
   // header's store picker and in-session "Update Prices". Deliberately unfiltered by
   // the scope: earlier results must survive a list being excluded afterwards.
   const allCards = createMemo<CombinedCardData[]>(() => {
-    sessionCacheVersion()
-    return buildCombinedCards(loaded(), props.currency, props.useScryfallImgUrls)
+    return buildCombinedCards(
+      sessionCache.overlaid(),
+      loaded(),
+      props.currency,
+      props.useScryfallImgUrls,
+    )
   })
 
   const matchedCards = createMemo<CombinedCardData[]>(() => {
@@ -146,8 +150,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
     loadController = new AbortController()
     try {
       const result = await loadCombinedDetails(missing, loadController.signal)
-      seedCards(mergeCardMaps(result))
-      seedPrintings(mergePrintingMaps(result))
+      seedFromDetails(sessionCache, result)
       setLoaded((prev) => [...prev, ...result])
     } finally {
       loadController = null

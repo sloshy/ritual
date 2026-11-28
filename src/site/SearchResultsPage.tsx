@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Show, useContext } from 'solid-js'
 import type { PriceCurrency } from '../pricing/price-currency'
-import { sessionCacheVersion } from '../list-view/session-cache'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { CombinedCardsView } from './CombinedCardsView'
 import type { ListType } from '../list/list-type'
 import type { SelectionListId } from '../list-view/useCardSelection'
@@ -39,16 +39,19 @@ interface SourceLink {
  * pending search shows an empty state pointing back to Find.
  */
 export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
+  const sessionCache = useContext(SessionCacheContext)
   const { t, tSegments } = useI18n()
   const symbolMap = createMemo(() => mergeSymbolMaps(searchResults()?.loaded ?? []))
 
   const cards = createMemo((): CombinedCardData[] => {
-    sessionCacheVersion() // re-price after an in-session "Update Prices"
     const data = searchResults()
     if (!data) return []
-    return buildCombinedCards(data.loaded, props.currency, props.useScryfallImgUrls).filter((c) =>
-      data.matchedKeys.has(c.selectKey),
-    )
+    return buildCombinedCards(
+      sessionCache.overlaid(),
+      data.loaded,
+      props.currency,
+      props.useScryfallImgUrls,
+    ).filter((c) => data.matchedKeys.has(c.selectKey))
   })
 
   // Distinct source lists among the matched cards, scoping the multi-select menu.
