@@ -2,17 +2,12 @@ import { createSignal, createMemo, createEffect, onCleanup } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish, Condition } from '../card/finish-condition'
-import type {
-  CollectionDetail,
-  DeckDetail,
-  WantedListDetail,
-  CollectionSummary,
-  DeckSummary,
-  WantedListSummary,
-} from '../list/site-data'
+import type { CollectionSummary, DeckSummary, WantedListSummary } from '../list/site-data'
 import { fetchJson } from '../list-view/fetch-json'
-import { detailUrl, reportDataFetchError } from '../list-view/api-base'
+import { dataConnection, detailUrl, type DataConnection } from '../list-view/api-base'
 import { isAbortError } from '../util/errors'
+import type { ListType } from '../list/list-type'
+import type { ListDetailByType } from '../list-view/list-detail'
 import {
   matchesNameTerms,
   normalizeCardName,
@@ -92,13 +87,20 @@ export type UseTradeDataResult = {
   searchWanted: (query: string) => TradeSearchEntry[]
 }
 
-async function fetchOrNull<T>(url: string, signal: AbortSignal): Promise<T | null> {
-  return fetchJson<T>(url, signal).catch((e: unknown) => {
-    // Pre-filter aborts (page unmount mid-fetch) so cancellation can never be
-    // mistaken for a dead backend and degrade the whole app.
-    if (!isAbortError(e)) reportDataFetchError(e)
-    return null
-  })
+async function fetchOrNull<K extends ListType>(
+  connection: DataConnection,
+  kind: K,
+  slug: string,
+  signal: AbortSignal,
+): Promise<ListDetailByType[K] | null> {
+  return fetchJson<ListDetailByType[K]>(detailUrl(connection.base, kind, slug), signal).catch(
+    (e: unknown) => {
+      // Pre-filter aborts (page unmount mid-fetch) so cancellation can never be
+      // mistaken for a dead backend and degrade the whole app.
+      if (!isAbortError(e)) connection.reportFailure(e)
+      return null
+    },
+  )
 }
 
 /** How many suggestions the trade search box shows. */
@@ -173,6 +175,7 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
   onCleanup(() => controller.abort())
 
   const loadCollectionsAndWanted = async () => {
+    const connection = dataConnection()
     const collections = params.collections() ?? []
     const wantedLists = params.wantedLists() ?? []
     const decks = params.decks() ?? []
@@ -183,10 +186,7 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
       const allEntries: TradeSearchEntry[] = []
       await Promise.all(
         collections.map(async (col) => {
-          const detail = await fetchOrNull<CollectionDetail>(
-            detailUrl('collection', col.slug),
-            controller.signal,
-          )
+          const detail = await fetchOrNull(connection, 'collection', col.slug, controller.signal)
           if (!detail) return
           // Aggregate note-less duplicates within this collection so maxQty reflects
           // the number of identical physical cards available to trade.
@@ -248,10 +248,7 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
       const allWanted: TradeSearchEntry[] = []
       await Promise.all(
         wantedLists.map(async (wl) => {
-          const detail = await fetchOrNull<WantedListDetail>(
-            detailUrl('wanted', wl.slug),
-            controller.signal,
-          )
+          const detail = await fetchOrNull(connection, 'wanted', wl.slug, controller.signal)
           if (!detail) return
           const groups = new Map<string, TradeSearchEntry>()
           for (const entry of detail.entries) {
@@ -304,13 +301,14 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
   }
 
   const loadDeckData = async () => {
+    const connection = dataConnection()
     const status = deckStatus()
     if (status === 'loading' || status === 'ready') return
     setDeckStatus('loading')
     const allDeckEntries: TradeSearchEntry[] = []
     await Promise.all(
       deckSlugs().map(async (slug) => {
-        const detail = await fetchOrNull<DeckDetail>(detailUrl('deck', slug), controller.signal)
+        const detail = await fetchOrNull(connection, 'deck', slug, controller.signal)
         if (!detail) return
         const deckName = detail.deck.name
         // Sum quantities across all sections (mainboard + sideboard + ...) for the

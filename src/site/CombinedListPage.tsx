@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
 import { SessionCacheContext } from '../list-view/session-cache'
-import { apiBase } from '../list-view/api-base'
+import { dataConnection } from '../list-view/api-base'
+import { fetchListDetails } from '../list-view/list-detail'
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListType } from '../list/list-type'
 import { useI18n } from '../ui/i18n'
@@ -16,10 +17,8 @@ import {
   buildCombinedCards,
   listHref,
   listRefKey,
-  loadCombinedDetails,
   mergeBakedBuylists,
   mergeSymbolMaps,
-  seedFromDetails,
 } from '../list-view/combined-list'
 
 /**
@@ -53,12 +52,12 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
 
   // Fetch every selected list's detail JSON whenever the selection changes. The key
   // string keeps the effect from re-firing when the array identity changes but the
-  // contents don't. The API base is tracked too, so resolving or degrading the
+  // contents don't. The connection is tracked too, so resolving or degrading the
   // live backend reloads from the right source.
   const listsKey = createMemo(() => props.lists.map(listRefKey).join(','))
   createEffect(
-    () => [listsKey(), apiBase()] as const,
-    () => {
+    () => [listsKey(), dataConnection()] as const,
+    ([, connection]) => {
       const refs = props.lists
       setLoaded(null)
       setError(false)
@@ -69,10 +68,9 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
       const controller = new AbortController()
       void (async () => {
         try {
-          const result = await loadCombinedDetails(refs, controller.signal)
-          // Seed the shared session cache so the trade page reuses this data.
-          seedFromDetails(sessionCache, result)
-          setLoaded(result)
+          // Seeds the shared session cache, so the trade page reuses this data.
+          const result = await fetchListDetails(connection, sessionCache, refs, controller.signal)
+          setLoaded(result.lists)
         } catch (e) {
           if (isAbortError(e)) return
           console.error(t('site.combined.viewFailedLog'), e)

@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
 import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
+import { recordingConnection } from '../../helpers/data-connection'
 import { defaultFinishForCard, resolveTradeFinish } from '../../../src/site/trade-finish'
 import { encodeTradeToParams, hasTradeParams } from '../../../src/site/trade-url-encode'
 import { normalizeCardName } from '../../../src/card/term-match'
@@ -27,7 +28,7 @@ function roundTrip(
   entries: TradeParamEntries = noEntries,
 ) {
   const params = encodeTradeToParams(left, right)
-  return decodeTradeFromParams(params, entries, 'usd')
+  return decodeTradeFromParams(recordingConnection(null), params, entries, 'usd')
 }
 
 // decodeTradeFromParams prefetches scryfall cards for any `@sfId` in the URL
@@ -267,21 +268,34 @@ describe('decodeTradeFromParams — where a bare Scryfall ID is looked up', () =
   })
 
   afterEach(() => {
-    resetApiBase()
     stubEmptyScryfallCollection()
   })
 
   test('static site asks Scryfall, and the row says so', async () => {
-    const decoded = await decodeTradeFromParams(params, noEntries, 'usd')
+    const decoded = await decodeTradeFromParams(recordingConnection(null), params, noEntries, 'usd')
 
     expect(decoded.right[0]).toMatchObject({ source: 'scryfall', sourceName: 'scryfall', qty: 1 })
     expect(requested().some((url) => url.includes('api.scryfall.com'))).toBeTrue()
   })
 
-  test("hosted site asks the backend's cache, and the row says so", async () => {
-    setApiBase('')
+  test('a static connection asks Scryfall whatever the module state says', async () => {
+    setApiBase('https://api.test')
+    try {
+      const decoded = await decodeTradeFromParams(
+        recordingConnection(null),
+        params,
+        noEntries,
+        'usd',
+      )
+      expect(decoded.right[0]).toMatchObject({ sourceName: 'scryfall' })
+      expect(requested().every((url) => url.includes('api.scryfall.com'))).toBeTrue()
+    } finally {
+      resetApiBase()
+    }
+  })
 
-    const decoded = await decodeTradeFromParams(params, noEntries, 'usd')
+  test("hosted site asks the backend's cache, and the row says so", async () => {
+    const decoded = await decodeTradeFromParams(recordingConnection(''), params, noEntries, 'usd')
 
     expect(decoded.right[0]).toMatchObject({ source: 'scryfall', sourceName: 'cache' })
     expect(requested()).toEqual(['/api/cards?ids=sf-1'])
@@ -344,6 +358,7 @@ describe('language (~lang) in sf tokens', () => {
     expect(params.get('rightSideScryfall')).toBe('x2@sf-row~ja')
 
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       {
         ...noEntries,
@@ -408,6 +423,7 @@ describe('language (~lang) in sf tokens', () => {
     const params = new URLSearchParams()
     params.set('leftSideDeckIds', 'Mono-W:20x1@deck-printing~xx')
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, deckEntries: [entry] },
       'usd',
@@ -426,6 +442,7 @@ describe('language (~lang) in sf tokens', () => {
     const params = new URLSearchParams()
     params.set('leftSideDeckIds', 'Mono-W:22x1@deck-printing~en')
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, deckEntries: [entry] },
       'usd',
@@ -536,6 +553,7 @@ describe('encode → decode round-trip', () => {
     const params = new URLSearchParams()
     params.set('leftSideDeckIds', 'Deck:20x1@nf-only:foil')
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, deckEntries: [entry] },
       'usd',
@@ -565,8 +583,8 @@ describe('encode → decode round-trip', () => {
     ]
     const params = encodeTradeToParams(left, [])
     const deckOnly: TradeParamEntries = { ...noEntries, deckEntries: [entry] }
-    const usd = await decodeTradeFromParams(params, deckOnly, 'usd')
-    const eur = await decodeTradeFromParams(params, deckOnly, 'eur')
+    const usd = await decodeTradeFromParams(recordingConnection(null), params, deckOnly, 'usd')
+    const eur = await decodeTradeFromParams(recordingConnection(null), params, deckOnly, 'eur')
     expect(usd.left[0]?.price).toBe(5.0)
     expect(eur.left[0]?.price).toBe(4.5)
   })
@@ -641,6 +659,7 @@ describe('encode → decode round-trip', () => {
     stubbed = stubFetch({ '': () => Response.json({ data: [picked], not_found: [] }) })
     try {
       const decoded = await decodeTradeFromParams(
+        recordingConnection(null),
         params,
         { ...noEntries, wantedEntries: [entry] },
         'usd',
@@ -737,6 +756,7 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
     params.set('leftSideColIds', 'Old%20Name:3') // URL still references the old source name
 
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, collectionEntries: [entry] },
       'usd',
@@ -762,6 +782,7 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
     params.set('leftSideColIds', 'My%20Binder:3,999,7') // 3 and 7 valid, 999 deleted
 
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, collectionEntries: [entry] },
       'usd',
@@ -791,6 +812,7 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
     params.set('leftSideColIds', 'My%20Binder:3')
 
     const decoded = await decodeTradeFromParams(
+      recordingConnection(null),
       params,
       { ...noEntries, collectionEntries: [entry] },
       'usd',
@@ -803,7 +825,7 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
     const params = new URLSearchParams('leftSideDeckIds=Mono-W:11x1@some-sf-id')
 
     // First call (decks not ready, entries empty): empty result, no throw
-    const early = await decodeTradeFromParams(params, noEntries, 'usd')
+    const early = await decodeTradeFromParams(recordingConnection(null), params, noEntries, 'usd')
     expect(early.left).toHaveLength(0)
 
     // Same params, entries now populated (post-load): decoded
@@ -815,7 +837,12 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
       cardIds: [11],
       scryfallCard: card,
     })
-    const ready = await decodeTradeFromParams(params, { ...noEntries, deckEntries: [entry] }, 'usd')
+    const ready = await decodeTradeFromParams(
+      recordingConnection(null),
+      params,
+      { ...noEntries, deckEntries: [entry] },
+      'usd',
+    )
     expect(ready.left).toHaveLength(1)
     expect(ready.left[0]).toMatchObject({ source: 'deck', sourceName: 'Mono-W' })
   })
@@ -988,7 +1015,12 @@ describe('decodeTradeFromParams — URL-decode race / stale-entry coverage', () 
       const params = new URLSearchParams()
       params.set(warningCase.paramKey, warningCase.paramValue)
 
-      const decoded = await decodeTradeFromParams(params, warningCase.entries, 'usd')
+      const decoded = await decodeTradeFromParams(
+        recordingConnection(null),
+        params,
+        warningCase.entries,
+        'usd',
+      )
       if (warningCase.emptySide) {
         expect(decoded[warningCase.emptySide]).toHaveLength(0)
       }

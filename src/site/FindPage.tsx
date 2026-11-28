@@ -33,11 +33,11 @@ import {
   buildCombinedCards,
   listHref,
   listRefKey,
-  loadCombinedDetails,
   mergeBakedBuylists,
-  seedFromDetails,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
+import { dataConnection, type DataConnection } from '../list-view/api-base'
+import { fetchListDetails } from '../list-view/list-detail'
 import { cardMatchKey, findMatchKey, parseSearchLines, partitionSearch } from '../card/find-search'
 import { enabledScopeRefs } from '../list-view/find-scope'
 import { ListScopePicker } from '../list-view/ListScopePicker'
@@ -143,15 +143,19 @@ export const FindPage: Component<FindPageProps> = (props) => {
   let loadController: AbortController | null = null
   onCleanup(() => loadController?.abort())
 
-  const ensureLoaded = async (refs: NamedListRef[]): Promise<void> => {
+  const ensureLoaded = async (connection: DataConnection, refs: NamedListRef[]): Promise<void> => {
     const have = new Set(loaded().map((l) => listRefKey(l.ref)))
     const missing = refs.filter((r) => !have.has(listRefKey(r)))
     if (missing.length === 0) return
     loadController = new AbortController()
     try {
-      const result = await loadCombinedDetails(missing, loadController.signal)
-      seedFromDetails(sessionCache, result)
-      setLoaded((prev) => [...prev, ...result])
+      const result = await fetchListDetails(
+        connection,
+        sessionCache,
+        missing,
+        loadController.signal,
+      )
+      setLoaded((prev) => [...prev, ...result.lists])
     } finally {
       loadController = null
     }
@@ -162,9 +166,10 @@ export const FindPage: Component<FindPageProps> = (props) => {
     // One scope snapshot for the whole run: a checkbox flipped while the lists
     // download must not widen the search past what was actually loaded.
     const refs = enabledRefs()
+    const connection = dataConnection()
     setSearching(true)
     try {
-      await ensureLoaded(refs)
+      await ensureLoaded(connection, refs)
       // Read the reactive build (rebuilt by `allCards` once `loaded` is set) rather
       // than rebuilding here — keeps prices following the header's store picker.
       // Only cards from lists in the snapshotted scope are searchable.

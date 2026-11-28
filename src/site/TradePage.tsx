@@ -39,7 +39,7 @@ import { resolveTradeFinish } from './trade-finish'
 import { hasSpecificPrinting } from '../card/card-printing'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
-import { apiActive } from '../list-view/api-base'
+import { apiActive, dataConnection, isApiActive, type DataConnection } from '../list-view/api-base'
 import { cardLookupSource } from './card-lookup'
 import { printingKey } from '../card/printing-key'
 import type { TradeSortBy, TradeSortState } from './trade-sort'
@@ -325,7 +325,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
         cardName: item.name,
         side: 'right',
         source: 'scryfall',
-        sourceName: cardLookupSource(),
+        sourceName: cardLookupSource(dataConnection()),
       })
       void cardSearch.fetchPrintings(item.name)
     }
@@ -523,12 +523,13 @@ export const TradePage: Component<TradePageProps> = (props) => {
   // Live backend: fetch by name through the API's batch price endpoint, then
   // key the result back by id for repricing. Static: id-batched Scryfall.
   const fetchUpdatedCards = async (
+    connection: DataConnection,
     entries: TradeCardEntry[],
   ): Promise<Map<string, ScryfallCard>> => {
-    if (apiActive()) {
+    if (isApiActive(connection.base)) {
       const names = new Set<string>()
       for (const c of entries) if (c.scryfallCard) names.add(c.scryfallCard.name)
-      const cards = await batchFetchApiPrices([...names])
+      const cards = await batchFetchApiPrices(connection, [...names])
       return new Map(cards.map((card) => [card.id, card]))
     }
     const ids = new Set<string>()
@@ -538,6 +539,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
 
   const handleUpdatePrices = async () => {
     if (updatingPrices()) return
+    const connection = dataConnection()
     const entries = [...leftCards(), ...rightCards()]
     if (!entries.some((c) => c.scryfallCard)) {
       showToast(t('site.trade.noCardsToUpdate'), updatePricesButtonRef)
@@ -545,7 +547,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
     }
     setUpdatingPrices(true)
     try {
-      const updated = await fetchUpdatedCards(entries)
+      const updated = await fetchUpdatedCards(connection, entries)
       if (updated.size === 0) {
         showToast(t('site.trade.priceUpdateFailed'), updatePricesButtonRef)
         return
@@ -577,6 +579,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
       const params = getHashParams()
       setDecodeStatus('applied')
       void decodeTradeFromParams(
+        dataConnection(),
         params,
         {
           collectionEntries: tradeData.collectionEntries(),

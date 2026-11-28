@@ -34,7 +34,7 @@ import {
   roundCents,
 } from '../buylist'
 import type { BakedBuylist } from '../list/site-data'
-import { apiUrl } from './api-base'
+import { apiUrl, dataConnection } from './api-base'
 import { displayFinish, type Finish } from '../card/finish-condition'
 import { isPricelessCard, type PricelessCard } from './priceless'
 import { scryfallCardLanguage, type CardLanguage } from '../card/card-language'
@@ -89,9 +89,12 @@ export function createBuylistFetcher(options: BuylistFetcherOptions): BuylistFet
   }
 }
 
-// Resolved per call, since `apiUrl` depends on the API base discovered at boot.
+// Resolved per call, since the URL depends on the API base discovered at boot.
 const defaultFetcher: BuylistFetcher = (buyer, printings) =>
-  createBuylistFetcher({ url: apiUrl('api/buylist/quotes') })(buyer, printings)
+  createBuylistFetcher({ url: apiUrl(dataConnection().base, 'api/buylist/quotes') })(
+    buyer,
+    printings,
+  )
 
 let fetcher: BuylistFetcher = defaultFetcher
 

@@ -17,6 +17,7 @@ import { collectionToMarkdown, collectionToCsv, frontMatterFor } from '../../lis
 import { CollectionPage } from '../CollectionPage'
 import { SessionCacheContext } from '../../list-view/session-cache'
 import { createSiteSearch } from './site-search'
+import { dataConnection } from '../../list-view/api-base'
 import { createPublicSwapSourceProvider } from './swap-sources'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
@@ -39,7 +40,7 @@ type CollectionEditViewProps = {
 /** Public-site collection editor — mirrors {@link DeckEditView} for the flat collection list. */
 export const CollectionEditView: Component<CollectionEditViewProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
-  const search = createSiteSearch(sessionCache)
+  const search = createSiteSearch(dataConnection, sessionCache)
   const defaults = useEditorDefaults('collection')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -55,7 +56,11 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
     commit: () => Promise.resolve(undefined),
     listType: 'collection',
     moveTargets: () => props.moveTargets?.() ?? [],
-    swapSources: createPublicSwapSourceProvider(sessionCache, () => props.shareLists ?? []),
+    swapSources: createPublicSwapSourceProvider(
+      dataConnection,
+      sessionCache,
+      () => props.shareLists ?? [],
+    ),
 
     processLoadResponse: () => ({
       data: props.detail.entries,

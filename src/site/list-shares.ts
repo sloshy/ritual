@@ -10,7 +10,6 @@ import { hasSpecificPrinting } from '../card/card-printing'
 import { findMatchKey } from '../card/find-search'
 import {
   listRefKey,
-  loadListDetail,
   parseListRefKeyToken,
   type CombinedListRef,
   type ListRefKey,
@@ -26,6 +25,8 @@ import {
   type ShareLoad,
 } from './card-filters'
 import type { CardFiltersControl } from './useCardFilters'
+import { dataConnection, type DataConnection } from '../list-view/api-base'
+import { fetchListDetail } from '../list-view/list-detail'
 import { t } from '../i18n/t'
 
 /**
@@ -164,13 +165,18 @@ export function createListShareStore(source: () => ListShareSource): ListShareSt
 /**
  * The public site's source: the list's baked (or live-served) detail JSON —
  * exactly what the read pages render, so membership matches what a visitor
- * sees on that list's own page.
+ * sees on that list's own page. Read through `connection` when each load
+ * starts, with its failure report replaced by a no-op: share tokens arrive
+ * from user-editable URLs, so a missing list is expected input here and must
+ * not degrade the whole app into static/fallback data mode. When a remote
+ * backend fails, the load still answers from the baked copy, unreported.
  */
-export function createPublicListShareSource(): ListShareSource {
+export function createPublicListShareSource(connection: Accessor<DataConnection>): ListShareSource {
   return {
     async load(ref: CombinedListRef): Promise<ListShareKeys | null> {
+      const quiet: DataConnection = { base: connection().base, reportFailure: () => {} }
       try {
-        const loaded = await loadListDetail(ref)
+        const loaded = await fetchListDetail(quiet, ref)
         return loaded.kind === 'deck'
           ? buildListShareKeys(
               loaded.detail.deck.sections.flatMap((section) => section.cards),
@@ -178,9 +184,6 @@ export function createPublicListShareSource(): ListShareSource {
             )
           : buildListShareKeys(loaded.detail.entries, loaded.detail.cards)
       } catch (e) {
-        // Deliberately NOT reportDataFetchError: share tokens arrive from
-        // user-editable URLs, so a missing list is expected input here — it
-        // must not degrade the whole app into static/fallback data mode.
         console.error(t('site.filter.shareLoadFailedLog', { list: listRefKey(ref) }), e)
         return null
       }
@@ -190,7 +193,7 @@ export function createPublicListShareSource(): ListShareSource {
 
 // ----- Session singleton -----
 
-let activeSource: ListShareSource = createPublicListShareSource()
+let activeSource: ListShareSource = createPublicListShareSource(dataConnection)
 
 /**
  * Replace the session source (admin boot registration). Must run before any
@@ -214,7 +217,7 @@ export function ensureListShares(keys: readonly ListRefKey[]): Promise<void> {
 
 /** Test-only: drop the session cache and restore the public source. */
 export function resetListShares(): void {
-  activeSource = createPublicListShareSource()
+  activeSource = createPublicListShareSource(dataConnection)
   sessionStore.clear()
 }
 

@@ -13,8 +13,10 @@ import { setDefaultCategories } from '../config/default-categories'
 import { setDefaultLanguage } from '../editor/default-language'
 import {
   apiActive,
-  apiBase,
+  dataConnection,
   dataUrl,
+  isApiActive,
+  normalizeApiBase,
   reportDataFetchError,
   setApiBase,
 } from '../list-view/api-base'
@@ -185,12 +187,13 @@ export function useSiteData(): UseSiteDataResult {
       // The origin's own index: live when served by `serve --api` (which emits
       // apiBaseUrl: ''), baked on a static host.
       const data = await fetchIndex('index.json', signal)
-      setApiBase(data.apiBaseUrl ?? null)
+      const base = normalizeApiBase(data.apiBaseUrl)
+      setApiBase(base)
       if (data.apiBaseUrl) {
         // Split deployment: prefer the remote live index, keeping the baked
         // copy (and degrading to static behavior) when it is unreachable.
         try {
-          const live = await fetchIndex(dataUrl('index.json'), signal)
+          const live = await fetchIndex(dataUrl(base, 'index.json'), signal)
           applyIndex(live)
           // Dictionaries are static assets of *this* origin even in a split
           // deployment, so only the locale *choice* comes from the live index.
@@ -215,9 +218,10 @@ export function useSiteData(): UseSiteDataResult {
   let refetchToken = 0
 
   const refetch = (): void => {
-    if (!apiActive()) return
+    const connection = dataConnection()
+    if (!isApiActive(connection.base)) return
     const token = ++refetchToken
-    void fetchIndex(dataUrl('index.json'))
+    void fetchIndex(dataUrl(connection.base, 'index.json'))
       .then((data) => {
         if (token === refetchToken) applyIndex(data)
       })
@@ -225,8 +229,8 @@ export function useSiteData(): UseSiteDataResult {
         if (token !== refetchToken) return
         // A dead remote backend degrades the whole app to the baked data; a
         // same-origin hiccup just keeps the data we already have.
-        reportDataFetchError(e)
-        if (apiBase() === '') console.error(t('site.app.indexRefreshFailedLog'), e)
+        connection.reportFailure(e)
+        if (connection.base === '') console.error(t('site.app.indexRefreshFailedLog'), e)
       })
   }
 

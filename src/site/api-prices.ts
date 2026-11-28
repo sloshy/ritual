@@ -1,6 +1,6 @@
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardPricesResponse } from '../api/card-prices'
-import { apiUrl } from '../list-view/api-base'
+import { apiUrl, type DataConnection } from '../list-view/api-base'
 
 /** Names per request; the server caps a batch at 500. */
 const PRICES_BATCH_SIZE = 400
@@ -13,13 +13,17 @@ const PRICES_BATCH_SIZE = 400
  * updates are preferable to losing everything on one network error. (Mirrors
  * `batchFetchScryfall`, the static site's id-based equivalent.)
  */
-export async function batchFetchApiPrices(names: string[]): Promise<ScryfallCard[]> {
+export async function batchFetchApiPrices(
+  connection: DataConnection,
+  names: string[],
+): Promise<ScryfallCard[]> {
+  const { base } = connection
   const cards: ScryfallCard[] = []
   if (names.length === 0) return cards
   for (let i = 0; i < names.length; i += PRICES_BATCH_SIZE) {
     const slice = names.slice(i, i + PRICES_BATCH_SIZE)
     try {
-      const resp = await fetch(apiUrl('api/card-prices'), {
+      const resp = await fetch(apiUrl(base, 'api/card-prices'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ names: slice }),

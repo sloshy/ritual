@@ -4,6 +4,7 @@ import type { CardPrintingsResponse } from '../api/card-printings'
 import type { MessageKey } from '../i18n/messages/en'
 import type { MessageParams } from '../i18n/t'
 import type { MessageSegment } from '../i18n/types'
+import { HttpStatusError } from '../list-view/fetch-json'
 
 /**
  * A segment renderer — `useTSegments()` from inside a component, so a note built
@@ -33,8 +34,12 @@ export type SearchSourceNote = {
 /**
  * Pluggable card-search backend for {@link CardSearchModal}. The admin editor
  * resolves searches against its own API (which is backed by the local Scryfall
- * cache); the public site resolves them directly against Scryfall. Both return
- * the same shapes so the modal is agnostic to the source.
+ * cache); the public site asks its live API when one is configured and
+ * Scryfall otherwise. Both return the same shapes so the modal is agnostic to
+ * the source.
+ *
+ * Both lookups reject when the backend could not be asked or answered with an
+ * error status; `[]` means "asked, nothing there".
  */
 export type SearchProvider = {
   /** Autocomplete card names for a partial query (already debounced by the caller). */
@@ -55,6 +60,7 @@ export function createApiSearchProvider(): SearchProvider {
       const resp = await fetch(`/api/autocomplete?q=${encodeURIComponent(query)}`, {
         credentials: 'same-origin',
       })
+      if (!resp.ok) throw new HttpStatusError(resp.status)
       const data = (await resp.json()) as AutocompleteResponse
       return data.success ? data.names : []
     },
@@ -62,6 +68,7 @@ export function createApiSearchProvider(): SearchProvider {
       const resp = await fetch(`/api/card-printings?name=${encodeURIComponent(cardName)}`, {
         credentials: 'same-origin',
       })
+      if (!resp.ok) throw new HttpStatusError(resp.status)
       const data = (await resp.json()) as CardPrintingsResponse
       return data.success ? data.printings : []
     },

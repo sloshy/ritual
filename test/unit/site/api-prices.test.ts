@@ -1,6 +1,6 @@
-import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
+import { describe, test, expect, afterEach } from 'bun:test'
 import { batchFetchApiPrices } from '../../../src/site/api-prices'
-import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
+import { recordingConnection } from '../../helpers/data-connection'
 import { makeScryfallCard } from '../../test-utils'
 import { stubFetch, type StubbedFetch } from '../../helpers/stub-fetch'
 
@@ -27,15 +27,9 @@ function stubCardPrices(
 }
 
 describe('batchFetchApiPrices', () => {
-  beforeEach(() => {
-    resetApiBase()
-    setApiBase('')
-  })
-
   afterEach(() => {
     stubbed?.restore()
     stubbed = undefined
-    resetApiBase()
   })
 
   test('returns the cards from a single batch', async () => {
@@ -44,9 +38,17 @@ describe('batchFetchApiPrices', () => {
       Response.json({ success: true, cards: names.map(() => bolt) }),
     )
 
-    const cards = await batchFetchApiPrices(['Lightning Bolt'])
+    const cards = await batchFetchApiPrices(recordingConnection(''), ['Lightning Bolt'])
     expect(cards).toEqual([bolt])
     expect(batches).toEqual([{ names: ['Lightning Bolt'] }])
+  })
+
+  test('a remote base prefixes the endpoint URL', async () => {
+    stubCardPrices(() => Response.json({ success: true, cards: [] }))
+    await batchFetchApiPrices(recordingConnection('https://api.test'), ['Lightning Bolt'])
+    expect(stubbed?.sent.map((request) => request.url)).toEqual([
+      'https://api.test/api/card-prices',
+    ])
   })
 
   test('splits large inputs into batches and merges the results', async () => {
@@ -58,7 +60,7 @@ describe('batchFetchApiPrices', () => {
       }),
     )
 
-    const cards = await batchFetchApiPrices(names)
+    const cards = await batchFetchApiPrices(recordingConnection(''), names)
     expect(batches.map((b) => b.names.length)).toEqual([400, 1])
     expect(cards).toHaveLength(401)
   })
@@ -74,14 +76,14 @@ describe('batchFetchApiPrices', () => {
           }),
     )
 
-    const cards = await batchFetchApiPrices(names)
+    const cards = await batchFetchApiPrices(recordingConnection(''), names)
     expect(batches).toHaveLength(2)
     expect(cards).toHaveLength(1)
   })
 
   test('resolves empty for an empty input without any request', async () => {
     const batches = stubCardPrices(() => Response.json({ success: true, cards: [] }))
-    expect(await batchFetchApiPrices([])).toEqual([])
+    expect(await batchFetchApiPrices(recordingConnection(''), [])).toEqual([])
     expect(batches).toEqual([])
   })
 })

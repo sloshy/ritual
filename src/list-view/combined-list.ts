@@ -13,10 +13,6 @@ import { resolveWantedCardEntry } from './resolve-card'
 import { sourceCard, type SourceCardMaps } from './source-cards'
 import type { CardData } from './card-sorting'
 import { selectionMoveCarry, type SelectedCard } from './useCardSelection'
-import { fetchJson } from './fetch-json'
-import { detailUrl, reportDataFetchError } from './api-base'
-import { isAbortError } from '../util/errors'
-import { t } from '../i18n/t'
 import type {
   BakedBuylist,
   DeckDetail,
@@ -179,61 +175,26 @@ export function parseCombinedQuery(query: string): CombinedSelection {
   return { all: false, refs: parseListRefKeyCsv(params.get('lists') ?? '') }
 }
 
+/** Same lists in the same order (type, slug and name). */
+export function sameListRefs(a: readonly NamedListRef[], b: readonly NamedListRef[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  return a.every((ref, i) => {
+    const other = b[i]!
+    return ref.type === other.type && ref.slug === other.slug && ref.name === other.name
+  })
+}
+
 // ----- Detail loading -----
 
-/** One list's loaded detail payload, tagged by type — {@link LoadedListDetail} minus the naming. */
+/**
+ * One list's loaded detail payload, tagged by type — {@link LoadedListDetail}
+ * minus the naming. The fetchers live in `list-detail.ts`.
+ */
 export type ListDetailResult =
   | { kind: 'deck'; detail: DeckDetail }
   | { kind: 'collection'; detail: CollectionDetail }
   | { kind: 'wanted'; detail: WantedListDetail }
-
-/**
- * Fetch one list's detail JSON, dispatching on the ref's type. Throws on a
- * failed fetch — callers own error handling, because they disagree about
- * reporting: {@link loadCombinedDetails} routes failures through
- * `reportDataFetchError` (a missing combined-view list is a data problem),
- * while the share-filter source must not (its refs come from user-editable
- * URLs, where a missing list is expected input — see `list-shares.ts`).
- */
-export async function loadListDetail(
-  ref: CombinedListRef,
-  signal?: AbortSignal,
-): Promise<ListDetailResult> {
-  if (ref.type === 'deck') {
-    const detail = await fetchJson<DeckDetail>(detailUrl(ref.type, ref.slug), signal)
-    return { kind: 'deck', detail }
-  }
-  if (ref.type === 'collection') {
-    const detail = await fetchJson<CollectionDetail>(detailUrl(ref.type, ref.slug), signal)
-    return { kind: 'collection', detail }
-  }
-  const detail = await fetchJson<WantedListDetail>(detailUrl(ref.type, ref.slug), signal)
-  return { kind: 'wanted', detail }
-}
-
-/**
- * Fetch every selected list's detail JSON in parallel, preserving selection order.
- * Lists that fail to load are dropped (logged and reported), so the view degrades
- * gracefully.
- */
-export async function loadCombinedDetails(
-  refs: NamedListRef[],
-  signal: AbortSignal,
-): Promise<LoadedListDetail[]> {
-  const tasks = refs.map(async (ref): Promise<LoadedListDetail | null> => {
-    try {
-      const loaded = await loadListDetail(ref, signal)
-      return { ref, name: ref.name, ...loaded }
-    } catch (e) {
-      if (isAbortError(e)) throw e
-      console.error(t('site.combined.loadFailedLog', { list: listRefKey(ref) }), e)
-      reportDataFetchError(e)
-      return null
-    }
-  })
-  const results = await Promise.all(tasks)
-  return results.filter((r): r is LoadedListDetail => r !== null)
-}
 
 // ----- Card building -----
 

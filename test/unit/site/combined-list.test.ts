@@ -4,6 +4,7 @@ import {
   listRefKey,
   parseCombinedQuery,
   parseListRefKeyCsv,
+  sameListRefs,
   buildCombinedCards,
   mergeSymbolMaps,
   mergeBakedBuylists,
@@ -11,6 +12,7 @@ import {
   mergePrintingMaps,
   seedFromDetails,
   type LoadedListDetail,
+  type NamedListRef,
 } from '../../../src/list-view/combined-list'
 import { groupAndSortCards } from '../../../src/list-view/card-sorting'
 import { createSessionCache } from '../../../src/list-view/session-cache'
@@ -112,6 +114,24 @@ function wantedDetail(): Extract<LoadedListDetail, { kind: 'wanted' }> {
 describe('listRefKey', () => {
   test('is the type and slug joined by a colon', () => {
     expect(listRefKey({ type: 'deck', slug: 'burn' })).toBe('deck:burn')
+  })
+})
+
+describe('sameListRefs', () => {
+  const burn: NamedListRef = { type: 'deck', slug: 'burn', name: 'Burn' }
+  const binder: NamedListRef = { type: 'collection', slug: 'binder', name: 'Binder' }
+
+  test('equal content in the same order is the same, whatever the array identity', () => {
+    expect(sameListRefs([burn, binder], [{ ...burn }, { ...binder }])).toBeTrue()
+    expect(sameListRefs([], [])).toBeTrue()
+  })
+
+  test('a different order, length, type, slug or name is not', () => {
+    expect(sameListRefs([burn, binder], [binder, burn])).toBeFalse()
+    expect(sameListRefs([burn], [burn, binder])).toBeFalse()
+    expect(sameListRefs([burn], [{ ...burn, type: 'wanted' }])).toBeFalse()
+    expect(sameListRefs([burn], [{ ...burn, slug: 'burn-2' }])).toBeFalse()
+    expect(sameListRefs([burn], [{ ...burn, name: 'Burn!' }])).toBeFalse()
   })
 })
 

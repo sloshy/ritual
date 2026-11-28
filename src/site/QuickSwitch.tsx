@@ -14,7 +14,7 @@ import { scoreMatch } from './quick-switch-search'
 import type { CardCandidate } from './quick-switch-candidates'
 import { buildCandidates, cardNameKey, totalQuantityByName } from './quick-switch-candidates'
 import { fetchJson } from '../list-view/fetch-json'
-import { detailUrl } from '../list-view/api-base'
+import { dataConnection, detailUrl, type DataConnection } from '../list-view/api-base'
 import {
   getSummaryEstimatedPriceCount,
   getSummaryMissingPriceCount,
@@ -171,12 +171,13 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   let detailFetchStarted = false
 
   const fetchDetailFor = async (
+    connection: DataConnection,
     kind: ListKind,
     slug: string,
     listName: string,
   ): Promise<LoadedDetail | null> => {
     try {
-      const data = await fetchJson<ListDetail>(detailUrl(kind, slug))
+      const data = await fetchJson<ListDetail>(detailUrl(connection.base, kind, slug))
       const candidates = buildCandidates(data)
       return { kind, slug, listName, candidates, totalsByName: totalQuantityByName(candidates) }
     } catch (e) {
@@ -189,14 +190,17 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   }
 
   const loadAllDetails = async (
+    connection: DataConnection,
     decks: DeckSummary[],
     collections: CollectionSummary[],
     wantedLists: WantedListSummary[],
   ): Promise<void> => {
     const tasks: Promise<LoadedDetail | null>[] = []
-    for (const d of decks) tasks.push(fetchDetailFor('deck', d.slug, d.name))
-    for (const c of collections) tasks.push(fetchDetailFor('collection', c.slug, c.name))
-    for (const w of wantedLists) tasks.push(fetchDetailFor('wanted', w.slug, w.name))
+    for (const d of decks) tasks.push(fetchDetailFor(connection, 'deck', d.slug, d.name))
+    for (const c of collections) {
+      tasks.push(fetchDetailFor(connection, 'collection', c.slug, c.name))
+    }
+    for (const w of wantedLists) tasks.push(fetchDetailFor(connection, 'wanted', w.slug, w.name))
     const results = await Promise.all(tasks)
     setDetails(results.filter((r): r is LoadedDetail => r !== null))
   }
@@ -375,7 +379,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
         const wantedLists = props.wantedLists()
         if (decks !== null && collections !== null && wantedLists !== null) {
           detailFetchStarted = true
-          void loadAllDetails(decks, collections, wantedLists)
+          void loadAllDetails(dataConnection(), decks, collections, wantedLists)
         }
       }
     },

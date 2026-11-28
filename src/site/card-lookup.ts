@@ -1,7 +1,7 @@
 import type { ScryfallCard } from '../scryfall/types'
 import type { ParameterlessKey } from '../i18n/t'
 import type { CardsResponse } from '../api/cards'
-import { apiActive, apiUrl, reportDataFetchError } from '../list-view/api-base'
+import { apiUrl, isApiActive, type DataConnection } from '../list-view/api-base'
 import { HttpStatusError } from '../list-view/fetch-json'
 import { batchFetchScryfall } from './scryfall-collection'
 
@@ -24,8 +24,9 @@ const API_BATCH_SIZE = 100
  */
 export type CardLookupSource = 'cache' | 'scryfall'
 
-export function cardLookupSource(): CardLookupSource {
-  return apiActive() ? 'cache' : 'scryfall'
+/** The backend a lookup through `connection` asks. */
+export function cardLookupSource(connection: DataConnection): CardLookupSource {
+  return isApiActive(connection.base) ? 'cache' : 'scryfall'
 }
 
 /** The trade row's source tag for each lookup backend. */
@@ -52,26 +53,31 @@ function isCardLookupSource(name: string): name is CardLookupSource {
  * and Scryfall's batch endpoint otherwise. IDs that can't be resolved are absent
  * from the result; a failed batch contributes nothing rather than throwing, so a
  * partial restore still beats losing every row. A batch that fails because the
- * backend is unreachable is reported, which drops a remote deployment back to
- * static mode — so the next lookup asks Scryfall rather than a dead API.
+ * backend is unreachable is reported through `connection.reportFailure`, which
+ * drops a remote deployment back to static mode — so the next lookup asks
+ * Scryfall rather than a dead API.
  */
-export async function fetchCardsByIds(ids: readonly string[]): Promise<Map<string, ScryfallCard>> {
-  if (!apiActive()) return batchFetchScryfall([...ids])
+export async function fetchCardsByIds(
+  connection: DataConnection,
+  ids: readonly string[],
+): Promise<Map<string, ScryfallCard>> {
+  const { base, reportFailure } = connection
+  if (!isApiActive(base)) return batchFetchScryfall([...ids])
 
   const cards = new Map<string, ScryfallCard>()
   for (let i = 0; i < ids.length; i += API_BATCH_SIZE) {
     const slice = ids.slice(i, i + API_BATCH_SIZE)
     try {
       const query = slice.map((id) => encodeURIComponent(id)).join(',')
-      const resp = await fetch(apiUrl(`api/cards?ids=${query}`))
+      const resp = await fetch(apiUrl(base, `api/cards?ids=${query}`))
       if (!resp.ok) {
-        reportDataFetchError(new HttpStatusError(resp.status))
+        reportFailure(new HttpStatusError(resp.status))
         continue
       }
       const data = (await resp.json()) as CardsResponse
       if (data.success) for (const card of data.cards) cards.set(card.id, card)
     } catch (error) {
-      reportDataFetchError(error)
+      reportFailure(error)
       continue
     }
   }

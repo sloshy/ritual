@@ -21,6 +21,7 @@ import { cardCategoriesOf } from '../../list/card-categories-record'
 import { DeckPage } from '../DeckPage'
 import { SessionCacheContext } from '../../list-view/session-cache'
 import { createSiteSearch } from './site-search'
+import { dataConnection } from '../../list-view/api-base'
 import { createPublicSwapSourceProvider } from './swap-sources'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
@@ -49,7 +50,7 @@ type DeckEditViewProps = {
  */
 export const DeckEditView: Component<DeckEditViewProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
-  const search = createSiteSearch(sessionCache)
+  const search = createSiteSearch(dataConnection, sessionCache)
   const defaults = useEditorDefaults('deck')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -67,7 +68,11 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     commit: () => Promise.resolve(undefined),
     listType: 'deck',
     moveTargets: () => props.moveTargets?.() ?? [],
-    swapSources: createPublicSwapSourceProvider(sessionCache, () => props.shareLists ?? []),
+    swapSources: createPublicSwapSourceProvider(
+      dataConnection,
+      sessionCache,
+      () => props.shareLists ?? [],
+    ),
 
     // `applyChangeToDeck` clones on edit, so handing the editor the baked deck
     // directly is safe — the original is never mutated and a discard reloads it.

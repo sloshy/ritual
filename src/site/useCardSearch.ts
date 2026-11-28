@@ -3,6 +3,7 @@ import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { autocompleteCardNames, fetchCardPrintings } from './card-search'
+import { dataConnection } from '../list-view/api-base'
 import { isAbortError } from '../util/errors'
 import { t } from '../i18n/t'
 
@@ -60,7 +61,7 @@ export function useCardSearch(): UseCardSearchResult {
         setAutocompleteLoading(true)
 
         try {
-          const names = await autocompleteCardNames(query, { signal: controller.signal })
+          const names = await autocompleteCardNames(dataConnection(), query, controller.signal)
           if (autocompleteController === controller) setAutocompleteResults(names)
         } catch (e) {
           if (isAbortError(e)) return
@@ -82,9 +83,12 @@ export function useCardSearch(): UseCardSearchResult {
     setPrintings([])
     setPrintingsLoading(true)
     try {
-      const results = await fetchCardPrintings(sessionCache, cardName, {
-        signal: controller.signal,
-      })
+      const results = await fetchCardPrintings(
+        dataConnection(),
+        sessionCache,
+        cardName,
+        controller.signal,
+      )
       if (printingsController === controller) setPrintings(results)
     } catch (e) {
       if (isAbortError(e)) return

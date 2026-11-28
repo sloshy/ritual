@@ -7,6 +7,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import { resolveTradeFinish } from './trade-finish'
 import { tradePrice } from './useTradeState'
 import { cardLookupSource, fetchCardsByIds } from './card-lookup'
+import type { DataConnection } from '../list-view/api-base'
 
 /**
  * Surfaced when a saved trade URL references data that no longer exists locally.
@@ -32,6 +33,8 @@ export type TradeDecodeWarning =
   | { kind: 'malformed-token'; token: string }
 
 type DecodeContext = {
+  /** The backend the restore's by-id lookups asked, read before the first `await`. */
+  connection: DataConnection
   scryfallMap: Map<string, ScryfallCard>
   currency: PriceCurrency
   warnings: TradeDecodeWarning[]
@@ -400,7 +403,7 @@ function decodeScryfallParam(paramValue: string, ctx: DecodeContext): TradeCardE
       scryfallCard: card,
       price: getCardPriceForFinish(card, finish, ctx.currency),
       source: 'scryfall',
-      sourceName: cardLookupSource(),
+      sourceName: cardLookupSource(ctx.connection),
       qty,
       editable: true,
     })
@@ -441,6 +444,7 @@ function collectSfIdsFromScryfallParam(value: string, into: Set<string>): void {
 }
 
 export async function decodeTradeFromParams(
+  connection: DataConnection,
   params: URLSearchParams,
   entries: TradeParamEntries,
   currency: PriceCurrency,
@@ -467,11 +471,11 @@ export async function decodeTradeFromParams(
       if (entry.scryfallCard) scryfallMap.set(entry.scryfallCard.id, entry.scryfallCard)
     }
     const toFetch = [...sfIdsToFetch].filter((id) => !scryfallMap.has(id))
-    const fetched = await fetchCardsByIds(toFetch)
+    const fetched = await fetchCardsByIds(connection, toFetch)
     for (const [id, card] of fetched) scryfallMap.set(id, card)
   }
 
-  const ctx: DecodeContext = { scryfallMap, currency, warnings }
+  const ctx: DecodeContext = { connection, scryfallMap, currency, warnings }
 
   return {
     left: [

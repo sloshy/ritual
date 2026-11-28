@@ -387,6 +387,9 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     setSelectedCardName(cardName)
     setStep('printing')
     setLoadingPrintings(true)
+    // A failed lookup must not leave the previous card's printings on screen.
+    setPrintings([])
+    setAllLanguagePrintings([])
     setPrintingHighlightIndex(0)
     setPrintingsPage(0)
     setPrintingFilter('')

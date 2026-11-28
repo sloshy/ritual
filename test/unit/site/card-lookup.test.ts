@@ -1,10 +1,12 @@
-import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
+import { describe, test, expect, afterEach } from 'bun:test'
 import {
   cardLookupSource,
   cardLookupSourceLabelKey,
   fetchCardsByIds,
 } from '../../../src/site/card-lookup'
 import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
+import { HttpStatusError } from '../../../src/list-view/fetch-json'
+import { recordingConnection } from '../../helpers/data-connection'
 import { makeScryfallCard } from '../../test-utils'
 import { stubFetch, type StubbedFetch } from '../../helpers/stub-fetch'
 
@@ -32,13 +34,19 @@ function stubCardsApi(respond: (ids: string[]) => Response): string[][] {
 }
 
 describe('cardLookupSource', () => {
-  beforeEach(resetApiBase)
-  afterEach(resetApiBase)
+  test('reads the connection, not the module state', () => {
+    setApiBase('https://api.test')
+    try {
+      expect(cardLookupSource(recordingConnection(null))).toBe('scryfall')
+    } finally {
+      resetApiBase()
+    }
+  })
 
   test('names the backend that answers the lookup, as a code', () => {
-    expect(cardLookupSource()).toBe('scryfall')
-    setApiBase('')
-    expect(cardLookupSource()).toBe('cache')
+    expect(cardLookupSource(recordingConnection(null))).toBe('scryfall')
+    expect(cardLookupSource(recordingConnection(''))).toBe('cache')
+    expect(cardLookupSource(recordingConnection('https://api.test'))).toBe('cache')
   })
 })
 
@@ -53,23 +61,42 @@ describe('cardLookupSourceLabelKey', () => {
   })
 })
 
-describe('fetchCardsByIds — hosted', () => {
-  beforeEach(() => {
-    resetApiBase()
-    setApiBase('')
-  })
-
+describe('fetchCardsByIds — static', () => {
   afterEach(() => {
     stubbed?.restore()
     stubbed = undefined
-    resetApiBase()
+  })
+
+  test('asks Scryfall for a static connection, whatever the module state says', async () => {
+    const bolt = makeScryfallCard({ id: 'bolt', name: 'Lightning Bolt' })
+    stubbed = stubFetch({
+      'https://api.scryfall.com/cards/collection': () =>
+        Response.json({ data: [bolt], not_found: [] }),
+    })
+    setApiBase('https://api.test')
+    try {
+      const cards = await fetchCardsByIds(recordingConnection(null), ['bolt'])
+      expect([...cards.keys()]).toEqual(['bolt'])
+      expect(stubbed.sent.map((request) => request.url)).toEqual([
+        'https://api.scryfall.com/cards/collection',
+      ])
+    } finally {
+      resetApiBase()
+    }
+  })
+})
+
+describe('fetchCardsByIds — hosted', () => {
+  afterEach(() => {
+    stubbed?.restore()
+    stubbed = undefined
   })
 
   test('keys the API cards by id and asks Scryfall for nothing', async () => {
     const bolt = makeScryfallCard({ id: 'bolt', name: 'Lightning Bolt' })
     const batches = stubCardsApi(() => Response.json({ success: true, cards: [bolt] }))
 
-    const cards = await fetchCardsByIds(['bolt'])
+    const cards = await fetchCardsByIds(recordingConnection(''), ['bolt'])
     expect([...cards.keys()]).toEqual(['bolt'])
     expect(cards.get('bolt')).toEqual(bolt)
     expect(batches).toEqual([['bolt']])
@@ -84,12 +111,12 @@ describe('fetchCardsByIds — hosted', () => {
       }),
     )
 
-    const cards = await fetchCardsByIds(ids)
+    const cards = await fetchCardsByIds(recordingConnection(''), ids)
     expect(batches.map((b) => b.length)).toEqual([100, 1])
     expect(cards.size).toBe(101)
   })
 
-  test('a failed batch costs only its own ids, not the whole restore', async () => {
+  test('a failed batch costs only its own ids, not the whole restore, and is reported', async () => {
     const ids = Array.from({ length: 101 }, (_, i) => `id-${i}`)
     const batches = stubCardsApi((batchIds) => {
       // The first batch of 100 dies; the second still lands.
@@ -100,36 +127,42 @@ describe('fetchCardsByIds — hosted', () => {
       })
     })
 
-    const cards = await fetchCardsByIds(ids)
+    const connection = recordingConnection('')
+
+    const cards = await fetchCardsByIds(connection, ids)
     expect([...cards.keys()]).toEqual(['id-100'])
+    expect(connection.failures).toHaveLength(1)
+    expect(connection.failures[0]).toBeInstanceOf(HttpStatusError)
+    expect((connection.failures[0] as HttpStatusError).status).toBe(500)
   })
 
   test('an unresolvable id is simply absent', async () => {
     stubCardsApi(() => Response.json({ success: true, cards: [] }))
-    expect((await fetchCardsByIds(['ghost'])).size).toBe(0)
+    expect((await fetchCardsByIds(recordingConnection(''), ['ghost'])).size).toBe(0)
   })
 
   test('an error response yields nothing rather than throwing', async () => {
     stubCardsApi(() => Response.json({ success: false, cards: [], message: 'boom' }))
-    expect((await fetchCardsByIds(['bolt'])).size).toBe(0)
+    expect((await fetchCardsByIds(recordingConnection(''), ['bolt'])).size).toBe(0)
   })
 
-  test('an unreachable backend yields nothing and degrades the session to static', async () => {
+  test('an unreachable backend yields nothing and reports the failure', async () => {
+    const offline = new Error('offline')
     stubbed = stubFetch({
       '': () => {
-        throw new Error('offline')
+        throw offline
       },
     })
-    setApiBase('https://api.test')
+    const remote = recordingConnection('https://api.test')
 
-    expect((await fetchCardsByIds(['bolt'])).size).toBe(0)
-    // Degraded: the next lookup would go to Scryfall instead of the dead API.
-    expect(cardLookupSource()).toBe('scryfall')
+    expect((await fetchCardsByIds(remote, ['bolt'])).size).toBe(0)
+    // The report is what degrades a remote deployment to static mode.
+    expect(remote.failures).toEqual([offline])
   })
 
   test('no ids means no request', async () => {
     const batches = stubCardsApi(() => Response.json({ success: true, cards: [] }))
-    expect((await fetchCardsByIds([])).size).toBe(0)
+    expect((await fetchCardsByIds(recordingConnection(''), [])).size).toBe(0)
     expect(batches).toEqual([])
   })
 })

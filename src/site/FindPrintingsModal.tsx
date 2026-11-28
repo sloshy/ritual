@@ -8,6 +8,8 @@ import { CardItem } from './CardItem'
 import { cardPricelessReason } from '../list-view/priceless'
 import { CARD_SIZE_WIDTHS } from '../list-view/card-sorting'
 import { SessionCacheContext } from '../list-view/session-cache'
+import { dataConnection } from '../list-view/api-base'
+import { fetchListDetails } from '../list-view/list-detail'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import { requestCardNav } from './card-nav'
@@ -24,8 +26,6 @@ import {
   type NamedListRef,
   buildCombinedCards,
   listHref,
-  loadCombinedDetails,
-  seedFromDetails,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
 
@@ -73,11 +73,10 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       if (refs.length === 0 || loading()) return
       setLoading(true)
       loadController = new AbortController()
-      loadCombinedDetails(refs, loadController.signal)
+      fetchListDetails(dataConnection(), sessionCache, refs, loadController.signal)
         .then((result) => {
           loadController = null
-          seedFromDetails(sessionCache, result)
-          setLoaded(result)
+          setLoaded(result.lists)
           setLoading(false)
         })
         .catch((e) => {

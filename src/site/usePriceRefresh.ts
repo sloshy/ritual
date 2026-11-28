@@ -1,7 +1,7 @@
 import { createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
-import { apiActive } from '../list-view/api-base'
+import { dataConnection, isApiActive } from '../list-view/api-base'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { sameItems } from '../ui/equals'
 
@@ -69,12 +69,13 @@ export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
 
   const refresh = (): void => {
     if (refreshing()) return
+    const connection = dataConnection()
 
     // Live backend: ask its batch price endpoint by name (the server's cache is
     // name-keyed and refreshes stale prices from Scryfall server-side). The
     // returned printings include the displayed ids, so overlays and the
     // staleness accounting work unchanged.
-    if (apiActive()) {
+    if (isApiActive(connection.base)) {
       const names = [
         ...new Set(
           input
@@ -85,7 +86,7 @@ export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
       ]
       if (names.length === 0) return
       setRefreshing(true)
-      void batchFetchApiPrices(names)
+      void batchFetchApiPrices(connection, names)
         .then((cards) => sessionCache.putFetchedCards(cards, Date.now()))
         .finally(() => setRefreshing(false))
       return

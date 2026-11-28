@@ -45,7 +45,7 @@ import { resolveKnownListSlug, setKnownLists } from './editor/list-slug-resolver
 import { QuickSwitch, useQuickSwitchShortcut } from './QuickSwitch'
 import { routeIdentity, useRouting } from './useRouting'
 import { useSiteData } from './useSiteData'
-import { apiActive, apiDegraded, detailUrl } from '../list-view/api-base'
+import { apiActive, apiDegraded, dataConnection, detailUrl } from '../list-view/api-base'
 import { useFetchJson } from '../list-view/useFetchJson'
 import { tradeToast } from './useTradeState'
 import { SelectionMenu } from './SelectionMenu'
@@ -382,26 +382,28 @@ function App() {
   })
 
   // Fetch deck/collection data (auto-cleared when navigating away). The URL
-  // accessors read the API base reactively, so resolving or degrading the live
-  // backend refetches from the right source.
+  // accessors read the connection reactively, so resolving or degrading the
+  // live backend refetches from the right source.
   const {
     data: deckDetail,
     loading: deckLoading,
     failed: deckFailed,
-  } = useFetchJson<DeckDetail>(() => (deckSlug() ? detailUrl('deck', deckSlug()!) : null))
+  } = useFetchJson<DeckDetail>(() =>
+    deckSlug() ? detailUrl(dataConnection().base, 'deck', deckSlug()!) : null,
+  )
   const {
     data: collectionDetail,
     loading: collectionLoading,
     failed: collectionFailed,
   } = useFetchJson<CollectionDetail>(() =>
-    collectionSlug() ? detailUrl('collection', collectionSlug()!) : null,
+    collectionSlug() ? detailUrl(dataConnection().base, 'collection', collectionSlug()!) : null,
   )
   const {
     data: wantedListDetail,
     loading: wantedListLoading,
     failed: wantedListFailed,
   } = useFetchJson<WantedListDetail>(() =>
-    wantedListSlug() ? detailUrl('wanted', wantedListSlug()!) : null,
+    wantedListSlug() ? detailUrl(dataConnection().base, 'wanted', wantedListSlug()!) : null,
   )
 
   // Whether an editable list (deck/collection/wanted) is currently in view. Edit
