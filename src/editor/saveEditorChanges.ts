@@ -1,11 +1,8 @@
 import type { DroppedNote } from '../list/move-staging'
 import type { SaveEffect } from '../changes/save-effects'
 import { saveNoticeSentences, type SaveSuccessNotices } from './save-notices'
-import {
-  type EditorStatusActions,
-  type EditorStatusMessage,
-  statusMessage,
-} from './useEditorStatus'
+import type { EditorStatusActions } from './useEditorStatus'
+import { type EditorStatusMessage, statusMessage } from './editor-status'
 import { readSyncMessage } from '../sync/message'
 
 type SaveResponse = {

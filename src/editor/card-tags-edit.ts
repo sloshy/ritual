@@ -14,40 +14,20 @@
  * a pending opposite.
  */
 
-import { type Setter } from 'solid-js'
-import { tagEditChanges, type ChangeInput } from '../changes/change-event'
+import type { Setter } from 'solid-js'
+import type { ChangeInput } from '../changes/change-event'
 import type { ApplyChange } from '../changes/apply-batch'
 import { normalizeCardTags, withCardTags, type CardTag } from '../card/card-tags'
 import { compareDisplay } from '../i18n/collate'
 import type { TagEditResult, UseCardChangesResult } from './useCardChanges'
 import { promptCardTags } from './tags-prompt'
-
-/** What one tag edit targets and asks for. */
-export type CardTagsEdit = {
-  cardName: string
-  /** The exact copy, when the tile has an `&N`; a card added this session may not yet. */
-  cardId?: number
-  /** The tags the card should end up with — `[]` clears every tag. */
-  tags: readonly CardTag[]
-  /** The card's tags right now, as the live data holds them. */
-  currentTags: readonly CardTag[] | undefined
-}
+import { tagEditInputs, type CardTagsEdit } from './tag-edits'
 
 /** The slice of an editor session a tag edit needs. */
 export type TagEditSession<TData, TCardEntry> = {
   changes: UseCardChangesResult<TCardEntry>
   setData: Setter<TData | null>
   applyChange: ApplyChange<TData, ChangeInput>
-}
-
-/**
- * The `add-tag` / `remove-tag` inputs that turn `currentTags` into `tags`, in
- * canonical order — what the live data is updated with.
- */
-export function tagEditInputs(edit: CardTagsEdit): ChangeInput[] {
-  // The one statement of the per-tag delta, shared with `consolidateTagEdits`,
-  // so the live data and the recorded events cannot disagree.
-  return tagEditChanges(edit.cardName, edit.tags, edit.currentTags, edit.cardId)
 }
 
 /** The empty result: nothing recorded, nothing pending. */

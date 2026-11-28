@@ -1,22 +1,17 @@
 import type { Accessor } from 'solid-js'
 import { createLatestSignal } from '../ui/latest-signal'
-import type { ArtRestore } from './pending-art'
 import type { Finish } from '../card/finish-condition'
-import type { ChangeInput } from '../changes/change-event'
 import {
   type CardTagChange,
   type ChangeEvent,
+  type ChangeInput,
   type ConsolidateManyResult,
   type ConsolidateResult,
-  type CardPrintingOptions,
   type PrintingTuple,
   type ListRef,
-  type MovedCopySource,
   type RemoveChange,
-  createChangeId,
   movedCopyOf,
   printingOptionsFrom,
-  areOppositeChanges,
   consolidateSetFinish,
   consolidateSetLabel,
   consolidateSetLanguage,
@@ -24,12 +19,23 @@ import {
   consolidateSetSection,
   consolidateSetCategories,
   consolidateTagEdits,
-  isSetCategoriesFor,
 } from '../changes/change-event'
 import type { LabelOverride, SignedCardLabel } from '../card/card-labels'
 import type { CardLanguage } from '../card/card-language'
 import type { CardTag } from '../card/card-tags'
-import { foldCategoryCardName, type CardCategory } from '../card/card-categories'
+import type { CardCategory } from '../card/card-categories'
+import {
+  dropChanges as dropChangesFrom,
+  foldGoneCardCategories as foldGoneCardCategoriesIn,
+  loadChanges,
+  popUndo,
+  recordChange,
+  recordConsolidation,
+  recordTagEdit,
+  type ChangeLog,
+  type UndoEntry,
+} from './change-log'
+import type { AddCardOptions, MoveCardOptions } from './editor-model'
 
 /**
  * What a "set the tags to …" gesture recorded: the per-tag events that became
@@ -39,29 +45,6 @@ import { foldCategoryCardName, type CardCategory } from '../card/card-categories
  * cancelled a pending one).
  */
 export type TagEditResult = Omit<ConsolidateManyResult<CardTagChange>, 'changes'>
-
-/**
- * What an add (or the record of what a remove took away) may carry beyond the
- * printing: the line's label override and its tags. Both ride the
- * `add`/`remove` event itself so they land on the copy the change is about —
- * and so a remove and a re-add under different overrides or tags are not read
- * as opposites (see {@link RemoveChange.labels} and `areOppositeChanges`).
- */
-export type AddCardOptions = CardPrintingOptions & {
-  labels?: LabelOverride
-  tags?: CardTag[]
-  /** The section an add lands in (a deck split stays in its line's section); ignored by a remove. */
-  section?: string
-}
-
-/**
- * What a cross-list move records about the copy leaving: its printing and its
- * {@link MovedCopySource} payload — tags, **carried** labels (the line's
- * override applied to the list's default, as that list states them —
- * `carriedLabels`) and note, everything `ritual move` carries. The destination
- * keeps them as its type and default allow (`arrivalLabels`).
- */
-export type MoveCardOptions = CardPrintingOptions & MovedCopySource
 
 /**
  * What an {@link UseCardChangesResult.addCard} did.
@@ -78,30 +61,6 @@ export type AddCardResult = (
 ) & {
   /** The undo entry the add pushed — what a caller files the add's side effects under. */
   entry: UndoEntry
-}
-
-/**
- * Stores enough context to fully reverse a single user action.
- * - addedChange: the ChangeEvent that was pushed to the changes array (null if auto-cancelled)
- * - cancelledChange: a previously existing ChangeEvent removed by auto-cancel (null if none)
- * - removedCardData: full card data stored by the editor for removal undo restoration
- */
-export type UndoEntry<T = unknown> = {
-  addedChange: ChangeEvent | null
-  cancelledChange: ChangeEvent | null
-  removedCardData?: T
-  /**
-   * `set-categories` events folded out of the pending list because this
-   * operation took the last line of their card's name — the web half of the
-   * CLI's `FoldOptions.goneCardName` (`src/commands/session/edit-undo.ts`).
-   * Restored verbatim when this entry is undone.
-   */
-  displacedChanges?: ChangeEvent[]
-  /**
-   * The staged custom art this operation changed, before and after (an Add
-   * Card copy's art; see `addCardArtPlan`). Undo puts back exactly that.
-   */
-  artRestores?: ArtRestore[]
 }
 
 export type UndoResult<T = unknown> = {
@@ -221,108 +180,42 @@ export type UseCardChangesResult<T = unknown> = {
   foldGoneCardCategories: (cardName: string) => void
 }
 
+/**
+ * The session's pending edits and undo stack as a hook: one latest-valued
+ * {@link ChangeLog}, each method a call into `change-log.ts`.
+ */
 export function useCardChanges<T = unknown>(): UseCardChangesResult<T> {
   // Latest-valued: callers record several changes in one synchronous frame and
   // read the list straight back (a save's replay-and-drop, an undo's pool
   // reconciliation), before a plain signal would show the writes.
-  const [changes, setChanges] = createLatestSignal<ChangeEvent[]>([])
-  const [undoStack, setUndoStack] = createLatestSignal<UndoEntry<T>[]>([])
+  const [log, setLog] = createLatestSignal<ChangeLog<T>>(loadChanges([]))
 
-  /**
-   * Record one change, cancelling a pending opposite instead when there is one,
-   * and report both halves. `addChange` is the public half of this and keeps
-   * returning only what was added; {@link addCard} needs the cancelled event
-   * too, because its `cardId` is the line that survived.
-   */
-  function recordChange(partial: ChangeInput, removedCardData?: T): UndoEntry<T> {
-    const newEvent = {
-      ...partial,
-      id: createChangeId(),
-      timestamp: Date.now(),
-    }
+  // The hook's accessors keep their mutable array types. The log's arrays are
+  // built fresh on every write and no log function writes to one.
+  const changes = (): ChangeEvent[] => log().changes as ChangeEvent[]
+  const undoStack = (): UndoEntry<T>[] => log().undoStack as UndoEntry<T>[]
 
-    let addedChange: ChangeEvent | null = newEvent
-    let cancelledChange: ChangeEvent | null = null
+  /** Write `next` unless it is the log already held (a no-op returns it). */
+  const adopt = (next: ChangeLog<T>): void => {
+    if (next !== log()) setLog(next)
+  }
 
-    const oppositeIndex = changes().findIndex((existing) => areOppositeChanges(existing, newEvent))
-
-    if (oppositeIndex !== -1) {
-      cancelledChange = changes()[oppositeIndex] ?? null
-      addedChange = null
-      setChanges(changes().filter((_, i) => i !== oppositeIndex))
-    } else {
-      setChanges([...changes(), newEvent])
-    }
-
-    const entry: UndoEntry<T> = { addedChange, cancelledChange, removedCardData }
-    setUndoStack([...undoStack(), entry])
-
-    return entry
+  /** Record one change and return the entry it pushed, whose halves the callers read. */
+  function record(partial: ChangeInput, removedCardData?: T): UndoEntry<T> {
+    const recorded = recordChange(log(), partial, removedCardData)
+    setLog(recorded.log)
+    return recorded.entry
   }
 
   function addChange(partial: ChangeInput, removedCardData?: T): ChangeEvent | null {
-    return recordChange(partial, removedCardData).addedChange
-  }
-
-  function loadChanges(loaded: ChangeEvent[]) {
-    // Imported changes arrive as a curated event log; replace the stack wholesale
-    // (no auto-cancel) and reset undo history, since the prior pending edits are gone.
-    setChanges([...loaded])
-    setUndoStack([])
-  }
-
-  function dropChanges(changeIds: ReadonlySet<string>) {
-    if (changeIds.size === 0) return
-    setChanges(changes().filter((change) => !changeIds.has(change.id)))
-    // Both sides: undoing an entry re-adds its `cancelledChange`, so an entry
-    // naming a dropped change on either side would resurrect one the engine
-    // refused.
-    setUndoStack(
-      undoStack()
-        .filter(
-          (entry) =>
-            (entry.addedChange === null || !changeIds.has(entry.addedChange.id)) &&
-            (entry.cancelledChange === null || !changeIds.has(entry.cancelledChange.id)),
-        )
-        // A folded `set-categories` sits outside those two slots, so it would slip
-        // past the filter and be re-added by `undo()`. An entry is never dropped
-        // for its displaced half — the removal it belongs to is still undoable.
-        .map((entry) => {
-          if (entry.displacedChanges === undefined) return entry
-          const kept = entry.displacedChanges.filter((change) => !changeIds.has(change.id))
-          if (kept.length === entry.displacedChanges.length) return entry
-          // An entry whose displaced events were all refused keeps no empty array:
-          // "absent means none" is the shape every reader assumes.
-          const { displacedChanges: _dropped, ...rest } = entry
-          return kept.length > 0 ? { ...rest, displacedChanges: kept } : rest
-        }),
-    )
-  }
-
-  function discardAll() {
-    setChanges([])
-    setUndoStack([])
+    return record(partial, removedCardData).addedChange
   }
 
   function undo(): UndoResult<T> | null {
-    if (undoStack().length === 0) return null
-
-    const entry = undoStack()[undoStack().length - 1]!
-    setUndoStack(undoStack().slice(0, -1))
-
-    let next = changes()
-    if (entry.addedChange) {
-      next = next.filter((c) => c.id !== entry.addedChange!.id)
-    }
-    if (entry.cancelledChange) {
-      next = [...next, entry.cancelledChange]
-    }
-    if (entry.displacedChanges) {
-      next = [...next, ...entry.displacedChanges]
-    }
-    setChanges(next)
-
-    return { entry, remainingChanges: changes() }
+    const popped = popUndo(log())
+    if (popped === null) return null
+    setLog(popped.log)
+    return { entry: popped.entry, remainingChanges: changes() }
   }
 
   function decrementCard(
@@ -336,7 +229,7 @@ export function useCardChanges<T = unknown>(): UseCardChangesResult<T> {
   }
 
   function addCard(cardName: string, options?: AddCardOptions): AddCardResult {
-    const entry = recordChange({ action: 'add', cardName, ...options })
+    const entry = record({ action: 'add', cardName, ...options })
     const { addedChange, cancelledChange } = entry
     if (addedChange !== null) return { kind: 'added', change: addedChange, entry }
     // Only a `remove` is ever the opposite of an `add` (see areOppositeChanges),
@@ -370,87 +263,10 @@ export function useCardChanges<T = unknown>(): UseCardChangesResult<T> {
     )
   }
 
-  /**
-   * Commit a "latest wins" consolidation: adopt its change list and push one
-   * undo entry, or record nothing at all when it was a no-op (neither an added
-   * nor a cancelled change), so a true no-op leaves no undo step behind.
-   */
+  /** Adopt a "latest wins" consolidation; a true no-op writes nothing. */
   function commit(result: ConsolidateResult): void {
-    const { changes: newChanges, addedChange, cancelledChange } = result
-    if (addedChange === null && cancelledChange === null) return
-    setChanges(newChanges)
-    setUndoStack([...undoStack(), { addedChange, cancelledChange }])
-  }
-
-  function setFinish(cardName: string, finish: Finish, originalFinish: Finish, cardId?: number) {
-    commit(consolidateSetFinish(changes(), cardName, finish, originalFinish, cardId))
-  }
-
-  function setPrinting(
-    cardName: string,
-    target: PrintingTuple,
-    original: PrintingTuple,
-    cardId?: number,
-  ) {
-    commit(consolidateSetPrinting(changes(), cardName, target, original, cardId))
-  }
-
-  function setSection(cardName: string, section: string, originalSection: string, cardId?: number) {
-    commit(consolidateSetSection(changes(), cardName, section, originalSection, cardId))
-  }
-
-  function setLanguage(
-    cardName: string,
-    language: CardLanguage,
-    originalLanguage: CardLanguage | undefined,
-    cardId?: number,
-  ) {
-    commit(consolidateSetLanguage(changes(), cardName, language, originalLanguage, cardId))
-  }
-
-  function setLabel(
-    cardName: string,
-    labels: LabelOverride,
-    originalLabels: readonly SignedCardLabel[] | undefined,
-    cardId?: number,
-  ) {
-    commit(consolidateSetLabel(changes(), cardName, labels, originalLabels, cardId))
-  }
-
-  function setCategories(
-    cardName: string,
-    categories: CardCategory[],
-    originalCategories: readonly CardCategory[] | undefined,
-  ) {
-    commit(consolidateSetCategories(changes(), cardName, categories, originalCategories))
-  }
-
-  function foldGoneCardCategories(cardName: string) {
-    const key = foldCategoryCardName(cardName)
-    const displaced: ChangeEvent[] = []
-    const kept: ChangeEvent[] = []
-    for (const change of changes()) {
-      if (isSetCategoriesFor(change, key)) {
-        displaced.push(change)
-      } else {
-        kept.push(change)
-      }
-    }
-    if (displaced.length === 0) return
-    const last = undoStack()[undoStack().length - 1]
-    setChanges(kept)
-    // Nothing to attach to: the events still leave the session (the card is
-    // gone), they simply cannot be restored by an undo that does not exist.
-    setUndoStack(
-      last === undefined
-        ? undoStack()
-        : [
-            ...undoStack().slice(0, -1),
-            // Merged, not replaced: an entry restores everything folded onto it,
-            // so a gesture that takes the last line of two names keeps both.
-            { ...last, displacedChanges: [...(last.displacedChanges ?? []), ...displaced] },
-          ],
-    )
+    const recorded = recordConsolidation(log(), result)
+    if (recorded !== null) setLog(recorded.log)
   }
 
   function setTags(
@@ -459,55 +275,41 @@ export function useCardChanges<T = unknown>(): UseCardChangesResult<T> {
     currentTags: readonly CardTag[] | undefined,
     cardId?: number,
   ): TagEditResult {
-    const {
-      changes: newChanges,
-      addedChanges,
-      cancelledChanges,
-    } = consolidateTagEdits(changes(), cardName, tags, currentTags, cardId)
-    if (addedChanges.length === 0 && cancelledChanges.length === 0) {
-      return { addedChanges, cancelledChanges }
-    }
-    // One undo entry per event, not one per gesture: `UndoEntry` holds a single
-    // added *or* cancelled change, so a three-tag edit is three undo steps and
-    // Undo reverts one tag at a time (the most recent first). The alternative —
-    // widening `UndoEntry` to a list — would touch every consumer of the stack
-    // (pool reconciliation, art reset, replay) for a dialog that usually
-    // changes one tag.
-    const entries: UndoEntry<T>[] = [
-      ...addedChanges.map((addedChange) => ({ addedChange, cancelledChange: null })),
-      ...cancelledChanges.map((cancelledChange) => ({ addedChange: null, cancelledChange })),
-    ]
-    setChanges(newChanges)
-    setUndoStack([...undoStack(), ...entries])
-    return { addedChanges, cancelledChanges }
+    const result = consolidateTagEdits(log().changes, cardName, tags, currentTags, cardId)
+    adopt(recordTagEdit(log(), result))
+    return { addedChanges: result.addedChanges, cancelledChanges: result.cancelledChanges }
   }
-
-  // Plain accessors over the latest-valued lists, so a handler that just
-  // recorded a change (and then asks whether the editor is dirty) sees it.
-  const changeCount = (): number => changes().length
-  const canUndo = (): boolean => undoStack().length > 0
 
   return {
     changes,
-    changeCount,
+    // Plain accessors over the latest-valued log, so a handler that just
+    // recorded a change (and then asks whether the editor is dirty) sees it.
+    changeCount: () => log().changes.length,
     addChange,
-    loadChanges,
-    dropChanges,
-    discardAll,
-    canUndo,
+    // Imported changes arrive as a curated event log: replaced wholesale, undo reset.
+    loadChanges: (loaded) => setLog(loadChanges(loaded)),
+    dropChanges: (changeIds) => adopt(dropChangesFrom(log(), changeIds)),
+    discardAll: () => setLog(loadChanges([])),
+    canUndo: () => log().undoStack.length > 0,
     undo,
     undoStack,
     decrementCard,
     addCard,
     removeCard,
     moveCardToList,
-    setCategories,
-    foldGoneCardCategories,
-    setFinish,
-    setPrinting,
-    setSection,
-    setLanguage,
-    setLabel,
+    setCategories: (cardName, categories, originalCategories) =>
+      commit(consolidateSetCategories(log().changes, cardName, categories, originalCategories)),
+    foldGoneCardCategories: (cardName) => adopt(foldGoneCardCategoriesIn(log(), cardName)),
+    setFinish: (cardName, finish, originalFinish, cardId) =>
+      commit(consolidateSetFinish(log().changes, cardName, finish, originalFinish, cardId)),
+    setPrinting: (cardName, target, original, cardId) =>
+      commit(consolidateSetPrinting(log().changes, cardName, target, original, cardId)),
+    setSection: (cardName, section, originalSection, cardId) =>
+      commit(consolidateSetSection(log().changes, cardName, section, originalSection, cardId)),
+    setLanguage: (cardName, language, originalLanguage, cardId) =>
+      commit(consolidateSetLanguage(log().changes, cardName, language, originalLanguage, cardId)),
+    setLabel: (cardName, labels, originalLabels, cardId) =>
+      commit(consolidateSetLabel(log().changes, cardName, labels, originalLabels, cardId)),
     setTags,
   }
 }

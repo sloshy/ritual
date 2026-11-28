@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  categoryRenameError,
   categorySuggestions,
   categoryUsageCount,
   openCategoriesPrompt,
-  recordWithoutCardNames,
 } from '../../src/editor/card-categories-edit'
+import { categoryRenameError, recordWithoutCardNames } from '../../src/editor/category-edits'
 import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../../src/editor/categories-prompt'
 import { resetDefaultCategories, setDefaultCategories } from '../../src/config/default-categories'
 import { categoriesOf, categoriesRecord as record } from '../helpers/card-categories'

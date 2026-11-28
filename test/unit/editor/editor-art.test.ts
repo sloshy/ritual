@@ -1,0 +1,279 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  NO_ART_FLUSH,
+  NO_STAGED_ART,
+  applyArtActions,
+  artDisplay,
+  artLineIsSaved,
+  artStateFromLoad,
+  artWritten,
+  planArtFlush,
+  resetStagedArt,
+  settleArtAfterSave,
+  stageArt,
+  stagedArtForLines,
+  stagedArtOf,
+  stagedArtOnLines,
+  type EditorArtState,
+} from '../../../src/editor/editor-art'
+import { artUndoActions, type PendingArt } from '../../../src/editor/pending-art'
+import type { CardArtRef } from '../../../src/list/card-art'
+import { BOLT_ART, RING, saveEffect } from '../../helpers/editor-model'
+
+/**
+ * The art half of the editor model: what is staged against which `&N`, what
+ * an add's art edits replaced (so undo can put it back), and what a save and
+ * its art writes leave behind. Where each write lands is `pending-art.ts`'s
+ * decision and is pinned in `pending-art.test.ts`.
+ */
+
+const BOLT = BOLT_ART
+
+/** An art state with `saved` on disk for the given ids and `staged` over it. */
+function artOf(
+  saved: [number, CardArtRef][],
+  staged: [number, CardArtRef | null][] = [],
+  savedIds: number[] = saved.map(([id]) => id),
+): EditorArtState {
+  return { saved: new Map(saved), staged: new Map(staged), savedIds: new Set(savedIds) }
+}
+
+describe('artStateFromLoad', () => {
+  test('takes the sidecar as saved, stages nothing, and knows which ids are on disk', () => {
+    const art = artStateFromLoad({ '3': RING }, [1, 3])
+
+    expect(artDisplay(art).get(3)).toEqual(RING)
+    expect(art.staged.size).toBe(0)
+    expect(artLineIsSaved(art, 1)).toBe(true)
+    expect(artLineIsSaved(art, 7)).toBe(false)
+  })
+})
+
+describe('stageArt', () => {
+  test('stages a reference over the saved art', () => {
+    const art = stageArt(artOf([[3, RING]]), 3, BOLT)
+    expect(stagedArtOf(art, 3)).toEqual(BOLT)
+    expect(artDisplay(art).get(3)).toEqual(BOLT)
+  })
+
+  test('a clear with nothing to clear is not staged, and returns the art itself', () => {
+    const art = artOf([[3, RING]])
+    expect(stageArt(art, 7, null)).toBe(art)
+  })
+
+  test('a clear with nothing to clear drops what was staged for the id', () => {
+    const art = stageArt(artOf([], [[7, BOLT]]), 7, null)
+    expect(stagedArtOf(art, 7)).toBeUndefined()
+  })
+
+  test('a clear over saved art is staged, and hides it', () => {
+    const art = stageArt(artOf([[3, RING]]), 3, null)
+    expect(stagedArtOf(art, 3)).toBeNull()
+    expect(artDisplay(art).has(3)).toBe(false)
+  })
+})
+
+describe('resetStagedArt', () => {
+  test('reveals the saved art again, and returns the art itself when nothing was staged', () => {
+    const art = artOf([[3, RING]], [[3, BOLT]])
+    expect(artDisplay(resetStagedArt(art, 3)).get(3)).toEqual(RING)
+    expect(resetStagedArt(art, 9)).toBe(art)
+  })
+})
+
+describe('artWritten', () => {
+  test('adopts what the sidecar now holds and drops anything staged for the id', () => {
+    const art = artWritten(artOf([[3, RING]], [[3, BOLT]]), 3, BOLT)
+
+    expect(art.saved.get(3)).toEqual(BOLT)
+    expect(stagedArtOf(art, 3)).toBeUndefined()
+  })
+
+  test('a written clear removes the saved art', () => {
+    expect(artWritten(artOf([[3, RING]]), 3, null).saved.has(3)).toBe(false)
+  })
+})
+
+describe('applyArtActions', () => {
+  test('makes the edits and records each touched id before and after, once per id', () => {
+    const { art, restores } = applyArtActions(
+      artOf(
+        [[3, RING]],
+        [
+          [2, RING],
+          [3, null],
+        ],
+      ),
+      [
+        { kind: 'reset', cardId: 7 },
+        { kind: 'set', cardId: 2, art: BOLT },
+        { kind: 'set', cardId: 3, art: BOLT },
+      ],
+    )
+
+    expect(restores).toEqual([
+      { cardId: 7, before: undefined, after: undefined },
+      { cardId: 2, before: RING, after: BOLT },
+      { cardId: 3, before: null, after: BOLT },
+    ])
+    expect([...art.staged]).toEqual([
+      [2, BOLT],
+      [3, BOLT],
+    ])
+  })
+
+  test('an undo restores exactly what the action changed, end to end', () => {
+    const start = artOf([], [[5, RING]])
+    const { art, restores } = applyArtActions(start, [{ kind: 'set', cardId: 5, art: BOLT }])
+    const undone = applyArtActions(
+      art,
+      artUndoActions(restores, (cardId) => stagedArtOf(art, cardId)),
+    ).art
+
+    expect([...undone.staged]).toEqual([[5, RING]])
+  })
+})
+
+describe('planArtFlush', () => {
+  test('after a renumbering save, aims the staged write at the line’s new id', () => {
+    // A line added this session under &7, renumbered to &8 by the save.
+    const art = artOf([], [[7, RING]], [1])
+    const plan = planArtFlush(art, [saveEffect('added', 8, { previousCardId: 7 })])
+
+    expect(plan.writes).toEqual([{ cardId: 8, stagedId: 7, art: RING }])
+    expect([...plan.savedIds].sort((a, b) => a - b)).toEqual([1, 8])
+  })
+})
+
+describe('settleArtAfterSave', () => {
+  const write = (cardId: number, art: CardArtRef | null): PendingArt => ({
+    cardId,
+    stagedId: cardId,
+    art,
+  })
+
+  test('retires the entries the flush wrote and adopts what landed', () => {
+    const art = artOf([], [[7, RING]], [1])
+    const effects = [saveEffect('added', 7)]
+    const flushed = write(7, RING)
+    const settled = settleArtAfterSave(art, effects, { writes: [flushed], landed: [flushed] })
+
+    expect(settled.staged.size).toBe(0)
+    expect(settled.saved.get(7)).toEqual(RING)
+    expect(artLineIsSaved(settled, 7)).toBe(true)
+  })
+
+  test('keeps an id re-staged while the write was in flight, and the entries it never wrote', () => {
+    const flushed = write(7, RING)
+    // The art dialog re-staged &7 while its write was out; &9 waits for the next save.
+    const art = artOf(
+      [],
+      [
+        [7, BOLT],
+        [9, RING],
+      ],
+      [1],
+    )
+    const settled = settleArtAfterSave(art, [saveEffect('added', 7)], {
+      writes: [flushed],
+      landed: [flushed],
+    })
+
+    expect([...settled.staged]).toEqual([
+      [7, BOLT],
+      [9, RING],
+    ])
+  })
+
+  test('a failed write is retired but not adopted into the saved art', () => {
+    const art = artOf(
+      [],
+      [
+        [7, RING],
+        [8, BOLT],
+      ],
+      [1],
+    )
+    const landed = write(7, RING)
+    const failed = write(8, BOLT)
+    const settled = settleArtAfterSave(art, [saveEffect('added', 7), saveEffect('added', 8)], {
+      writes: [landed, failed],
+      landed: [landed],
+    })
+
+    expect(settled.saved.get(7)).toEqual(RING)
+    expect(settled.saved.has(8)).toBe(false)
+    expect(settled.staged.size).toBe(0)
+  })
+
+  test('with no flush, still drops the art of removed lines and leaves staging alone', () => {
+    const art = artOf([[3, RING]], [[9, BOLT]], [3])
+    const settled = settleArtAfterSave(art, [saveEffect('removed', 3)], NO_ART_FLUSH)
+
+    expect(settled.saved.has(3)).toBe(false)
+    expect(artLineIsSaved(settled, 3)).toBe(false)
+    expect([...settled.staged]).toEqual([[9, BOLT]])
+  })
+})
+
+describe('staged art follows its line', () => {
+  const names = (entries: [number, string][]): ReadonlyMap<number, string> => new Map(entries)
+
+  test('stagedArtOnLines drops the art of ids no line holds and records what each held', () => {
+    const art = artOf(
+      [],
+      [
+        [2, RING],
+        [9, BOLT],
+      ],
+    )
+    const { art: next, restores } = stagedArtOnLines(art, names([[2, 'Sol Ring']]))
+
+    expect([...next.staged]).toEqual([[2, RING]])
+    expect(restores).toEqual([{ cardId: 9, before: BOLT, after: undefined }])
+  })
+
+  test('stagedArtOnLines returns the art itself when every staged id is live', () => {
+    const art = artOf([], [[2, RING]])
+    expect(stagedArtOnLines(art, names([[2, 'Sol Ring']])).art).toBe(art)
+  })
+
+  test('stagedArtForLines keeps an entry only on a line that still names the same card', () => {
+    const art = artOf(
+      [],
+      [
+        [2, RING],
+        [3, BOLT],
+        [4, BOLT],
+      ],
+    )
+    const before = names([
+      [2, 'Sol Ring'],
+      [3, 'Brainstorm'],
+      [4, 'Ponder'],
+    ])
+    const after = names([
+      [2, 'Sol Ring'],
+      [3, 'Forest'],
+    ])
+
+    expect([...stagedArtForLines(art, before, after, before).staged]).toEqual([[2, RING]])
+  })
+})
+
+describe('no-op identity', () => {
+  test('a fresh load stages nothing, through the one empty table', () => {
+    expect(artStateFromLoad(undefined, []).staged).toBe(NO_STAGED_ART)
+  })
+
+  test('artWritten returns the art itself when the sidecar already holds that and nothing is staged', () => {
+    const art = artOf([[3, RING]])
+    expect(artWritten(art, 3, RING)).toBe(art)
+    expect(artWritten(art, 7, null)).toBe(art)
+  })
+
+  test('settleArtAfterSave returns the art itself for a save with no effects and no flush', () => {
+    const art = artOf([[3, RING]], [[3, BOLT]])
+    expect(settleArtAfterSave(art, [], NO_ART_FLUSH)).toBe(art)
+  })
+})

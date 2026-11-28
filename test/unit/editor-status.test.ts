@@ -3,9 +3,9 @@ import {
   renderStatus,
   statusMessage,
   statusText,
-  useEditorStatus,
   type EditorStatusMessage,
-} from '../../src/editor/useEditorStatus'
+} from '../../src/editor/editor-status'
+import { useEditorStatus } from '../../src/editor/useEditorStatus'
 import { tDynamic, type RenderParams } from '../../src/i18n/t'
 import type { MessageKey } from '../../src/i18n/messages/en'
 import {

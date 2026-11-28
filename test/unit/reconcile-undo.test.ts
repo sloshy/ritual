@@ -6,7 +6,7 @@ import {
   createRemoveChange,
   createAddChange,
 } from '../../src/changes/change-event'
-import type { UndoEntry } from '../../src/editor/useCardChanges'
+import type { UndoEntry } from '../../src/editor/change-log'
 import type { ChangeEvent, ChangeInput } from '../../src/changes/change-event'
 import type { ApplyChangeOptions } from '../../src/changes/apply-batch'
 import { applyChangeToDeck } from '../../src/changes/deck-changes'

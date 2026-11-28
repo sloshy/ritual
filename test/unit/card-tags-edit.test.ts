@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import {
-  applyCardTagsEdit,
-  bulkAddTags,
-  tagEditInputs,
-  tagSuggestions,
-} from '../../src/editor/card-tags-edit'
+import { applyCardTagsEdit, bulkAddTags, tagSuggestions } from '../../src/editor/card-tags-edit'
+import { tagEditInputs } from '../../src/editor/tag-edits'
 import { closeTagsPrompt, pendingTagsPrompt } from '../../src/editor/tags-prompt'
 import type { CardTag } from '../../src/card/card-tags'
 import { useCardChanges } from '../../src/editor/useCardChanges'

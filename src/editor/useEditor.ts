@@ -12,11 +12,7 @@ import {
   type CardCategoriesJson,
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
-import {
-  categoryManagerOrder,
-  categoryRenameError,
-  recordWithoutCardNames,
-} from './card-categories-edit'
+import { categoryManagerOrder, categoryRenameError, recordWithoutCardNames } from './category-edits'
 import type { Finish } from '../card/finish-condition'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardLanguage } from '../card/card-language'
@@ -28,12 +24,14 @@ import type { ChangeEvent, CardPrintingOptions } from '../changes/change-event'
 import { importIntoList } from './import-changes'
 import { ID_LANDING } from '../changes/replay-ids'
 import type { ContextMenuState, CardContextInfo } from '../list-view/card-context'
-import { statusMessage, statusText, useEditorStatus } from './useEditorStatus'
+import { statusMessage, statusText } from './editor-status'
+import { useEditorStatus } from './useEditorStatus'
 import type { ListType } from '../list/list-type'
 import { useT } from '../ui/i18n'
 import { useDialogState } from './useDialogState'
 import { useCardIdPool } from './useCardIdPool'
-import { useCardChanges, type UndoEntry } from './useCardChanges'
+import { useCardChanges } from './useCardChanges'
+import type { UndoEntry } from './change-log'
 import { reconcileIdPoolForUndo, replayChanges, type ReplayResult } from './reconcile-undo'
 import type { UnmatchedChange } from '../changes/apply-batch'
 import {

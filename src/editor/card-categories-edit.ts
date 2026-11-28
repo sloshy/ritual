@@ -7,20 +7,11 @@
  * precedent); it is not on the persistence fence.
  */
 
-import { t } from '../i18n/t'
-import { renderSyncMessage } from '../sync/message'
 import { defaultCategories } from '../config/default-categories'
 import { promptCardCategories } from './categories-prompt'
-import {
-  foldCardCategory,
-  foldCategoryCardName,
-  hasCardCategory,
-  parseCardCategory,
-  type CardCategory,
-} from '../card/card-categories'
+import { foldCardCategory, hasCardCategory, type CardCategory } from '../card/card-categories'
 import {
   cardCategoriesOf,
-  pruneCardCategories,
   resolveCategoryOrder,
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
@@ -51,30 +42,6 @@ export function categorySuggestions(
   return suggestions
 }
 
-/**
- * Why a rename is refused, or null. Mirrors `sectionNameError`: empty,
- * malformed (the shared shape rule), or already used by another category
- * case-insensitively. `currentName` is the category being renamed, so a pure
- * case change of the same name is allowed.
- */
-export function categoryRenameError(
-  order: readonly CardCategory[],
-  name: string,
-  currentName?: string,
-): string | null {
-  const parsed = parseCardCategory(name)
-  if (!parsed.ok) {
-    return t('ui.editor.categoryInvalid', { reason: renderSyncMessage(parsed.error) })
-  }
-  const key = foldCardCategory(parsed.category)
-  const currentKey = currentName === undefined ? undefined : foldCardCategory(currentName)
-  const clash = order.find((existing) => foldCardCategory(existing) === key)
-  if (clash !== undefined && key !== currentKey) {
-    return t('ui.editor.categoryExists', { name: clash })
-  }
-  return null
-}
-
 /** How many of the list's cards hold `category`. Drives the Manage modal's count column. */
 export function categoryUsageCount(record: CardCategoriesRecord, category: CardCategory): number {
   let count = 0
@@ -82,31 +49,6 @@ export function categoryUsageCount(record: CardCategoriesRecord, category: CardC
     if (hasCardCategory(entry.categories, category)) count++
   }
   return count
-}
-
-/**
- * The list's categories in display order — the vocabulary the Manage modal lists
- * **and the one every editor guard validates against**, so a rename can never
- * land on a category the cards use but `order` does not name. The editors' one
- * name for that list; the sidecar's `resolveCategoryOrder` is the rule.
- */
-export function categoryManagerOrder(record: CardCategoriesRecord): CardCategory[] {
-  return resolveCategoryOrder(record)
-}
-
-/**
- * The record with the given card names' entries dropped — what a save reports in
- * `prunedCategories` after its removals took the list's last line of a name.
- * Pure; `order` is untouched, exactly as {@link pruneCardCategories} leaves it.
- */
-export function recordWithoutCardNames(
-  record: CardCategoriesRecord,
-  names: readonly string[],
-): CardCategoriesRecord {
-  if (names.length === 0) return record
-  const gone = new Set(names.map(foldCategoryCardName))
-  const kept = new Set([...record.cards.keys()].filter((key) => !gone.has(key)))
-  return pruneCardCategories(record, kept).categories
 }
 
 /** What {@link openCategoriesPrompt} needs of an editor session. */

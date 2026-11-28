@@ -1055,7 +1055,7 @@ type LatestWinsSpec = {
  * original. The three-clause id matcher lives exactly once here.
  */
 function consolidateLatestWins(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   cardId: number | undefined,
   spec: LatestWinsSpec,
@@ -1071,15 +1071,25 @@ function consolidateLatestWins(
   )
   const cancelledChange: ChangeEvent | null =
     existingIdx !== -1 ? (changes[existingIdx] ?? null) : null
-  let updatedChanges = existingIdx !== -1 ? changes.filter((_, i) => i !== existingIdx) : changes
+  let updatedChanges: ChangeEvent[] | null =
+    existingIdx !== -1 ? changes.filter((_, i) => i !== existingIdx) : null
 
   let addedChange: ChangeEvent | null = null
   if (spec.changed) {
     addedChange = spec.create()
-    updatedChanges = [...updatedChanges, addedChange]
+    updatedChanges = [...(updatedChanges ?? changes), addedChange]
   }
 
-  return { changes: updatedChanges, addedChange, cancelledChange }
+  return { changes: updatedChanges ?? untouchedChanges(changes), addedChange, cancelledChange }
+}
+
+/**
+ * The list a consolidation that changed nothing hands back: the caller's own,
+ * by identity. Nothing here writes to it, so a caller that passed a readonly
+ * list receives that same list under the result's type.
+ */
+function untouchedChanges(changes: readonly ChangeEvent[]): ChangeEvent[] {
+  return changes as ChangeEvent[]
 }
 
 /**
@@ -1092,7 +1102,7 @@ function consolidateLatestWins(
  * Returns null addedChange and null cancelledChange when the action is a no-op.
  */
 export function consolidateSetFinish(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   finish: Finish,
   originalFinish: Finish,
@@ -1117,7 +1127,7 @@ export function consolidateSetFinish(
  * a no-op.
  */
 export function consolidateSetPrinting(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   target: PrintingTuple,
   original: PrintingTuple,
@@ -1143,7 +1153,7 @@ export function consolidateSetPrinting(
  * is a no-op.
  */
 export function consolidateSetLanguage(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   language: CardLanguage,
   originalLanguage: CardLanguage | undefined,
@@ -1166,7 +1176,7 @@ export function consolidateSetLanguage(
  * Returns null addedChange and null cancelledChange when the action is a no-op.
  */
 export function consolidateSetNote(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   note: string,
   originalNote: string,
@@ -1190,7 +1200,7 @@ export function consolidateSetNote(
  * and `['sale','trade']` are the same override.
  */
 export function consolidateSetLabel(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   labels: LabelOverride,
   originalLabels: readonly SignedCardLabel[] | undefined,
@@ -1227,7 +1237,7 @@ export function isSetCategoriesFor(change: ChangeEvent, foldedCardName: string):
 }
 
 export function consolidateSetCategories(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   categories: readonly CardCategory[],
   originalCategories: readonly CardCategory[] | undefined,
@@ -1292,28 +1302,29 @@ export function tagEditChanges(
  * implementation.
  */
 export function consolidateTagEdits(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   next: readonly CardTag[],
   current: readonly CardTag[] | undefined,
   cardId?: number,
 ): ConsolidateManyResult<CardTagChange> {
-  let updated = changes
+  let updated: ChangeEvent[] | null = null
   const addedChanges: CardTagChange[] = []
   const cancelledChanges: CardTagChange[] = []
   for (const event of tagEditChanges(cardName, next, current, cardId)) {
-    const oppositeIndex = updated.findIndex((existing) => areOppositeChanges(existing, event))
+    const pending: readonly ChangeEvent[] = updated ?? changes
+    const oppositeIndex = pending.findIndex((existing) => areOppositeChanges(existing, event))
     if (oppositeIndex === -1) {
-      updated = [...updated, event]
+      updated = [...pending, event]
       addedChanges.push(event)
     } else {
       // Only a tag event is ever the opposite of a tag event (see
       // `areOppositeChanges`), so the pending change is one of the pair.
-      cancelledChanges.push(updated[oppositeIndex] as CardTagChange)
-      updated = updated.filter((_, index) => index !== oppositeIndex)
+      cancelledChanges.push(pending[oppositeIndex] as CardTagChange)
+      updated = pending.filter((_, index) => index !== oppositeIndex)
     }
   }
-  return { changes: updated, addedChanges, cancelledChanges }
+  return { changes: updated ?? untouchedChanges(changes), addedChanges, cancelledChanges }
 }
 
 /**
@@ -1324,7 +1335,7 @@ export function consolidateTagEdits(
  * - Otherwise adds the new set-section change
  */
 export function consolidateSetSection(
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
   cardName: string,
   section: string,
   originalSection: string,

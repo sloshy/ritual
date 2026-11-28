@@ -28,7 +28,8 @@ import type { ContextMenuState, CardContextInfo } from '../list-view/card-contex
 import type { EditorStatus, EditorStatusActions } from './useEditorStatus'
 import type { DialogState } from './useDialogState'
 import type { UseCardIdPoolResult } from './useCardIdPool'
-import type { AddCardOptions, UseCardChangesResult } from './useCardChanges'
+import type { UseCardChangesResult } from './useCardChanges'
+import type { AddCardOptions, CopyModel } from './editor-model'
 import type { CommitSink } from './commit'
 import type { ApplyChange } from '../changes/apply-batch'
 import type { IdReplayOps } from '../changes/replay-ids'
@@ -120,13 +121,6 @@ export type AddCardExtras = {
   labels?: LabelOverride
   art?: CardArtRef
 }
-
-/**
- * How a list models multiple copies of the same printing. Decks keep one entry
- * carrying a quantity, so every copy shares a single card ID; collections and
- * wanted lists store one entry per copy, so each copy needs its own ID.
- */
-export type CopyModel = 'quantity' | 'per-entry'
 
 /**
  * The editor config a list page supplies. The copy model and the id→name map

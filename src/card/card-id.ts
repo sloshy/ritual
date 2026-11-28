@@ -20,6 +20,17 @@ export type CardIdPool = {
   nextSequential: number
 }
 
+/**
+ * A pool as a reader sees it: nothing here can allocate, release or claim, so
+ * a holder that only reads can never change a pool it shares. Writes go to a
+ * {@link clonePool} copy.
+ */
+export type ReadonlyCardIdPool = {
+  readonly usedIds: ReadonlySet<number>
+  readonly availablePool: readonly number[]
+  readonly nextSequential: number
+}
+
 /** Create an ID pool from a list of existing IDs (parsed from a file). */
 export function createIdPool(existingIds: number[]): CardIdPool {
   const usedIds = new Set(existingIds)
@@ -201,7 +212,7 @@ export function allocateNextIdFromContent(content: string): AllocateFromContentR
 }
 
 /** Create a deep copy of a CardIdPool for snapshotting. */
-export function clonePool(pool: CardIdPool): CardIdPool {
+export function clonePool(pool: ReadonlyCardIdPool): CardIdPool {
   return {
     usedIds: new Set(pool.usedIds),
     availablePool: [...pool.availablePool],

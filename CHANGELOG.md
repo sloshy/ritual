@@ -210,6 +210,10 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- In the list editors, picking a different printing for a card you had already pinned and set
+  foil in the same session keeps the foil. The second pick used to be queued after the foil, so
+  the save applied the foil to a card with no printing yet and dropped it.
+
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you
   imported it), a deck whose name only folds onto the import's (`burn` over `Burn.md`), or

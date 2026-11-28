@@ -2,11 +2,8 @@ import { changeProblemMessage } from '../../../src/changes/change-problem-messag
 import { locatedProblem } from '../../../src/changes/change-problem'
 import { describe, it, expect, afterEach, beforeEach } from 'bun:test'
 import { saveEditorChanges } from '../../../src/editor/saveEditorChanges'
-import {
-  renderStatus,
-  type EditorStatusActions,
-  type EditorStatusMessage,
-} from '../../../src/editor/useEditorStatus'
+import type { EditorStatusActions } from '../../../src/editor/useEditorStatus'
+import { renderStatus, type EditorStatusMessage } from '../../../src/editor/editor-status'
 import { tDynamic } from '../../../src/i18n/t'
 import { currentLocale } from '../../../src/i18n/runtime'
 import { stubFetch, type StubbedFetch } from '../../helpers/stub-fetch'

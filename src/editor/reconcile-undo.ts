@@ -1,5 +1,5 @@
 import type { ChangeEvent } from '../changes/change-event'
-import type { UndoEntry } from './useCardChanges.js'
+import type { UndoEntry } from './change-log'
 import {
   applyChangesCollectingMisses,
   type ApplyChange,
