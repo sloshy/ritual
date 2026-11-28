@@ -1,13 +1,11 @@
 /**
- * The "Edit Categories…" dialog's request, held as a module-level signal exactly
- * like the tags prompt (`tags-prompt.ts`) and the move-target picker
- * (`list-view/move-prompt.ts`): the card context menus that open it are
- * unmounted the moment they act, so the request outlives them here, and one
- * `CategoriesEditDialog` mounted in the editor shell renders it.
+ * The "Edit Categories…" dialog's request and key, the `tags-prompt.ts`
+ * sibling: the card context menus that open it are unmounted the moment they
+ * act, so the request lives in the app's prompt host (`ui/prompt-host.ts`), and
+ * one `CategoriesEditDialog` mounted in the editor shell renders it.
  */
 
-import type { Accessor } from 'solid-js'
-import { createPromptSingleton } from '../ui/prompt-singleton'
+import { promptKey } from '../ui/prompt-host'
 import type { CardCategory } from '../card/card-categories'
 
 /** A pending "edit this card's categories" request. */
@@ -23,13 +21,5 @@ export interface CategoriesPrompt {
   onSave: (categories: CardCategory[]) => void
 }
 
-const singleton = createPromptSingleton<CategoriesPrompt>()
-
-/** The categories edit currently awaiting the user, or null. */
-export const pendingCategoriesPrompt: Accessor<CategoriesPrompt | null> = singleton.pending
-
-/** Open the categories dialog. Replaces any request already open. */
-export const promptCardCategories: (prompt: CategoriesPrompt) => void = singleton.open
-
-/** Dismiss the categories dialog without saving. */
-export const closeCategoriesPrompt: () => void = singleton.close
+/** The categories dialog's key. Both apps offer it. */
+export const CATEGORIES_PROMPT = promptKey<CategoriesPrompt>('categories')

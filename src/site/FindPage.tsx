@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { Component, Accessor } from 'solid-js'
-import { createSignal, createMemo, createEffect, onCleanup, For, Show } from 'solid-js'
+import { createSignal, createMemo, createEffect, onCleanup, For, Show, useContext } from 'solid-js'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
 import { activeStore, pricesEnabled } from '../list-view/price-view'
@@ -22,6 +22,7 @@ import {
 } from '../list-view/card-sorting'
 import { listTypeEstimatesPrices } from '../pricing/price-summary'
 import { addSelectionToTrade } from './useSelectionTrade'
+import { PromptHostContext } from '../ui/prompt-host'
 import type { SelectionState } from '../list-view/useCardSelection'
 import type { MetaEntry } from '../list-view/meta-entry'
 import {
@@ -64,6 +65,7 @@ interface FindResultGroup {
 
 export const FindPage: Component<FindPageProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
   const [text, setText] = createSignal('')
   const [loaded, setLoaded] = createSignal<LoadedListDetail[]>([])
   const [searching, setSearching] = createSignal(false)
@@ -236,7 +238,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const addSelectedToTrade = async (): Promise<void> => {
     const tiles = selectedCards().map((c) => c.selectedTile)
     setSelectedKeys(new Set<string>())
-    await addSelectionToTrade(tiles, {
+    await addSelectionToTrade(prompts, tiles, {
       currency: props.currency,
       useScryfallImgUrls: props.useScryfallImgUrls,
     })

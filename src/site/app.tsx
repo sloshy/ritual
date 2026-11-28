@@ -64,13 +64,15 @@ import {
   confirmDiscardOnExit,
   listEditSessions,
 } from './editor/edit-session-memory'
-import { pendingPrintingPrompt } from '../list-view/printing-prompt'
-import { pendingKeepTradePrompt } from './keep-trade-prompt'
+import { PRINTING_PROMPT } from '../list-view/printing-prompt'
+import { KEEP_TRADE_PROMPT } from './keep-trade-prompt'
+import { PromptHostContext } from '../ui/prompt-host'
+import { PromptOutlet } from '../ui/PromptOutlet'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { TradePrintingPicker } from './TradePrintingPicker'
-import { closeFindPrintings } from '../list-view/find-printings'
+import { FIND_PRINTINGS_PROMPT } from '../list-view/find-printings'
 import { FindPrintingsModal } from './FindPrintingsModal'
-import { pendingMovePrompt, closeMovePrompt } from '../list-view/move-prompt'
+import { MOVE_PROMPT } from '../list-view/move-prompt'
 import { MoveTargetPicker } from './MoveTargetPicker'
 import { useTheme } from './useTheme'
 import { FlameIcon } from './FlameIcon'
@@ -97,6 +99,7 @@ registerSiteMessages()
 
 function App() {
   const { t, setLocale: publishLocale } = useI18n()
+  const prompts = useContext(PromptHostContext)
   const { route, visible } = useRouting()
   const {
     deckList,
@@ -207,13 +210,13 @@ function App() {
   }
 
   const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => {
-    void moveAllSelectedPublic(cards, dest).then(() => selection.deselect(cards))
+    void moveAllSelectedPublic(prompts, cards, dest).then(() => selection.deselect(cards))
   }
 
   useQuickSwitchShortcut(() => setQuickSwitchOpen((v) => !v))
 
-  // The find-printings dialog is module state, so the view change closes it here.
-  createEffect(viewIdentity, () => closeFindPrintings(), { defer: true })
+  // The find-printings dialog is a prompt-host request, so the view change closes it here.
+  createEffect(viewIdentity, () => prompts.close(FIND_PRINTINGS_PROMPT), { defer: true })
 
   // With a live backend, moving to a different page refreshes the index
   // summaries. Keyed on page identity — not the whole route object — so
@@ -978,7 +981,7 @@ function App() {
       />
 
       {/* Cross-list "Find Other Printings" lookup, opened from the card modal or
-          the editor context menu. Mounting it also flags the entry points on. */}
+          the editor context menu. */}
       <FindPrintingsModal
         lists={allNamedLists}
         current={currentListRef}
@@ -987,38 +990,38 @@ function App() {
       />
 
       {/* Shared picker for choosing a move destination (section or list). */}
-      <Show when={pendingMovePrompt()}>
-        {(prompt) => <MoveTargetPicker prompt={prompt()} onClose={closeMovePrompt} />}
-      </Show>
+      <PromptOutlet prompt={MOVE_PROMPT}>
+        {(prompt, close) => <MoveTargetPicker prompt={prompt} onClose={close} />}
+      </PromptOutlet>
 
       {/* Sequential printing picker for bulk "Add to Trade" of name-only cards. */}
-      <Show when={pendingPrintingPrompt()}>
+      <PromptOutlet prompt={PRINTING_PROMPT}>
         {(prompt) => (
           <TradePrintingPicker
-            cardName={prompt().cardName}
-            printings={prompt().printings}
+            cardName={prompt.cardName}
+            printings={prompt.printings}
             loading={false}
             useScryfallImgUrls={useScryfallImgUrls()}
             currency={currency()}
-            onSelect={(printing, finish) => prompt().onSelect(printing, finish)}
-            onClose={() => prompt().onSkip()}
+            onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
+            onClose={() => prompt.onSkip()}
           />
         )}
-      </Show>
+      </PromptOutlet>
 
       {/* One-time confirmation before a keep-labeled card enters a trade. */}
-      <Show when={pendingKeepTradePrompt()}>
+      <PromptOutlet prompt={KEEP_TRADE_PROMPT}>
         {(prompt) => (
           <ConfirmDialog
             open
-            title={t('site.app.keepTradeTitle', { name: prompt().cardName })}
+            title={t('site.app.keepTradeTitle', { name: prompt.cardName })}
             message={t('site.app.keepTradeMessage')}
             confirmLabel={t('site.app.keepTradeConfirm')}
-            onConfirm={() => prompt().onConfirm()}
-            onCancel={() => prompt().onCancel()}
+            onConfirm={() => prompt.onConfirm()}
+            onCancel={() => prompt.onCancel()}
           />
         )}
-      </Show>
+      </PromptOutlet>
 
       {/* Cross-list "remove every selected card" confirmation (was window.confirm). */}
       <Show when={removeAllTarget()}>

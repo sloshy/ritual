@@ -1,13 +1,13 @@
-import { createSignal, type Accessor } from 'solid-js'
 import type { CardArtRef } from '../../list/card-art'
 import type { ListType } from '../../list/list-type'
+import { promptKey } from '../../ui/prompt-host'
 
 /**
  * The "Set Custom Art…" dialog, opened from a card's context menu.
  *
- * A module-level singleton in the same spirit as `move-prompt.ts`: the three
- * editor pages open it with the card they targeted, and one
- * {@link CardArtModal} mounted in the app shell renders whatever is pending.
+ * A prompt-host request like `move-prompt.ts`: the three editor pages open it
+ * with the card they targeted, and one {@link CardArtModal} mounted in the app
+ * shell renders whatever is pending.
  * Admin-only, because the write goes straight to `PUT /api/art/:type/:slug` —
  * custom art is list metadata and never joins the deferred change pipeline the
  * public editor exports. The one exception is a card the session added, whose
@@ -35,17 +35,5 @@ export type CardArtPrompt = {
   onSaved: (art: CardArtRef | null) => void
 }
 
-const [pending, setPending] = createSignal<CardArtPrompt | null>(null)
-
-/** The custom-art edit currently awaiting the user, or null. */
-export const pendingCardArtPrompt: Accessor<CardArtPrompt | null> = pending
-
-/** Open the custom-art dialog, replacing any prompt already open. */
-export function promptCardArt(prompt: CardArtPrompt): void {
-  setPending(prompt)
-}
-
-/** Dismiss the custom-art dialog without writing anything. */
-export function closeCardArtPrompt(): void {
-  setPending(null)
-}
+/** The custom-art dialog's key. Only the admin app offers it. */
+export const CARD_ART_PROMPT = promptKey<CardArtPrompt>('card-art')

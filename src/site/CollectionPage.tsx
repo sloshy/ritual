@@ -1,7 +1,7 @@
 import { buylistFieldsFor } from '../list-view/buylist-quotes'
 import type { Component } from 'solid-js'
 import { useListCategories } from './list-categories'
-import { createSignal, createMemo, For } from 'solid-js'
+import { createSignal, createMemo, For, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
 import {
   seedCards,
@@ -41,6 +41,7 @@ import { deriveSectionOrder, sectionDefaultGroupBy } from '../list/section-forma
 import { buildEntryIndex, entryAtModalKey, findEntryIndex } from '../list-view/entry-index'
 import { buildGroupIdIndex, groupCardIds, groupDuplicateEntries } from './collection-page-logic'
 import { addEntryToLeftGuarded, canAddMoreToLeft } from './useTradeState'
+import { PromptHostContext } from '../ui/prompt-host'
 import { toastTradeAdd } from './useSelectionTrade'
 import type { TradeSearchEntry } from './useTradeData'
 import { resolveCardPreview } from '../card/image-sources'
@@ -85,6 +86,7 @@ type CollectionPageProps = FlatListPageProps<CollectionCardEntry, BulkEditBundle
 
 export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
   const { locale } = useI18n()
 
   // Section order, including any empty sections from the build/save payload; falls back to the
@@ -171,7 +173,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     const searchEntry = buildCollectionSearchEntry(entry, scryfallCard)
     // Guarded: a keep-labeled card confirms once before its first trade add.
     // This one handler covers both the tile "+ Trade" button and the card modal.
-    if (await addEntryToLeftGuarded(searchEntry, props.currency))
+    if (await addEntryToLeftGuarded(prompts, searchEntry, props.currency))
       toastTradeAdd(searchEntry, props.useScryfallImgUrls ?? false)
   }
 

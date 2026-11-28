@@ -12,7 +12,8 @@ import {
   parseCardCategoriesInput,
   type CardCategory,
 } from '../../card/card-categories'
-import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../categories-prompt'
+import { CATEGORIES_PROMPT } from '../categories-prompt'
+import { usePrompt } from '../../ui/prompt-host'
 
 /**
  * **Deliberately a sibling of `TagsEditDialog`, not a shared shell.** The two
@@ -20,7 +21,7 @@ import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../categories-pr
  * format, separator, fold key, class prefix, five message keys) plus a slot for
  * this dialog's ordering chip row — parameterization that reads worse than two
  * short files. The shared halves that *are* worth sharing were extracted: the
- * prompt singleton (`src/ui/prompt-singleton.ts`) and the neighbour swap
+ * prompt host (`src/ui/prompt-host.ts`) and the neighbour swap
  * (`src/util/array.ts`). A third open-vocabulary kind should extract the shell
  * rather than add a third clone.
  *
@@ -31,17 +32,18 @@ import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../categories-pr
  * additions. Unlike tags, order matters: the first entry is the card's primary
  * category, so the parsed list is shown as a reorderable chip row above the
  * field. Saving with an empty field clears every category. Rendered once per
- * editor shell, driven by the `categories-prompt` singleton.
+ * editor shell, driven by the app's {@link CATEGORIES_PROMPT} request.
  */
 export const CategoriesEditDialog: Component = () => {
   let inputRef: HTMLInputElement | undefined
   const t = useT()
+  const { pending, close } = usePrompt(CATEGORIES_PROMPT)
   // The draft: derived from the request itself rather than from the modal's
   // open transition (a request that *replaces* one already open never re-opens
   // the modal, and the field must still show the new card's categories), and
   // written by typing. A closed prompt keeps the last draft through the closing fade.
   const [value, setValue] = createSignal<string>((prev) => {
-    const prompt = pendingCategoriesPrompt()
+    const prompt = pending()
     return prompt ? formatCardCategories(prompt.current) : (prev ?? '')
   })
 
@@ -70,7 +72,7 @@ export const CategoriesEditDialog: Component = () => {
     return new Set(parts.flatMap((part) => (part.ok ? [foldCardCategory(part.category)] : [])))
   })
   const suggestions = createMemo(() =>
-    (pendingCategoriesPrompt()?.suggestions ?? []).filter(
+    (pending()?.suggestions ?? []).filter(
       (category) => !draftCategories().has(foldCardCategory(category)),
     ),
   )
@@ -96,17 +98,17 @@ export const CategoriesEditDialog: Component = () => {
   }
 
   const save = (): void => {
-    const prompt = pendingCategoriesPrompt()
+    const prompt = pending()
     const result = parsed()
     if (!prompt || !result.ok) return
-    closeCategoriesPrompt()
+    close()
     prompt.onSave(result.categories)
   }
 
   return (
     <Modal
-      open={pendingCategoriesPrompt() !== null}
-      onClose={closeCategoriesPrompt}
+      open={pending() !== null}
+      onClose={close}
       size="md"
       panelClass="modal-panel--prompt text-prompt categories-prompt"
       onOpen={() => focusAndSelectOnOpen(() => inputRef)}
@@ -218,7 +220,7 @@ export const CategoriesEditDialog: Component = () => {
         </Show>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={closeCategoriesPrompt}>
+        <button type="button" class="btn btn-secondary" onClick={close}>
           {t('ui.dialog.cancel')}
         </button>
         <button type="button" class="btn btn-primary" disabled={!canSave()} onClick={save}>

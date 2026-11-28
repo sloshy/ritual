@@ -11,11 +11,10 @@ export interface MoveTargetPickerProps {
 
 /**
  * A small modal listing the destinations for a card move (another list, or another
- * section of the current list) as buttons. Replaces the inline per-target menu
- * entries: the ⋯ context menu and the selection menus now show a single "Move to…"
- * item that opens this picker. Driven by the shared
- * {@link import('../list-view/move-prompt').pendingMovePrompt} singleton and rendered once at
- * each app root (gated by a `<Show>`), so it is always open while mounted.
+ * section of the current list) as buttons: the ⋯ context menu and the selection
+ * menus show a single "Move to…" item that opens this picker. Driven by the app's
+ * {@link import('../list-view/move-prompt').MOVE_PROMPT} request and rendered once
+ * at each app root (gated by a keyed `<Show>`), so it is always open while mounted.
  */
 export const MoveTargetPicker: Component<MoveTargetPickerProps> = (props) => {
   const t = useT()

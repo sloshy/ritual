@@ -13,6 +13,7 @@ import { CardSelectionContext, groupSelectionsBySource } from '../list-view/useC
 import { sameItems } from '../ui/equals'
 import { useSelectionCopy } from './useSelectionCopy'
 import { promptListMove } from '../list-view/move-prompt'
+import { PromptHostContext } from '../ui/prompt-host'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import { finishName } from '../list-view/printing-display'
@@ -82,6 +83,7 @@ export interface SelectionModalProps {
 export const SelectionModal: Component<SelectionModalProps> = (props) => {
   const t = useT()
   const store = useContext(CardSelectionContext)
+  const prompts = useContext(PromptHostContext)
   const [groupMode, setGroupMode] = createSignal<GroupMode>('order')
   // A memo, so the copy warnings below reset when the dialog opens or closes,
   // not on every change of scope.
@@ -312,7 +314,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                       // the selection, or edit mode may change before it resolves.
                       const { moveAll, moveTargets } = bulk()
                       const cards = selection().selected()
-                      promptListMove(moveTargets(), (dest) => {
+                      promptListMove(prompts, moveTargets(), (dest) => {
                         moveAll(dest, cards)
                         close()
                       })

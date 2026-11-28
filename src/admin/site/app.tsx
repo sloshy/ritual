@@ -11,12 +11,13 @@ import {
   Match,
 } from 'solid-js'
 import { type Page, RoutingContext, createRouting } from './routing'
-import { pendingPrintingPrompt } from '../../list-view/printing-prompt'
+import { PRINTING_PROMPT } from '../../list-view/printing-prompt'
 import { TradePrintingPicker } from '../../site/TradePrintingPicker'
-import { pendingMovePrompt, closeMovePrompt } from '../../list-view/move-prompt'
+import { MOVE_PROMPT } from '../../list-view/move-prompt'
 import { MoveTargetPicker } from '../../site/MoveTargetPicker'
 import { CardArtModal } from './components/CardArtModal'
-import { pendingCardArtPrompt, closeCardArtPrompt } from './card-art-prompt'
+import { CARD_ART_PROMPT } from './card-art-prompt'
+import { PromptOutlet } from '../../ui/PromptOutlet'
 import { Layout } from './components/Layout'
 import { AuthGuard } from './components/AuthGuard'
 import { NavigationGuardContext, createNavigationGuard } from '../../editor/navigation-guard'
@@ -194,31 +195,28 @@ function App() {
                 <ActivePage />
               </Show>
               {/* Shared picker for choosing a move destination (section or list). */}
-              <Show when={pendingMovePrompt()}>
-                {(prompt) => <MoveTargetPicker prompt={prompt()} onClose={closeMovePrompt} />}
-              </Show>
+              <PromptOutlet prompt={MOVE_PROMPT}>
+                {(prompt, close) => <MoveTargetPicker prompt={prompt} onClose={close} />}
+              </PromptOutlet>
 
-              {/* Custom-art dialog, opened from any editor's card context menu.
-                  Keyed: the form seeds its mode and value from the prompt at
-                  construction, so opening it for a second card has to remount
-                  it or the first card's reference would still be in the field. */}
-              <Show when={pendingCardArtPrompt()} keyed>
-                {(prompt) => <CardArtModal prompt={prompt} onClose={closeCardArtPrompt} />}
-              </Show>
+              {/* Custom-art dialog, opened from any editor's card context menu. */}
+              <PromptOutlet prompt={CARD_ART_PROMPT}>
+                {(prompt, close) => <CardArtModal prompt={prompt} onClose={close} />}
+              </PromptOutlet>
 
               {/* Shared printing picker for moving a printing-less card into a collection. */}
-              <Show when={pendingPrintingPrompt()}>
+              <PromptOutlet prompt={PRINTING_PROMPT}>
                 {(prompt) => (
                   <TradePrintingPicker
-                    cardName={prompt().cardName}
-                    printings={prompt().printings}
+                    cardName={prompt.cardName}
+                    printings={prompt.printings}
                     loading={false}
                     currency="usd"
-                    onSelect={(printing, finish) => prompt().onSelect(printing, finish)}
-                    onClose={() => prompt().onSkip()}
+                    onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
+                    onClose={() => prompt.onSkip()}
                   />
                 )}
-              </Show>
+              </PromptOutlet>
             </Layout>
           </RoutingContext>
         </NavigationGuardContext>

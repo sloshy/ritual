@@ -5,8 +5,8 @@ import {
   openCategoriesPrompt,
 } from '../../src/editor/card-categories-edit'
 import { categoryRenameError, recordWithoutCardNames } from '../../src/editor/category-edits'
-import { closeCategoriesPrompt, pendingCategoriesPrompt } from '../../src/editor/categories-prompt'
-import { resetDefaultCategories, setDefaultCategories } from '../../src/config/default-categories'
+import { CATEGORIES_PROMPT } from '../../src/editor/categories-prompt'
+import { fakePromptHost } from '../helpers/fake-prompt-host'
 import { categoriesOf, categoriesRecord as record } from '../helpers/card-categories'
 
 describe('categorySuggestions', () => {
@@ -75,21 +75,21 @@ describe('recordWithoutCardNames', () => {
 
 describe('openCategoriesPrompt', () => {
   test('seeds from the live record and offers vocabulary then configured defaults', () => {
-    setDefaultCategories(['Removal'])
+    const prompts = fakePromptHost([CATEGORIES_PROMPT])
     const saved: string[][] = []
     openCategoriesPrompt(
+      prompts,
       {
         categoriesRecord: () => record(['Ramp'], { 'Sol Ring': ['Ramp', 'Artifacts'] }),
         handleSetCategoriesFor: (_name, categories) => saved.push(categories),
       },
       'sol ring',
+      ['Removal'],
     )
-    const prompt = pendingCategoriesPrompt()
+    const prompt = prompts.pending(CATEGORIES_PROMPT)
     expect(prompt?.current).toEqual(['Ramp', 'Artifacts'])
     expect(prompt?.suggestions).toEqual(['Ramp', 'Artifacts', 'Removal'])
     prompt?.onSave(['Artifacts'])
     expect(saved).toEqual([['Artifacts']])
-    closeCategoriesPrompt()
-    resetDefaultCategories()
   })
 })

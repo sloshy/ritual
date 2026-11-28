@@ -1,54 +1,29 @@
 /**
- * "Find Other Printings" — module-level state and pure result-building logic.
+ * "Find Other Printings": the dialog's key and pure result-building logic.
  *
- * Any card surface (the read-view card modal, the editor context menu) can call
- * {@link openFindPrintings} with a card name; the app root renders a single
- * `FindPrintingsModal` (in `site/`) bound to
- * {@link findPrintingsRequest} that shows every copy of that card (matched by
- * front-face name, so double-sided printings like `Steam Vents // Steam Vents`
- * count) across every deck, collection, and wanted list, grouped by list.
+ * Any card surface (the read-view card modal, the editor context menu) opens
+ * {@link FIND_PRINTINGS_PROMPT} with a card name; the app root renders a single
+ * `FindPrintingsModal` (in `site/`) for it that shows every copy of that card
+ * (matched by front-face name, so double-sided printings like
+ * `Steam Vents // Steam Vents` count) across every deck, collection, and wanted
+ * list, grouped by list.
  *
  * The modal is only mounted on the public site — it needs the baked per-list
  * JSON — so callers shared with the admin app gate their entry point on
- * {@link findPrintingsAvailable}, which the modal registers while mounted.
+ * `prompts.offers(FIND_PRINTINGS_PROMPT)`.
  */
 
-import { type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
 import type { ListType } from '../list/list-type'
 import { listRefKey, type CombinedCardData, type CombinedListRef } from './combined-list'
 import { cardMatchKey, findMatchKey } from '../card/find-search'
+import { promptKey } from '../ui/prompt-host'
 
 export interface FindPrintingsRequest {
   cardName: string
 }
 
-const [request, setRequest] = createLatestSignal<FindPrintingsRequest | null>(null)
-
-/** The card currently being looked up across lists, or null when closed. */
-export const findPrintingsRequest: Accessor<FindPrintingsRequest | null> = request
-
-export function openFindPrintings(cardName: string): void {
-  setRequest({ cardName })
-}
-
-export function closeFindPrintings(): void {
-  setRequest(null)
-}
-
-const [available, setAvailable] = createLatestSignal(false)
-
-/**
- * Whether a mounted FindPrintingsModal will answer {@link openFindPrintings}.
- * Entry points in components shared with the admin app hide themselves when
- * this is false.
- */
-export const findPrintingsAvailable: Accessor<boolean> = available
-
-/** Called by the modal on mount/cleanup so availability tracks its lifetime. */
-export function setFindPrintingsAvailable(value: boolean): void {
-  setAvailable(value)
-}
+/** The Find Other Printings dialog's key. Only the public site offers it. */
+export const FIND_PRINTINGS_PROMPT = promptKey<FindPrintingsRequest>('find-printings')
 
 /**
  * One physical copy of the searched card. Deck lines carry their whole quantity

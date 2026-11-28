@@ -1,6 +1,9 @@
 import { test, expect } from '../helpers/test'
 import { enterEditMode, selectCard } from '../helpers/list-ui'
-import { mockPublicSiteMultiSelectLists } from '../helpers/mock-public-site'
+import {
+  mockPublicSiteBulkMoveToCollection,
+  mockPublicSiteMultiSelectLists,
+} from '../helpers/mock-public-site'
 
 /**
  * Moving a card to another list while editing on the public site. The fixture has
@@ -70,5 +73,58 @@ test.describe('Move to list (public editor)', () => {
     await expect(page.locator('.card-item')).toHaveCount(before - 1)
     await expect(page.locator('.card-item').first()).not.toContainText('Lightning Bolt')
     await expect(page.locator('.changes-badge')).toHaveText('1')
+  })
+})
+
+test.describe('Bulk move of printing-less cards into a collection (public editor)', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockPublicSiteBulkMoveToCollection(page)
+    await enterEditMode(page, '#/deck/bm-deck')
+  })
+
+  test('moving two printing-less cards in one bulk move asks for each in turn, the second picker showing only the second card', async ({
+    page,
+  }) => {
+    await selectCard(page, 0)
+    await selectCard(page, 1)
+    await page.locator('.toolbar .selection-menu-btn').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Move to list…' })
+      .click()
+    await page.locator('.move-picker-modal .move-picker-item', { hasText: 'BM Binder' }).click()
+
+    // The first card's picker: filter it down to one printing and pick that.
+    const picker = page.locator('.trade-picker-modal')
+    const title = picker.locator('.trade-picker-title')
+    await expect(title).toContainText('Mana Crypt')
+    await picker.locator('.printing-filter').fill('bbb')
+    await expect(picker.locator('.trade-picker-item')).toHaveCount(1)
+    await picker.locator('.trade-picker-item').click()
+    await picker.locator('.trade-picker-actions .btn-success').click()
+
+    // The second card's picker starts over: its own name, both of its printings
+    // under an empty filter, and nothing picked yet. The first request is closed
+    // and flushed before the second opens, so the picker remounts between cards
+    // whether or not its outlet is keyed; this pins the result as a regression
+    // guard, not the keying itself.
+    await expect(title).toContainText('Sol Ring')
+    await expect(title).not.toContainText('Mana Crypt')
+    await expect(picker.locator('.printing-filter')).toHaveValue('')
+    await expect(picker.locator('.trade-picker-item')).toHaveCount(2)
+    await expect(picker.locator('.trade-picker-item-selected')).toHaveCount(0)
+    await expect(picker.locator('.trade-picker-actions')).toHaveCount(0)
+
+    await picker.locator('.trade-picker-item', { hasText: 'DDD' }).click()
+    await picker.locator('.trade-picker-actions .btn-success').click()
+    await expect(picker).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+
+    // Each move carries the printing picked for its own card.
+    await page.locator('.btn-changes').click()
+    const items = page.locator('.changes-modal .change-item')
+    await expect(items).toHaveCount(2)
+    await expect(items.filter({ hasText: 'Mana Crypt' })).toContainText('BBB')
+    await expect(items.filter({ hasText: 'Sol Ring' })).toContainText('DDD')
   })
 })

@@ -42,6 +42,8 @@ Config that a built file or the server owns (enabled price stores, the default c
 
 A mounted component that must be visible to a store above it (the editor's header controls, a page's quote demand, the page's selection) registers in `onSettled` and unregisters in the returned cleanup. An accessor registered this way must not read anything derived from the store it registers with: a dependency loop never settles and prints no diagnostic.
 
+A dialog opened from plain code is a prompt-host request (`src/ui/prompt-host.ts`): its key is a module-scope `promptKey<T>()`, listed in the app's `createPromptHost([...])`, and its dialog is rendered by `<PromptOutlet>` at the app root or reads its request with `usePrompt` when it is mounted elsewhere. "Only one at a time" is `tryOpen`'s return value, never a `pending` read, and a request is never opened inside an action.
+
 Plain helper modules (resolvers, formatters, fetchers) do not reach for app state. They take what they need as arguments: a `DataConnection` for the backend, `PriceReads` for prices and quotes, the session cache, the `PromptHost`.
 
 ## Derive before you sync

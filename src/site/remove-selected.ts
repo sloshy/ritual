@@ -8,6 +8,7 @@ import {
 import { activeEditSession } from './editor/active-edit-session'
 import { appendEditSession } from './editor/edit-session-memory'
 import { printingForMove } from '../list-view/printing-prompt'
+import type { PromptHost } from '../ui/prompt-host'
 import {
   groupSelectionsBySource,
   moveCarryFor,
@@ -63,8 +64,13 @@ export function removeAllSelectedPublic(cards: SelectedCard[]): void {
  * {@link removeEventsFor}'s per-copy decomposition. Returns null if the required
  * printing prompt is skipped.
  */
-async function moveEventsFor(card: SelectedCard, dest: ListRef): Promise<ChangeEvent[] | null> {
+async function moveEventsFor(
+  prompts: PromptHost,
+  card: SelectedCard,
+  dest: ListRef,
+): Promise<ChangeEvent[] | null> {
   const printing = await printingForMove(
+    prompts,
     card.name,
     dest,
     {
@@ -103,7 +109,11 @@ async function moveEventsFor(card: SelectedCard, dest: ListRef): Promise<ChangeE
  * session so they apply when that list is next opened this page session. Cards
  * already on `dest`, or lacking a `sourceSlug` off-editor, are skipped.
  */
-export async function moveAllSelectedPublic(cards: SelectedCard[], dest: ListRef): Promise<void> {
+export async function moveAllSelectedPublic(
+  prompts: PromptHost,
+  cards: SelectedCard[],
+  dest: ListRef,
+): Promise<void> {
   const active = activeEditSession()
   for (const group of groupSelectionsBySource(cards)) {
     if (group.kind === dest.type && group.name === dest.name) continue
@@ -113,7 +123,7 @@ export async function moveAllSelectedPublic(cards: SelectedCard[], dest: ListRef
     }
     if (!group.slug) continue
     for (const card of group.cards) {
-      const events = await moveEventsFor(card, dest)
+      const events = await moveEventsFor(prompts, card, dest)
       if (events) appendEditSession(group.kind, group.slug, group.name, events)
     }
   }

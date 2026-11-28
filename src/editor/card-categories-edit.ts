@@ -7,8 +7,8 @@
  * precedent); it is not on the persistence fence.
  */
 
-import { defaultCategories } from '../config/default-categories'
-import { promptCardCategories } from './categories-prompt'
+import { CATEGORIES_PROMPT } from './categories-prompt'
+import type { PromptHost } from '../ui/prompt-host'
 import { foldCardCategory, hasCardCategory, type CardCategory } from '../card/card-categories'
 import {
   cardCategoriesOf,
@@ -66,12 +66,18 @@ export type CategoriesEditTarget = {
  * Seeded from the **live** record (what the user sees now); the *baseline* an
  * edit is compared against is the loaded one, inside `handleSetCategoriesFor`,
  * which is what makes "restore the original ⇒ record nothing" work.
+ * `defaultCategories` is the configured vocabulary, offered after the list's own.
  */
-export function openCategoriesPrompt(editor: CategoriesEditTarget, cardName: string): void {
+export function openCategoriesPrompt(
+  prompts: PromptHost,
+  editor: CategoriesEditTarget,
+  cardName: string,
+  defaultCategories: readonly CardCategory[],
+): void {
   const record = editor.categoriesRecord()
-  promptCardCategories({
+  prompts.open(CATEGORIES_PROMPT, {
     current: cardCategoriesOf(record, cardName),
-    suggestions: categorySuggestions(record, defaultCategories()),
+    suggestions: categorySuggestions(record, defaultCategories),
     onSave: (categories) => editor.handleSetCategoriesFor(cardName, categories),
   })
 }

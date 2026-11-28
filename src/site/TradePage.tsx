@@ -1,5 +1,14 @@
 import type { Accessor, Component } from 'solid-js'
-import { createSignal, createMemo, For, Show, createEffect, onSettled, onCleanup } from 'solid-js'
+import {
+  createSignal,
+  createMemo,
+  For,
+  Show,
+  createEffect,
+  onSettled,
+  onCleanup,
+  useContext,
+} from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -49,6 +58,7 @@ import {
   isAlreadyInRightList,
   tradePrice,
 } from './useTradeState'
+import { PromptHostContext } from '../ui/prompt-host'
 import { useStuck } from './useStuck'
 
 /**
@@ -104,6 +114,7 @@ interface TradePageProps {
 
 export const TradePage: Component<TradePageProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
   const tradeData = useTradeData({
     collections: () => props.collections(),
     decks: () => props.decks(),
@@ -279,7 +290,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
     }
     // Guarded: a keep-labeled collection entry confirms once before adding.
     // (Deck entries reach here too, but never carry labels, so they pass through.)
-    void addEntryToLeftGuarded(entry, props.currency)
+    void addEntryToLeftGuarded(prompts, entry, props.currency)
   }
 
   /** Every printing any wanted list asks for under this card name. */

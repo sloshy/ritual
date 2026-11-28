@@ -779,6 +779,40 @@ export async function mockPublicSiteCollectionsForLabels(page: Page): Promise<vo
   await fulfillJson(page, '**/collections/sale-binder.json', MOCK_SALE_BINDER_DETAIL)
 }
 
+// Two keep-labeled cards and nothing else, so both "+ Trade" buttons raise the
+// one-time keep confirmation.
+const MOCK_KEEP_BINDER_DETAIL = makeCollectionDetail({
+  name: 'Keep Binder',
+  entries: [
+    makeLabelEntry('Keep One', '8', 0, ['keep']),
+    makeLabelEntry('Keep Two', '9', 1, ['keep']),
+  ],
+  cards: {
+    'tst:8': makeLabelCard('Keep One', '8'),
+    'tst:9': makeLabelCard('Keep Two', '9'),
+  },
+  totalPrice: 2.0,
+})
+
+/** Mock one collection of two keep-labeled cards for the trade keep-guard. */
+export async function mockPublicSiteKeepBinder(page: Page): Promise<void> {
+  await fulfillJson(
+    page,
+    '**/index.json',
+    makeSiteIndex({
+      collections: [
+        makeCollectionSummary({
+          slug: 'keep-binder',
+          name: 'Keep Binder',
+          cardCount: 2,
+          totalPrice: 2.0,
+        }),
+      ],
+    }),
+  )
+  await fulfillJson(page, '**/collections/keep-binder.json', MOCK_KEEP_BINDER_DETAIL)
+}
+
 // ===== Collection with card tags =====
 
 /** One synthetic printing per tagged entry, keyed by a unique set:cn. */
@@ -3708,4 +3742,52 @@ export async function mockPublicSiteForSwap(page: Page): Promise<void> {
   await fulfillJson(page, '**/decks/swap-other.json', SWAP_OTHER_DECK)
   await fulfillJson(page, '**/collections/swap-binder.json', SWAP_BINDER)
   await fulfillJson(page, '**/wanted/swap-wants.json', SWAP_WANTS)
+}
+
+// ---- Bulk move into a collection ----
+// A deck of two printing-less cards and a collection to move them into. A
+// collection needs a concrete printing, so a bulk move asks for one card at a
+// time; each card has two printings, so a filter or a pick is visible state.
+const bulkMoveCrypt = (set: string): ScryfallCard =>
+  makeMockScryfallCard({ id: `crypt-${set}`, name: 'Mana Crypt', set, collector_number: '1' })
+const bulkMoveRing = (set: string): ScryfallCard =>
+  makeMockScryfallCard({ id: `ring-${set}`, name: 'Sol Ring', set, collector_number: '2' })
+const BULK_MOVE_CRYPTS = [bulkMoveCrypt('aaa'), bulkMoveCrypt('bbb')]
+const BULK_MOVE_RINGS = [bulkMoveRing('ccc'), bulkMoveRing('ddd')]
+
+/** Serve `bm-deck` (Mana Crypt and Sol Ring, both name-only) and the empty `bm-binder`. */
+export async function mockPublicSiteBulkMoveToCollection(page: Page): Promise<void> {
+  await fulfillJson(
+    page,
+    '**/index.json',
+    makeSiteIndex({
+      decks: [makeDeckSummary({ slug: 'bm-deck', name: 'BM Deck', cardCount: 2 })],
+      collections: [makeCollectionSummary({ slug: 'bm-binder', name: 'BM Binder' })],
+    }),
+  )
+  await fulfillJson(
+    page,
+    '**/decks/bm-deck.json',
+    makeDeckDetail({
+      deck: {
+        name: 'BM Deck',
+        sections: [
+          {
+            name: 'Main',
+            cards: [
+              { quantity: 1, name: 'Mana Crypt', cardId: 1 },
+              { quantity: 1, name: 'Sol Ring', cardId: 2 },
+            ],
+          },
+        ],
+      },
+      cards: { 'Mana Crypt': BULK_MOVE_CRYPTS[0]!, 'Sol Ring': BULK_MOVE_RINGS[0]! },
+      printings: { 'Mana Crypt': BULK_MOVE_CRYPTS, 'Sol Ring': BULK_MOVE_RINGS },
+    }),
+  )
+  await fulfillJson(
+    page,
+    '**/collections/bm-binder.json',
+    makeCollectionDetail({ name: 'BM Binder', entries: [] }),
+  )
 }

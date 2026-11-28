@@ -3,6 +3,11 @@ import type { ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../../list-view/useCardSelection'
 import { createI18nStore, I18nProvider } from '../../ui/i18n'
 import { bootAdminLocale } from './hooks/useAdminLocale'
+import { createPromptHost, PromptHostContext } from '../../ui/prompt-host'
+import { MOVE_PROMPT } from '../../list-view/move-prompt'
+import { PRINTING_PROMPT } from '../../list-view/printing-prompt'
+import { EDITOR_SHELL_PROMPTS } from '../../editor/shell-prompts'
+import { CARD_ART_PROMPT } from './card-art-prompt'
 
 /**
  * The admin app's root stores, created once and provided to the whole app.
@@ -12,14 +17,28 @@ import { bootAdminLocale } from './hooks/useAdminLocale'
  * The boot resolution runs before the store is created, so the sign-in screen,
  * which mounts long before `/api/config` can be read, already speaks the
  * remembered language.
+ *
+ * The prompt host offers the dialogs this app renders: `App` mounts the move,
+ * printing and custom-art dialogs, and each editor shell the tags and
+ * categories dialogs.
+ *
+ * The selection store holds the cards selected across the admin's list pages.
  */
 export function AdminProviders(props: ParentProps): JSX.Element {
   bootAdminLocale()
   const i18nStore = createI18nStore()
+  const prompts = createPromptHost([
+    MOVE_PROMPT,
+    PRINTING_PROMPT,
+    ...EDITOR_SHELL_PROMPTS,
+    CARD_ART_PROMPT,
+  ])
   const selection = createSelectionStore()
   return (
     <I18nProvider store={i18nStore}>
-      <CardSelectionContext value={selection}>{props.children}</CardSelectionContext>
+      <PromptHostContext value={prompts}>
+        <CardSelectionContext value={selection}>{props.children}</CardSelectionContext>
+      </PromptHostContext>
     </I18nProvider>
   )
 }

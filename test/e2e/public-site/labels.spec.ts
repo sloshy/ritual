@@ -3,6 +3,7 @@ import { type Page } from '@playwright/test'
 import {
   mockPublicSiteCollectionsForLabels,
   mockPublicSiteForTrade,
+  mockPublicSiteKeepBinder,
   mockPublicSiteProxyDeck,
 } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
@@ -235,6 +236,41 @@ test.describe('Trade keep-guard', () => {
     const row = page.locator('.trade-row', { hasText: 'Guarded Gem' })
     await expect(row).toHaveCount(1)
     await expect(row.locator('.label-keep-tag')).toBeVisible()
+    await expect(dialog(page)).toHaveCount(0)
+  })
+})
+
+test.describe('Trade keep-guard, two adds in one frame', () => {
+  const dialog = (page: Page) => page.locator('.modal-panel', { hasText: 'is marked "To keep"' })
+
+  test.beforeEach(async ({ page }) => {
+    await mockPublicSiteKeepBinder(page)
+    await page.goto('#/collection/keep-binder')
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+  })
+
+  test('two keep cards added with no task between the clicks raise one confirmation, for the first', async ({
+    page,
+  }) => {
+    // Both "+ Trade" clicks in one task: the second runs before the first
+    // request can have flushed, so only the host's own bookkeeping can see it.
+    await page.evaluate(() => {
+      const buttons = document.querySelectorAll<HTMLButtonElement>('.card-item .card-trade-btn')
+      if (buttons.length !== 2) throw new Error(`expected 2 trade buttons, saw ${buttons.length}`)
+      for (const button of buttons) button.click()
+    })
+    await expect(dialog(page)).toHaveCount(1)
+    await expect(dialog(page)).toContainText('Keep One')
+    await dialog(page).getByRole('button', { name: 'Add anyway' }).click()
+    await expect(dialog(page)).toHaveCount(0)
+
+    // In-app navigation keeps the trade board's state.
+    await page.evaluate(() => {
+      window.location.hash = '#/trade'
+    })
+    const rows = page.locator('.trade-col[data-side="left"] .trade-row')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('Keep One')
     await expect(dialog(page)).toHaveCount(0)
   })
 })

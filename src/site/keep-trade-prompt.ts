@@ -9,14 +9,14 @@
  *
  * Mechanics follow the two established patterns: the storage access is guarded
  * like `editor/edit-session-storage.ts` (private mode / disabled storage
- * degrades to "never acknowledged"), and the dialog is an imperative
- * module-level signal + promise like `printing-prompt.ts`, rendered once in the
- * public `app.tsx`. Trade-URL decoding writes the card signals directly and
- * never calls {@link confirmKeepAdd}, so restoring a shared trade stays silent.
+ * degrades to "never acknowledged"), and the dialog is a prompt-host request
+ * awaited as a promise like `printing-prompt.ts`, rendered once in the public
+ * `app.tsx`. Trade-URL decoding writes the card signals directly and never
+ * calls {@link confirmKeepAdd}, so restoring a shared trade stays silent.
  */
 
-import { createSignal, type Accessor } from 'solid-js'
 import type { CardLabel } from '../card/card-labels'
+import { promptKey, type PromptHost } from '../ui/prompt-host'
 
 const STORAGE_KEY = 'ritual:site:keep-trade-ack'
 
@@ -54,10 +54,8 @@ export interface KeepTradePrompt {
   onCancel: () => void
 }
 
-const [pending, setPending] = createSignal<KeepTradePrompt | null>(null)
-
-/** The keep-confirmation currently awaiting an answer, or null. */
-export const pendingKeepTradePrompt: Accessor<KeepTradePrompt | null> = pending
+/** The keep confirmation's key. Only the public site offers it. */
+export const KEEP_TRADE_PROMPT = promptKey<KeepTradePrompt>('keep-trade')
 
 /**
  * Gate one trade add on the keep confirmation. Resolves `true` immediately when
@@ -66,25 +64,27 @@ export const pendingKeepTradePrompt: Accessor<KeepTradePrompt | null> = pending
  * sets the forever flag — cancelling does not.
  */
 export function confirmKeepAdd(
+  prompts: PromptHost,
   cardName: string,
   labels: readonly CardLabel[] | undefined,
 ): Promise<boolean> {
   if (!labels?.includes('keep') || keepPromptAcknowledged()) return Promise.resolve(true)
-  // One dialog at a time: a second keep add while one is open would overwrite
-  // the pending prompt and leave its promise unresolved forever.
-  if (pending() !== null) return Promise.resolve(false)
   return new Promise((resolve) => {
-    setPending({
+    // One dialog at a time: a second keep add while one is showing (or was
+    // opened earlier in the same frame) must not replace it, which would leave
+    // the first promise unresolved forever. It resolves false instead.
+    const opened = prompts.tryOpen(KEEP_TRADE_PROMPT, {
       cardName,
       onConfirm: () => {
         acknowledgeKeepPrompt()
-        setPending(null)
+        prompts.close(KEEP_TRADE_PROMPT)
         resolve(true)
       },
       onCancel: () => {
-        setPending(null)
+        prompts.close(KEEP_TRADE_PROMPT)
         resolve(false)
       },
     })
+    if (!opened) resolve(false)
   })
 }

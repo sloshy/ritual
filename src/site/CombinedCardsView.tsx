@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
@@ -24,6 +24,7 @@ import {
   type SelectionSourceKind,
 } from '../list-view/useCardSelection'
 import { addSelectedCardToTrade, canAddSelectedCardToTrade } from './useSelectionTrade'
+import { PromptHostContext } from '../ui/prompt-host'
 import type { MetaEntry } from '../list-view/meta-entry'
 import type { CombinedCardData, NamedListRef } from '../list-view/combined-list'
 import { combinedGroupByOptions, type GroupByOption } from './list-page-options'
@@ -117,6 +118,7 @@ interface CombinedCardsViewProps extends SellModeProps {
  */
 export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
   const { locale } = useI18n()
   const [modalTile, setModalTile] = createSignal<CombinedCardData | null>(null)
 
@@ -203,7 +205,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
    * "+" on a tile neither requires nor disturbs one.
    */
   const addTileToTrade = (c: CombinedCardData): Promise<number> =>
-    addSelectedCardToTrade(c.selectedTile, {
+    addSelectedCardToTrade(prompts, c.selectedTile, {
       currency: props.currency,
       useScryfallImgUrls: props.useScryfallImgUrls,
     })

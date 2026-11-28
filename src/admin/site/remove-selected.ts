@@ -2,6 +2,7 @@ import type { SelectedCard } from '../../list-view/useCardSelection'
 import type { PrintingTuple } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
 import { promptForPrinting } from '../../list-view/printing-prompt'
+import type { PromptHost } from '../../ui/prompt-host'
 import { t } from '../../i18n/t'
 import type {
   RemoveCommitItem,
@@ -73,6 +74,7 @@ export async function removeSelectedAdmin(cards: SelectedCard[]): Promise<Remove
  * printing prompt is skipped is dropped. Returns null if every card was dropped.
  */
 async function selectionToMoveItems(
+  prompts: PromptHost,
   cards: SelectedCard[],
   dest: NamedListRef,
 ): Promise<SelectedMoveItem[]> {
@@ -83,7 +85,7 @@ async function selectionToMoveItems(
 
     let printing: PrintingTuple = {}
     if (dest.type === 'collection' && !(c.set && c.collectorNumber)) {
-      const picked = await promptForPrinting(c.name, c.printings ?? [])
+      const picked = await promptForPrinting(prompts, c.name, c.printings ?? [])
       if (!picked) continue
       printing = {
         set: picked.printing.set.toLowerCase(),
@@ -124,10 +126,11 @@ async function selectionToMoveItems(
 
 /** Move every selected card from its own list into `dest` via the atomic admin endpoint. */
 export async function moveSelectedAdmin(
+  prompts: PromptHost,
   cards: SelectedCard[],
   dest: NamedListRef,
 ): Promise<SelectedMoveResult> {
-  const moves = await selectionToMoveItems(cards, dest)
+  const moves = await selectionToMoveItems(prompts, cards, dest)
   if (moves.length === 0) {
     return {
       success: true,

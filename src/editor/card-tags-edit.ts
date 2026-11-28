@@ -20,7 +20,8 @@ import type { ApplyChange } from '../changes/apply-batch'
 import { normalizeCardTags, withCardTags, type CardTag } from '../card/card-tags'
 import { compareDisplay } from '../i18n/collate'
 import type { TagEditResult, UseCardChangesResult } from './useCardChanges'
-import { promptCardTags } from './tags-prompt'
+import { TAGS_PROMPT } from './tags-prompt'
+import type { PromptHost } from '../ui/prompt-host'
 import { tagEditInputs, type CardTagsEdit } from './tag-edits'
 
 /** The slice of an editor session a tag edit needs. */
@@ -112,8 +113,8 @@ export type BulkAddTagsParams = {
  * The baseline is re-read per target inside the batch, not taken from the
  * selection snapshot: an earlier target in the same batch may share the line.
  */
-export function bulkAddTags(params: BulkAddTagsParams): void {
-  promptCardTags({
+export function bulkAddTags(prompts: PromptHost, params: BulkAddTagsParams): void {
+  prompts.open(TAGS_PROMPT, {
     mode: 'add',
     current: undefined,
     suggestions: params.suggestions,

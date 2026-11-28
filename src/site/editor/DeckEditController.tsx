@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { type Accessor, Show, createMemo, createSignal } from 'solid-js'
+import { type Accessor, Show, createMemo, createSignal, useContext } from 'solid-js'
 import type { SellModeProps } from '../../list-view/sell-mode'
 import type { CardKingdomCards } from '../../list/site-data'
 import type { DeckData } from '../../list/deck'
@@ -22,7 +22,9 @@ import { bulkMoveToList, printingForMove, printingOf } from '../../list-view/pri
 import { promptListMove, promptSectionMove } from '../../list-view/move-prompt'
 import { promptCardLabels } from '../../list-view/label-prompt'
 import { promptCardLanguage } from '../../list-view/language-prompt'
-import { promptCardTags } from '../../editor/tags-prompt'
+import { TAGS_PROMPT } from '../../editor/tags-prompt'
+import { PromptHostContext } from '../../ui/prompt-host'
+import { defaultCategories } from '../../config/default-categories'
 import { openCategoriesPrompt } from '../../editor/card-categories-edit'
 import { holdsCardName } from '../../card/card-categories'
 import { bulkAddTags, tagSuggestions } from '../../editor/card-tags-edit'
@@ -129,6 +131,7 @@ export function useDeckEditController(
    */
   listLabels: Accessor<CardLabel[] | undefined>,
 ): DeckEditController {
+  const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useDeckCardData()
   /** The deck reducer with the deck's live default labels: every apply in this editor goes through it. */
   const applyDeck: ApplyChange<DeckData, ChangeInput> = (data, change, options) =>
@@ -316,6 +319,7 @@ export function useDeckEditController(
 
   const moveCardToList = (target: CardContextInfo, dest: ListRef) => {
     void printingForMove(
+      prompts,
       target.cardName,
       dest,
       printingOf(target),
@@ -389,7 +393,7 @@ export function useDeckEditController(
     },
     labelDefault: () => listLabels(),
     addTags: (cards, onApplied) =>
-      bulkAddTags({
+      bulkAddTags(prompts, {
         suggestions: tagSuggestions(editor.data()?.sections.flatMap((s) => s.cards) ?? []),
         targets: cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] })),
         liveTagsOf,
@@ -402,7 +406,7 @@ export function useDeckEditController(
       for (const c of cards) setCommanderFor(c.name)
     },
     moveToList: (cards, dest) =>
-      bulkMoveToList(cards, dest, (c, to, printing) =>
+      bulkMoveToList(prompts, cards, dest, (c, to, printing) =>
         emitMove(c.name, to, printing, c.cardIds[0], c.groupSize),
       ),
   }
@@ -488,6 +492,7 @@ type DeckEditorBodyProps = SellModeProps & {
 export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
   const ctrl = props.ctrl
   const editor = ctrl.editor
+  const prompts = useContext(PromptHostContext)
   return (
     <EditorShell
       listType="deck"
@@ -553,7 +558,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const target = menu()
                   ctrl.closeContextMenu()
                   // Deck-only choices: `proxy`, "Not a proxy" and "use list default".
-                  promptCardLabels('deck', ctrl.listLabels(), (state) =>
+                  promptCardLabels(prompts, 'deck', ctrl.listLabels(), (state) =>
                     ctrl.handleSetLabelFor(target.cardName, state, target.cardIds[0]),
                   )
                 }}
@@ -565,7 +570,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                     editor.data()?.sections.flatMap((s) => s.cards) ?? [],
                   )
                   ctrl.closeContextMenu()
-                  promptCardTags({
+                  prompts.open(TAGS_PROMPT, {
                     mode: 'edit',
                     current,
                     suggestions,
@@ -580,7 +585,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 onEditCategories={() => {
                   const target = menu()
                   ctrl.closeContextMenu()
-                  openCategoriesPrompt(editor, target.cardName)
+                  openCategoriesPrompt(prompts, editor, target.cardName, defaultCategories())
                 }}
                 onSetLanguage={() => {
                   const target = menu()
@@ -589,7 +594,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                     ? findDeckCardLanguage(d, target.cardName, target.cardIds[0])
                     : undefined
                   ctrl.closeContextMenu()
-                  promptCardLanguage(current, (language) =>
+                  promptCardLanguage(prompts, current, (language) =>
                     editor.handleSetLanguageFor(target.cardName, language, target.cardIds[0]),
                   )
                 }}
@@ -619,6 +624,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const current = d ? findDeckCardSection(d, target) : undefined
                   ctrl.closeContextMenu()
                   promptSectionMove(
+                    prompts,
                     editor.sectionOrder().filter((s) => s !== current),
                     (section) => editor.handleMoveCardToSection(target, section),
                     () => editor.promptNewSectionForCard(target),
@@ -628,7 +634,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 onMoveToList={() => {
                   const target = menu()
                   ctrl.closeContextMenu()
-                  promptListMove(editor.moveTargets(), (dest) =>
+                  promptListMove(prompts, editor.moveTargets(), (dest) =>
                     ctrl.handleMoveCardToList(target, dest),
                   )
                 }}

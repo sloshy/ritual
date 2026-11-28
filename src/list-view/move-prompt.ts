@@ -1,9 +1,8 @@
-import { type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
 import type { ListRef } from '../changes/change-event'
 import { listRefDisplay } from '../changes/change-message'
 import { t } from '../i18n/t'
 import { sectionDisplayNames } from '../list/deck-format'
+import { promptKey, type PromptHost } from '../ui/prompt-host'
 
 /**
  * One selectable destination in the move-target picker.
@@ -32,23 +31,15 @@ export interface MoveTargetPrompt {
   options: MoveTargetOption[]
 }
 
-const [pending, setPending] = createLatestSignal<MoveTargetPrompt | null>(null)
-
-/** The move-target choice currently awaiting the user, or null. */
-export const pendingMovePrompt: Accessor<MoveTargetPrompt | null> = pending
+/** The move-target picker's key. Both apps render it at their root. */
+export const MOVE_PROMPT = promptKey<MoveTargetPrompt>('move-target')
 
 /**
- * Open the shared move-target picker. The menus that used to list one entry per
- * destination now show a single "Move to…" item that opens this picker. Replaces
- * any prompt already open.
+ * Open the shared move-target picker: the menus show a single "Move to…" item
+ * that opens it. Replaces any prompt already open.
  */
-export function promptMoveTarget(prompt: MoveTargetPrompt): void {
-  setPending(prompt)
-}
-
-/** Dismiss the move-target picker without choosing. */
-export function closeMovePrompt(): void {
-  setPending(null)
+export function promptMoveTarget(prompts: PromptHost, prompt: MoveTargetPrompt): void {
+  prompts.open(MOVE_PROMPT, prompt)
 }
 
 /**
@@ -56,8 +47,12 @@ export function closeMovePrompt(): void {
  * with {@link listRefDisplay}; picking one invokes `onPick` with the exact target
  * object that was passed in (generic, so slug-bearing refs survive the round trip).
  */
-export function promptListMove<T extends ListRef>(targets: T[], onPick: (dest: T) => void): void {
-  promptMoveTarget({
+export function promptListMove<T extends ListRef>(
+  prompts: PromptHost,
+  targets: readonly T[],
+  onPick: (dest: T) => void,
+): void {
+  promptMoveTarget(prompts, {
     title: t('site.move.toListTitle'),
     options: targets.map((dest) => ({
       label: listRefDisplay(dest),
@@ -71,12 +66,13 @@ export function promptListMove<T extends ListRef>(targets: T[], onPick: (dest: T
  * the given section names plus a trailing "New section…" entry that invokes `onNew`.
  */
 export function promptSectionMove(
-  sections: string[],
+  prompts: PromptHost,
+  sections: readonly string[],
   onPick: (section: string) => void,
   onNew: () => void,
 ): void {
   const labels = sectionDisplayNames(sections)
-  promptMoveTarget({
+  promptMoveTarget(prompts, {
     title: t('site.move.toSectionTitle'),
     options: [
       ...sections.map((section, index) => ({

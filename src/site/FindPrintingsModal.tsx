@@ -1,5 +1,5 @@
 import type { Accessor, Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, onCleanup, onSettled, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, For, Show } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { useT } from '../ui/i18n'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -14,12 +14,11 @@ import { requestCardNav } from './card-nav'
 import {
   type FindPrintingsCopy,
   type FindPrintingsGroup,
+  FIND_PRINTINGS_PROMPT,
   buildFindPrintingsGroups,
-  closeFindPrintings,
   countFindPrintingsCopies,
-  findPrintingsRequest,
-  setFindPrintingsAvailable,
 } from '../list-view/find-printings'
+import { usePrompt } from '../ui/prompt-host'
 import {
   type LoadedListDetail,
   type NamedListRef,
@@ -51,17 +50,14 @@ export interface FindPrintingsModalProps {
  * The "Find Other Printings" dialog: every copy of one card across every list,
  * grouped by list, viewable as a binder grid or a list with hover previews.
  * Clicking a copy closes the dialog and navigates to that copy in its list.
- * Rendered once at the app root and driven by {@link findPrintingsRequest}.
+ * Rendered once at the app root and driven by the app's
+ * {@link FIND_PRINTINGS_PROMPT} request.
  */
 export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) => {
   const t = useT()
+  const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
   const [loading, setLoading] = createSignal(false)
-
-  onSettled(() => {
-    setFindPrintingsAvailable(true)
-    return () => setFindPrintingsAvailable(false)
-  })
 
   // Lazily load every list's detail JSON on the first lookup, then keep it for
   // the session (the component outlives page navigation). Waits until the site
@@ -70,7 +66,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   onCleanup(() => loadController?.abort())
 
   createEffect(
-    (): NamedListRef[] => (findPrintingsRequest() && !loaded() ? props.lists() : []),
+    (): NamedListRef[] => (request() && !loaded() ? props.lists() : []),
     (refs) => {
       // `loading` is read in the untracked apply phase: the effect only guards
       // on it, and tracking it would re-run the load when it starts.
@@ -104,7 +100,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   })
 
   const groups = createMemo<FindPrintingsGroup[]>(() => {
-    const req = findPrintingsRequest()
+    const req = request()
     if (!req) return []
     return buildFindPrintingsGroups(allCards(), req.cardName, props.current())
   })
@@ -113,10 +109,9 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
 
   // Hover preview for the list view, rendered in the Modal's overlay slot so it
   // escapes the panel's overflow clipping (same pattern as SelectionModal).
-  const { tooltip, tooltipPos, tooltipRef, setTooltip } = useTooltip()
-  createEffect(findPrintingsRequest, (request) => {
-    if (!request) setTooltip(null)
-  })
+  // A close or a new request hides it: the row under the pointer is gone, so
+  // no mouseleave will.
+  const { tooltip, tooltipPos, tooltipRef, setTooltip } = useTooltip({ resetOn: [request] })
 
   const handlePick = (group: FindPrintingsGroup, copy: FindPrintingsCopy): void => {
     const tile = copy.tile
@@ -126,19 +121,19 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       cardId: tile.selectedTile.cardIds[0],
       name: tile.name,
     })
-    closeFindPrintings()
+    close()
     // Already viewing the list: the pending nav is consumed in place.
     if (!group.isCurrent) window.location.hash = listHref(group.kind, group.slug)
   }
 
   return (
     <Modal
-      open={Boolean(findPrintingsRequest())}
-      onClose={closeFindPrintings}
+      open={Boolean(request())}
+      onClose={close}
       size="xl"
       panelClass="find-printings-modal"
       aria-label={t('site.findPrintings.aria', {
-        name: findPrintingsRequest()?.cardName ?? t('site.findPrintings.unknownCard'),
+        name: request()?.cardName ?? t('site.findPrintings.unknownCard'),
       })}
       overlay={
         <TooltipOverlay
@@ -152,13 +147,13 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       <div class="find-printings-header">
         <div class="find-printings-heading">
           <span class="find-printings-title">{t('site.findPrintings.title')}</span>
-          <span class="find-printings-card-name">{findPrintingsRequest()?.cardName}</span>
+          <span class="find-printings-card-name">{request()?.cardName}</span>
         </div>
         <button
           type="button"
           class="find-printings-close"
           aria-label={t('ui.dialog.close')}
-          onClick={closeFindPrintings}
+          onClick={close}
         >
           ×
         </button>

@@ -17,6 +17,7 @@ import { addSelectionToTrade } from './useSelectionTrade'
 import { promptListMove, promptSectionMove } from '../list-view/move-prompt'
 import { promptCardLabels } from '../list-view/label-prompt'
 import { promptCardLanguage } from '../list-view/language-prompt'
+import { PromptHostContext } from '../ui/prompt-host'
 import { supportsAnyLabels, type CardLabel, type CardLabelTarget } from '../card/card-labels'
 import type { ListType } from '../list/list-type'
 import { displayLanguage, type CardLanguage } from '../card/card-language'
@@ -177,6 +178,7 @@ type LabelAction = {
 const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
   const t = useT()
   const store = useContext(CardSelectionContext)
+  const prompts = useContext(PromptHostContext)
   const copy = useSelectionCopy(() => props.selection.selected())
   // "Remove a copy" (decrement) is only meaningful when at least one selected tile
   // represents more than one copy; for single-copy tiles it duplicates "Remove from
@@ -226,7 +228,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
     // selection afterward doesn't race the in-flight prompts.
     const cards = props.selection.selected()
     props.onClose()
-    await addSelectionToTrade(cards, {
+    await addSelectionToTrade(prompts, cards, {
       currency: props.currency,
       useScryfallImgUrls: props.useScryfallImgUrls ?? false,
     })
@@ -314,7 +316,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
                     const apply = setLanguage()
                     const current = commonSelectionLanguage(props.selection.selected())
                     props.onClose()
-                    promptCardLanguage(current, apply)
+                    promptCardLanguage(prompts, current, apply)
                   }}
                 >
                   {t('site.selection.setLanguage')}
@@ -364,7 +366,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
                     // and the picker's callback runs after that.
                     const { type, listDefault, setLabel } = action()
                     props.onClose()
-                    promptCardLabels(type, listDefault, setLabel)
+                    promptCardLabels(prompts, type, listDefault, setLabel)
                   }}
                 >
                   {t('site.selection.setLabel')}
@@ -386,6 +388,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
               onClick={() => {
                 props.onClose()
                 promptSectionMove(
+                  prompts,
                   actions().sections(),
                   (section) => actions().moveToSection(section),
                   actions().promptNewSection,
@@ -401,7 +404,9 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
                 class="selection-menu-item"
                 onClick={() => {
                   props.onClose()
-                  promptListMove(actions().moveTargets(), (dest) => actions().moveToList(dest))
+                  promptListMove(prompts, actions().moveTargets(), (dest) =>
+                    actions().moveToList(dest),
+                  )
                 }}
               >
                 {t('site.selection.moveToList')}
@@ -462,7 +467,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
                   const { moveAll, moveTargets } = bulk()
                   const cards = props.selection.selected()
                   props.onClose()
-                  promptListMove(moveTargets(), (dest) => moveAll(dest, cards))
+                  promptListMove(prompts, moveTargets(), (dest) => moveAll(dest, cards))
                 }}
               >
                 {t('site.selection.moveAllToList')}

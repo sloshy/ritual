@@ -1,8 +1,10 @@
 import type { JSX } from '@solidjs/web'
+import { useContext } from 'solid-js'
 import type { CollectionCardEntry } from '../../list/site-data'
 import type { CardLabel } from '../../card/card-labels'
 import { CollectionPage } from '../CollectionPage'
 import { promptCardLabels } from '../../list-view/label-prompt'
+import { PromptHostContext } from '../../ui/prompt-host'
 import { setLabelsForCards } from '../../editor/collection-labels'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
 import type { FlatBulkEdit } from '../../editor/flat-list-controller'
@@ -31,6 +33,7 @@ type CollectionEditorBodyProps = Omit<
  */
 export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Element {
   const ctrl = props.ctrl
+  const prompts = useContext(PromptHostContext)
 
   const bulkEdit: FlatBulkEdit = {
     ...ctrl.bulkEdit,
@@ -58,7 +61,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
       }}
       onSwapPrinting={(target) => ctrl.openSwapPrintings([target])}
       onSetLabel={(target) =>
-        promptCardLabels('collection', ctrl.listLabels(), (state) =>
+        promptCardLabels(prompts, 'collection', ctrl.listLabels(), (state) =>
           setLabelsForCards(
             ctrl.editor,
             [{ cardName: target.cardName, cardIds: target.cardIds }],

@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { compareData, compareDisplay } from '../i18n/collate'
 import type { ScryfallCard } from '../scryfall/types'
@@ -16,7 +16,8 @@ import { languageBadge, scryfallCardLanguage } from '../card/card-language'
 import { rarityName } from './printing-display'
 import { cardPricelessMarkerText } from './priceless'
 import { useT } from '../ui/i18n'
-import { findPrintingsAvailable, openFindPrintings } from './find-printings'
+import { FIND_PRINTINGS_PROMPT } from './find-printings'
+import { PromptHostContext } from '../ui/prompt-host'
 import { sameItems } from '../ui/equals'
 // The one shared declaration: this component renders every page's meta table, so a
 // local copy could only ever drift from the tables it is handed.
@@ -67,6 +68,7 @@ interface CardModalProps {
 
 export const CardModal: Component<CardModalProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
 
   // Sub-view state lives in this (always-mounted) scope, so it persists across
   // open/close cycles and when the displayed card changes while the modal stays
@@ -445,11 +447,11 @@ export const CardModal: Component<CardModalProps> = (props) => {
                     {t('site.cardModal.otherPrintingsButton', { count: props.printings.length })}
                   </button>
                 </Show>
-                {/* Cross-list printing lookup; hidden where no FindPrintingsModal
-                    is mounted (the admin app). */}
+                {/* Cross-list printing lookup; hidden where the app offers no
+                    FindPrintingsModal (the admin app). */}
                 <Show
                   when={
-                    findPrintingsAvailable()
+                    prompts.offers(FIND_PRINTINGS_PROMPT)
                       ? (props.card?.name ?? props.cardName ?? undefined)
                       : undefined
                   }
@@ -457,7 +459,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
                   {(name) => (
                     <button
                       onClick={() => {
-                        openFindPrintings(name())
+                        prompts.open(FIND_PRINTINGS_PROMPT, { cardName: name() })
                         props.onClose()
                       }}
                     >

@@ -15,6 +15,7 @@ import {
 import { resolveCardThumbnailUrl } from '../card/image-sources'
 import { pickedPrintingLanguage, promptForPrinting } from '../list-view/printing-prompt'
 import { confirmKeepAdd } from './keep-trade-prompt'
+import type { PromptHost } from '../ui/prompt-host'
 
 /**
  * Bulk "Add to Trade" for a card selection, shared by the per-list toolbar menu
@@ -180,6 +181,7 @@ export type TradeAddOptions = {
  * instead of the count.
  */
 export async function addSelectionToTrade(
+  prompts: PromptHost,
   cards: SelectedCard[],
   { currency, useScryfallImgUrls, toastName }: TradeAddOptions,
 ): Promise<number> {
@@ -196,12 +198,13 @@ export async function addSelectionToTrade(
     // serializes with the printing prompts below, and the first confirmation in
     // a batch acknowledges the dialog for the rest (the decided semantics).
     // Wanted cards go to the *receiving* side and never carry labels.
-    if (card.sourceKind !== 'wanted' && !(await confirmKeepAdd(card.name, card.labels))) continue
+    if (card.sourceKind !== 'wanted' && !(await confirmKeepAdd(prompts, card.name, card.labels)))
+      continue
     if (cardHasPrinting(card)) {
       noteAdd(addCopies(tradeEntryFor(card), card.quantity, currency), card.scryfallCard)
       continue
     }
-    const picked = await promptForPrinting(card.name, card.printings ?? [])
+    const picked = await promptForPrinting(prompts, card.name, card.printings ?? [])
     if (!picked) continue
     const entry: TradeSearchEntry = {
       ...tradeEntryFor(card),
@@ -243,8 +246,12 @@ export function canAddSelectedCardToTrade(card: SelectedCard): boolean {
  * and toasts the card name like the single-list pages do.
  */
 export function addSelectedCardToTrade(
+  prompts: PromptHost,
   card: SelectedCard,
   options: Omit<TradeAddOptions, 'toastName'>,
 ): Promise<number> {
-  return addSelectionToTrade([{ ...card, quantity: 1 }], { ...options, toastName: card.name })
+  return addSelectionToTrade(prompts, [{ ...card, quantity: 1 }], {
+    ...options,
+    toastName: card.name,
+  })
 }

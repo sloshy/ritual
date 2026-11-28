@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { applyCardTagsEdit, bulkAddTags, tagSuggestions } from '../../src/editor/card-tags-edit'
 import { tagEditInputs } from '../../src/editor/tag-edits'
-import { closeTagsPrompt, pendingTagsPrompt } from '../../src/editor/tags-prompt'
+import { TAGS_PROMPT } from '../../src/editor/tags-prompt'
 import type { CardTag } from '../../src/card/card-tags'
 import { useCardChanges } from '../../src/editor/useCardChanges'
 import { applyChangeToCollection } from '../../src/changes/collection-changes'
 import type { CollectionCardEntry } from '../../src/list/site-data'
 import { makeCollectionEntry } from '../test-utils'
+import { fakePromptHost } from '../helpers/fake-prompt-host'
 
 /**
  * The shared body behind "Edit Tags…": the live-data inputs a tag edit turns
@@ -100,7 +101,8 @@ describe('bulkAddTags', () => {
   test("opens the dialog in add mode and unions onto each target's live tags on save", () => {
     const calls: SetTagsCall[] = []
     let applied = 0
-    bulkAddTags({
+    const prompts = fakePromptHost([TAGS_PROMPT])
+    bulkAddTags(prompts, {
       suggestions: ['ramp', 'staple'],
       targets: [
         { cardName: 'Sol Ring', cardId: 1 },
@@ -118,7 +120,7 @@ describe('bulkAddTags', () => {
       onApplied: () => applied++,
     })
 
-    const prompt = pendingTagsPrompt()
+    const prompt = prompts.pending(TAGS_PROMPT)
     expect(prompt?.mode).toBe('add')
     expect(prompt?.current).toBeUndefined()
     expect(prompt?.suggestions).toEqual(['ramp', 'staple'])
@@ -136,6 +138,5 @@ describe('bulkAddTags', () => {
     ])
     expect(calls[2]?.cardId).toBeUndefined()
     expect(applied).toBe(1)
-    closeTagsPrompt()
   })
 })

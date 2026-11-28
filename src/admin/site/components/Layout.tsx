@@ -29,6 +29,7 @@ import {
   type SelectionBulkActions,
 } from '../../../list-view/useCardSelection'
 import { moveSelectedAdmin, removeSelectedAdmin } from '../remove-selected'
+import { PromptHostContext } from '../../../ui/prompt-host'
 import { useAdminLists, listInfosToNamedRefs } from '../move-targets'
 import type { DroppedNote } from '../../../list/move-staging'
 import { apiMessage } from '../../../api/result'
@@ -116,6 +117,7 @@ function NoticeDialog(props: NoticeDialogProps): JSX.Element {
 
 export const Layout: ParentComponent<LayoutProps> = (props) => {
   const t = useT()
+  const prompts = useContext(PromptHostContext)
   const tKey = useTKey()
   const [menuOpen, setMenuOpen] = createSignal(false)
   // The header's store picker and the navbar selection surfaces share the
@@ -201,7 +203,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   }
 
   const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => {
-    void moveSelectedAdmin(cards, dest).then((res) => {
+    void moveSelectedAdmin(prompts, cards, dest).then((res) => {
       if (!res.success) {
         setNotice({
           title: 'admin.layout.actionFailedTitle',

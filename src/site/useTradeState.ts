@@ -6,6 +6,7 @@ import { getCardPriceForFinish } from '../pricing/price-currency'
 import { resolveTradeFinish } from './trade-finish'
 import { displayLanguage } from '../card/card-language'
 import { confirmKeepAdd } from './keep-trade-prompt'
+import type { PromptHost } from '../ui/prompt-host'
 import { cardPricelessReason, isPricelessCard, type PricelessCard } from '../list-view/priceless'
 import { sameCardLabels } from '../card/card-labels'
 
@@ -190,10 +191,11 @@ export function addEntryToLeft(entry: TradeSearchEntry, currency: PriceCurrency)
  * prompt (URL decode writes the signal directly and bypasses both).
  */
 export async function addEntryToLeftGuarded(
+  prompts: PromptHost,
   entry: TradeSearchEntry,
   currency: PriceCurrency,
 ): Promise<boolean> {
-  if (!(await confirmKeepAdd(entry.name, entry.labels))) return false
+  if (!(await confirmKeepAdd(prompts, entry.name, entry.labels))) return false
   return addEntryToLeft(entry, currency)
 }
 

@@ -218,6 +218,8 @@ release changes a file format or a generated file, it ships the change as a
   began.
 - In the public site's Selected Cards dialog, removing a card with its preview image showing no
   longer leaves the image on screen.
+- On the public site, adding two "To keep" cards to a trade at once asks about the first one.
+  Before, the second confirmation replaced the first, which was then never answered.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you

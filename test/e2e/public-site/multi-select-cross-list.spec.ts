@@ -436,12 +436,19 @@ test.describe('Cross-list multi-select', () => {
     const rows = modal.locator('.selection-modal-row')
     await expect(rows).toHaveCount(2)
 
-    // The last row, so no other row slides under the pointer once it goes.
-    await rows.last().hover()
+    // The pointer rests on the bottom edge of the last row, and the remove
+    // button is pressed from the keyboard, so the pointer never moves: once the
+    // row goes and the centred dialog shrinks, the surviving row ends above the
+    // pointer and cannot raise a preview of its own.
+    const lastRow = rows.last()
+    const box = await lastRow.boundingBox()
+    if (box === null) throw new Error('the last selected-cards row has no box')
+    await lastRow.hover({ position: { x: 24, y: box.height - 2 } })
     await expect(page.locator('.selection-modal-tooltip.visible')).toBeVisible()
 
     // The row goes from under the pointer, so no mouseleave ever fires for it.
-    await rows.last().locator('.selection-modal-row-remove').click()
+    await lastRow.locator('.selection-modal-row-remove').focus()
+    await page.keyboard.press('Enter')
     await expect(rows).toHaveCount(1)
     await expect(modal).toBeVisible()
     await expect(rows.locator('.selection-modal-row-name')).toHaveText('Lightning Bolt')

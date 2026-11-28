@@ -10,7 +10,8 @@ import {
   parseCardTagsInput,
   type CardTag,
 } from '../../card/card-tags'
-import { closeTagsPrompt, pendingTagsPrompt } from '../tags-prompt'
+import { TAGS_PROMPT } from '../tags-prompt'
+import { usePrompt } from '../../ui/prompt-host'
 
 /**
  * The "Edit Tags…" dialog: one text field holding the card's whole tag set
@@ -20,24 +21,25 @@ import { closeTagsPrompt, pendingTagsPrompt } from '../tags-prompt'
  * an empty field clears every tag. The same dialog serves the selection menu's
  * "Add Tag…" (`mode: 'add'`): its heading and hint say the tags are added on
  * top of what each card has, and an empty field cannot be saved. Rendered once
- * per editor shell, driven by the `tags-prompt` singleton.
+ * per editor shell, driven by the app's {@link TAGS_PROMPT} request.
  */
 export const TagsEditDialog: Component = () => {
   let inputRef: HTMLInputElement | undefined
   const t = useT()
+  const { pending, close } = usePrompt(TAGS_PROMPT)
   // The draft: derived from the request itself rather than from the modal's
   // open transition (a request that *replaces* one already open never re-opens
   // the modal, and the field must still show the new card's tags), and written
   // by typing. A closed prompt keeps the last draft through the closing fade.
   const [value, setValue] = createSignal<string>((previous) => {
-    const prompt = pendingTagsPrompt()
+    const prompt = pending()
     return prompt ? formatCardTags(prompt.current) : (previous ?? '')
   })
 
   const parsed = createMemo(() => parseCardTagsInput(value()))
   // `add` mode falls back to `edit` while the prompt is null so the closing
   // transition never flips the heading or hint mid-fade.
-  const isAdd = () => pendingTagsPrompt()?.mode === 'add'
+  const isAdd = () => pending()?.mode === 'add'
   // An empty set is a legitimate `edit` (clear every tag) but a no-op `add`.
   const canSave = () => {
     const result = parsed()
@@ -61,7 +63,7 @@ export const TagsEditDialog: Component = () => {
     return new Set(parts.flatMap((part) => (part.ok ? [part.tag] : [])))
   })
   const suggestions = createMemo(() =>
-    (pendingTagsPrompt()?.suggestions ?? []).filter((tag) => !draftTags().has(tag)),
+    (pending()?.suggestions ?? []).filter((tag) => !draftTags().has(tag)),
   )
 
   const appendTag = (tag: CardTag): void => {
@@ -81,17 +83,17 @@ export const TagsEditDialog: Component = () => {
   // One gate for the button and the Enter key: `canSave` subsumes `result.ok`,
   // and the `result.ok` read here only narrows the union for `result.tags`.
   const save = (): void => {
-    const prompt = pendingTagsPrompt()
+    const prompt = pending()
     const result = parsed()
     if (!prompt || !canSave() || !result.ok) return
-    closeTagsPrompt()
+    close()
     prompt.onSave(result.tags)
   }
 
   return (
     <Modal
-      open={pendingTagsPrompt() !== null}
-      onClose={closeTagsPrompt}
+      open={pending() !== null}
+      onClose={close}
       size="md"
       panelClass="modal-panel--prompt text-prompt tags-prompt"
       onOpen={() => focusAndSelectOnOpen(() => inputRef)}
@@ -150,7 +152,7 @@ export const TagsEditDialog: Component = () => {
         </Show>
       </div>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={closeTagsPrompt}>
+        <button type="button" class="btn btn-secondary" onClick={close}>
           {t('ui.dialog.cancel')}
         </button>
         <button type="button" class="btn btn-primary" disabled={!canSave()} onClick={save}>

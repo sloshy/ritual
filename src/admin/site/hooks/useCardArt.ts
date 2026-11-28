@@ -1,4 +1,4 @@
-import { createMemo, createSignal, type Accessor } from 'solid-js'
+import { createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import type { CardArtRecord, CardArtRef } from '../../../list/card-art'
 import { cardArtRefsFrom, type CardArtRefs } from '../../../editor/card-art-view'
 import { createLatestSignal } from '../../../ui/latest-signal'
@@ -14,7 +14,8 @@ import {
 import type { SaveEffect } from '../../../changes/save-effects'
 import type { EditorStatusActions } from '../../../editor/useEditorStatus'
 import type { ListType } from '../../../list/list-type'
-import { promptCardArt } from '../card-art-prompt'
+import { CARD_ART_PROMPT } from '../card-art-prompt'
+import { PromptHostContext } from '../../../ui/prompt-host'
 import { putCardArt } from '../editor-backend'
 import type { ApiActionMessage } from '../../../api/result'
 import { nestSync, syncMessage, type SyncText } from '../../../sync/message'
@@ -87,6 +88,7 @@ function heldMessageParam(message: ApiActionMessage): SyncText {
 }
 
 export function useCardArt(type: ListType): UseCardArtResult {
+  const prompts = useContext(PromptHostContext)
   // The list as it is on disk, and the session's staged edits over it. Kept
   // apart so an undo can drop a staged edit and reveal what the file holds.
   // Latest-valued: staging reads back what it just wrote (an add's undo record)
@@ -150,7 +152,7 @@ export function useCardArt(type: ListType): UseCardArtResult {
       // route refuses an id the list does not hold. The dialog says so and the
       // edit joins the staged ones instead.
       const staged = !savedIds.has(cardId)
-      promptCardArt({
+      prompts.open(CARD_ART_PROMPT, {
         listType: type,
         slug: listSlug,
         cardId,

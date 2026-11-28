@@ -1,10 +1,11 @@
-import { type Component, createMemo, Show } from 'solid-js'
+import { type Component, createMemo, Show, useContext } from 'solid-js'
 import type { Finish } from '../../card/finish-condition'
 import type { ScryfallCard } from '../../scryfall/types'
 import type { ListRef } from '../../changes/change-event'
 import { useAnchoredMenu } from '../../ui/useAnchoredMenu'
 import { useT } from '../../ui/i18n'
-import { findPrintingsAvailable, openFindPrintings } from '../../list-view/find-printings'
+import { FIND_PRINTINGS_PROMPT } from '../../list-view/find-printings'
+import { PromptHostContext } from '../../ui/prompt-host'
 
 const MENU_WIDTH = 180
 
@@ -90,6 +91,7 @@ export const CardContextMenu: Component<CardContextMenuProps> = (props) => {
   })
 
   const t = useT()
+  const prompts = useContext(PromptHostContext)
 
   const supportsFoil = createMemo(() => props.card?.finishes?.includes('foil') ?? false)
   const supportsNonfoil = createMemo(() => props.card?.finishes?.includes('nonfoil') ?? false)
@@ -231,16 +233,16 @@ export const CardContextMenu: Component<CardContextMenuProps> = (props) => {
           {t('ui.cardMenu.moveToList')}
         </button>
       </Show>
-      {/* Cross-list printing lookup; hidden where no FindPrintingsModal is
-          mounted (the admin app). */}
-      <Show when={findPrintingsAvailable()}>
+      {/* Cross-list printing lookup; hidden where the app offers no
+          FindPrintingsModal (the admin app). */}
+      <Show when={prompts.offers(FIND_PRINTINGS_PROMPT)}>
         <button
           class="card-context-menu-item"
           onClick={() => {
             // Read the name before onClose unmounts the menu (and its props).
             const name = props.card?.name ?? props.cardName
             props.onClose()
-            openFindPrintings(name)
+            prompts.open(FIND_PRINTINGS_PROMPT, { cardName: name })
           }}
         >
           {t('ui.cardMenu.findInLists')}

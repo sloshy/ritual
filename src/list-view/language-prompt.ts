@@ -1,5 +1,5 @@
 /**
- * The card-language picker, reusing the shared move-target singleton
+ * The card-language picker, reusing the shared move-target picker
  * (`list-view/move-prompt.ts` / `site/MoveTargetPicker`) exactly like the label picker
  * (`list-view/label-prompt.ts`) does, so no new modal plumbing is needed. The option
  * list is {@link CARD_LANGUAGES} in canonical order — English first — with the
@@ -9,6 +9,7 @@
 import { promptMoveTarget } from './move-prompt'
 import { t } from '../i18n/t'
 import { currentLocale } from '../i18n/runtime'
+import type { PromptHost } from '../ui/prompt-host'
 import {
   CARD_LANGUAGES,
   displayLanguage,
@@ -23,13 +24,14 @@ import {
  * non-English card can be set back to a bare line.
  */
 export function promptCardLanguage(
+  prompts: PromptHost,
   current: CardLanguage | undefined,
   onPick: (language: CardLanguage) => void,
 ): void {
   const resolved = displayLanguage(current)
   // Plain `t()` rather than `useT()`: this is opened from an event handler, not
-  // rendered, and the picker it drives is a singleton outside any component.
-  promptMoveTarget({
+  // rendered, and the picker it drives is mounted at the app root.
+  promptMoveTarget(prompts, {
     title: t('ui.editor.setLanguageTitle'),
     options: CARD_LANGUAGES.map((code) => ({
       label:

@@ -1,17 +1,16 @@
-import { type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
 import type { Finish } from '../card/finish-condition'
 import type { ScryfallCard } from '../scryfall/types'
 import type { ListRef, PrintingTuple } from '../changes/change-event'
 import { scryfallCardLanguage, storedLanguage, type CardLanguage } from '../card/card-language'
 import type { SelectedCard } from './useCardSelection'
+import { promptKey, type PromptHost } from '../ui/prompt-host'
 
 /**
  * A sequential, one-at-a-time printing chooser shared by every flow that needs the
  * user to pin a name-only card to a specific printing: the bulk "Add to Trade"
  * (`addSelectionToTrade` in `site/useSelectionTrade`) and moving a
- * printing-less card into a printing-required list (a collection). The app renders
- * a single picker bound to {@link pendingPrintingPrompt}; callers await
+ * printing-less card into a printing-required list (a collection). Each app renders
+ * a single picker for {@link PRINTING_PROMPT}; callers await
  * {@link promptForPrinting}.
  */
 export interface SelectionPrintingPrompt {
@@ -23,10 +22,8 @@ export interface SelectionPrintingPrompt {
   onSkip: () => void
 }
 
-const [pendingPrompt, setPendingPrompt] = createLatestSignal<SelectionPrintingPrompt | null>(null)
-
-/** The card currently awaiting a printing choice, or null. */
-export const pendingPrintingPrompt: Accessor<SelectionPrintingPrompt | null> = pendingPrompt
+/** The printing picker's key. Both apps render it at their root. */
+export const PRINTING_PROMPT = promptKey<SelectionPrintingPrompt>('printing')
 
 export type PickedPrinting = { printing: ScryfallCard; finish: Finish }
 
@@ -36,19 +33,20 @@ export type PickedPrinting = { printing: ScryfallCard; finish: Finish }
  * prompts so several name-only cards are resolved one at a time.
  */
 export function promptForPrinting(
+  prompts: PromptHost,
   cardName: string,
   printings: ScryfallCard[],
 ): Promise<PickedPrinting | null> {
   return new Promise((resolve) => {
-    setPendingPrompt({
+    prompts.open(PRINTING_PROMPT, {
       cardName,
       printings,
       onSelect: (printing, finish) => {
-        setPendingPrompt(null)
+        prompts.close(PRINTING_PROMPT)
         resolve({ printing, finish })
       },
       onSkip: () => {
-        setPendingPrompt(null)
+        prompts.close(PRINTING_PROMPT)
         resolve(null)
       },
     })
@@ -77,6 +75,7 @@ export function pickedPrintingLanguage(printing: ScryfallCard): CardLanguage | u
  * language on the recorded printing.
  */
 export async function printingForMove(
+  prompts: PromptHost,
   cardName: string,
   dest: ListRef,
   current: PrintingTuple,
@@ -84,7 +83,7 @@ export async function printingForMove(
 ): Promise<PrintingTuple | null> {
   const hasPrinting = Boolean(current.set && current.collectorNumber)
   if (dest.type !== 'collection' || hasPrinting) return current
-  const picked = await promptForPrinting(cardName, printings)
+  const picked = await promptForPrinting(prompts, cardName, printings)
   if (!picked) return null
   return {
     set: picked.printing.set.toLowerCase(),
@@ -119,13 +118,20 @@ export function printingOf(card: PrintingFields): PrintingTuple {
  * Fire-and-forget: the prompts serialize themselves.
  */
 export function bulkMoveToList(
+  prompts: PromptHost,
   cards: SelectedCard[],
   dest: ListRef,
   emit: (card: SelectedCard, dest: ListRef, printing: PrintingTuple) => void,
 ): void {
   void (async () => {
     for (const c of cards) {
-      const printing = await printingForMove(c.name, dest, printingOf(c), c.printings ?? [])
+      const printing = await printingForMove(
+        prompts,
+        c.name,
+        dest,
+        printingOf(c),
+        c.printings ?? [],
+      )
       if (printing) emit(c, dest, printing)
     }
   })()

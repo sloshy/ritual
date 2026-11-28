@@ -1,8 +1,9 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, Show, useContext } from 'solid-js'
 import type { CardContextInfo } from '../list-view/card-context'
 import { CardContextMenu } from '../editor/components/CardContextMenu'
-import { findPrintingsAvailable } from '../list-view/find-printings'
+import { FIND_PRINTINGS_PROMPT } from '../list-view/find-printings'
+import { PromptHostContext } from '../ui/prompt-host'
 
 /** A read-mode menu target: the card plus the ⋯ button's anchor rect. */
 export interface ReadCardMenuTarget extends CardContextInfo {
@@ -21,13 +22,14 @@ export interface UseReadCardMenuResult {
  * The card ⋯ context menu for list pages *outside* edit mode. It carries no
  * edit actions — only the cross-list lookups (currently "Find other
  * printings") — so it is offered only where those are available: the public
- * site. The admin app mounts no FindPrintingsModal, leaving the menu empty,
+ * site. The admin app offers no FindPrintingsModal, leaving the menu empty,
  * so `enabled` reports false there and the tiles hide the ⋯ button.
  */
 export function useReadCardMenu(): UseReadCardMenuResult {
+  const prompts = useContext(PromptHostContext)
   const [target, setTarget] = createSignal<ReadCardMenuTarget | null>(null)
   return {
-    enabled: () => findPrintingsAvailable(),
+    enabled: () => prompts.offers(FIND_PRINTINGS_PROMPT),
     open: (info, rect) => setTarget({ ...info, anchorRect: rect }),
     element: () => (
       <Show when={target()}>
