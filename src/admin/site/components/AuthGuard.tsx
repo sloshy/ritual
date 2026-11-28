@@ -1,32 +1,42 @@
 import type { Component } from 'solid-js'
-import { createSignal, Show } from 'solid-js'
+import { action, createMemo, createSignal, Show } from 'solid-js'
 import { FlameIcon } from '../../../site/FlameIcon'
 import { useT } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
-import { readSyncMessage } from '../../../sync/message'
-import { isRecord } from '../../../util/json'
 import { useApiText } from '../api-text'
-import type { ApiActionMessage } from '../../../api/result'
+import { createNotice } from '../notice'
+import * as api from '../api'
+import { loginFailure, setupFailure } from '../auth-failure'
 import { MIN_PASSWORD_LENGTH, SETUP_TOKEN_PARAM } from '../../validation'
 import { COMMAND, commandLine } from '../../../util/cli-tokens'
 
-interface AuthGuardSetupProps {
-  onSetupComplete: () => void
-  onLogin?: undefined
-  isLogin?: undefined
-  totpEnabled?: undefined
+/** Which form the guard shows: create the first account, or sign in. */
+export type AuthMode = 'setup' | 'login'
+
+type AuthGuardProps = {
+  mode: AuthMode
+  /** Whether the server expects a second factor, so the code field shows from the start. */
+  totpEnabled: boolean
+  /** Called inside the submit action once the session exists; the action waits for its promise, which must not reject. */
+  onSignedIn: () => Promise<void>
+  /**
+   * Called inside the submit action when the account was created but the
+   * sign-in after it failed; the action waits for its promise, which must not
+   * reject. It re-reads the status, so the same form turns into the sign-in form.
+   */
+  onAccountCreated: () => Promise<void>
 }
 
-interface AuthGuardLoginProps {
-  onSetupComplete?: undefined
-  onLogin: () => void
-  isLogin: true
-  totpEnabled?: boolean
+/** The form's values, read in the submit handler and handed to the action. */
+type AuthForm = {
+  mode: AuthMode
+  username: string
+  password: string
+  totpCode: string
+  setupToken: string
+  totpShown: boolean
 }
 
-type AuthGuardProps = AuthGuardSetupProps | AuthGuardLoginProps
-
-type RateLimitResponse = { retryAfterSeconds?: number }
 /**
  * The setup token from the link `ritual admin` printed, removed from the address
  * bar once read so it does not linger in history or get shared with a
@@ -42,15 +52,6 @@ function takeSetupTokenFromUrl(): string {
   return token
 }
 
-/** A refused response's own message, or `fallback` when its body says nothing usable. */
-async function refusalOf(resp: Response, fallback: ApiActionMessage): Promise<ApiActionMessage> {
-  try {
-    return readSyncMessage(await resp.json()) ?? fallback
-  } catch {
-    return fallback
-  }
-}
-
 export const AuthGuard: Component<AuthGuardProps> = (props) => {
   const t = useT()
   const heldText = useApiText()
@@ -60,115 +61,83 @@ export const AuthGuard: Component<AuthGuardProps> = (props) => {
   // Taken in either mode, so the link opened after an account exists does not
   // leave the (now useless) token sitting in the address bar either.
   const urlSetupToken = takeSetupTokenFromUrl()
-  const [setupToken, setSetupToken] = createSignal(() => (props.isLogin ? '' : urlSetupToken))
-  const [showTotp, setShowTotp] = createSignal(() => props.totpEnabled === true)
-  // Held unrendered and rendered in the JSX, so a language switch relabels an
-  // error already on screen — the server's (keyed) refusal and the form's own.
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
-  const [loading, setLoading] = createSignal(false)
+  const [setupToken, setSetupToken] = createSignal(() =>
+    props.mode === 'setup' ? urlSetupToken : '',
+  )
+  // Gated on the flag's value, so a status re-read that leaves it unchanged
+  // keeps a code field the server already asked for.
+  const totpEnabled = createMemo(() => props.totpEnabled)
+  const [showTotp, setShowTotp] = createSignal(() => totpEnabled())
+  // Its lines are held unrendered and rendered in the JSX, so a language switch
+  // relabels an error already on screen: the server's (keyed) refusal and the
+  // form's own.
+  const notice = createNotice()
 
-  const handleSubmit = async (e: Event) => {
-    e.preventDefault()
-    setError(null)
-
-    if (!username() || !password()) {
-      setError(apiMessage('admin.auth.credentialsRequired'))
-      return
-    }
-
-    if (!props.isLogin && !setupToken().trim()) {
-      setError(apiMessage('admin.auth.setupTokenRequired'))
-      return
-    }
-
-    if (!props.isLogin && password().length < MIN_PASSWORD_LENGTH) {
-      setError(apiMessage('admin.auth.passwordTooShort', { count: MIN_PASSWORD_LENGTH }))
-      return
-    }
-
-    setLoading(true)
-
+  const submit = action(function* (form: AuthForm) {
+    notice.begin()
     try {
-      if (props.isLogin) {
-        const body: Record<string, string> = { username: username(), password: password() }
-        if (totpCode()) {
-          body.totpCode = totpCode()
-        }
-
-        const resp = await fetch('/api/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          credentials: 'same-origin',
+      if (form.mode === 'login') {
+        yield api.login({
+          username: form.username,
+          password: form.password,
+          ...(form.totpCode ? { totpCode: form.totpCode } : {}),
         })
-
-        if (resp.ok) {
-          props.onLogin()
-        } else if (resp.status === 401) {
-          try {
-            const raw: unknown = await resp.json()
-            const totpRequired = isRecord(raw) && raw.totpRequired === true
-            if (totpRequired && !showTotp()) {
-              setShowTotp(true)
-              setError(apiMessage('admin.auth.totpRequired'))
-            } else if (totpRequired) {
-              setError(apiMessage('admin.auth.totpInvalid'))
-            } else {
-              setError(readSyncMessage(raw) ?? apiMessage('admin.auth.invalidCredentials'))
-            }
-          } catch {
-            setError(apiMessage('admin.auth.invalidCredentials'))
-          }
-        } else if (resp.status === 429) {
-          try {
-            const data = (await resp.json()) as RateLimitResponse
-            const secs = data.retryAfterSeconds ?? 300
-            setError(apiMessage('admin.auth.rateLimited', { count: Math.ceil(secs / 60) }))
-          } catch {
-            setError(apiMessage('admin.auth.rateLimitedLater'))
-          }
-        } else {
-          // A refusal the server words itself — a missing field (400), an
-          // address its allow/deny lists turn away (403) — says so in its own
-          // words rather than as a credentials failure.
-          setError(await refusalOf(resp, apiMessage('admin.auth.invalidCredentials')))
-        }
       } else {
-        const resp = await fetch('/api/setup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: username(),
-            password: password(),
-            setupToken: setupToken().trim(),
-          }),
-          credentials: 'same-origin',
+        yield api.setup({
+          username: form.username,
+          password: form.password,
+          setupToken: form.setupToken,
         })
-        // Keyed by the server (a wrong token, an account that already exists),
-        // so it renders in the UI locale.
-        const raw: unknown = await resp.json()
-        if (isRecord(raw) && raw.success === true) {
-          // After setup, log in to create a session
-          const loginResp = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: username(), password: password() }),
-            credentials: 'same-origin',
-          })
-          if (loginResp.ok) {
-            props.onSetupComplete()
-          } else {
-            setError(apiMessage('admin.auth.setupLoginFailed'))
-          }
-        } else {
-          setError(readSyncMessage(raw) ?? apiMessage('admin.app.requestFailed'))
+        // The account exists now; signing in creates the session. A failure
+        // here is not the setup's refusal: it is worded on its own, and the
+        // status re-read turns this form into the sign-in form, keeping what
+        // was typed.
+        try {
+          yield api.login({ username: form.username, password: form.password })
+        } catch {
+          notice.failWith(apiMessage('admin.auth.setupLoginFailed'))
+          yield props.onAccountCreated()
+          return
         }
       }
-    } catch {
-      setError(apiMessage('admin.auth.connectionFailed'))
-    } finally {
-      setLoading(false)
+    } catch (error) {
+      const refused =
+        form.mode === 'login' ? loginFailure(error, form.totpShown) : setupFailure(error)
+      if (refused.revealTotp) setShowTotp(true)
+      notice.failWith(refused.message)
+      return
     }
+    yield props.onSignedIn()
+  })
+
+  const handleSubmit = (e: Event) => {
+    e.preventDefault()
+    if (notice.busy()) return
+
+    if (!username() || !password()) {
+      notice.failWith(apiMessage('admin.auth.credentialsRequired'))
+      return
+    }
+
+    const mode = props.mode
+    if (mode === 'setup' && !setupToken().trim()) {
+      notice.failWith(apiMessage('admin.auth.setupTokenRequired'))
+      return
+    }
+
+    if (mode === 'setup' && password().length < MIN_PASSWORD_LENGTH) {
+      notice.failWith(apiMessage('admin.auth.passwordTooShort', { count: MIN_PASSWORD_LENGTH }))
+      return
+    }
+
+    void submit({
+      mode,
+      username: username(),
+      password: password(),
+      totpCode: totpCode(),
+      setupToken: setupToken().trim(),
+      totpShown: showTotp(),
+    })
   }
 
   return (
@@ -179,16 +148,16 @@ export const AuthGuard: Component<AuthGuardProps> = (props) => {
           {t('admin.layout.title')}
         </h1>
         <p class="login-subtitle">
-          {props.isLogin ? t('admin.auth.signInSubtitle') : t('admin.auth.createSubtitle')}
+          {props.mode === 'login' ? t('admin.auth.signInSubtitle') : t('admin.auth.createSubtitle')}
         </p>
-        <Show when={error()}>
+        <Show when={notice.error()}>
           {(current) => (
             <div class="alert alert-error" role="alert">
               {heldText(current())}
             </div>
           )}
         </Show>
-        <form onSubmit={(e) => void handleSubmit(e)}>
+        <form onSubmit={handleSubmit}>
           <div class="form-group">
             <label class="form-label" for="auth-username">
               {t('admin.auth.username')}
@@ -213,16 +182,16 @@ export const AuthGuard: Component<AuthGuardProps> = (props) => {
               class="form-input"
               value={password()}
               onInput={(e) => setPassword(e.currentTarget.value)}
-              autocomplete={props.isLogin ? 'current-password' : 'new-password'}
-              aria-describedby={props.isLogin ? undefined : 'auth-password-hint'}
+              autocomplete={props.mode === 'login' ? 'current-password' : 'new-password'}
+              aria-describedby={props.mode === 'login' ? undefined : 'auth-password-hint'}
             />
-            <Show when={!props.isLogin}>
+            <Show when={props.mode === 'setup'}>
               <p id="auth-password-hint" class="form-hint auth-hint">
                 {t('admin.auth.passwordHint', { count: MIN_PASSWORD_LENGTH })}
               </p>
             </Show>
           </div>
-          <Show when={!props.isLogin}>
+          <Show when={props.mode === 'setup'}>
             <div class="form-group">
               <label class="form-label" for="setup-token">
                 {t('admin.auth.setupToken')}
@@ -263,10 +232,10 @@ export const AuthGuard: Component<AuthGuardProps> = (props) => {
               />
             </div>
           </Show>
-          <button type="submit" class="btn btn-primary btn-full" disabled={loading()}>
-            {loading()
+          <button type="submit" class="btn btn-primary btn-full" disabled={notice.busy()}>
+            {notice.busy()
               ? t('admin.auth.pleaseWait')
-              : props.isLogin
+              : props.mode === 'login'
                 ? t('admin.auth.signIn')
                 : t('admin.auth.createAccount')}
           </button>

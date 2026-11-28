@@ -9,6 +9,8 @@ import { MOVE_PROMPT } from '../../list-view/move-prompt'
 import { PRINTING_PROMPT } from '../../list-view/printing-prompt'
 import { EDITOR_SHELL_PROMPTS } from '../../editor/shell-prompts'
 import { CARD_ART_PROMPT } from './card-art-prompt'
+import { AdminSessionContext, createAdminSession } from './admin-session'
+import { AdminConfigContext, createAdminConfig } from './admin-config'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -26,9 +28,15 @@ import { CARD_ART_PROMPT } from './card-art-prompt'
  * categories dialogs.
  *
  * The selection store holds the cards selected across the admin's list pages.
+ *
+ * The session store answers whether there is a session, and the admin config
+ * follows it: the config loads on sign-in, and the signed-in shell is built
+ * once it has.
  */
 export function AdminProviders(props: ParentProps): JSX.Element {
   bootAdminLocale()
+  const session = createAdminSession()
+  const admin = createAdminConfig(session.signedIn)
   const i18nStore = createI18nStore()
   const prompts = createPromptHost([
     MOVE_PROMPT,
@@ -39,12 +47,24 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
   return (
-    <I18nProvider store={i18nStore}>
-      <PromptHostContext value={prompts}>
-        <CardSelectionContext value={selection}>
-          <SessionCacheContext value={sessionCache}>{props.children}</SessionCacheContext>
-        </CardSelectionContext>
-      </PromptHostContext>
-    </I18nProvider>
+    <AdminSessionContext value={session}>
+      <AdminConfigContext value={admin}>
+        <I18nProvider store={i18nStore}>
+          <PromptHostContext value={prompts}>
+            <CardSelectionContext value={selection}>
+              <SessionCacheContext value={sessionCache}>{props.children}</SessionCacheContext>
+            </CardSelectionContext>
+          </PromptHostContext>
+        </I18nProvider>
+      </AdminConfigContext>
+    </AdminSessionContext>
   )
+}
+
+/**
+ * The stores that need the saved config, created inside the signed-in gate,
+ * where `useContext(AdminConfigContext).config()` never pends.
+ */
+export function AdminConfigProviders(props: ParentProps): JSX.Element {
+  return <>{props.children}</>
 }

@@ -33,8 +33,12 @@ export const sellModeEnabled: Accessor<boolean> = offered
 
 /** Apply the effective `sellMode` the server reported. */
 export function setSellModeEnabled(enabled: boolean): void {
-  const was = offered()
-  setOffered(enabled)
+  // The updater hands over the last value without a reactive read; this runs from an effect's apply.
+  let was = false
+  setOffered((previous) => {
+    was = previous
+    return enabled
+  })
   // A server that no longer offers sell mode must not leave the *user's* global
   // mode on: `buylistFieldsFor` and `cartBuyer` gate on that signal alone, so
   // the next page mount would keep rendering buylist prices and offering the

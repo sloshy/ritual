@@ -182,12 +182,14 @@ export function parseHash(hash: string): Route {
 export type RoutingController = {
   route: Accessor<Route>
   /**
-   * Identifies the current navigation. It changes only when the page should
-   * start fresh — a link, or the browser's history — and never when the mounted
-   * page reports its own state through {@link RoutingController.replace}, so an
-   * editor is not torn down while it is being used.
+   * The navigation count: 1 for the page the app opened on, one more for each
+   * navigation after it, so a page keyed on it is constructed once per
+   * navigation. It counts only arrivals that should start the page fresh — a
+   * link, or the browser's history — and never the mounted page reporting its
+   * own state through {@link RoutingController.replace}, so an editor is not
+   * torn down while it is being used.
    */
-  navKey: Accessor<object>
+  navKey: Accessor<number>
   navigate: NavigateFn
   /** Point the URL at in-page state without adding a history entry. */
   replace: (route: Route) => void
@@ -201,9 +203,9 @@ export type RoutingController = {
 export function createRouting(attempt: NavigationAttempt): RoutingController {
   const initial = parseHash(window.location.hash)
   const [route, setRoute] = createSignal<Route>(initial)
-  // An identity, not a count: the page is keyed on it, so it must never take a
-  // falsy value (which would render nothing at all).
-  const [navKey, setNavKey] = createSignal<object>({})
+  // Starts at 1 and only grows: the page is keyed on it, so it never takes a
+  // falsy value (which would render nothing at all) or repeats one.
+  const [navKey, setNavKey] = createSignal(1)
 
   // Give the address bar the canonical URL of whatever was asked for — a bare
   // `/`, a trailing slash, or an unknown page all arrive with the hash saying
@@ -217,7 +219,7 @@ export function createRouting(attempt: NavigationAttempt): RoutingController {
     // destination page and the key write would immediately dispose and rebuild
     // it, running every mount-time fetch twice.
     setRoute(next)
-    setNavKey({})
+    setNavKey((count) => count + 1)
   }
 
   const navigate: NavigateFn = (page, options) => {

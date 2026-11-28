@@ -1,14 +1,16 @@
 import '../../ui/dev-attribution'
 import { dynamic, render } from '@solidjs/web'
 import {
+  action,
   type Component,
   createEffect,
   createMemo,
-  createSignal,
+  createOptimistic,
   onSettled,
   Show,
   Switch,
   Match,
+  useContext,
 } from 'solid-js'
 import { type Page, RoutingContext, createRouting } from './routing'
 import { PRINTING_PROMPT } from '../../list-view/printing-prompt'
@@ -41,12 +43,17 @@ import { setListShareSource } from '../../site/list-shares'
 import { adminBuylistFetcher } from './editor-backend'
 import { adminListShareSource } from './share-source'
 import { setSellModeEnabled } from './sell-enabled'
-import { fetchStatus } from './status-api'
-import type { SourceOffer } from '../../config/source-offer'
+import * as api from './api'
+import { AdminApiError } from './api-client'
+import { reloaded } from '../../ui/action'
+import { LoadBoundary } from '../../ui/LoadBoundary'
+import { LoadingNote } from '../../ui/LoadingNote'
+import { AdminSessionContext } from './admin-session'
+import { AdminConfigContext } from './admin-config'
 import { useI18n } from '../../ui/i18n'
 import { registerAdminMessages } from '../../i18n/register/admin'
 import { useAdminLocale } from './hooks/useAdminLocale'
-import { AdminProviders } from './providers'
+import { AdminConfigProviders, AdminProviders } from './providers'
 
 // The English catalog is registered per surface, not imported by the runtime:
 // this is what keeps the CLI's `cli.*` / `help.*` inventory —
@@ -93,10 +100,16 @@ function App() {
     publishLocale(locale)
   })
 
-  const [setupRequired, setSetupRequired] = createSignal<boolean | null>(null)
-  const [totpEnabled, setTotpEnabled] = createSignal(false)
-  const [loggedIn, setLoggedIn] = createSignal(false)
-  const [about, setAbout] = createSignal<SourceOffer | null>(null)
+  const session = useContext(AdminSessionContext)
+  const admin = useContext(AdminConfigContext)
+
+  // Feeds `sell-enabled.ts`, the module flag every sell surface reads, from the
+  // server's status; the pricing store replaces both. The compute waits while
+  // the status is pending, and a failed status is shown by the boot boundary.
+  createEffect(() => session.status().sellMode, {
+    effect: (enabled) => setSellModeEnabled(enabled),
+    error: () => {},
+  })
 
   const navigationGuard = createNavigationGuard()
   // Every navigation — link, dashboard card, or the browser's Back/Forward —
@@ -108,39 +121,7 @@ function App() {
   const page = createMemo(() => routing.route().page)
   const ActivePage = dynamic(() => PAGE_COMPONENTS[page()])
 
-  const checkStatus = async (): Promise<void> => {
-    // Shared with `refreshSellModeEnabled`, which re-asks the same endpoint
-    // after a Settings save; a server that gives no well-formed status answers
-    // null, and every field below is validated by the time we get here.
-    const data = await fetchStatus()
-    if (!data) {
-      setSetupRequired(true)
-      return
-    }
-    // Batched: the login form mounts as soon as `setupRequired` flips, and its
-    // TOTP field starts from `totpEnabled`, so the two land together and a
-    // TOTP-enabled server never shows the form without the code field.
-    setSetupRequired(data.setupRequired)
-    setTotpEnabled(data.totpEnabled)
-    // Whether this server offers sell mode at all; its sell/buylist routes
-    // 404 otherwise, so every sell surface in the UI hides itself on this.
-    setSellModeEnabled(data.sellMode)
-    setAbout(data.about)
-
-    // Check if we have an active session by probing an authenticated endpoint.
-    // A probe that cannot reach the server means "no session", not "no account":
-    // the status above already answered whether setup is required.
-    if (!data.setupRequired) {
-      const probe = await fetch('/api/decks', { credentials: 'same-origin' }).catch(() => null)
-      if (probe?.ok) {
-        setLoggedIn(true)
-      }
-    }
-  }
-
   onSettled(() => {
-    void checkStatus()
-
     // Warn before a full-page reload or tab close while an editor has unsaved
     // changes; in-app navigation is handled by the guard's confirm dialog.
     const warnOnUnload = (e: BeforeUnloadEvent) => {
@@ -153,75 +134,98 @@ function App() {
     return () => window.removeEventListener('beforeunload', warnOnUnload)
   })
 
-  const onSetupComplete = () => {
-    setSetupRequired(false)
-    setLoggedIn(true)
+  // Called by the sign-in form's action after its last request, so these writes
+  // land with it: the form stays busy until the shell, built once the config has
+  // answered, replaces it. The status is re-read after any sign-in, so after
+  // account setup `setupRequired` is already false when the shell appears.
+  const completeSignIn = (): Promise<void> => {
+    session.setSignedIn(true)
+    return reloaded(session.status)
   }
+  // The account exists but the sign-in after it failed: the re-read status
+  // turns the create-account form into the sign-in form.
+  const accountCreated = (): Promise<void> => reloaded(session.status)
 
-  const onLogin = () => {
-    setLoggedIn(true)
-  }
-
-  const onLogout = async () => {
+  const [signingOut, setSigningOut] = createOptimistic(false)
+  const logout = action(function* () {
+    setSigningOut(true)
     try {
-      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' })
-    } catch {
-      // ignore
+      yield api.logout()
+    } catch (error) {
+      // The cookie may survive a failed request; the UI signs out all the same.
+      if (!(error instanceof AdminApiError)) console.error(error)
     }
-    setLoggedIn(false)
-  }
+    session.setSignedIn(false)
+  })
 
   return (
-    <Switch>
-      <Match when={setupRequired() === null}>
+    <LoadBoundary
+      fallback={
         <div class="flex-center-vh">
-          <p class="text-muted">{t('admin.app.loading')}</p>
+          <LoadingNote>{t('admin.app.loading')}</LoadingNote>
         </div>
-      </Match>
-      <Match when={setupRequired()}>
-        <AuthGuard onSetupComplete={onSetupComplete} />
-      </Match>
-      <Match when={!loggedIn()}>
-        <AuthGuard onLogin={onLogin} isLogin totpEnabled={totpEnabled()} />
-      </Match>
-      <Match when={loggedIn()}>
-        <NavigationGuardContext value={navigationGuard}>
-          <RoutingContext value={routing}>
-            <Layout about={about()} onLogout={() => navigationGuard.attempt(() => void onLogout())}>
-              {/* Keyed on the navigation, so arriving at a page — including the
-                  one already open, at a different list — always starts it fresh,
-                  while the page's own URL updates leave it mounted. */}
-              <Show when={routing.navKey()} keyed>
-                <ActivePage />
-              </Show>
-              {/* Shared picker for choosing a move destination (section or list). */}
-              <PromptOutlet prompt={MOVE_PROMPT}>
-                {(prompt, close) => <MoveTargetPicker prompt={prompt} onClose={close} />}
-              </PromptOutlet>
+      }
+    >
+      <Switch>
+        {/* One form for both: a setup whose sign-in fails becomes the sign-in
+            form in place, keeping its message and what was typed. */}
+        <Match when={session.status().setupRequired || !session.signedIn()}>
+          <AuthGuard
+            mode={session.status().setupRequired ? 'setup' : 'login'}
+            totpEnabled={session.status().totpEnabled}
+            onSignedIn={completeSignIn}
+            onAccountCreated={accountCreated}
+          />
+        </Match>
+        <Match when={session.signedIn()}>
+          {/* No boundary in this branch: signing in is held until the config
+              has answered, so the shell is built once, configured. */}
+          <Show when={admin.source()}>
+            <AdminConfigProviders>
+              <NavigationGuardContext value={navigationGuard}>
+                <RoutingContext value={routing}>
+                  <Layout
+                    about={session.status().about}
+                    signingOut={signingOut()}
+                    onLogout={() => navigationGuard.attempt(() => void logout())}
+                  >
+                    {/* Keyed on the navigation, so arriving at a page — including the
+                        one already open, at a different list — always starts it fresh,
+                        while the page's own URL updates leave it mounted. */}
+                    <Show when={routing.navKey()} keyed>
+                      <ActivePage />
+                    </Show>
+                    {/* Shared picker for choosing a move destination (section or list). */}
+                    <PromptOutlet prompt={MOVE_PROMPT}>
+                      {(prompt, close) => <MoveTargetPicker prompt={prompt} onClose={close} />}
+                    </PromptOutlet>
 
-              {/* Custom-art dialog, opened from any editor's card context menu. */}
-              <PromptOutlet prompt={CARD_ART_PROMPT}>
-                {(prompt, close) => <CardArtModal prompt={prompt} onClose={close} />}
-              </PromptOutlet>
+                    {/* Custom-art dialog, opened from any editor's card context menu. */}
+                    <PromptOutlet prompt={CARD_ART_PROMPT}>
+                      {(prompt, close) => <CardArtModal prompt={prompt} onClose={close} />}
+                    </PromptOutlet>
 
-              {/* Shared printing picker for moving a printing-less card into a collection. */}
-              <PromptOutlet prompt={PRINTING_PROMPT}>
-                {(prompt) => (
-                  <TradePrintingPicker
-                    cardName={prompt.cardName}
-                    printings={prompt.printings}
-                    loading={false}
-                    currency="usd"
-                    onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
-                    onClose={() => prompt.onSkip()}
-                  />
-                )}
-              </PromptOutlet>
-            </Layout>
-          </RoutingContext>
-        </NavigationGuardContext>
-      </Match>
-    </Switch>
+                    {/* Shared printing picker for moving a printing-less card into a collection. */}
+                    <PromptOutlet prompt={PRINTING_PROMPT}>
+                      {(prompt) => (
+                        <TradePrintingPicker
+                          cardName={prompt.cardName}
+                          printings={prompt.printings}
+                          loading={false}
+                          currency="usd"
+                          onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
+                          onClose={() => prompt.onSkip()}
+                        />
+                      )}
+                    </PromptOutlet>
+                  </Layout>
+                </RoutingContext>
+              </NavigationGuardContext>
+            </AdminConfigProviders>
+          </Show>
+        </Match>
+      </Switch>
+    </LoadBoundary>
   )
 }
 

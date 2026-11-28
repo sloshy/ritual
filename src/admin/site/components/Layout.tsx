@@ -6,7 +6,10 @@ import { readSyncMessage } from '../../../sync/message'
 import { usePriceView } from '../hooks/usePriceView'
 import { PriceStoreSelect } from '../../../list-view/PriceStoreSelect'
 import { useDefaultLanguage } from '../hooks/useDefaultLanguage'
-import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, useContext } from 'solid-js'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import { AdminConfigContext } from '../admin-config'
 import { useT, useTKey } from '../../../ui/i18n'
 import { PAGE_DISPLAY, type Page, useRouting } from '../routing'
 import { NavLink } from './NavLink'
@@ -59,9 +62,11 @@ const NAV_PAGES: readonly Page[] = [
 const FULL_WIDTH_PAGES: readonly Page[] = ['list-editor', 'move-cards']
 
 interface LayoutProps {
-  onLogout?: () => void
-  /** The running Ritual's source offer, shown at the foot of the navigation; null until status answers. */
-  about: SourceOffer | null
+  onLogout: () => void
+  /** True while signing out; the logout buttons are disabled meanwhile. */
+  signingOut: boolean
+  /** The running Ritual's source offer, shown at the foot of the navigation. */
+  about: SourceOffer
 }
 
 /**
@@ -131,6 +136,14 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   useDefaultLanguage()
   const uiLocale = useAdminLocale()
   const routing = useRouting()
+  const admin = useContext(AdminConfigContext)
+  // Every arrival at a page re-reads the saved config, quietly, keeping the
+  // shell's configuration source current; nothing below the shell reads it yet.
+  createEffect(
+    () => routing.navKey(),
+    () => admin.reload(),
+    { defer: true },
+  )
   // Memoized: the editor rewrites the route as its list selection changes, which
   // must not re-run the active state of all 14 nav links.
   const currentPage = createMemo((): Page => routing.route().page)
@@ -267,13 +280,13 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
             viewScope="all"
             bulk={bulkActions}
           />
-          <Show when={props.onLogout}>
-            {(logout) => (
-              <button class="btn btn-secondary btn-xs desktop-only" onClick={() => logout()()}>
-                {t('admin.layout.logout')}
-              </button>
-            )}
-          </Show>
+          <button
+            class="btn btn-secondary btn-xs desktop-only"
+            disabled={props.signingOut}
+            onClick={() => props.onLogout()}
+          >
+            {t('admin.layout.logout')}
+          </button>
           <button
             class="btn-mobile-menu mobile-only"
             onClick={() => setMenuOpen(!menuOpen())}
@@ -287,10 +300,8 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
         {/* Desktop sidebar */}
         <nav class="admin-sidebar admin-sidebar-panel desktop-only">
           {navList()}
-          <Show when={props.onLogout}>
-            <div class="sidebar-divider" />
-          </Show>
-          <Show when={props.about}>{(about) => <AdminAbout about={about()} />}</Show>
+          <div class="sidebar-divider" />
+          <AdminAbout about={props.about} />
         </nav>
         {/* Mobile nav overlay */}
         <Show when={menuOpen()}>
@@ -302,23 +313,20 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
                 {t('admin.layout.title')}
               </div>
               {navList()}
-              <Show when={props.onLogout}>
-                {(logout) => (
-                  <div class="nav-divider">
-                    <button
-                      class="admin-nav-item"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        logout()()
-                      }}
-                    >
-                      <span class="nav-icon">🚪</span>
-                      {t('admin.layout.logout')}
-                    </button>
-                  </div>
-                )}
-              </Show>
-              <Show when={props.about}>{(about) => <AdminAbout about={about()} />}</Show>
+              <div class="nav-divider">
+                <button
+                  class="admin-nav-item"
+                  disabled={props.signingOut}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    props.onLogout()
+                  }}
+                >
+                  <span class="nav-icon">🚪</span>
+                  {t('admin.layout.logout')}
+                </button>
+              </div>
+              <AdminAbout about={props.about} />
             </nav>
           </div>
         </Show>
@@ -328,7 +336,16 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
             FULL_WIDTH_PAGES.includes(currentPage()) ? 'main-content' : 'main-content-constrained'
           }
         >
-          {props.children}
+          {/* A safety net, not the design: pages declare their own boundaries.
+              A read one left uncovered blanks only this column, shows the
+              loading note again on each navigation rather than holding the old
+              page, and an error shows Try again rather than a white screen. */}
+          <LoadBoundary
+            on={routing.navKey()}
+            fallback={<LoadingNote>{t('admin.app.loading')}</LoadingNote>}
+          >
+            {props.children}
+          </LoadBoundary>
         </main>
       </div>
       <SelectionModal

@@ -12,6 +12,8 @@ export const adminMessages = {
   'admin.app.loading': 'Loading...',
   'admin.app.requestFailed': 'Request failed',
   'admin.app.statusFailed': 'Could not reach the admin server.',
+  'admin.app.configBeforeShell':
+    'The site configuration was read before the signed-in shell mounted.',
   'admin.app.unhandledSyncEvent': 'Unhandled sync event: {event}',
   'admin.app.unhandledCsvOutcome': 'Unhandled CSV outcome: {outcome}',
   'admin.app.swapSourceLoadFailed': 'Swap printings: failed to load {list}:',

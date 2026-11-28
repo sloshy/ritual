@@ -207,6 +207,8 @@ release changes a file format or a generated file, it ships the change as a
   contributors on Alpine or Windows on arm64 can no longer build from source there (the release
   binaries and Docker image still run on them). The Docker image now builds on a Debian base and
   still runs on Alpine; building it downloads the musl Bun runtime.
+- Admin: signing in now waits for the site configuration before showing the dashboard; if the
+  configuration cannot be read, the page says so and offers Try again.
 
 ### Fixed
 
@@ -315,6 +317,9 @@ release changes a file format or a generated file, it ships the change as a
 - On the trade page, picking a finish (foil, etched) straight from a printing in the printing
   picker, without first clicking the printing itself, now adds that finish; it used to add the
   printing's default finish instead.
+- Admin: when the server's status cannot be read at start-up, the page says so and offers Try
+  again instead of showing the create-account form.
+- Admin sign-in: a server error is no longer reported as invalid credentials.
 
 ## [1.0.0] - 2026-11-25
 
