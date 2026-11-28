@@ -18,7 +18,7 @@ import { type CardData, type GroupBy, type SortBy } from '../list-view/card-sort
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
 import type { FlatListPageProps } from './list-page-props'
-import { useListPage } from './useListPage'
+import { useListPage, type ListPageList } from './useListPage'
 import { finishName, rarityName } from '../list-view/printing-display'
 import { CardSection } from './CardSection'
 import { labelFiltersFor, type CardLabelSelection } from '../card/card-labels'
@@ -38,7 +38,11 @@ import {
   isPricelessCard,
   pricelessFacts,
 } from '../list-view/priceless'
-import { selectionMoveCarry, type SelectedCard } from '../list-view/useCardSelection'
+import {
+  selectionMoveCarry,
+  useCardSelection,
+  type SelectedCard,
+} from '../list-view/useCardSelection'
 import type { WantedBulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
 import { frontMatterFor, wantedToText, wantedToMarkdown, wantedToCsv } from '../list/list-export'
@@ -230,8 +234,11 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     })
   })
 
+  const list: ListPageList = { kind: 'wanted', name: () => props.name, slug: () => props.slug }
+  const selection = useCardSelection(list)
   const page = useListPage<GroupBy, CardData>({
-    identity: { kind: 'wanted', name: props.name, slug: () => props.slug },
+    selection,
+    list,
     options: {
       groupByOptionsFor: (sellMode) => wantedGroupByOptions(sellMode, hasSections()),
       sortBys: WANTED_SORT_BYS,

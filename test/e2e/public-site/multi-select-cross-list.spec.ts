@@ -391,6 +391,88 @@ test.describe('Cross-list multi-select', () => {
     await expect(card.locator('.card-select-checkbox.selected')).toHaveCount(0)
   })
 
+  // A regression guard: this held before the selection store too.
+  test('the selected-cards dialog closes when its last card is removed and does not reopen', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/ms-a', '[data-view]')
+    await selectCard(page, 0)
+
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page.locator('.selection-menu-item', { hasText: 'View all selections' }).click()
+    const modal = page.locator('.selection-modal')
+    await expect(modal.locator('.selection-modal-row')).toHaveCount(1)
+
+    // The pointer is over the row when its ✕ removes the last card: the dialog
+    // closes, and the row's preview goes with it.
+    await modal.locator('.selection-modal-row-remove').click()
+    await expect(modal).toBeHidden()
+    await expect(page.locator('.selection-modal-tooltip.visible')).toHaveCount(0)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
+
+    // Selecting again does not bring the dialog back.
+    await selectCard(page, 1)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+    await expect(modal).toBeHidden()
+
+    // Opened again, it shows the new card and no stale preview.
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page.locator('.selection-menu-item', { hasText: 'View all selections' }).click()
+    await expect(modal.locator('.selection-modal-row')).toHaveCount(1)
+    await expect(modal.locator('.selection-modal-row-name')).toHaveText('Sol Ring')
+    await expect(page.locator('.selection-modal-tooltip.visible')).toHaveCount(0)
+  })
+
+  test('removing a row from the selected-cards dialog takes its preview with it', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/ms-a', '[data-view]')
+    await selectCard(page, 0)
+    await selectCard(page, 1)
+
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page.locator('.selection-menu-item', { hasText: 'View all selections' }).click()
+    const modal = page.locator('.selection-modal')
+    const rows = modal.locator('.selection-modal-row')
+    await expect(rows).toHaveCount(2)
+
+    // The last row, so no other row slides under the pointer once it goes.
+    await rows.last().hover()
+    await expect(page.locator('.selection-modal-tooltip.visible')).toBeVisible()
+
+    // The row goes from under the pointer, so no mouseleave ever fires for it.
+    await rows.last().locator('.selection-modal-row-remove').click()
+    await expect(rows).toHaveCount(1)
+    await expect(modal).toBeVisible()
+    await expect(rows.locator('.selection-modal-row-name')).toHaveText('Lightning Bolt')
+    await expect(page.locator('.selection-modal-tooltip.visible')).toHaveCount(0)
+  })
+
+  test('closing the selected-cards dialog with a preview showing does not bring it back on reopen', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/ms-a', '[data-view]')
+    await selectCard(page, 0)
+
+    const openDialog = async (): Promise<void> => {
+      await page.locator('.selection-menu-btn--navbar').click()
+      await page.locator('.selection-menu-item', { hasText: 'View all selections' }).click()
+    }
+    await openDialog()
+    const modal = page.locator('.selection-modal')
+    await modal.locator('.selection-modal-row').hover()
+    await expect(page.locator('.selection-modal-tooltip.visible')).toBeVisible()
+
+    // Escape closes the dialog with the pointer still on the row: no mouseleave
+    // fires, so only the close itself can hide the preview.
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+
+    await openDialog()
+    await expect(modal.locator('.selection-modal-row')).toHaveCount(1)
+    await expect(page.locator('.selection-modal-tooltip.visible')).toHaveCount(0)
+  })
+
   test('bulk Add to Trade prompts for a printing on a name-only card', async ({ page }) => {
     await gotoList(page, '#/deck/ms-b', '[data-view]')
 

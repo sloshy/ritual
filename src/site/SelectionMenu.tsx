@@ -1,18 +1,19 @@
 import type { Component } from 'solid-js'
-import { Show, createMemo } from 'solid-js'
+import { Show, createMemo, useContext } from 'solid-js'
 import { AdaptiveMenu } from '../ui/AdaptiveMenu'
 import { useAnchoredToggle } from '../ui/useAnchoredToggle'
 import { usePointerCoarse } from '../ui/useMediaQuery'
 import type { PriceCurrency } from '../pricing/price-currency'
-import type {
-  CardSelectionControl,
-  SelectedCard,
-  SelectionBulkActions,
+import {
+  CardSelectionContext,
+  type CardSelectionControl,
+  type SelectedCard,
+  type SelectionBulkActions,
+  type SelectionViewScope,
 } from '../list-view/useCardSelection'
 import type { SelectionEditActions } from '../list-view/selection-edit-actions'
 import { useSelectionCopy } from './useSelectionCopy'
 import { addSelectionToTrade } from './useSelectionTrade'
-import { openSelectionView, type SelectionViewScope } from './SelectionModal'
 import { promptListMove, promptSectionMove } from '../list-view/move-prompt'
 import { promptCardLabels } from '../list-view/label-prompt'
 import { promptCardLanguage } from '../list-view/language-prompt'
@@ -175,6 +176,7 @@ type LabelAction = {
 
 const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
   const t = useT()
+  const store = useContext(CardSelectionContext)
   const copy = useSelectionCopy(() => props.selection.selected())
   // "Remove a copy" (decrement) is only meaningful when at least one selected tile
   // represents more than one copy; for single-copy tiles it duplicates "Remove from
@@ -208,7 +210,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
   })
 
   const viewSelection = (scope: SelectionViewScope) => {
-    openSelectionView(scope)
+    store.openView(scope)
     props.onClose()
   }
 

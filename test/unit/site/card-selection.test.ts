@@ -1,13 +1,17 @@
-import { describe, expect, test, beforeEach } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
-  useCardSelection,
-  useAllSelections,
-  clearAllSelections,
   groupSelectionsBySource,
-  deselectCards,
-  snapshotRemoval,
   moveCarryFor,
+  onList,
+  selectedCopies,
+  selectionKey,
   selectionMoveCarry,
+  selectionStates,
+  selectionValue,
+  snapshotRemoval,
+  toggledSelection,
+  withoutCards,
+  withoutOneCopy,
   type SelectedCard,
   type SelectionListId,
 } from '../../../src/list-view/useCardSelection'
@@ -19,109 +23,124 @@ const COLLECTION: SelectionListId = { kind: 'collection', name: 'My Cards' }
 const card = (list: SelectionListId, key: string, over: Partial<SelectedCard> = {}): SelectedCard =>
   makeSelectedCard({ key, name: 'Card', sourceName: list.name, sourceKind: list.kind, ...over })
 
-// The store is module-global, so reset it before each test.
-beforeEach(() => clearAllSelections())
+/** The selected copies of the tile `key`, or 0 when it is not selected. */
+const copiesOf = (cards: readonly SelectedCard[], key: string): number =>
+  cards.find((c) => c.key === key)?.quantity ?? 0
 
-describe('useCardSelection (single-copy tiles)', () => {
-  test('starts empty', () => {
-    const sel = useCardSelection(DECK)
-    expect(sel.count()).toBe(0)
-    expect(sel.selected()).toEqual([])
-    expect(sel.state('a')).toBe('none')
+describe('selectionKey', () => {
+  test('one list and one local key give one global key', () => {
+    expect(selectionKey(DECK, 'a')).toBe(selectionKey({ kind: 'deck', name: 'My Deck' }, 'a'))
   })
 
-  test('toggle selects, then a second toggle deselects', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(card(DECK, 'a'))
-    expect(sel.count()).toBe(1)
-    expect(sel.state('a')).toBe('all')
-    sel.toggle(card(DECK, 'a'))
-    expect(sel.count()).toBe(0)
-    expect(sel.state('a')).toBe('none')
+  test('the same local key on two lists gives two global keys', () => {
+    expect(selectionKey(DECK, 'a')).not.toBe(selectionKey(COLLECTION, 'a'))
   })
 
-  test('clear empties only this list', () => {
-    const deck = useCardSelection(DECK)
-    const collection = useCardSelection(COLLECTION)
-    deck.toggle(card(DECK, 'a'))
-    collection.toggle(card(COLLECTION, 'a'))
-    deck.clear()
-    expect(deck.count()).toBe(0)
-    expect(collection.count()).toBe(1)
+  test('two lists of one type are told apart by name', () => {
+    expect(selectionKey(DECK, 'a')).not.toBe(selectionKey({ kind: 'deck', name: 'Other' }, 'a'))
+  })
+
+  test('two lists of one name are told apart by type', () => {
+    expect(selectionKey(DECK, 'a')).not.toBe(selectionKey({ kind: 'wanted', name: 'My Deck' }, 'a'))
   })
 })
 
-describe('quantity groups (tri-state)', () => {
-  const bolt = () => card(DECK, 'bolt', { quantity: 4, groupSize: 4 })
-
-  test('toggling a group selects every copy and counts them individually', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(bolt())
-    expect(sel.state('bolt')).toBe('all')
-    expect(sel.count()).toBe(4)
+describe('selectionStates', () => {
+  test('a fully selected group is all, a partly selected one partial, the rest absent', () => {
+    const states = selectionStates([
+      card(DECK, 'full', { quantity: 4, groupSize: 4 }),
+      card(DECK, 'part', { quantity: 2, groupSize: 4 }),
+      card(DECK, 'single'),
+    ])
+    expect(states.get('full')).toBe('all')
+    expect(states.get('part')).toBe('partial')
+    expect(states.get('single')).toBe('all')
+    expect(states.has('unselected')).toBe(false)
   })
 
-  test('removeOne drops a single copy, leaving the group partial', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(bolt())
-    sel.removeOne(bolt())
-    expect(sel.count()).toBe(3)
-    expect(sel.state('bolt')).toBe('partial')
-  })
-
-  test('removing the last copy clears the tile entirely', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(bolt())
-    for (let i = 0; i < 4; i++) sel.removeOne(bolt())
-    expect(sel.count()).toBe(0)
-    expect(sel.state('bolt')).toBe('none')
-  })
-
-  test('toggling a partially-selected group fills it back to full', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(bolt())
-    sel.removeOne(bolt()) // 3/4, partial
-    sel.toggle(bolt()) // re-fill
-    expect(sel.state('bolt')).toBe('all')
-    expect(sel.count()).toBe(4)
-  })
-
-  test('toggling a fully-selected group clears it', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(bolt())
-    sel.toggle(bolt())
-    expect(sel.state('bolt')).toBe('none')
-    expect(sel.count()).toBe(0)
+  test('no cards, no states', () => {
+    expect(selectionStates([]).size).toBe(0)
   })
 })
 
-describe('cross-list selection', () => {
-  test('the same local key on two lists does not collide', () => {
-    const deck = useCardSelection(DECK)
-    const collection = useCardSelection(COLLECTION)
-    deck.toggle(card(DECK, 'a'))
-    collection.toggle(card(COLLECTION, 'a'))
-    expect(deck.state('a')).toBe('all')
-    expect(collection.state('a')).toBe('all')
-    expect(deck.count()).toBe(1)
-    expect(collection.count()).toBe(1)
+describe('onList (a page clears only its own list)', () => {
+  const sameNameWanted: SelectionListId = { kind: 'wanted', name: 'My Deck' }
+  const cards = [card(DECK, 'a'), card(COLLECTION, 'b'), card(sameNameWanted, 'c')]
+
+  test('matches by kind and name together', () => {
+    expect(cards.filter((c) => onList(c, DECK)).map((c) => c.key)).toEqual(['a'])
   })
 
-  test('useAllSelections sums copies across every list', () => {
-    useCardSelection(DECK).toggle(card(DECK, 'a', { quantity: 2, groupSize: 2 }))
-    useCardSelection(COLLECTION).toggle(card(COLLECTION, 'b'))
-    const all = useAllSelections()
-    expect(all.count()).toBe(3)
-    all.clear()
-    expect(all.count()).toBe(0)
+  test('clearing one list keeps every other list’s cards, in order', () => {
+    expect(cards.filter((c) => !onList(c, DECK)).map((c) => c.key)).toEqual(['b', 'c'])
+  })
+})
+
+describe('withoutCards (deselect)', () => {
+  test('drops the given cards by global key, whatever list they came from', () => {
+    const deckA = card(DECK, selectionKey(DECK, 'a'))
+    const collectionA = card(COLLECTION, selectionKey(COLLECTION, 'a'))
+    const deckB = card(DECK, selectionKey(DECK, 'b'))
+    expect(withoutCards([deckA, collectionA, deckB], [collectionA, deckB])).toEqual([deckA])
   })
 
-  test('deselectCards drops only the given cards, whatever list they came from', () => {
-    useCardSelection(DECK).toggle(card(DECK, 'a'))
-    useCardSelection(COLLECTION).toggle(card(COLLECTION, 'b'))
-    const all = useAllSelections()
-    deselectCards(useCardSelection(DECK).selected())
-    expect(all.selected().map((c) => c.sourceName)).toEqual(['My Cards'])
+  test('a card not in the selection changes nothing', () => {
+    const cards = [card(DECK, 'a')]
+    expect(withoutCards(cards, [card(DECK, 'gone')])).toEqual(cards)
+  })
+})
+
+describe('toggledSelection (tri-state)', () => {
+  const bolt = card(DECK, 'bolt', { quantity: 1, groupSize: 4 })
+
+  test('selecting a tile selects every copy of its group', () => {
+    const next = toggledSelection([], bolt)
+    expect(copiesOf(next, 'bolt')).toBe(4)
+    expect(selectedCopies(next)).toBe(4)
+  })
+
+  test('toggling a fully selected group clears it', () => {
+    expect(toggledSelection(toggledSelection([], bolt), bolt)).toEqual([])
+  })
+
+  test('toggling a partial group fills it back to full, in place', () => {
+    const other = card(DECK, 'other')
+    const partial = [card(DECK, 'bolt', { quantity: 2, groupSize: 4 }), other]
+    const next = toggledSelection(partial, bolt)
+    expect(next.map((c) => c.key)).toEqual(['bolt', 'other'])
+    expect(copiesOf(next, 'bolt')).toBe(4)
+  })
+
+  test('a new tile goes after the ones already selected', () => {
+    const next = toggledSelection([card(DECK, 'a')], card(DECK, 'b'))
+    expect(next.map((c) => c.key)).toEqual(['a', 'b'])
+  })
+})
+
+describe('withoutOneCopy', () => {
+  test('drops a single copy, leaving the group partial', () => {
+    const next = withoutOneCopy([card(DECK, 'bolt', { quantity: 4, groupSize: 4 })], 'bolt')
+    expect(copiesOf(next, 'bolt')).toBe(3)
+  })
+
+  test('the last copy removes the tile, and only that tile', () => {
+    const next = withoutOneCopy([card(DECK, 'a'), card(DECK, 'b')], 'a')
+    expect(next.map((c) => c.key)).toEqual(['b'])
+  })
+
+  test('an unselected key changes nothing', () => {
+    const cards = [card(DECK, 'a')]
+    expect(withoutOneCopy(cards, 'missing')).toEqual(cards)
+  })
+})
+
+describe('selectedCopies', () => {
+  test('sums copies, not tiles', () => {
+    expect(selectedCopies([card(DECK, 'a', { quantity: 2 }), card(COLLECTION, 'b')])).toBe(3)
+  })
+
+  test('is 0 for no cards', () => {
+    expect(selectedCopies([])).toBe(0)
   })
 })
 
@@ -136,47 +155,45 @@ describe('snapshotRemoval', () => {
   })
 })
 
-describe('selection value', () => {
+describe('selectionValue', () => {
   const priced = makeScryfallCard({ name: 'Sol Ring', prices: { usd: '3.00', eur: '2.00' } })
 
   test('quantity-weights the resolved card’s price in the asked-for currency', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(card(DECK, 'sol', { quantity: 2, groupSize: 2, scryfallCard: priced }))
-    expect(sel.value('usd')).toBe(6)
-    expect(sel.value('eur')).toBe(4)
+    const cards = [card(DECK, 'sol', { quantity: 2, groupSize: 2, scryfallCard: priced })]
+    expect(selectionValue(cards, 'usd')).toBe(6)
+    expect(selectionValue(cards, 'eur')).toBe(4)
   })
 
   test('a proxy copy is worth nothing, whatever its printing sells for', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(
+    const cards = [
       card(DECK, 'sol', { quantity: 2, groupSize: 2, scryfallCard: priced, labels: ['proxy'] }),
-    )
-    expect(sel.value('usd')).toBe(0)
+    ]
+    expect(selectionValue(cards, 'usd')).toBe(0)
   })
 
   test('a non-proxy label still prices normally', () => {
-    const sel = useCardSelection(COLLECTION)
-    sel.toggle(card(COLLECTION, 'sol', { scryfallCard: priced, labels: ['keep'] }))
-    expect(sel.value('usd')).toBe(3)
+    const cards = [card(COLLECTION, 'sol', { scryfallCard: priced, labels: ['keep'] })]
+    expect(selectionValue(cards, 'usd')).toBe(3)
   })
 
   test('a copy wearing custom art is worth nothing either', () => {
-    const sel = useCardSelection(COLLECTION)
-    sel.toggle(
+    const cards = [
       card(COLLECTION, 'sol', {
         quantity: 2,
         groupSize: 2,
         scryfallCard: priced,
         customArt: 'art/sol-ring.jpg',
       }),
-    )
-    expect(sel.value('usd')).toBe(0)
+    ]
+    expect(selectionValue(cards, 'usd')).toBe(0)
+  })
+
+  test('a tile whose card never resolved falls back to its captured price', () => {
+    expect(selectionValue([card(DECK, 'sol', { price: 3, quantity: 2 })], 'usd')).toBe(6)
   })
 
   test('a proxy tile whose card never resolved ignores its captured price too', () => {
-    const sel = useCardSelection(DECK)
-    sel.toggle(card(DECK, 'sol', { price: 3, labels: ['proxy'] }))
-    expect(sel.value('usd')).toBe(0)
+    expect(selectionValue([card(DECK, 'sol', { price: 3, labels: ['proxy'] })], 'usd')).toBe(0)
   })
 })
 

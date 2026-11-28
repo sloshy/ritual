@@ -1,5 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { ParentProps } from 'solid-js'
+import { CardSelectionContext, createSelectionStore } from '../list-view/useCardSelection'
 import { inertNavigationGuard, NavigationGuardContext } from '../editor/navigation-guard'
 import { createI18nStore, I18nProvider } from '../ui/i18n'
 import { EditChromeProvider } from './editor/edit-chrome'
@@ -18,11 +19,14 @@ export function SiteProviders(props: ParentProps): JSX.Element {
   const theme = createThemeStore()
   syncFaviconToTheme(theme)
   const i18nStore = createI18nStore()
+  const selection = createSelectionStore()
   return (
     <I18nProvider store={i18nStore}>
       <ThemeContext value={theme}>
         <NavigationGuardContext value={inertNavigationGuard}>
-          <EditChromeProvider>{props.children}</EditChromeProvider>
+          <CardSelectionContext value={selection}>
+            <EditChromeProvider>{props.children}</EditChromeProvider>
+          </CardSelectionContext>
         </NavigationGuardContext>
       </ThemeContext>
     </I18nProvider>

@@ -39,13 +39,21 @@ export interface SelectionCopy {
   /**
    * Warnings from the last cart copy that reached the clipboard (etched
    * coercion, upload caps); emptied by any other copy, a failed one, a change
-   * of buyer (sell mode turned off included) and {@link clearCartWarnings}.
+   * of buyer (sell mode turned off included) and a change of
+   * {@link SelectionCopyOptions.resetOn}.
    * Unrendered — render them with `SyncMessageLines`, so a locale switch
    * relabels a warning already on screen.
    */
   cartWarnings: Accessor<readonly SyncMessageRef[]>
-  /** Forget the last cart copy's warnings — for a surface that closes but stays mounted. */
-  clearCartWarnings: () => void
+}
+
+/** Options for {@link useSelectionCopy}. */
+export type SelectionCopyOptions = {
+  /**
+   * The cart warnings reset whenever this changes: for a surface that closes
+   * but stays mounted, its open state.
+   */
+  resetOn?: Accessor<unknown>
 }
 
 /**
@@ -53,14 +61,19 @@ export interface SelectionCopy {
  * pressed button itself — where the user is already looking. Shared by the selection dropdown menu and the "view all" modal so the
  * two copy paths stay identical.
  */
-export function useSelectionCopy(getCards: () => SelectedCard[]): SelectionCopy {
+export function useSelectionCopy(
+  getCards: () => SelectedCard[],
+  options?: SelectionCopyOptions,
+): SelectionCopy {
   const t = useT()
   const [outcome, setOutcome] = createSignal<SelectionCopyOutcome | null>(null)
   // The warnings describe the cart the buyer was last named for; a different
   // buyer (or none, sell mode off) makes them about a file this surface no
-  // longer offers.
+  // longer offers. A surface that closes (`resetOn`) forgets them too: reopened
+  // later they would describe a copy the reader no longer has in mind.
   const [cartWarnings, setCartWarnings] = createSignal<readonly SyncMessageRef[]>(() => {
     cartBuyer()
+    options?.resetOn?.()
     return []
   })
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -142,6 +155,5 @@ export function useSelectionCopy(getCards: () => SelectedCard[]): SelectionCopy 
     copyCsv: () => run('csv', selectionToCsv),
     copyCart,
     cartWarnings,
-    clearCartWarnings: () => setCartWarnings([]),
   }
 }

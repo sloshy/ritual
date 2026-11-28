@@ -1,5 +1,12 @@
-import { type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
+import {
+  createContext,
+  createProjection,
+  createSignal,
+  onSettled,
+  useContext,
+  type Accessor,
+} from 'solid-js'
+import { sameItems } from '../ui/equals'
 import type { Finish, Condition } from '../card/finish-condition'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardLabel } from '../card/card-labels'
@@ -141,8 +148,20 @@ export interface SelectionListId {
   name: string
 }
 
+/**
+ * The list a page's selection belongs to, as the page holds it: its kind and an
+ * accessor for its current name.
+ */
+export type SelectionListSource = {
+  kind: SelectionSourceKind
+  name: Accessor<string>
+}
+
 /** A tile's selection state: no copies, some copies (a quantity group), or all copies. */
 export type SelectionState = 'none' | 'partial' | 'all'
+
+/** The state of a tile that has copies selected. */
+export type HeldSelectionState = Exclude<SelectionState, 'none'>
 
 export interface CardSelectionControl {
   /** Reactive list of currently selected cards (one entry per tile), in selection order. */
@@ -190,21 +209,65 @@ export function groupSelectionsBySource(cards: SelectedCard[]): SelectionSourceG
   return groups
 }
 
-// ----- Module-level store -----
+// ----- Pure transforms -----
 //
-// Selections are global so they survive navigation between lists. Each card's
-// `key` is namespaced by its list identity, so the same per-tile id on two
-// different lists never collides.
+// Selections are app-wide so they survive navigation between lists. Each card's
+// `key` is namespaced by its list identity ({@link selectionKey}), so the same
+// per-tile id on two different lists never collides.
 
-const [selectedCards, setSelectedCards] = createLatestSignal<SelectedCard[]>([])
+/** The global key of a tile: its list identity and its per-list key. */
+export function selectionKey(list: SelectionListId, localKey: string): string {
+  return `${list.kind}\0${list.name}\0${localKey}`
+}
 
-const listKeyPrefix = (list: SelectionListId): string => `${list.kind}\0${list.name}\0`
+/**
+ * Tri-state group toggle. `card.key` is the global key and `card.groupSize` the
+ * tile's total copies: if the group is already fully selected it is cleared,
+ * otherwise every copy is selected (filling a partial group up to full).
+ */
+export function toggledSelection(
+  cards: readonly SelectedCard[],
+  card: SelectedCard,
+): SelectedCard[] {
+  const existing = cards.find((c) => c.key === card.key)
+  if (existing && existing.quantity >= existing.groupSize) {
+    return cards.filter((c) => c.key !== card.key)
+  }
+  const full: SelectedCard = { ...card, quantity: card.groupSize }
+  if (existing) return cards.map((c) => (c.key === card.key ? full : c))
+  return [...cards, full]
+}
 
-/** Every selected card across every list, in selection order. */
-export const allSelectedCards: Accessor<SelectedCard[]> = selectedCards
+/** The cards outside `drop` (matched by global key), whatever list they came from. */
+export function withoutCards(
+  cards: readonly SelectedCard[],
+  drop: readonly SelectedCard[],
+): SelectedCard[] {
+  const keys = new Set(drop.map((c) => c.key))
+  return cards.filter((c) => !keys.has(c.key))
+}
 
-const sumQuantities = (cards: SelectedCard[]): number =>
-  cards.reduce((sum, c) => sum + c.quantity, 0)
+/** Each selected tile's state by global key; a tile not in `cards` is `none`. */
+export function selectionStates(cards: readonly SelectedCard[]): Map<string, HeldSelectionState> {
+  const states = new Map<string, HeldSelectionState>()
+  for (const card of cards) {
+    states.set(card.key, card.quantity >= card.groupSize ? 'all' : 'partial')
+  }
+  return states
+}
+
+/** One selected copy fewer of a tile, dropping the tile when its last copy goes. */
+export function withoutOneCopy(cards: readonly SelectedCard[], globalKey: string): SelectedCard[] {
+  const existing = cards.find((c) => c.key === globalKey)
+  if (!existing) return [...cards]
+  if (existing.quantity <= 1) return cards.filter((c) => c.key !== globalKey)
+  return cards.map((c) => (c.key === globalKey ? { ...c, quantity: c.quantity - 1 } : c))
+}
+
+/** Total selected copies (sums each tile's quantity), so a 4× group counts as 4. */
+export function selectedCopies(cards: readonly SelectedCard[]): number {
+  return cards.reduce((sum, c) => sum + c.quantity, 0)
+}
 
 /**
  * A selected tile's per-copy price in the given currency. Prefers the tile's
@@ -223,95 +286,146 @@ const unitPrice = (card: SelectedCard, currency: PriceCurrency): number => {
     : (card.price ?? 0)
 }
 
-const sumValue = (cards: SelectedCard[], currency: PriceCurrency): number =>
-  cards.reduce((sum, c) => sum + unitPrice(c, currency) * c.quantity, 0)
-
-/** Total value of every selection across all lists, in the given currency. */
-export function totalSelectedValue(currency: PriceCurrency): number {
-  return sumValue(selectedCards(), currency)
+/** Quantity-weighted value of `cards` in the given currency. */
+export function selectionValue(cards: readonly SelectedCard[], currency: PriceCurrency): number {
+  return cards.reduce((sum, c) => sum + unitPrice(c, currency) * c.quantity, 0)
 }
+
+/** Whether `card` was selected on `list`. */
+export function onList(card: SelectedCard, list: SelectionListId): boolean {
+  return card.sourceKind === list.kind && card.sourceName === list.name
+}
+
+// ----- The store -----
 
 /**
- * Tri-state group toggle. `card.key` is the global key and `card.groupSize` the
- * tile's total copies: if the group is already fully selected it is cleared,
- * otherwise every copy is selected (filling a partial group up to full).
+ * Which cards the "Selected Cards" dialog lists: the selection on the list page
+ * in view, or the whole cross-list selection. The entry point picks the initial
+ * scope (the page toolbar's menu opens on `current`, the navbar's on `all`); the
+ * dialog's toggle switches between them.
  */
-function toggleGroup(card: SelectedCard): void {
-  setSelectedCards((prev) => {
-    const existing = prev.find((c) => c.key === card.key)
-    if (existing && existing.quantity >= existing.groupSize) {
-      return prev.filter((c) => c.key !== card.key)
-    }
-    const full: SelectedCard = { ...card, quantity: card.groupSize }
-    if (existing) return prev.map((c) => (c.key === card.key ? full : c))
-    return [...prev, full]
-  })
-}
-
-/** Remove one selected copy from a group, dropping the tile when its last copy goes. */
-function removeUnit(globalKey: string): void {
-  setSelectedCards((prev) => {
-    const existing = prev.find((c) => c.key === globalKey)
-    if (!existing) return prev
-    if (existing.quantity <= 1) return prev.filter((c) => c.key !== globalKey)
-    return prev.map((c) => (c.key === globalKey ? { ...c, quantity: c.quantity - 1 } : c))
-  })
-}
-
-function stateForKey(globalKey: string): SelectionState {
-  const existing = selectedCards().find((c) => c.key === globalKey)
-  if (!existing) return 'none'
-  return existing.quantity >= existing.groupSize ? 'all' : 'partial'
-}
-
-/** Total selected copies across all lists (sums each tile's quantity). */
-export function totalSelectedCount(): number {
-  return sumQuantities(selectedCards())
-}
-
-/** Selected cards belonging to the given list. */
-export function selectedCardsForList(list: SelectionListId): SelectedCard[] {
-  return selectedCards().filter((c) => c.sourceKind === list.kind && c.sourceName === list.name)
-}
-
-/** Remove every selection across all lists. */
-export function clearAllSelections(): void {
-  setSelectedCards([])
-}
+export type SelectionViewScope = 'current' | 'all'
 
 /**
- * Drop the given cards (by global key) from the selection — after a bulk action
- * consumed them, leaving anything outside that snapshot selected.
+ * The app's card selection: every selected card across every list, the
+ * "Selected Cards" dialog's open scope, the selection of the list page in view,
+ * and touch selection mode. Created once per app, in its providers component.
  */
-export function deselectCards(cards: readonly SelectedCard[]): void {
-  const keys = new Set(cards.map((c) => c.key))
-  setSelectedCards((prev) => prev.filter((c) => !keys.has(c.key)))
+export type SelectionStore = {
+  /** Every selected card across every list, in selection order. */
+  all: Accessor<SelectedCard[]>
+  /** A tile's state by global key. Only the tiles whose state changed re-run. */
+  stateOf: (globalKey: string) => SelectionState
+  toggle: (card: SelectedCard) => void
+  removeOne: (globalKey: string) => void
+  /**
+   * Drop the given cards (by global key): after a bulk action consumed them,
+   * anything outside that snapshot stays selected.
+   */
+  deselect: (cards: readonly SelectedCard[]) => void
+  clearWhere: (drop: (card: SelectedCard) => boolean) => void
+  clearAll: () => void
+  /** The "Selected Cards" dialog: its scope while open, else null. */
+  view: Accessor<SelectionViewScope | null>
+  openView: (scope: SelectionViewScope) => void
+  closeView: () => void
+  /** The selection of the list page in view, published by the page. */
+  page: Accessor<CardSelectionControl | null>
+  /**
+   * Publish `control` as the page selection while the caller is mounted. Call
+   * during setup. `control` must not read this store's {@link page}: a
+   * registration that depends on itself never settles.
+   */
+  registerPage: (control: CardSelectionControl) => void
+  /**
+   * Touch selection mode: a plain tap on a selectable card toggles its selection
+   * instead of opening it, the touch replacement for desktop's Ctrl/Cmd-click.
+   * Toggled from the toolbar's "Select" button (coarse pointers) and kept across
+   * navigation, like the selection itself.
+   */
+  touchMode: Accessor<boolean>
+  toggleTouchMode: () => void
 }
 
-/** Remove the selections belonging to one list. */
-export function clearListSelections(list: SelectionListId): void {
-  setSelectedCards((prev) =>
-    prev.filter((c) => !(c.sourceKind === list.kind && c.sourceName === list.name)),
-  )
-}
+export function createSelectionStore(): SelectionStore {
+  const [selected, setSelected] = createSignal<SelectedCard[]>([])
+  const [view, setView] = createSignal<SelectionViewScope | null>(null)
+  const [page, setPage] = createSignal<CardSelectionControl | null>(null)
+  const [touchMode, setTouchMode] = createSignal(false)
 
-/**
- * Multi-select state scoped to one list, backed by the global store. Selection
- * persists across grouping, sorting, view-mode changes, *and* navigation to
- * other lists. `localKey` is unique within the list; this hook namespaces it by
- * the list identity before touching the shared store.
- */
-export function useCardSelection(list: SelectionListId): CardSelectionControl {
-  const prefix = listKeyPrefix(list)
+  // Keyed by global key, so a toggle writes only the keys whose state changed
+  // and only those tiles re-run.
+  const states = createProjection<Record<string, HeldSelectionState>>((draft) => {
+    const next = selectionStates(selected())
+    for (const key of Object.keys(draft)) if (!next.has(key)) delete draft[key]
+    for (const [key, state] of next) if (draft[key] !== state) draft[key] = state
+  }, {})
+
+  // Every change goes through here. An update that changed nothing keeps the
+  // previous array, so nobody is notified. An emptied selection closes the
+  // dialog in the same write, judged from the setter's return value: a read
+  // would still answer the selection from before the write.
+  const write = (update: (prev: SelectedCard[]) => SelectedCard[]): void => {
+    const next = setSelected((prev) => {
+      const updated = update(prev)
+      return sameItems(prev, updated) ? prev : updated
+    })
+    if (next.length === 0) setView(null)
+  }
 
   return {
-    selected: () => selectedCardsForList(list),
-    count: () => sumQuantities(selectedCardsForList(list)),
-    value: (currency) => sumValue(selectedCardsForList(list), currency),
-    state: (localKey) => stateForKey(prefix + localKey),
-    toggle: (card) => toggleGroup({ ...card, key: prefix + card.key }),
-    removeOne: (card) => removeUnit(prefix + card.key),
-    clear: () => clearListSelections(list),
+    all: selected,
+    stateOf: (globalKey) => states[globalKey] ?? 'none',
+    toggle: (card) => write((prev) => toggledSelection(prev, card)),
+    removeOne: (globalKey) => write((prev) => withoutOneCopy(prev, globalKey)),
+    deselect: (cards) => write((prev) => withoutCards(prev, cards)),
+    clearWhere: (drop) => write((prev) => prev.filter((c) => !drop(c))),
+    clearAll: () => write(() => []),
+    view,
+    openView: (scope) => setView(scope),
+    closeView: () => setView(null),
+    page,
+    registerPage: (control) => {
+      onSettled(() => {
+        setPage(() => control)
+        return () => setPage((prev) => (prev === control ? null : prev))
+      })
+    },
+    touchMode,
+    toggleTouchMode: () => setTouchMode((on) => !on),
+  }
+}
+
+export const CardSelectionContext = createContext<SelectionStore>()
+
+/**
+ * Multi-select state scoped to one list, backed by the app's selection store.
+ * Selection persists across grouping, sorting, view-mode changes, *and*
+ * navigation to other lists. `localKey` is unique within the list; this hook
+ * namespaces it by the list identity before touching the store.
+ *
+ * The list's name is read on every call, so the selection key follows the
+ * list's current name: after a rename the page selects under the new name, and
+ * cards selected under the old one keep their old key.
+ */
+export function useCardSelection(list: SelectionListSource): CardSelectionControl {
+  const store = useContext(CardSelectionContext)
+  const id = (): SelectionListId => ({ kind: list.kind, name: list.name() })
+  const mine = (): SelectedCard[] => {
+    const current = id()
+    return store.all().filter((c) => onList(c, current))
+  }
+  return {
+    selected: mine,
+    count: () => selectedCopies(mine()),
+    value: (currency) => selectionValue(mine(), currency),
+    state: (localKey) => store.stateOf(selectionKey(id(), localKey)),
+    toggle: (card) => store.toggle({ ...card, key: selectionKey(id(), card.key) }),
+    removeOne: (card) => store.removeOne(selectionKey(id(), card.key)),
+    clear: () => {
+      const current = id()
+      store.clearWhere((c) => onList(c, current))
+    },
   }
 }
 
@@ -323,17 +437,17 @@ export function useCardSelection(list: SelectionListId): CardSelectionControl {
  * directly (matching each source list's own key namespace).
  */
 export function useCombinedSelection(lists: Accessor<SelectionListId[]>): CardSelectionControl {
-  const inScope = (c: SelectedCard): boolean =>
-    lists().some((l) => l.kind === c.sourceKind && l.name === c.sourceName)
-  const scoped = (): SelectedCard[] => selectedCards().filter(inScope)
+  const store = useContext(CardSelectionContext)
+  const inScope = (c: SelectedCard): boolean => lists().some((l) => onList(c, l))
+  const scoped = (): SelectedCard[] => store.all().filter(inScope)
   return {
     selected: scoped,
-    count: () => sumQuantities(scoped()),
-    value: (currency) => sumValue(scoped(), currency),
-    state: (key) => stateForKey(key),
-    toggle: (card) => toggleGroup(card),
-    removeOne: (card) => removeUnit(card.key),
-    clear: () => setSelectedCards((prev) => prev.filter((c) => !inScope(c))),
+    count: () => selectedCopies(scoped()),
+    value: (currency) => selectionValue(scoped(), currency),
+    state: (key) => store.stateOf(key),
+    toggle: (card) => store.toggle(card),
+    removeOne: (card) => store.removeOne(card.key),
+    clear: () => store.clearWhere(inScope),
   }
 }
 
@@ -344,14 +458,15 @@ export function useCombinedSelection(lists: Accessor<SelectionListId[]>): CardSe
  * meant to act on cards read back out of the store, not freshly-built tiles.
  */
 export function useAllSelections(): CardSelectionControl {
+  const store = useContext(CardSelectionContext)
   return {
-    selected: allSelectedCards,
-    count: totalSelectedCount,
-    value: totalSelectedValue,
-    state: (key) => stateForKey(key),
-    toggle: (card) => toggleGroup(card),
-    removeOne: (card) => removeUnit(card.key),
-    clear: clearAllSelections,
+    selected: store.all,
+    count: () => selectedCopies(store.all()),
+    value: (currency) => selectionValue(store.all(), currency),
+    state: (key) => store.stateOf(key),
+    toggle: (card) => store.toggle(card),
+    removeOne: (card) => store.removeOne(card.key),
+    clear: store.clearAll,
   }
 }
 
@@ -367,7 +482,7 @@ export type RemoveAllTarget = {
 
 /** Snapshot `cards` for a removal confirmation, or null when there is nothing to remove. */
 export function snapshotRemoval(cards: SelectedCard[]): RemoveAllTarget | null {
-  const count = sumQuantities(cards)
+  const count = selectedCopies(cards)
   return count > 0 ? { cards, count } : null
 }
 

@@ -59,7 +59,7 @@ import { MAIN_BOARD } from '../list/deck'
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
 import type { ListPageCommonProps } from './list-page-props'
-import { useListPage } from './useListPage'
+import { useListPage, type ListPageList } from './useListPage'
 import { TradePrintingPicker } from './TradePrintingPicker'
 import { canAddMoreToLeft } from './useTradeState'
 import { addAndToast, addPickedPrintingToTrade } from './useSelectionTrade'
@@ -68,7 +68,11 @@ import { resolveCardPreview } from '../card/image-sources'
 import { CardSection } from './CardSection'
 import { printingKey } from '../card/printing-key'
 import { PrimerRenderer, buildToc } from './PrimerRenderer'
-import { selectionMoveCarry, type SelectedCard } from '../list-view/useCardSelection'
+import {
+  selectionMoveCarry,
+  useCardSelection,
+  type SelectedCard,
+} from '../list-view/useCardSelection'
 import type { DeckBulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
 import {
@@ -413,8 +417,11 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     return groupTotalPrice(partitioned().extraCards)
   })
 
+  const list: ListPageList = { kind: 'deck', name: () => props.deck.name, slug: () => props.slug }
+  const selection = useCardSelection(list)
   const page = useListPage<GroupBy, CardData>({
-    identity: { kind: 'deck', name: props.deck.name, slug: () => props.slug },
+    selection,
+    list,
     options: {
       groupByOptionsFor: deckGroupByOptions,
       sortBys: DECK_SORT_BYS,

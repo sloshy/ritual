@@ -20,6 +20,7 @@ import {
   createMemo,
   createSignal,
   onSettled,
+  useContext,
   type Accessor,
   type Setter,
 } from 'solid-js'
@@ -49,9 +50,9 @@ import {
   type SelectionEditActions,
 } from '../list-view/selection-edit-actions'
 import {
-  useCardSelection,
+  CardSelectionContext,
   type CardSelectionControl,
-  type SelectionListId,
+  type SelectionListSource,
 } from '../list-view/useCardSelection'
 import type { BakedBuylist } from '../list/site-data'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -97,15 +98,10 @@ import { useToolbarState, type UseToolbarStateResult } from './useToolbarState'
 import type { PriceRefresh } from './usePriceRefresh'
 
 /**
- * Which list the page is showing — the {@link SelectionListId} the selection
- * store keys on, plus the slug the share filters and card-nav need.
- *
- * `name` is plain and read once, as {@link useCardSelection} has always read it:
- * a page kept mounted while the list is *renamed* keeps selecting under the old
- * name (rewriting the store's keys mid-session is worse). Only `slug` follows a
- * switch, which is why it alone is an accessor.
+ * The one list a page shows: its type, its current name and its slug. The page
+ * builds it once and hands it to both its selection and {@link useListPage}.
  */
-export type ListPageIdentity = SelectionListId & {
+export type ListPageList = SelectionListSource & {
   /** The page's slug, when it has one. Reactive: admin surfaces switch it in place. */
   slug: Accessor<string | undefined>
 }
@@ -157,18 +153,14 @@ export type ListPageValuedCards<C extends CardData> = {
   alsoFiltered?: Accessor<C[]>
 }
 
-/**
- * What the page is a view *of*, and therefore what its tiles select: either one
- * list — whose {@link useCardSelection} the frame then builds itself, so the two
- * can never name different lists — or a synthetic multi-list surface, which
- * brings its own selection and has no slug for the share filters, their
- * slug-switch prune, or card-nav to key on.
- */
-export type ListPageScope =
-  | { identity: ListPageIdentity; selection?: undefined }
-  | { identity?: undefined; selection: CardSelectionControl }
-
-export type ListPageConfig<G extends GroupBy, C extends CardData> = ListPageScope & {
+export type ListPageConfig<G extends GroupBy, C extends CardData> = {
+  /** The selection the page's tiles toggle. The page creates it. */
+  selection: CardSelectionControl
+  /**
+   * The one list this page shows; absent on a multi-list surface, which has no
+   * slug for the share filters, their slug-switch prune, or card-nav to key on.
+   */
+  list?: ListPageList
   options: ListPageOptions<G>
   /**
    * The page's whole card list. A thunk, never a pre-computed array: sell mode
@@ -303,16 +295,19 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   config: ListPageConfig<G, C>,
 ): ListPageState<C> {
   const t = useT()
-  const selection = config.identity ? useCardSelection(config.identity) : config.selection
+  const selectionStore = useContext(CardSelectionContext)
+  const selection = config.selection
+  // Offer this page's selection as the "Selected Cards" dialog's current-list scope.
+  selectionStore.registerPage(selection)
   const editActions = createMemo(() => {
     const bulk = config.bulkEdit?.()
     return bulk ? buildSelectionEditActions(bulk, selection) : undefined
   })
-  // This page's own list, or null where it has no identity (the combined view).
+  // This page's own list, or null on a multi-list surface (the combined view).
   const listRef = (): CombinedListRef | null => {
-    const identity = config.identity
-    const slug = identity?.slug()
-    return identity && slug ? { type: identity.kind, slug } : null
+    const list = config.list
+    const slug = list?.slug()
+    return list && slug ? { type: list.kind, slug } : null
   }
   // The share filters never offer the page's own list — a card trivially
   // "shares" with the list it is on. One memo feeds the toolbar's options, the
@@ -448,10 +443,10 @@ export function useListPage<G extends GroupBy, C extends CardData>(
     return [...pinned, ...filteredCards(), ...also]
   })
   const filteredTotalPrice = createMemo(() => groupTotalPrice(valuedCards()))
-  const identity = config.identity
+  const list = config.list
   const estimatedCard =
     config.isEstimatedPrice ??
-    (identity && !listTypeEstimatesPrices(identity.kind) ? () => false : isEstimatedPrice)
+    (list && !listTypeEstimatesPrices(list.kind) ? () => false : isEstimatedPrice)
   const priceEstimated = (cards: readonly C[]): boolean => cards.some(estimatedCard)
   const filteredPriceEstimated = createMemo(() => priceEstimated(valuedCards()))
 

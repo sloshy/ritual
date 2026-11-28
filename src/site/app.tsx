@@ -9,6 +9,7 @@ import {
   Show,
   Switch,
   Match,
+  useContext,
 } from 'solid-js'
 import type { DeckDetail, CollectionDetail, WantedListDetail } from '../list/site-data'
 import { formatDateTime } from '../ui/format'
@@ -50,7 +51,7 @@ import { tradeToast } from './useTradeState'
 import { SelectionMenu } from './SelectionMenu'
 import { SelectionModal } from './SelectionModal'
 import {
-  deselectCards,
+  CardSelectionContext,
   useAllSelections,
   type RemoveAllTarget,
   snapshotRemoval,
@@ -178,6 +179,7 @@ function App() {
 
   // Cross-list selection: the navbar button is always present (it self-hides
   // when nothing is selected) and acts on the whole selection across every list.
+  const selection = useContext(CardSelectionContext)
   const allSelections = useAllSelections()
 
   // Cross-list removal is destructive and irreversible from here, so it goes
@@ -201,11 +203,11 @@ function App() {
     setRemoveAllTarget(null)
     if (target === null) return
     removeAllSelectedPublic(target.cards)
-    deselectCards(target.cards)
+    selection.deselect(target.cards)
   }
 
   const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => {
-    void moveAllSelectedPublic(cards, dest).then(() => deselectCards(cards))
+    void moveAllSelectedPublic(cards, dest).then(() => selection.deselect(cards))
   }
 
   useQuickSwitchShortcut(() => setQuickSwitchOpen((v) => !v))

@@ -1,13 +1,16 @@
-import type { Accessor, Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show, onSettled } from 'solid-js'
+import type { Component } from 'solid-js'
+import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import type {
   CardSelectionControl,
   SelectedCard,
   SelectionBulkActions,
+  SelectionSourceGroup,
   SelectionSourceKind,
+  SelectionViewScope,
 } from '../list-view/useCardSelection'
-import { groupSelectionsBySource } from '../list-view/useCardSelection'
+import { CardSelectionContext, groupSelectionsBySource } from '../list-view/useCardSelection'
+import { sameItems } from '../ui/equals'
 import { useSelectionCopy } from './useSelectionCopy'
 import { promptListMove } from '../list-view/move-prompt'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
@@ -23,45 +26,16 @@ import { sellShortfallNote } from './sell-value'
 import { createSellSummary } from './useSellMode'
 import { DEFAULT_CURRENCY, formatPrice, type PriceCurrency } from '../pricing/price-currency'
 
-/**
- * Which cards the dialog lists: the selection on the list page in view, or the
- * whole cross-list selection. The entry point picks the initial scope (the page
- * toolbar's menu opens on `current`, the navbar's on `all`); the dialog's toggle
- * switches between them.
- */
-export type SelectionViewScope = 'current' | 'all'
-
-// Module-level open state so the modal can live at the app root (a proper
-// full-screen overlay) while the menu buttons toggle it. `null` is closed.
-const [viewScope, setViewScope] = createSignal<SelectionViewScope | null>(null)
-export const isSelectionViewOpen: Accessor<boolean> = () => viewScope() !== null
-export function openSelectionView(scope: SelectionViewScope): void {
-  setViewScope(scope)
-}
-export function closeSelectionView(): void {
-  setViewScope(null)
-}
-
-// The selection of the list page in view, which the `current` scope shows. Held
-// here rather than threaded from the app root, which does not know which page
-// (or combined view) is mounted.
-const [pageSelection, setPageSelection] = createSignal<CardSelectionControl | null>(null)
-
-/**
- * Publish a list page's selection as the dialog's `current` scope for as long
- * as the calling component is mounted. Call from the page's setup.
- */
-export function registerPageSelection(selection: CardSelectionControl): void {
-  onSettled(() => {
-    setPageSelection(() => selection)
-    return () => setPageSelection((prev) => (prev === selection ? null : prev))
-  })
-}
-
 type GroupMode = 'order' | 'source'
 
 /** The dialog's resolved scope and the selection control it shows. */
 type ScopedSelection = { scope: SelectionViewScope; control: CardSelectionControl }
+
+const sameScoped = (a: ScopedSelection, b: ScopedSelection): boolean =>
+  a.scope === b.scope && a.control === b.control
+
+const sameGroup = (a: SelectionSourceGroup, b: SelectionSourceGroup): boolean =>
+  a.kind === b.kind && a.name === b.name && a.slug === b.slug && sameItems(a.cards, b.cards)
 
 /**
  * The compact name of the kind of list a selected card came from. Keys, not
@@ -102,24 +76,31 @@ export interface SelectionModalProps {
  * "Selected Cards" dialog: lists the selected cards — on the list page in view,
  * or across every list — and the list each came from, groupable by source or
  * shown in selection order. Individual cards can be removed, and the copy/clear
- * actions mirror the dropdown menu. Its open state is module-level (see
- * {@link openSelectionView}), so it is mounted once at the app root.
+ * actions mirror the dropdown menu. Its open state is the selection store's
+ * `view`, so it is mounted once at the app root.
  */
 export const SelectionModal: Component<SelectionModalProps> = (props) => {
   const t = useT()
+  const store = useContext(CardSelectionContext)
   const [groupMode, setGroupMode] = createSignal<GroupMode>('order')
-  const open = isSelectionViewOpen
-  const close = closeSelectionView
+  // A memo, so the copy warnings below reset when the dialog opens or closes,
+  // not on every change of scope.
+  const open = createMemo((): boolean => store.view() !== null)
   // The `current` scope needs a list page in view; elsewhere it falls back to all.
-  const scoped = createMemo((): ScopedSelection => {
-    const page = pageSelection()
-    return viewScope() === 'current' && page
-      ? { scope: 'current', control: page }
-      : { scope: 'all', control: props.selection }
-  })
+  const scoped = createMemo(
+    (): ScopedSelection => {
+      const page = store.page()
+      return store.view() === 'current' && page
+        ? { scope: 'current', control: page }
+        : { scope: 'all', control: props.selection }
+    },
+    { equals: sameScoped },
+  )
   const scope = (): SelectionViewScope => scoped().scope
   const selection = (): CardSelectionControl => scoped().control
-  const copy = useSelectionCopy(() => selection().selected())
+  // The store closes the dialog itself when the selection empties, so what the
+  // dialog leaves behind is derived from its open state, not cleared on close.
+  const copy = useSelectionCopy(() => selection().selected(), { resetOn: open })
   // Gated on exactly what renders it below, so the walk-and-budget over the whole
   // cross-list selection does not run on every selection change while the figure
   // is hidden — a memo stays hot whether or not anything reads it.
@@ -127,35 +108,31 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
     () => cartBuyer() !== undefined,
     () => selection().selected(),
   )
-  // Memoized so <For> gets a stable array; only recomputes when the selection changes.
-  const groupedBySource = createMemo(() => groupSelectionsBySource(selection().selected()))
+  // Equal content keeps the previous array, so its readers do not re-run. The
+  // groups render keyed by source list, so a change in one rebuilds only that one.
+  const groupedBySource = createMemo(() => groupSelectionsBySource(selection().selected()), {
+    equals: (a, b) => sameItems(a, b, sameGroup),
+  })
 
   // Hover preview of the card art, mirroring the list-view tooltip on list pages.
-  const { tooltip, tooltipPos, tooltipRef, setTooltip } = useTooltip()
+  // A close hides it, whoever closed the dialog: the store closes the view
+  // itself when a write empties the selection, with the pointer still on a row.
+  const { tooltip, tooltipPos, tooltipRef, setTooltip } = useTooltip({ resetOn: [open] })
   const showPreview = (card: SelectedCard) => {
     if (card.image) setTooltip({ src: card.image, sideways: Boolean(card.sideways) })
   }
   const hidePreview = () => setTooltip(null)
 
-  // Reset the preview whenever the modal closes — mouseleave won't fire when the
-  // rows are torn down by the <Show>, so the tooltip signal could otherwise stick.
-  // The last cart copy's warnings go too: the modal stays mounted, and reopened
-  // later they would describe a copy the reader no longer has in mind.
-  createEffect(open, (isOpen) => {
-    if (isOpen) return
-    hidePreview()
-    copy.clearCartWarnings()
-  })
+  const close = () => store.closeView()
 
-  // Close once the whole selection empties (e.g. after removing the last card or
-  // Clear). An empty `current` scope stays open: the other lists may still hold
-  // cards, one toggle away.
-  createEffect(
-    () => open() && props.selection.count() === 0,
-    (empty) => {
-      if (empty) close()
-    },
-  )
+  // The row under the pointer goes, and its preview with it: mouseleave does not
+  // fire for a row torn down from under the pointer. Removing the last selected
+  // card closes the dialog (the store does); an empty `current` scope stays
+  // open, since the other lists may still hold cards, one toggle away.
+  const removeRow = (card: SelectedCard) => {
+    hidePreview()
+    props.selection.removeOne(card)
+  }
 
   return (
     <Modal
@@ -201,7 +178,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
       </div>
 
       <div class="selection-modal-controls">
-        <Show when={pageSelection()}>
+        <Show when={store.page()}>
           {(current) => (
             <>
               <span class="selection-modal-controls-label">{t('site.selection.scope')}</span>
@@ -210,7 +187,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                   type="button"
                   class={{ active: scope() === 'current' }}
                   aria-pressed={scope() === 'current' ? 'true' : 'false'}
-                  onClick={() => setViewScope('current')}
+                  onClick={() => store.openView('current')}
                 >
                   {t('site.selection.scopeCurrent', { count: current().count() })}
                 </button>
@@ -218,7 +195,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                   type="button"
                   class={{ active: scope() === 'all' }}
                   aria-pressed={scope() === 'all' ? 'true' : 'false'}
-                  onClick={() => setViewScope('all')}
+                  onClick={() => store.openView('all')}
                 >
                   {t('site.selection.scopeAll', { count: props.selection.count() })}
                 </button>
@@ -259,7 +236,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                 <SelectionRow
                   card={card}
                   showSource
-                  onRemove={() => props.selection.removeOne(card)}
+                  onRemove={() => removeRow(card)}
                   onHover={() => showPreview(card)}
                   onLeave={hidePreview}
                 />
@@ -267,17 +244,17 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
             </For>
           }
         >
-          <For each={groupedBySource()}>
+          <For each={groupedBySource()} keyed={(group) => `${group.kind}\0${group.name}`}>
             {(group) => (
               <div class="selection-modal-group">
                 <div class="selection-modal-group-header">
-                  {sourceLabel(t, group.kind, group.name)} ({group.cards.length})
+                  {sourceLabel(t, group().kind, group().name)} ({group().cards.length})
                 </div>
-                <For each={group.cards}>
+                <For each={group().cards}>
                   {(card) => (
                     <SelectionRow
                       card={card}
-                      onRemove={() => props.selection.removeOne(card)}
+                      onRemove={() => removeRow(card)}
                       onHover={() => showPreview(card)}
                       onLeave={hidePreview}
                     />
@@ -366,7 +343,6 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
               class="btn btn-secondary"
               onClick={() => {
                 selection().clear()
-                if (scope() === 'all') close()
               }}
             >
               {scope() === 'current' ? t('site.selection.clear') : t('site.selection.clearAll')}

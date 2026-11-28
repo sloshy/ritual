@@ -480,6 +480,32 @@ test.describe('Sell mode', () => {
       await openModal()
       await expect(warning).toHaveCount(0)
     })
+
+    test('the Selected Cards dialog forgets a cart copy’s warning when the selection empties under it', async ({
+      page,
+    }) => {
+      await selectCard(page, CARD_INDEX['Bought Card'])
+      const modal = page.locator('.selection-modal')
+      const openModal = async () => {
+        const panel = await openSelectionMenu(page)
+        await panel.locator('.selection-menu-item', { hasText: 'View selected cards' }).click()
+        await expect(modal).toBeVisible()
+      }
+
+      await openModal()
+      await modal.locator('button', { hasText: 'Copy Card Kingdom cart CSV' }).click()
+      const warning = modal.locator('.selection-menu-warning')
+      await expect(warning).toContainText('Bought Card')
+
+      // Removing the only card empties the selection, and the store closes the
+      // dialog itself: no close button, Escape or backdrop click is involved.
+      await modal.locator('.selection-modal-row-remove').click()
+      await expect(modal).toBeHidden()
+
+      await selectCard(page, CARD_INDEX['Bought Card'])
+      await openModal()
+      await expect(warning).toHaveCount(0)
+    })
   })
 
   test('a list built without a buylist explains itself instead of showing no prices', async ({

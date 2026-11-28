@@ -32,7 +32,7 @@ import { collectionTradeMaxQty, collectionTradeQtyMap } from '../list-view/trade
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
 import type { FlatListPageProps } from './list-page-props'
-import { useListPage } from './useListPage'
+import { useListPage, type ListPageList } from './useListPage'
 import { finishName, rarityName } from '../list-view/printing-display'
 import { conditionLabel } from '../card/finish-condition'
 import { CardSection } from './CardSection'
@@ -44,7 +44,11 @@ import { addEntryToLeftGuarded, canAddMoreToLeft } from './useTradeState'
 import { toastTradeAdd } from './useSelectionTrade'
 import type { TradeSearchEntry } from './useTradeData'
 import { resolveCardPreview } from '../card/image-sources'
-import { selectionMoveCarry, type SelectedCard } from '../list-view/useCardSelection'
+import {
+  selectionMoveCarry,
+  useCardSelection,
+  type SelectedCard,
+} from '../list-view/useCardSelection'
 import type { BulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
 import {
@@ -247,8 +251,11 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     return currencyEntries().map((entry) => toCardData(entry, 1))
   })
 
+  const list: ListPageList = { kind: 'collection', name: () => props.name, slug: () => props.slug }
+  const selection = useCardSelection(list)
   const page = useListPage<CollectionGroupBy, CardData>({
-    identity: { kind: 'collection', name: props.name, slug: () => props.slug },
+    selection,
+    list,
     options: {
       groupByOptionsFor: (sellMode) => collectionGroupByOptions(sellMode, hasSections()),
       sortBys: COLLECTION_SORT_BYS,

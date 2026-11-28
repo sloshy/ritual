@@ -26,7 +26,7 @@
   },
   "src/site/CollectionPage.tsx": {
     "solid/reactivity": {
-      "count": 5
+      "count": 4
     }
   },
   "src/site/CombinedCardsView.tsx": {
@@ -36,12 +36,7 @@
   },
   "src/site/DeckPage.tsx": {
     "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/site/ListPageShell.tsx": {
-    "solid/reactivity": {
-      "count": 1
+      "count": 2
     }
   },
   "src/site/TradePage.tsx": {
@@ -51,7 +46,7 @@
   },
   "src/site/WantedListPage.tsx": {
     "solid/reactivity": {
-      "count": 6
+      "count": 5
     }
   },
   "src/site/editor/CollectionEditView.tsx": {

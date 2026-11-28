@@ -6,7 +6,7 @@ import { readSyncMessage } from '../../../sync/message'
 import { usePriceView } from '../hooks/usePriceView'
 import { PriceStoreSelect } from '../../../list-view/PriceStoreSelect'
 import { useDefaultLanguage } from '../hooks/useDefaultLanguage'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
 import { useT, useTKey } from '../../../ui/i18n'
 import { PAGE_DISPLAY, type Page, useRouting } from '../routing'
 import { NavLink } from './NavLink'
@@ -21,7 +21,7 @@ import { SelectionMenu } from '../../../site/SelectionMenu'
 import { SelectionModal } from '../../../site/SelectionModal'
 import type { NamedListRef } from '../../../list-view/combined-list'
 import {
-  deselectCards,
+  CardSelectionContext,
   useAllSelections,
   type RemoveAllTarget,
   snapshotRemoval,
@@ -136,6 +136,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   // Cross-list selection button: always present (self-hides when nothing is
   // selected). The admin site has no trade page, so it offers copy/clear plus a
   // server-backed "Remove all selected" that deletes the cards from their lists.
+  const selection = useContext(CardSelectionContext)
   const allSelections = useAllSelections()
   const lists = useAdminLists()
 
@@ -194,7 +195,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
         })
         return
       }
-      deselectCards(target.cards)
+      selection.deselect(target.cards)
       reportSideEffects([], res.prunedCategories)
     })
   }
@@ -208,7 +209,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
         })
         return
       }
-      deselectCards(cards)
+      selection.deselect(cards)
       reportSideEffects(res.droppedNotes, res.prunedCategories)
     })
   }

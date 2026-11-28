@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import {
   baseLabel,
@@ -16,8 +16,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import { DEFAULT_CURRENCY, formatPrice, formatPriceOrNA } from '../pricing/price-currency'
 import { pricesEnabled, sitePrice } from '../list-view/price-view'
 import { BUYLIST_CURRENCY, type ViewMode } from '../list-view/card-sorting'
-import type { SelectionState } from '../list-view/useCardSelection'
-import { selectionModeActive } from './selection-mode'
+import { CardSelectionContext, type SelectionState } from '../list-view/useCardSelection'
 import { finishName } from '../list-view/printing-display'
 import { pricelessMarkerText } from '../list-view/priceless'
 import { useT } from '../ui/i18n'
@@ -243,6 +242,7 @@ const EmptyCardFace: Component<EmptyCardFaceProps> = (props) => (
 
 export const CardItem: Component<CardItemProps> = (props) => {
   const t = useT()
+  const selection = useContext(CardSelectionContext)
   // Memoized because each view mode reads it twice (the `disabled` binding and
   // the tooltip's ternary) and the callers compute it by scanning the trade
   // board — without this every board mutation runs that scan twice per tile.
@@ -301,7 +301,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
         // since Ctrl-click maps to the context menu there). Touch selection mode
         // does the same for plain taps — touch has no modifier keys.
         const handleCardClick = (e: MouseEvent) => {
-          if (props.selectable && (e.ctrlKey || e.metaKey || selectionModeActive())) {
+          if (props.selectable && (e.ctrlKey || e.metaKey || selection.touchMode())) {
             e.preventDefault()
             e.stopPropagation()
             props.onToggleSelect?.()
@@ -475,7 +475,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
               {
                 'is-selectable': props.selectable,
                 'is-selected': props.selectState === 'all' || props.selectState === 'partial',
-                'select-mode': props.selectable && selectionModeActive(),
+                'select-mode': props.selectable && selection.touchMode(),
               },
             ]}
             {...dataAttrs()}

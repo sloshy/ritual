@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
-import { Show, For, createMemo, createSignal } from 'solid-js'
+import { Show, For, createMemo, createSignal, useContext } from 'solid-js'
 import type {
   ViewMode,
   CardSize,
@@ -18,7 +18,7 @@ import { QuickFilter } from './QuickFilter'
 import type { CardFiltersControl } from './useCardFilters'
 import { useMobileLayout, usePointerCoarse } from '../ui/useMediaQuery'
 import { BottomSheet } from '../ui/BottomSheet'
-import { selectionModeActive, toggleSelectionMode } from './selection-mode'
+import { CardSelectionContext } from '../list-view/useCardSelection'
 import type { SellModeControl } from '../list-view/sell-mode'
 import { buylistLoading } from '../list-view/buylist-quotes'
 import { pricesEnabled } from '../list-view/price-view'
@@ -193,6 +193,7 @@ function ToolbarSelect<T extends string>(props: ToolbarSelectProps<T>): JSX.Elem
  */
 export const Toolbar: Component<ToolbarProps> = (props) => {
   const { t, locale } = useI18n()
+  const selection = useContext(CardSelectionContext)
   const { stuck, sentinelRef } = useStuck()
   const mobile = useMobileLayout()
   const coarse = usePointerCoarse()
@@ -239,10 +240,10 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
     <Show when={coarse()}>
       <button
         type="button"
-        class={['toolbar-toggle', { active: selectionModeActive() }]}
-        aria-pressed={selectionModeActive() ? 'true' : 'false'}
+        class={['toolbar-toggle', { active: selection.touchMode() }]}
+        aria-pressed={selection.touchMode() ? 'true' : 'false'}
         title={t('site.toolbar.selectModeTitle')}
-        onClick={toggleSelectionMode}
+        onClick={() => selection.toggleTouchMode()}
       >
         {t('site.toolbar.selectMode')}
       </button>

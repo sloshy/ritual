@@ -216,6 +216,8 @@ release changes a file format or a generated file, it ships the change as a
 - Dialogs on the public and admin sites keep their contents in place while they close. Before,
   the contents of a closing dialog were removed and rebuilt for an instant as its exit animation
   began.
+- In the public site's Selected Cards dialog, removing a card with its preview image showing no
+  longer leaves the image on screen.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you

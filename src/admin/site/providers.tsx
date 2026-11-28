@@ -1,5 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import type { ParentProps } from 'solid-js'
+import { CardSelectionContext, createSelectionStore } from '../../list-view/useCardSelection'
 import { createI18nStore, I18nProvider } from '../../ui/i18n'
 import { bootAdminLocale } from './hooks/useAdminLocale'
 
@@ -15,5 +16,10 @@ import { bootAdminLocale } from './hooks/useAdminLocale'
 export function AdminProviders(props: ParentProps): JSX.Element {
   bootAdminLocale()
   const i18nStore = createI18nStore()
-  return <I18nProvider store={i18nStore}>{props.children}</I18nProvider>
+  const selection = createSelectionStore()
+  return (
+    <I18nProvider store={i18nStore}>
+      <CardSelectionContext value={selection}>{props.children}</CardSelectionContext>
+    </I18nProvider>
+  )
 }
