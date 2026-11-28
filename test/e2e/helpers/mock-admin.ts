@@ -37,6 +37,7 @@ import type { AmbiguousRemoval } from '../../../src/collection-sync/describe'
 import type { CardIndexResponse } from '../../../src/admin/api/card-index'
 import type { StatusResponse } from '../../../src/admin/api/status'
 import type { SellRefreshResponse } from '../../../src/admin/api/sell'
+import type { HistoryLoadResponse } from '../../../src/admin/api/history'
 import { apiMessage } from '../../../src/api/result'
 import type { ApiErrorResponse } from '../../../src/api/http'
 import { missingFeedApiAdvice } from '../../../src/cardkingdom/ensure'
@@ -1278,8 +1279,39 @@ export async function mockMoveCardsApi(
 
 const HISTORY_LISTS = {
   success: true,
-  lists: [{ listType: 'deck', slug: 'history-deck', name: 'History Deck' }],
+  lists: [
+    { listType: 'deck', slug: 'history-deck', name: 'History Deck' },
+    { listType: 'collection', slug: 'history-binder', name: 'History Binder' },
+  ],
 }
+
+/** The detail URL of each list {@link mockChangeHistoryApi} serves, for holding or failing one. */
+export const HISTORY_DETAIL_URLS = {
+  deck: '**/api/history/deck/history-deck',
+  binder: '**/api/history/collection/history-binder',
+} as const
+
+/** The save URL of each list {@link mockChangeHistoryApi} serves. */
+export const HISTORY_SAVE_URLS = {
+  deck: `${HISTORY_DETAIL_URLS.deck}/save`,
+  binder: `${HISTORY_DETAIL_URLS.binder}/save`,
+} as const
+
+/** The binder's one change set: a card neither of the deck's sets names. */
+const HISTORY_BINDER_DETAIL = {
+  success: true,
+  header: '# Changelog for History Binder',
+  sets: [
+    {
+      timestamp: '2026-03-15T00:00:00.000Z',
+      lines: ['- Added "Llanowar Elves" &1'],
+      events: [
+        { id: '2026-03-15#0', timestamp: 0, action: 'add', cardName: 'Llanowar Elves', cardId: 1 },
+      ],
+    },
+  ],
+  defaultEvents: [{ id: 'b0', timestamp: 0, action: 'add', cardName: 'Llanowar Elves', cardId: 1 }],
+} satisfies HistoryLoadResponse
 
 const HISTORY_DETAIL = {
   success: true,
@@ -1323,7 +1355,7 @@ const HISTORY_DETAIL = {
     },
     { id: 'd1', timestamp: 0, action: 'add', cardName: 'Mana Crypt', cardId: 2 },
   ],
-}
+} satisfies HistoryLoadResponse
 
 /** Options for {@link mockChangeHistoryApi}. */
 export type MockChangeHistoryOptions = {
@@ -1334,9 +1366,38 @@ export type MockChangeHistoryOptions = {
   proseOnlyOlderSet?: boolean
 }
 
+/** A change-history save's request body as the mock reads it; also one list's stored sets. */
+type HistorySets = { sets: HistoryLoadResponse['sets'] }
+
+/** One list's detail and save URLs. */
+type HistoryUrls = { detail: string; save: string }
+
+/** Serve one list's history from `stored`, and replace it with what a save sends. */
+async function mockOneHistory(
+  page: Page,
+  urls: HistoryUrls,
+  stored: HistorySets,
+  detail: HistoryLoadResponse,
+  onSave?: (body: unknown) => void,
+): Promise<void> {
+  await fulfillJson(page, urls.detail, () => ({ ...detail, sets: stored.sets }))
+  await fulfillJson(page, urls.save, (route: Route) => {
+    const body = route.request().postDataJSON() as HistorySets
+    onSave?.(body)
+    stored.sets = body.sets
+    return {
+      success: true,
+      ...apiMessage('admin.api.history.saved', { count: body.sets.length }),
+      setCount: body.sets.length,
+    }
+  })
+}
+
 /**
- * Mock the change-history endpoints with a single deck holding two change sets.
- * `onSave` receives the POSTed `{ sets }` body so tests can assert what was saved.
+ * Mock the change-history endpoints with two lists: a deck holding two change
+ * sets and a binder holding one. The mock is stateful: a save replaces that
+ * list's sets, and the next load returns what was saved. `onSave` receives each
+ * POSTed `{ sets }` body so tests can assert what was saved.
  */
 export async function mockChangeHistoryApi(
   page: Page,
@@ -1345,16 +1406,22 @@ export async function mockChangeHistoryApi(
 ): Promise<void> {
   await fulfillJson(page, '**/api/lists', HISTORY_LISTS)
 
-  const detail = proseOnlyOlderSet
-    ? {
-        ...HISTORY_DETAIL,
-        sets: [HISTORY_DETAIL.sets[0], { ...HISTORY_DETAIL.sets[1], events: [] }],
-      }
-    : HISTORY_DETAIL
-  await fulfillJson(page, '**/api/history/deck/history-deck', detail)
-
-  await fulfillJson(page, '**/api/history/deck/history-deck/save', (route: Route) => {
-    onSave?.(route.request().postDataJSON())
-    return { success: true, ...apiMessage('admin.api.history.saved', { count: 1 }), setCount: 1 }
-  })
+  // The older set is the second (the sets are newest first).
+  const deckSets: HistoryLoadResponse['sets'] = proseOnlyOlderSet
+    ? HISTORY_DETAIL.sets.map((set, index) => (index === 1 ? { ...set, events: [] } : set))
+    : HISTORY_DETAIL.sets
+  await mockOneHistory(
+    page,
+    { detail: HISTORY_DETAIL_URLS.deck, save: HISTORY_SAVE_URLS.deck },
+    { sets: deckSets },
+    HISTORY_DETAIL,
+    onSave,
+  )
+  await mockOneHistory(
+    page,
+    { detail: HISTORY_DETAIL_URLS.binder, save: HISTORY_SAVE_URLS.binder },
+    { sets: HISTORY_BINDER_DETAIL.sets },
+    HISTORY_BINDER_DETAIL,
+    onSave,
+  )
 }

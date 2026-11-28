@@ -1,7 +1,11 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { mockChangeHistoryApi } from '../helpers/mock-admin'
+import { HISTORY_DETAIL_URLS, HISTORY_SAVE_URLS, mockChangeHistoryApi } from '../helpers/mock-admin'
 import { expectSameNode, markNode } from '../helpers/node-identity'
+import { holdRoute } from '../helpers/hold'
+import { failFirst } from '../helpers/fail-first'
+import { apiMessage } from '../../../src/api/result'
 
 type SaveBody = {
   sets: { timestamp: string; lines: string[]; events: unknown[]; trailing?: string[] }[]
@@ -14,18 +18,256 @@ test.use({ timezoneId: 'UTC' })
 /** The mocked sets' headings as the page renders them (en-US, UTC). */
 const JAN = 'January 1, 2026'
 const FEB = 'February 1, 2026'
+/** The binder's one set, which the deck does not have. */
+const MAR = 'March 15, 2026'
+
+const DECK = 'deck:history-deck'
+const BINDER = 'collection:history-binder'
 
 test.describe('Change History page', () => {
   test.beforeEach(async ({ page }) => {
     await gotoAdminDashboard(page)
   })
 
-  async function openDeckHistory(page: import('@playwright/test').Page): Promise<void> {
+  async function openHistoryPage(page: Page): Promise<void> {
     await page.locator('.admin-nav-item:has-text("Change History")').click()
     await expect(page.locator('.section-heading')).toContainText('Change History')
-    await page.locator('#history-list-select').selectOption('deck:history-deck')
+  }
+
+  async function openDeckHistory(page: Page): Promise<void> {
+    await openHistoryPage(page)
+    await page.locator('#history-list-select').selectOption(DECK)
     await expect(page.locator('.history-set')).toHaveCount(2)
   }
+
+  /** Delete the deck's older set, leaving the February one. */
+  async function deleteOlderSet(page: Page): Promise<void> {
+    await page
+      .locator('.history-set', { hasText: JAN })
+      .locator('button:has-text("Delete")')
+      .click()
+    await expect(page.locator('.history-set')).toHaveCount(1)
+  }
+
+  test('picking a second list while the first loads shows the second', async ({ page }) => {
+    await mockChangeHistoryApi(page)
+    const deckLoad = await holdRoute(page, HISTORY_DETAIL_URLS.deck)
+    await openHistoryPage(page)
+
+    const select = page.locator('#history-list-select')
+    await select.selectOption(DECK)
+    await deckLoad.arrived
+    // The picker moves at once, while the deck's history is still loading.
+    await expect(select).toHaveValue(DECK)
+    await select.selectOption(BINDER)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(MAR)
+
+    // The deck's answer lands after the binder's.
+    const deckAnswered = page.waitForResponse((resp) =>
+      resp.url().endsWith('/api/history/deck/history-deck'),
+    )
+    deckLoad.release()
+    await (await deckAnswered).finished()
+    // Make the page act once more, so a late write would have painted.
+    await page.locator('.history-set-main').click()
+    await expect(page.locator('.history-line')).toContainText('Llanowar Elves')
+
+    await expect(select).toHaveValue(BINDER)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-sets')).not.toContainText(FEB)
+    await expect(page.locator('.history-sets')).not.toContainText(JAN)
+  })
+
+  test('a failed history load shows the error; another pick and Try again both recover', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page)
+    const reads = await failFirst(page, HISTORY_DETAIL_URLS.deck, { times: 2 })
+    await openHistoryPage(page)
+
+    const select = page.locator('#history-list-select')
+    await select.selectOption(DECK)
+    await expect(page.locator('.load-failed')).toContainText('Failed to load History Deck')
+    await expect(page.locator('.btn-defaults')).toHaveCount(0)
+
+    // Another pick recovers.
+    await select.selectOption(BINDER)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(MAR)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+    await expect(page.locator('.btn-defaults')).toBeVisible()
+
+    // The deck fails once more; Try again recovers the same list.
+    await select.selectOption(DECK)
+    await expect(page.locator('.load-failed')).toContainText('Failed to load History Deck')
+    expect(reads.reads()).toBe(2)
+    await page.locator('.load-failed button:has-text("Try again")').click()
+    await expect(page.locator('.history-set')).toHaveCount(2)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+    await expect(page.locator('.btn-defaults')).toBeVisible()
+    expect(reads.reads()).toBe(3)
+
+    // Picking another list still works.
+    await select.selectOption(BINDER)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(MAR)
+  })
+
+  test('a failed list load shows the failure, and Try again brings up the picker', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page)
+    await failFirst(page, '**/api/lists')
+    await openHistoryPage(page)
+
+    await expect(page.locator('.load-failed')).toContainText('Failed to load lists')
+    await expect(page.locator('#history-list-select')).toHaveCount(0)
+
+    await page.locator('.load-failed button:has-text("Try again")').click()
+    await page.locator('#history-list-select').selectOption(DECK)
+    await expect(page.locator('.history-set')).toHaveCount(2)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+  })
+
+  test('after a save the page shows what the server stored and edits are locked while saving', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    let detailReads = 0
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && request.url().endsWith('/api/history/deck/history-deck'))
+        detailReads += 1
+    })
+    const save = await holdRoute(page, HISTORY_SAVE_URLS.deck, { method: 'POST' })
+
+    await deleteOlderSet(page)
+    await page.locator('.btn-save').click()
+    await save.arrived
+
+    const remaining = page.locator('.history-set')
+    await expect(page.locator('.btn-save')).toHaveText('Saving...')
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    await expect(remaining.locator('button:has-text("Delete")')).toBeDisabled()
+    await expect(remaining.locator('button:has-text("Edit time")')).toBeDisabled()
+    await expect(page.locator('.btn-changes:has-text("Undo")')).toBeDisabled()
+    await expect(page.locator('.btn-defaults')).toBeDisabled()
+    await expect(page.locator('.history-toolbar-actions .btn-danger')).toBeDisabled()
+    await expect(page.locator('#history-list-select')).toBeDisabled()
+
+    save.release()
+    await expect(page.locator('.alert-success')).toHaveText('Saved 1 change set.')
+    await expect(page.locator('#history-list-select')).toBeEnabled()
+    await expect(page.locator('.btn-save')).toHaveText('Save')
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    await expect(remaining).toHaveCount(1)
+    await expect(remaining).toContainText(FEB)
+    // The baseline is the stored history: no "2 → 1" summary, nothing to undo.
+    await expect(page.locator('.history-summary')).toHaveCount(0)
+    await expect(page.locator('.btn-changes:has-text("Undo")')).toBeDisabled()
+    await expect(remaining.locator('button:has-text("Delete")')).toBeEnabled()
+    expect(detailReads, 'the save re-read the list').toBe(1)
+  })
+
+  test('a refused save shows the server’s words and keeps the edits', async ({ page }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    await failFirst(page, HISTORY_SAVE_URLS.deck, {
+      method: 'POST',
+      status: 400,
+      body: { success: false, ...apiMessage('admin.api.history.lineInvalid') },
+    })
+
+    await deleteOlderSet(page)
+    await page.locator('.btn-save').click()
+
+    await expect(page.locator('.alert-error')).toHaveText(
+      'Every change line must start with "- " and be a single line',
+    )
+    await expect(page.locator('.alert-success')).toHaveCount(0)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-summary')).toContainText('2 → 1')
+    await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+
+  test('a failed re-read after a save shows the failure, and Try again shows what was stored', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    // Installed after the first load, so the save's re-read is the request that fails.
+    const reads = await failFirst(page, HISTORY_DETAIL_URLS.deck)
+
+    await deleteOlderSet(page)
+    await page.locator('.btn-save').click()
+
+    await expect(page.locator('.load-failed')).toContainText('Failed to load History Deck')
+    // Only Rewrite reads the history; the other actions stay, disabled.
+    await expect(page.locator('.btn-defaults')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    await expect(page.locator('.btn-changes:has-text("Undo")')).toBeDisabled()
+    await expect(page.locator('.history-toolbar-actions .btn-danger')).toBeDisabled()
+    await expect(page.locator('.alert-success')).toBeVisible()
+    await expect(page.locator('.history-set')).toHaveCount(0)
+    expect(reads.reads()).toBe(1)
+
+    await page.locator('.load-failed button:has-text("Try again")').click()
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(FEB)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    expect(reads.reads()).toBe(2)
+
+    // Rewrite is back, and the edit controls work.
+    await expect(page.locator('.btn-defaults')).toBeVisible()
+    await page.locator('.history-set button:has-text("Delete")').click()
+    await expect(page.locator('.history-set')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+
+  test('an unsaved edit asks before leaving the page, and Cancel keeps it', async ({ page }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    await deleteOlderSet(page)
+
+    await page.locator('.admin-nav-item:has-text("Dashboard")').click()
+    const dialog = page.locator('.modal-shell[open]')
+    await expect(dialog).toContainText('Discard unsaved changes?')
+    await dialog.locator('button:has-text("Cancel")').click()
+
+    await expect(page.locator('.section-heading')).toContainText('Change History')
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+
+  test('an unsaved edit asks before picking another list; Discard drops it', async ({ page }) => {
+    await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    await deleteOlderSet(page)
+
+    const select = page.locator('#history-list-select')
+    const dialog = page.locator('.modal-shell[open]')
+    await select.selectOption(BINDER)
+    await expect(dialog).toContainText('Discard unsaved changes?')
+    await dialog.locator('button:has-text("Cancel")').click()
+    await expect(dialog).toHaveCount(0)
+    await expect(select).toHaveValue(DECK)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(FEB)
+    await expect(page.locator('.btn-save')).toBeEnabled()
+
+    await select.selectOption(BINDER)
+    await dialog.locator('button:has-text("Discard")').click()
+    await expect(select).toHaveValue(BINDER)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.history-set')).toContainText(MAR)
+
+    // The deck's edits were dropped: it shows its stored two sets.
+    await select.selectOption(DECK)
+    await expect(page.locator('.history-set')).toHaveCount(2)
+    await expect(page.locator('.btn-save')).toBeDisabled()
+  })
 
   test('shows each set’s time in words, keeping the exact stamp in its tooltip', async ({
     page,
@@ -45,11 +287,7 @@ test.describe('Change History page', () => {
     await openDeckHistory(page)
 
     // Delete the older set; one row remains and the summary reflects 2 → 1.
-    await page
-      .locator('.history-set', { hasText: JAN })
-      .locator('button:has-text("Delete")')
-      .click()
-    await expect(page.locator('.history-set')).toHaveCount(1)
+    await deleteOlderSet(page)
     await expect(page.locator('.history-set')).toContainText(FEB)
     await expect(page.locator('.history-summary')).toContainText('2 → 1')
 
@@ -65,10 +303,7 @@ test.describe('Change History page', () => {
     })
     await openDeckHistory(page)
 
-    await page
-      .locator('.history-set', { hasText: JAN })
-      .locator('button:has-text("Delete")')
-      .click()
+    await deleteOlderSet(page)
     await page.locator('.btn-save').click()
 
     await expect.poll(() => saved).not.toBeNull()

@@ -235,6 +235,9 @@ release changes a file format or a generated file, it ships the change as a
   dimmed, until the new entries arrive, instead of blanking the page.
 - Admin, Sync Decks and Sync Collection: confirming a sync past unreadable lines after unticking
   every deck or list no longer syncs all of them.
+- Admin, Change History: picking another list while one is loading can no longer show the first
+  list's history under the second; the edit controls lock while a save is in flight and the page
+  shows what was stored.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you
@@ -327,6 +330,8 @@ release changes a file format or a generated file, it ships the change as a
 - Admin: when the server's status cannot be read at start-up, the page says so and offers Try
   again instead of showing the create-account form.
 - Admin sign-in: a server error is no longer reported as invalid credentials.
+- Admin account setup: when the sign-in right after creating the account fails, the page now
+  shows the sign-in form with the reason instead of leaving the create-account form up.
 
 ## [1.0.0] - 2026-11-25
 

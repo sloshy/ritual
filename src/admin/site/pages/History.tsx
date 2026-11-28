@@ -4,19 +4,20 @@ import {
   listIdentityKey,
   type ListIdentityKey,
 } from '../../../list/list-identity'
-import { Show, For, createSignal, createMemo, onCleanup } from 'solid-js'
+import { Show, For, createSignal, createMemo, onCleanup, Errored, Loading } from 'solid-js'
 import { canCombineSets, isValidIso8601 } from '../../../changes/changelog-blocks'
 import { useT, useTKey, useTSegments } from '../../../ui/i18n'
 import { formatChangeTimestamp } from '../../../ui/format'
 import { groupListsByType } from '../list-grouping'
 import { useHistorySession } from '../hooks/useHistorySession'
-import { useApiText } from '../api-text'
-import { useNavigationGuard } from '../../../editor/navigation-guard'
+import { useNavigationGuard, type NavigationAttempt } from '../../../editor/navigation-guard'
 import { StatusAlerts } from '../components/StatusAlerts'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'
 import { CombineSetDialog, type CombineCandidate } from '../components/CombineSetDialog'
 import { TextPromptDialog } from '../../../editor/components/TextPromptDialog'
 import { PageHeading } from '../components/PageHeading'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
 
 /** A queued confirmation prompt routed through the shared {@link ConfirmDialog}. */
 type PendingConfirm = {
@@ -39,7 +40,6 @@ export function History(): JSX.Element {
   const tKey = useTKey()
   const tSegments = useTSegments()
   const session = useHistorySession()
-  const heldText = useApiText()
   const guard = useNavigationGuard()
 
   const [expanded, setExpanded] = createSignal<ReadonlySet<number>>(new Set())
@@ -60,11 +60,11 @@ export function History(): JSX.Element {
   // Route a navigation (page change or list switch) through a discard confirmation
   // when there are unsaved edits; run it immediately otherwise. `onCancel` lets the
   // caller undo a navigation that already happened — the router restores the URL
-  // when a Back/Forward is refused.
-  const guardedNavigate = (proceed: () => void, onCancel?: () => void) => {
+  // when a Back/Forward is refused. Answers whether `proceed` ran at once.
+  const guardedNavigate = (...[proceed, onCancel]: Parameters<NavigationAttempt>): boolean => {
     if (!session.dirty()) {
       proceed()
-      return
+      return true
     }
     // A second attempt supersedes the first, which still has to undo whatever it
     // did to get here (the router restores the URL a refused Back moved off of).
@@ -80,11 +80,12 @@ export function History(): JSX.Element {
       },
       onCancel,
     })
+    return false
   }
 
   // Expose this page's guard so leaving it (or the unload prompt) confirms first.
-  // Registered in the body, not at settle: a navigation attempted before the
-  // page settles must already be guarded.
+  // Registered in the body, not at settle: settle waits for the page's pending
+  // reads, and a navigation attempted meanwhile must already be guarded.
   onCleanup(guard.register({ attempt: guardedNavigate, isDirty: session.dirty }))
 
   const listsByType = createMemo(() => groupListsByType(session.lists()))
@@ -92,13 +93,14 @@ export function History(): JSX.Element {
   const onSelectChange = (e: Event) => {
     const target = e.currentTarget as HTMLSelectElement
     const id: ListIdentityKey | null = isListIdentityKey(target.value) ? target.value : null
-    if (id === session.selectedId()) return
-    guardedNavigate(() => {
+    const shown = session.selectedIdNow()
+    if (id === shown) return
+    const switched = guardedNavigate(() => {
       collapseAll()
       session.selectList(id)
     })
-    // If the switch was deferred for confirmation, revert the visible selection.
-    if (session.selectedId() !== id) target.value = session.selectedId() ?? ''
+    // The switch waits for confirmation: show the current list until it is given.
+    if (!switched) target.value = shown ?? ''
   }
 
   const requestRewrite = () =>
@@ -173,92 +175,96 @@ export function History(): JSX.Element {
 
   const hasList = createMemo(() => session.selectedList() !== null)
   const showSummary = createMemo(
-    () => hasList() && (session.dirty() || session.sets().length !== session.originalSetCount()),
+    () => session.dirty() || session.sets().length !== session.originalSetCount(),
   )
-
   return (
     <div class="history-page">
       <PageHeading page="history" />
 
-      <div class="history-toolbar">
-        <div class="deck-selector-container history-toolbar-select">
-          <label class="deck-selector-label" for="history-list-select">
-            {t('admin.history.selectorLabel')}
-          </label>
-          <select
-            id="history-list-select"
-            class="deck-selector"
-            value={session.selectedId() ?? ''}
-            onChange={onSelectChange}
-          >
-            <option value="">{t('admin.select.chooseList')}</option>
-            <For each={listsByType()}>
-              {(group) => (
-                <optgroup label={tKey(group.labelKey)}>
-                  <For each={group.lists}>
-                    {(list) => <option value={listIdentityKey(list)}>{list.name}</option>}
-                  </For>
-                </optgroup>
-              )}
-            </For>
-          </select>
+      <LoadBoundary fallback={<LoadingNote>{t('admin.history.loadingLists')}</LoadingNote>}>
+        <div class="history-toolbar">
+          <div class="deck-selector-container history-toolbar-select">
+            <label class="deck-selector-label" for="history-list-select">
+              {t('admin.history.selectorLabel')}
+            </label>
+            <select
+              id="history-list-select"
+              class="deck-selector"
+              value={session.selectedIdNow() ?? ''}
+              disabled={session.saving()}
+              onChange={onSelectChange}
+            >
+              <option value="">{t('admin.select.chooseList')}</option>
+              <For each={listsByType()}>
+                {(group) => (
+                  <optgroup label={tKey(group.labelKey)}>
+                    <For each={group.lists}>
+                      {(list) => <option value={listIdentityKey(list)}>{list.name}</option>}
+                    </For>
+                  </optgroup>
+                )}
+              </For>
+            </select>
+          </div>
+
+          <Show when={hasList()}>
+            <div class="history-toolbar-actions">
+              {/* Rewrite reads the list's history, so it waits for it with the
+                  panel below. A failed load hides it; the panel shows the failure
+                  and its Try again, which brings it back. */}
+              <Errored fallback={null}>
+                <Loading on={session.selectedId()} fallback={null}>
+                  <button
+                    type="button"
+                    class="btn-defaults"
+                    disabled={session.saving() || !session.canRewrite()}
+                    title={session.canRewrite() ? undefined : t('admin.history.rewriteDisabled')}
+                    onClick={requestRewrite}
+                  >
+                    🔄 {t('admin.history.rewriteButton')}
+                  </button>
+                </Loading>
+              </Errored>
+              <button
+                type="button"
+                class="btn-changes"
+                disabled={session.saving() || !session.canUndo()}
+                onClick={doUndo}
+              >
+                {t('admin.history.undo')}
+                <Show when={session.canUndo()}>
+                  <span class="changes-badge">{session.undoCount()}</span>
+                </Show>
+              </button>
+              <button
+                type="button"
+                class="btn-save"
+                disabled={session.saving() || !session.dirty()}
+                onClick={() => session.save()}
+              >
+                {session.saving() ? t('admin.history.saving') : t('admin.history.save')}
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger"
+                disabled={session.saving() || !session.dirty()}
+                onClick={requestDiscard}
+              >
+                {t('admin.history.discard')}
+              </button>
+            </div>
+          </Show>
         </div>
 
-        <Show when={hasList()}>
-          <div class="history-toolbar-actions">
-            <button
-              type="button"
-              class="btn-defaults"
-              disabled={!session.canRewrite()}
-              title={session.canRewrite() ? undefined : t('admin.history.rewriteDisabled')}
-              onClick={requestRewrite}
-            >
-              🔄 {t('admin.history.rewriteButton')}
-            </button>
-            <button
-              type="button"
-              class="btn-changes"
-              disabled={!session.canUndo()}
-              onClick={doUndo}
-            >
-              {t('admin.history.undo')}
-              <Show when={session.canUndo()}>
-                <span class="changes-badge">{session.undoCount()}</span>
-              </Show>
-            </button>
-            <button
-              type="button"
-              class="btn-save"
-              disabled={!session.dirty() || session.saving()}
-              onClick={() => void session.save()}
-            >
-              {session.saving() ? t('admin.history.saving') : t('admin.history.save')}
-            </button>
-            <button
-              type="button"
-              class="btn btn-danger"
-              disabled={!session.dirty()}
-              onClick={requestDiscard}
-            >
-              {t('admin.history.discard')}
-            </button>
-          </div>
-        </Show>
-      </div>
+        <StatusAlerts status={session.status()} error={session.error()} />
 
-      <StatusAlerts status={heldText(session.status())} error={heldText(session.error())} />
-
-      <Show
-        when={session.loaded()}
-        fallback={<p class="text-muted">{t('admin.history.loadingLists')}</p>}
-      >
         <Show
           when={hasList()}
           fallback={<p class="text-muted history-empty">{t('admin.history.chooseList')}</p>}
         >
-          <Show
-            when={!session.detailLoading()}
-            fallback={<p class="text-muted">{t('admin.history.loading')}</p>}
+          <LoadBoundary
+            on={session.selectedId()}
+            fallback={<LoadingNote>{t('admin.history.loading')}</LoadingNote>}
           >
             <Show when={showSummary()}>
               <p class="history-summary text-muted">
@@ -295,60 +301,62 @@ export function History(): JSX.Element {
               }
             >
               <div class="history-sets">
-                <For each={session.sets()}>
+                {/* Positional: a row is addressed by its index (expansion, delete,
+                    combine, retime), and a save or undo rebuilds the sets. */}
+                <For each={session.sets()} keyed={false}>
                   {(set, index) => (
                     <div class="history-set">
                       <div class="history-set-header">
                         <button
                           type="button"
                           class="history-set-main"
-                          aria-expanded={expanded().has(index()) ? 'true' : 'false'}
-                          onClick={() => toggleExpanded(index())}
+                          aria-expanded={expanded().has(index) ? 'true' : 'false'}
+                          onClick={() => toggleExpanded(index)}
                         >
-                          <span class="history-set-caret">
-                            {expanded().has(index()) ? '▾' : '▸'}
-                          </span>
-                          <span class="history-set-time" title={set.timestamp}>
-                            {formatChangeTimestamp(set.timestamp)}
+                          <span class="history-set-caret">{expanded().has(index) ? '▾' : '▸'}</span>
+                          <span class="history-set-time" title={set().timestamp}>
+                            {formatChangeTimestamp(set().timestamp)}
                           </span>
                           <span class="history-set-count">
-                            {t('domain.count.changes', { count: set.lines.length })}
+                            {t('domain.count.changes', { count: set().lines.length })}
                           </span>
                         </button>
                         <div class="history-set-actions">
                           <button
                             type="button"
                             class="btn btn-secondary btn-xs"
-                            disabled={session.sets().length < 2}
-                            onClick={() => setCombineFor(index())}
+                            disabled={session.saving() || session.sets().length < 2}
+                            onClick={() => setCombineFor(index)}
                           >
                             {t('admin.history.combine')}
                           </button>
                           <button
                             type="button"
                             class="btn btn-secondary btn-xs"
-                            onClick={() => setRetimeFor(index())}
+                            disabled={session.saving()}
+                            onClick={() => setRetimeFor(index)}
                           >
                             {t('admin.history.editTime')}
                           </button>
                           <button
                             type="button"
                             class="btn btn-danger btn-xs"
-                            onClick={() => doDelete(index())}
+                            disabled={session.saving()}
+                            onClick={() => doDelete(index)}
                           >
                             {t('admin.history.delete')}
                           </button>
                         </div>
                       </div>
-                      <Show when={expanded().has(index())}>
+                      <Show when={expanded().has(index)}>
                         <ul class="history-set-lines">
-                          <For each={set.lines}>
+                          <For each={set().lines}>
                             {(line) => <li class="history-line">{lineText(line)}</li>}
                           </For>
                         </ul>
-                        <Show when={(set.trailing?.length ?? 0) > 0}>
+                        <Show when={(set().trailing?.length ?? 0) > 0}>
                           <ul class="history-set-trailing">
-                            <For each={set.trailing}>
+                            <For each={set().trailing}>
                               {(line) => <li class="history-trailing-line">{line}</li>}
                             </For>
                           </ul>
@@ -359,9 +367,9 @@ export function History(): JSX.Element {
                 </For>
               </div>
             </Show>
-          </Show>
+          </LoadBoundary>
         </Show>
-      </Show>
+      </LoadBoundary>
 
       <CombineSetDialog
         open={combineFor() !== null}

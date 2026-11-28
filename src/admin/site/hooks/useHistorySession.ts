@@ -1,45 +1,51 @@
 import { listIdentityKey, type ListIdentityKey, type ListInfo } from '../../../list/list-identity'
-import { type Accessor, createMemo, createSignal, onSettled } from 'solid-js'
+import { type Accessor, action, createMemo, createSignal, latest } from 'solid-js'
 import {
   changeSetFromEvents,
   cloneSets,
   combineSetsInto,
   deleteSetAt,
-  parseChangeSets,
   retimeSetAt,
   serializeChangeSets,
   sortNewestFirst,
   type ChangeSet,
 } from '../../../changes/changelog-blocks'
 import type { ChangeEvent } from '../../../changes/change-event'
-import type { HistoryLoadResponse, HistorySaveResponse } from '../../api/history'
-import type { ApiErrorResponse } from '../../../api/http'
-import type { ListsResponse } from '../../api/lists'
+import type { HistoryLoadResponse } from '../../api/history'
 import { apiMessage } from '../../../api/result'
 import type { ApiActionMessage } from '../../../api/result'
-import { readSyncMessage } from '../../../sync/message'
+import type { SyncMessage } from '../../../sync/message'
+import { call, reloaded } from '../../../ui/action'
+import * as api from '../api'
+import { errorText } from '../api-client'
+import { createNotice } from '../notice'
 
 export type UseHistorySessionResult = {
-  loaded: Accessor<boolean>
   /** Held unrendered; render with `useApiText()` so a language switch relabels it. */
   error: Accessor<ApiActionMessage | null>
   /** Held unrendered, like {@link UseHistorySessionResult.error}. */
   status: Accessor<ApiActionMessage | null>
+  /** True while a save is in flight, until the re-read of what it stored has landed. */
   saving: Accessor<boolean>
 
+  /** Every list, async: read it inside the page's boundary. */
   lists: Accessor<ListInfo[]>
+  /** The selected list's key as committed; what the detail boundary is keyed on. */
   selectedId: Accessor<ListIdentityKey | null>
+  /** The selected list's key including a pick still loading: what the picker shows. */
+  selectedIdNow: Accessor<ListIdentityKey | null>
+  /** The selected list, async (it reads {@link UseHistorySessionResult.lists}). */
   selectedList: Accessor<ListInfo | null>
-  /** Load (or clear) the list whose change history is being edited. */
+  /** Choose (or clear) the list whose change history is being edited; drops any edits. */
   selectList: (id: ListIdentityKey | null) => void
-  detailLoading: Accessor<boolean>
 
-  /** Current change sets in display order (newest first). */
+  /** Current change sets in display order (newest first). Async: read inside the detail boundary. */
   sets: Accessor<ChangeSet[]>
+  /** Whether the edits differ from what was loaded. Reads only the edits, so it never pends. */
   dirty: Accessor<boolean>
   canUndo: Accessor<boolean>
   undoCount: Accessor<number>
-  /** Whether a "rewrite with defaults" would produce any events. */
+  /** Whether a "rewrite with defaults" would produce any events. Async, like `sets`. */
   canRewrite: Accessor<boolean>
 
   originalSetCount: Accessor<number>
@@ -52,197 +58,177 @@ export type UseHistorySessionResult = {
   rewriteWithDefaults: () => void
   undo: () => void
   discard: () => void
-  save: () => Promise<void>
+  /** Save the edits, then re-read the list so the page shows what the server stored. */
+  save: () => void
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+/**
+ * The user's unsaved edits to the selected list's change history (choosing a
+ * list drops them). `baseline` is the loaded history serialized, so `dirty`
+ * compares without reading the detail.
+ */
+type HistoryEdits = {
+  header: string
+  baseline: string
+  sets: ChangeSet[]
+  undoStack: ChangeSet[][]
 }
+
+const lineTotal = (sets: readonly ChangeSet[]): number =>
+  sets.reduce((n, s) => n + s.lines.length, 0)
 
 export function useHistorySession(): UseHistorySessionResult {
-  const [loaded, setLoaded] = createSignal(false)
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
-  const [status, setStatus] = createSignal<ApiActionMessage | null>(null)
-  const [saving, setSaving] = createSignal(false)
+  const notice = createNotice()
 
-  const [lists, setLists] = createSignal<ListInfo[]>([])
+  const lists = createMemo(() =>
+    api.lists({
+      fallback: ({ reason }) => apiMessage('admin.history.loadListsFailed', { reason }),
+    }),
+  )
   const [selectedId, setSelectedId] = createSignal<ListIdentityKey | null>(null)
-  const [detailLoading, setDetailLoading] = createSignal(false)
-
-  const [header, setHeader] = createSignal('')
-  const [defaultEvents, setDefaultEvents] = createSignal<ChangeEvent[]>([])
-  const [sets, setSets] = createSignal<ChangeSet[]>([])
-  const [originalSerialized, setOriginalSerialized] = createSignal('')
-  const [undoStack, setUndoStack] = createSignal<ChangeSet[][]>([])
-
   const selectedList = createMemo(() => {
     const id = selectedId()
     return id ? (lists().find((l) => listIdentityKey(l) === id) ?? null) : null
   })
-
-  // The list name is only used as a fallback header when the serialized form has
-  // none, which never happens for a real changelog — but pass the name, not the
-  // header text, so the fallback can't nest (`# Changelog for # Changelog for …`).
-  const original = createMemo(() =>
-    parseChangeSets(originalSerialized(), selectedList()?.name ?? ''),
-  )
-  const lineCount = createMemo(() => sets().reduce((n, s) => n + s.lines.length, 0))
-  const originalSetCount = createMemo(() => original().sets.length)
-  const originalLineCount = createMemo(() =>
-    original().sets.reduce((n, s) => n + s.lines.length, 0),
-  )
-
-  const dirty = createMemo(() => {
-    // Nothing is loaded yet — an empty editor is never "dirty" (and must not trip
-    // the discard guard on the very first list selection).
-    if (!selectedId()) return false
-    return serializeChangeSets({ header: header(), sets: sets() }) !== originalSerialized()
+  const detail = createMemo((): Promise<HistoryLoadResponse> | null => {
+    const list = selectedList()
+    return list ? api.history(list) : null
   })
-  const undoCount = createMemo(() => undoStack().length)
-  const canUndo = createMemo(() => undoCount() > 0)
+  // A plain signal on purpose: `dirty` reads it in the navigation guard and the
+  // unload prompt, where a read of the detail could still be pending.
+  const [edits, setEdits] = createSignal<HistoryEdits | null>(null)
+
+  const loadedSets = createMemo(() => sortNewestFirst(detail()?.sets ?? []))
+  const sets = createMemo(() => edits()?.sets ?? loadedSets())
+  const lineCount = createMemo(() => lineTotal(sets()))
+  const originalSetCount = createMemo(() => loadedSets().length)
+  const originalLineCount = createMemo(() => lineTotal(loadedSets()))
+  const defaultEvents = (): ChangeEvent[] => detail()?.defaultEvents ?? []
   const canRewrite = createMemo(() => defaultEvents().length > 0)
 
-  const reloadLists = async (): Promise<void> => {
-    try {
-      const resp = await fetch('/api/lists', { credentials: 'same-origin' })
-      const data = (await resp.json()) as ListsResponse | ApiErrorResponse
-      if (!data.success) {
-        setError(readSyncMessage(data) ?? apiMessage('admin.app.requestFailed'))
-        return
-      }
-      setLists(data.lists)
-      setLoaded(true)
-    } catch (err) {
-      setError(apiMessage('admin.history.loadListsFailed', { reason: errorMessage(err) }))
+  const dirty = createMemo(() => {
+    const current = edits()
+    return (
+      current !== null &&
+      serializeChangeSets({ header: current.header, sets: current.sets }) !== current.baseline
+    )
+  })
+  const undoCount = createMemo(() => edits()?.undoStack.length ?? 0)
+  const canUndo = createMemo(() => undoCount() > 0)
+
+  /**
+   * The edits to build on: the current ones, or a fresh copy of what was
+   * loaded. Handlers only, and only from controls inside the detail boundary,
+   * so the detail has loaded when this reads it.
+   */
+  const working = (): HistoryEdits | null => {
+    const current = edits()
+    if (current !== null) return current
+    const loaded = detail()
+    if (loaded === null) return null
+    const base = loadedSets()
+    return {
+      header: loaded.header,
+      baseline: serializeChangeSets({ header: loaded.header, sets: base }),
+      sets: base,
+      undoStack: [],
     }
   }
 
-  onSettled(() => void reloadLists())
-
-  const loadDetail = async (list: ListInfo): Promise<void> => {
-    setDetailLoading(true)
-    setError(null)
-    setStatus(null)
-    try {
-      const resp = await fetch(
-        `/api/history/${encodeURIComponent(list.listType)}/${encodeURIComponent(list.slug)}`,
-        { credentials: 'same-origin' },
-      )
-      const data = (await resp.json()) as HistoryLoadResponse | ApiErrorResponse
-      if (!data.success) {
-        setError(readSyncMessage(data) ?? apiMessage('admin.app.requestFailed'))
-        return
-      }
-      const loadedSets = sortNewestFirst(data.sets)
-      setHeader(data.header)
-      setDefaultEvents(data.defaultEvents)
-      setSets(loadedSets)
-      setOriginalSerialized(serializeChangeSets({ header: data.header, sets: loadedSets }))
-      setUndoStack([])
-    } catch (err) {
-      setError(
-        apiMessage('admin.history.loadFailed', { name: list.name, reason: errorMessage(err) }),
-      )
-    } finally {
-      setDetailLoading(false)
-    }
+  /** Snapshot the current sets for undo, then apply what `compute` returns (`null`: nothing to do). */
+  const applyMutation = (compute: (current: ChangeSet[]) => ChangeSet[] | null): void => {
+    const current = working()
+    if (current === null) return
+    const next = compute(current.sets)
+    if (next === null) return
+    setEdits({
+      ...current,
+      undoStack: [...current.undoStack, cloneSets(current.sets)],
+      sets: sortNewestFirst(next),
+    })
+    notice.clear()
   }
 
-  const selectList = (id: ListIdentityKey | null): void => {
-    setSelectedId(id)
-    if (!id) {
-      setSets([])
-      setOriginalSerialized('')
-      setUndoStack([])
-      return
-    }
-    const list = lists().find((l) => listIdentityKey(l) === id)
-    if (list) void loadDetail(list)
-  }
+  const deleteSet = (index: number): void => applyMutation((current) => deleteSetAt(current, index))
 
-  /** Snapshot the current sets for undo, then apply `next` (re-sorted newest first). */
-  const applyMutation = (next: ChangeSet[]): void => {
-    setUndoStack((stack) => [...stack, cloneSets(sets())])
-    setSets(sortNewestFirst(next))
-    setStatus(null)
-  }
+  const combineSets = (targetIndex: number, otherIndex: number): void =>
+    applyMutation((current) =>
+      targetIndex === otherIndex ? null : combineSetsInto(current, targetIndex, otherIndex),
+    )
 
-  const deleteSet = (index: number): void => applyMutation(deleteSetAt(sets(), index))
-
-  const combineSets = (targetIndex: number, otherIndex: number): void => {
-    if (targetIndex === otherIndex) return
-    applyMutation(combineSetsInto(sets(), targetIndex, otherIndex))
-  }
-
-  const retimeSet = (index: number, timestamp: string): void => {
-    const current = sets()[index]
-    if (!current || current.timestamp === timestamp) return
-    applyMutation(retimeSetAt(sets(), index, timestamp))
-  }
+  const retimeSet = (index: number, timestamp: string): void =>
+    applyMutation((current) => {
+      const target = current[index]
+      return !target || target.timestamp === timestamp
+        ? null
+        : retimeSetAt(current, index, timestamp)
+    })
 
   const rewriteWithDefaults = (): void => {
     const events = defaultEvents()
     if (events.length === 0) return
-    applyMutation([changeSetFromEvents(new Date().toISOString(), events)])
+    applyMutation(() => [changeSetFromEvents(new Date().toISOString(), events)])
   }
 
   const undo = (): void => {
-    const stack = undoStack()
-    const previous = stack[stack.length - 1]
-    if (!previous) return
-    setUndoStack(stack.slice(0, -1))
-    setSets(sortNewestFirst(previous))
-    setStatus(null)
+    const current = edits()
+    const previous = current?.undoStack.at(-1)
+    if (!current || !previous) return
+    // The edits object stays, so `dirty` turns false once the sets are back at the baseline.
+    setEdits({
+      ...current,
+      sets: sortNewestFirst(previous),
+      undoStack: current.undoStack.slice(0, -1),
+    })
+    notice.clear()
   }
 
   const discard = (): void => {
-    setSets(sortNewestFirst(parseChangeSets(originalSerialized(), selectedList()?.name ?? '').sets))
-    setUndoStack([])
-    setStatus(null)
+    setEdits(null)
+    notice.clear()
   }
 
-  const save = async (): Promise<void> => {
-    const list = selectedList()
-    if (!list || !dirty()) return
-    setSaving(true)
-    setError(null)
-    setStatus(null)
+  const selectList = (id: ListIdentityKey | null): void => {
+    setSelectedId(id)
+    setEdits(null)
+    notice.clear()
+  }
+
+  /**
+   * Save the selected list's edits, then re-read it. The page locks the list
+   * picker while this runs, so the result applies to the selected list without
+   * a check.
+   */
+  const saveSets = action(function* (list: ListInfo, toSave: ChangeSet[]) {
+    notice.begin()
+    let message: SyncMessage | null
     try {
-      const resp = await fetch(
-        `/api/history/${encodeURIComponent(list.listType)}/${encodeURIComponent(list.slug)}/save`,
-        {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sets: sets() }),
-        },
-      )
-      const data = (await resp.json()) as HistorySaveResponse | ApiErrorResponse
-      if (!data.success) {
-        setError(readSyncMessage(data) ?? apiMessage('admin.app.requestFailed'))
-        return
-      }
-      // The saved state is the new baseline; keep the in-memory sets as-is.
-      setOriginalSerialized(serializeChangeSets({ header: header(), sets: sets() }))
-      setUndoStack([])
-      setStatus(readSyncMessage(data) ?? apiMessage('admin.history.saved'))
-    } catch (err) {
-      setError(apiMessage('admin.history.saveFailed', { reason: errorMessage(err) }))
-    } finally {
-      setSaving(false)
+      message = yield* call(api.saveHistory(list, toSave))
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.history.saveFailed', { reason: errorText(error) }))
+      return
     }
+    setEdits(null)
+    notice.succeed(message ?? apiMessage('admin.history.saved'))
+    yield reloaded(detail)
+  })
+
+  const save = (): void => {
+    const list = selectedList()
+    const current = edits()
+    if (!list || current === null || !dirty() || notice.busy()) return
+    void saveSets(list, current.sets)
   }
 
   return {
-    loaded,
-    error,
-    status,
-    saving,
+    error: notice.error,
+    status: notice.status,
+    saving: notice.busy,
     lists,
     selectedId,
+    selectedIdNow: () => latest(selectedId),
     selectedList,
     selectList,
-    detailLoading,
     sets,
     dirty,
     canUndo,
