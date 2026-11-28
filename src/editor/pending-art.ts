@@ -2,6 +2,7 @@ import type { CardArtRef } from '../list/card-art'
 import type { CardArtRefs } from './card-art-view'
 import type { SaveEffect } from '../changes/save-effects'
 import type { EntryWithCardId } from '../card/card-id'
+import type { CopyModel } from './copy-model'
 
 /**
  * Custom art an editor holds until the list it belongs to has been saved.
@@ -230,6 +231,12 @@ export type AddCardArt = {
   art: CardArtRef | null
   /** Each copy's outcome, in the order the copies were added. */
   copies: readonly AddedCopyOutcome[]
+  /**
+   * How the list holds copies. On a `quantity` list (a deck) the copies after
+   * one that restored its line join that line; on a `per-entry` list each is
+   * a line of its own.
+   */
+  copyModel: CopyModel
 }
 
 /**
@@ -237,8 +244,9 @@ export type AddCardArt = {
  * planned across all its copies at once, because a copy changes what the next
  * one lands on.
  *
- * - **The copies join an existing line** (`mergeTarget`, or the line a copy
- *   before them restored by cancelling its removal). That line has its own
+ * - **The copies join an existing line** (`mergeTarget`, or, on a `quantity`
+ *   list, the line a copy before them restored by cancelling its removal; on a
+ *   `per-entry` list every later copy is a new line). That line has its own
  *   art, so only an explicit reference has anything to say; adding without art
  *   must never clear what the line wears — staging a clear there would delete
  *   its art from the sidecar on save. A line with no id yet cannot take art
@@ -292,8 +300,8 @@ export function addCardArtPlan(add: AddCardArt): ArtStagingAction[][] {
       }
       if (survivorId !== undefined) {
         if (add.art !== null) push({ kind: 'set', cardId: survivorId, art: add.art })
-        // The line is back: the copies after this one join it.
-        joins = { cardId: survivorId }
+        // The line is back: on a deck the copies after this one join it.
+        if (add.copyModel === 'quantity') joins = { cardId: survivorId }
       }
       continue
     }

@@ -207,17 +207,13 @@ export function deckCountsBySection(deck: DeckData): Record<string, number> {
   return counts
 }
 
-/** Find the section a targeted card currently lives in (by card ID, then name). */
+/**
+ * Find the section a targeted card currently lives in: the line its card ID names first, then
+ * the first line of its name ({@link findDeckCard}), so an earlier line of the same name never
+ * answers for the exact one.
+ */
 export function findDeckCardSection(deck: DeckData, target: CardContextInfo): string | undefined {
-  const cardId = target.cardIds[0]
-  for (const section of deck.sections) {
-    if (
-      section.cards.some(
-        (c) => (cardId !== undefined && c.cardId === cardId) || c.name === target.cardName,
-      )
-    ) {
-      return section.name
-    }
-  }
-  return undefined
+  const card = findDeckCard(deck, target.cardName, target.cardIds[0])
+  if (card === undefined) return undefined
+  return deck.sections.find((section) => section.cards.includes(card))?.name
 }

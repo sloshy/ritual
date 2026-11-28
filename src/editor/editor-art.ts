@@ -134,6 +134,23 @@ export function stagedArtForLines(
   return { ...art, staged }
 }
 
+/**
+ * The art with every staged entry under a renumbered id (`remap`, old → new)
+ * moved to the new id. Returns the art itself when nothing moves. `remap` is
+ * applied once per id; a settle's map sends each id to a number no other
+ * staged entry holds (a new id is on no live line before the move), so no two
+ * entries land on one key.
+ */
+export function renumberStagedArt(
+  art: EditorArtState,
+  remap: ReadonlyMap<number, number>,
+): EditorArtState {
+  if (![...art.staged.keys()].some((cardId) => remap.has(cardId))) return art
+  const staged = new Map<number, CardArtRef | null>()
+  for (const [cardId, ref] of art.staged) staged.set(remap.get(cardId) ?? cardId, ref)
+  return { ...art, staged }
+}
+
 /** The art after `actions`, and what each touched id held before and after them. */
 export type ArtActionsResult = { art: EditorArtState; restores: ArtRestore[] }
 
@@ -189,10 +206,19 @@ export type ArtFlushPlan = { savedIds: ReadonlySet<number>; writes: PendingArt[]
  * The staged writes a landed save makes possible, aimed at the ids the save
  * gave their lines. Judged against the ids the file holds *after* the save:
  * the renumbered lines are exactly the ones the pre-save set would reject.
+ * `effects` are the save's as the editor follows them, and staged entries
+ * under a `held` id are not written. `planSaveArtFlush` in `editor-save.ts`
+ * is the entry point: it passes both from its renumbering plan.
  */
-export function planArtFlush(art: EditorArtState, effects: readonly SaveEffect[]): ArtFlushPlan {
+export function planArtFlush(
+  art: EditorArtState,
+  effects: readonly SaveEffect[],
+  held: ReadonlySet<number>,
+): ArtFlushPlan {
   const savedIds = savedCardIdsAfterSave(art.savedIds, effects)
-  return { savedIds, writes: resolvePendingArt(art.staged, effects, savedIds) }
+  const staged =
+    held.size === 0 ? art.staged : new Map([...art.staged].filter(([cardId]) => !held.has(cardId)))
+  return { savedIds, writes: resolvePendingArt(staged, effects, savedIds) }
 }
 
 /** The writes a flush attempted and the ones that reached the sidecar. */

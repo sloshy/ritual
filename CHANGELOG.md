@@ -220,6 +220,10 @@ release changes a file format or a generated file, it ships the change as a
   longer leaves the image on screen.
 - On the public site, adding two "To keep" cards to a trade at once asks about the first one.
   Before, the second confirmation replaced the first, which was then never answered.
+- In the admin site's collection and wanted list editors, adding several copies of a card with
+  custom art right after removing one gives every new copy that art. Before, only the copy that
+  restored the removed one got it; the others showed no custom art, or art left over from a card
+  removed earlier.
 
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you

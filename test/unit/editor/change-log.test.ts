@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import {
   EMPTY_CHANGE_LOG,
+  consolidateUnfrozen,
   dropChanges,
+  dropGoneCardCategories,
   foldGoneCardCategories,
   loadChanges,
   popUndo,
@@ -143,6 +145,18 @@ describe('recordChange', () => {
     expect(log.changes).toHaveLength(2)
   })
 
+  test('a frozen opposite is never cancelled: the edit is appended', () => {
+    const added = recordChange(EMPTY_CHANGE_LOG, { action: 'add', cardName: 'Sol Ring', ...RING })
+    const removal: ChangeInput = { action: 'remove', cardName: 'Sol Ring', ...RING }
+    const frozen = new Set(added.log.changes.map((c) => c.id))
+
+    const recorded = recordChange(added.log, removal, undefined, frozen)
+    expect(recorded.kind).toBe('added')
+    expect(recorded.log.changes.map((c) => c.action)).toEqual(['add', 'remove'])
+    // Unfrozen, the same removal cancels the add.
+    expect(recordChange(added.log, removal).kind).toBe('cancelled')
+  })
+
   test('no log function writes to the log it was given', () => {
     const before = foldedRemoval()
     const snapshot = structuredClone(before)
@@ -189,6 +203,40 @@ describe('recordConsolidation — set-language', () => {
   test('a no-op set (already the original language, folding missing to en) records nothing', () => {
     const result = consolidateSetLanguage([], 'Lightning Bolt', 'en', undefined, 1)
     expect(recordConsolidation(EMPTY_CHANGE_LOG, result)).toBeNull()
+  })
+})
+
+describe('consolidateUnfrozen', () => {
+  const ja = createSetLanguageChange('Lightning Bolt', { language: 'ja', cardId: 1 })
+  const between = createSetCategoriesChange('Sol Ring', ['Ramp'])
+  const de = createSetLanguageChange('Lightning Bolt', { language: 'de', cardId: 1 })
+
+  test('the consolidation never sees a frozen change, which keeps its place', () => {
+    const changes = [ja, between, de]
+    const result = consolidateUnfrozen(changes, new Set([ja.id]), (unfrozen) => {
+      expect(unfrozen).toEqual([between, de])
+      return consolidateSetLanguage(unfrozen, 'Lightning Bolt', 'fr', 'ja', 1)
+    })
+
+    expect(result.cancelledChange).toBe(de)
+    expect(result.changes).toEqual([ja, between, result.addedChange!])
+  })
+
+  test('a consolidation that cancels leaves the frozen change in place', () => {
+    const result = consolidateUnfrozen([ja, de], new Set([ja.id]), (unfrozen) =>
+      consolidateSetLanguage(unfrozen, 'Lightning Bolt', 'ja', 'ja', 1),
+    )
+    expect(result).toEqual({ changes: [ja], addedChange: null, cancelledChange: de })
+  })
+
+  test('with nothing frozen the consolidation sees the whole list', () => {
+    const changes = [ja, de]
+    const result = consolidateUnfrozen(changes, new Set(), (unfrozen) => {
+      expect(unfrozen).toBe(changes)
+      return consolidateSetLanguage(unfrozen, 'Sol Ring', 'en', 'en', 2)
+    })
+    // A consolidation that changed nothing hands the caller's list back.
+    expect(result.changes).toBe(changes)
   })
 })
 
@@ -343,11 +391,59 @@ describe('foldGoneCardCategories', () => {
     expect(log).toEqual(EMPTY_CHANGE_LOG)
   })
 
+  test('a re-add that cancels the removal revives what it folded, and undo refiles it', () => {
+    const readded = recordChange(foldedRemoval(), {
+      action: 'add',
+      cardName: 'Sol Ring',
+      cardId: 5,
+    })
+
+    expect(readded.kind).toBe('cancelled')
+    expect(changeCardNames(readded.log.changes)).toEqual(['Sol Ring'])
+    expect(readded.log.changes.map((c) => c.action)).toEqual(['set-categories'])
+    expect(readded.entry.revivedChanges?.map((c) => c.action)).toEqual(['set-categories'])
+    expect(readded.log.undoStack.at(-2)).not.toHaveProperty('displacedChanges')
+
+    const undone = popUndo(readded.log)!
+    expect(undone.log.changes.map((c) => c.action)).toEqual(['remove'])
+    expect(undone.log.undoStack.at(-1)?.displacedChanges?.map((c) => c.action)).toEqual([
+      'set-categories',
+    ])
+  })
+
+  test('a dropped revived change leaves the entry that revived it', () => {
+    const readded = recordChange(foldedRemoval(), {
+      action: 'add',
+      cardName: 'Sol Ring',
+      cardId: 5,
+    })
+    const revived = readded.log.changes[0]!
+    const dropped = dropChanges(readded.log, new Set([revived.id]))
+    expect(dropped.undoStack.at(-1)).not.toHaveProperty('revivedChanges')
+  })
+
   test('a fold matching nothing returns the log itself', () => {
     const log = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
 
     expect(foldGoneCardCategories(log, 'Rhystic Study')).toBe(log)
     expect(log.undoStack[0]).not.toHaveProperty('displacedChanges')
+  })
+})
+
+describe('dropGoneCardCategories', () => {
+  test('drops the name’s set-categories and their undo entries, filing nothing', () => {
+    const assigned = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
+    const unrelated = recordAll(assigned, { action: 'add-section', section: 'Trades' })
+    const dropped = dropGoneCardCategories(unrelated, 'sol ring')
+
+    expect(dropped.changes.map((c) => c.action)).toEqual(['add-section'])
+    expect(dropped.undoStack).toHaveLength(1)
+    expect(dropped.undoStack[0]).not.toHaveProperty('displacedChanges')
+  })
+
+  test('matching nothing returns the log itself', () => {
+    const log = recordAll(EMPTY_CHANGE_LOG, { action: 'add-section', section: 'Trades' })
+    expect(dropGoneCardCategories(log, 'Sol Ring')).toBe(log)
   })
 })
 

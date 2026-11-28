@@ -36,6 +36,13 @@ export type UndoEntry<T = unknown> = {
    */
   displacedChanges?: ChangeEvent[]
   /**
+   * The events this operation brought back into the pending list from the
+   * displaced changes of the change it cancelled (a re-add that cancels a
+   * removal brings back what the removal folded). Undoing this entry takes
+   * them out again and files them back on that change's entry.
+   */
+  revivedChanges?: ChangeEvent[]
+  /**
    * The staged custom art this operation changed, before and after (an Add
    * Card copy's art; see `addCardArtPlan`). Undo puts back exactly that.
    */
@@ -75,18 +82,31 @@ export type RecordedConsolidation<T> = Recorded<T> &
     | { kind: 'cancelled'; cancelled: ChangeEvent }
   )
 
+/** No pending change is frozen: what a log outside a save is recorded against. */
+export const NO_FROZEN_CHANGES: ReadonlySet<string> = Object.freeze(new Set<string>())
+
 /**
  * Append `input` (stamped with an id and timestamp), or remove the pending
  * opposite instead (`areOppositeChanges`). Either way one undo entry is pushed,
- * naming both halves.
+ * naming both halves. A change whose id is in `frozen` (one a save is sending)
+ * is never taken out: an opposite of it is appended like any other edit. A
+ * cancelled change whose own undo entry holds displaced events (a removal that
+ * folded its card's `set-categories`) gives them back: they return to the
+ * pending list where the cancelled change stood, and leave that entry
+ * (`revivedChanges`). Known gap: they come back after anything recorded
+ * between them and the removal (a category rename), not before it (bug list
+ * "bugs to fix before done", entry 19, which replaces this fold).
  */
 export function recordChange<T>(
   log: ChangeLog<T>,
   input: ChangeInput,
   removedCardData?: T,
+  frozen: ReadonlySet<string> = NO_FROZEN_CHANGES,
 ): RecordedChange<T> {
   const newEvent: ChangeEvent = { ...input, id: createChangeId(), timestamp: Date.now() }
-  const oppositeIndex = log.changes.findIndex((existing) => areOppositeChanges(existing, newEvent))
+  const oppositeIndex = log.changes.findIndex(
+    (existing) => !frozen.has(existing.id) && areOppositeChanges(existing, newEvent),
+  )
   const cancelled = log.changes[oppositeIndex]
   if (cancelled === undefined) {
     const entry: UndoEntry<T> = { addedChange: newEvent, cancelledChange: null, removedCardData }
@@ -97,21 +117,39 @@ export function recordChange<T>(
       entry,
     }
   }
+  const ownerIndex = log.undoStack.findLastIndex(
+    (existing) => existing.addedChange?.id === cancelled.id,
+  )
+  const owner = log.undoStack[ownerIndex]
+  const revived = owner?.displacedChanges ?? []
   const entry: UndoEntry<T> = {
     addedChange: null,
     cancelledChange: cancelled,
     removedCardData,
     ...neighbourAfter(log.changes, oppositeIndex),
+    ...(revived.length > 0 ? { revivedChanges: revived } : {}),
   }
+  const undoStack =
+    owner === undefined || revived.length === 0
+      ? log.undoStack
+      : log.undoStack.with(ownerIndex, withoutDisplaced(owner))
   return {
     kind: 'cancelled',
     cancelled,
     log: {
-      changes: log.changes.filter((_, index) => index !== oppositeIndex),
-      undoStack: [...log.undoStack, entry],
+      changes: log.changes
+        .filter((_, index) => index !== oppositeIndex)
+        .toSpliced(oppositeIndex, 0, ...revived),
+      undoStack: [...undoStack, entry],
     },
     entry,
   }
+}
+
+/** `entry` without its displaced changes ("absent means none"). */
+function withoutDisplaced<T>(entry: UndoEntry<T>): UndoEntry<T> {
+  const { displacedChanges: _displaced, ...rest } = entry
+  return rest
 }
 
 /** `cancelledBefore` for the event at `index` of `changes`: the id of the one after it, when there is one. */
@@ -167,16 +205,74 @@ function replacementMayTakePlace(replacement: ChangeEvent, later: readonly Chang
   )
 }
 
+/** What a consolidation hands back: at least the change list it leaves. */
+type Consolidated = { changes: ChangeEvent[] }
+
 /**
- * Adopt a "latest wins" consolidation: its change list and one undo entry. An
- * event that replaces a pending one is put where that one stood when nothing
- * between depends on the old line ({@link replacementMayTakePlace}), and stays
- * appended otherwise. Null when it added and cancelled nothing, so a true
- * no-op leaves no undo step behind.
+ * Run `consolidate` over the pending changes that are not `frozen` (the ones a
+ * save is sending), so it can neither replace nor cancel a frozen one, and put
+ * the frozen changes back where they stood. A consolidation only takes events
+ * out and appends new ones, so every kept event keeps its place and the new
+ * ones follow them all.
+ */
+export function consolidateUnfrozen<R extends Consolidated>(
+  changes: readonly ChangeEvent[],
+  frozen: ReadonlySet<string>,
+  consolidate: (unfrozen: readonly ChangeEvent[]) => R,
+): R {
+  if (frozen.size === 0) return consolidate(changes)
+  const unfrozen = changes.filter((change) => !frozen.has(change.id))
+  const result = consolidate(unfrozen)
+  const kept = new Set(result.changes)
+  const before = new Set(unfrozen)
+  return {
+    ...result,
+    changes: [
+      ...changes.filter((change) => frozen.has(change.id) || kept.has(change)),
+      ...result.changes.filter((change) => !before.has(change)),
+    ],
+  }
+}
+
+/** Where `recordConsolidation` puts an event that replaces a pending one. */
+export type ConsolidationPlacement = {
+  /**
+   * `'in-place'`: where the replaced event stood, when nothing between depends
+   * on the old line ({@link replacementMayTakePlace}); appended otherwise.
+   * `'appended'`: at the end (the editor model's fallback when the in-place
+   * replay does not take effect).
+   */
+  readonly placement: 'in-place' | 'appended'
+}
+
+/** The default placement: in place when safe. */
+const IN_PLACE: ConsolidationPlacement = { placement: 'in-place' }
+
+/** A consolidation that added an event. */
+export type AddingConsolidation = ConsolidateResult & { addedChange: ChangeEvent }
+
+/** A consolidation adopted that added its event. */
+export type RecordedAddition<T> = Extract<RecordedConsolidation<T>, { kind: 'added' }>
+
+/**
+ * Adopt a "latest wins" consolidation: its change list and one undo entry,
+ * the replacing event placed as `options` says. Null when it added and
+ * cancelled nothing, so a true no-op leaves no undo step behind.
  */
 export function recordConsolidation<T>(
   log: ChangeLog<T>,
+  result: AddingConsolidation,
+  options?: ConsolidationPlacement,
+): RecordedAddition<T>
+export function recordConsolidation<T>(
+  log: ChangeLog<T>,
   result: ConsolidateResult,
+  options?: ConsolidationPlacement,
+): RecordedConsolidation<T> | null
+export function recordConsolidation<T>(
+  log: ChangeLog<T>,
+  result: ConsolidateResult,
+  options: ConsolidationPlacement = IN_PLACE,
 ): RecordedConsolidation<T> | null {
   const { addedChange, cancelledChange } = result
   const cancelledIndex = cancelledChange === null ? -1 : log.changes.indexOf(cancelledChange)
@@ -185,6 +281,7 @@ export function recordConsolidation<T>(
   // replayed after the events that depend on it (a foil after the pin that
   // allows it).
   const inPlace =
+    options.placement === 'in-place' &&
     addedChange !== null &&
     cancelledIndex !== -1 &&
     replacementMayTakePlace(addedChange, log.changes.slice(cancelledIndex + 1))
@@ -229,17 +326,37 @@ export function recordTagEdit<T>(
 
 /**
  * Pop the last entry and put the pending list back as it was before it: its
- * added change leaves, its cancelled change returns in front of the event that
- * followed it (`cancelledBefore`; appended when the entry names none or that
- * event is no longer pending), and any displaced changes return, appended.
- * Null when the stack is empty.
+ * added change leaves, its revived changes leave and are filed back on the
+ * entry of the change it cancelled, its cancelled change returns in front of
+ * the event that followed it (`cancelledBefore`; appended when the entry names
+ * none or that event is no longer pending), and any displaced changes return,
+ * appended: undo is last-in-first-out, so nothing recorded after this entry is
+ * still pending. Known gap: they come back after anything recorded between
+ * them and this entry's change (a category rename), not before it (bug list
+ * "bugs to fix before done", entry 19, which replaces this fold). Null when
+ * the stack is empty.
  */
 export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
   const entry = log.undoStack.at(-1)
   if (entry === undefined) return null
   const added = entry.addedChange
-  let changes: readonly ChangeEvent[] =
-    added === null ? log.changes : log.changes.filter((change) => change.id !== added.id)
+  const revivedIds = new Set((entry.revivedChanges ?? []).map((change) => change.id))
+  let changes: readonly ChangeEvent[] = log.changes.filter(
+    (change) => change.id !== added?.id && !revivedIds.has(change.id),
+  )
+  let undoStack = log.undoStack.slice(0, -1)
+  const cancelledId = entry.cancelledChange?.id
+  const ownerIndex =
+    entry.revivedChanges === undefined
+      ? -1
+      : undoStack.findLastIndex((existing) => existing.addedChange?.id === cancelledId)
+  const owner = undoStack[ownerIndex]
+  if (owner !== undefined && entry.revivedChanges !== undefined) {
+    undoStack = undoStack.with(ownerIndex, {
+      ...owner,
+      displacedChanges: [...(owner.displacedChanges ?? []), ...entry.revivedChanges],
+    })
+  }
   if (entry.cancelledChange !== null) {
     const before = entry.cancelledBefore
     const neighbour = before === undefined ? -1 : changes.findIndex((c) => c.id === before)
@@ -250,7 +367,7 @@ export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
     )
   }
   if (entry.displacedChanges !== undefined) changes = [...changes, ...entry.displacedChanges]
-  return { log: { changes, undoStack: log.undoStack.slice(0, -1) }, entry }
+  return { log: { changes, undoStack }, entry }
 }
 
 /**
@@ -274,16 +391,45 @@ export function dropChanges<T>(log: ChangeLog<T>, changeIds: ReadonlySet<string>
     // A folded `set-categories` sits outside those two slots, so it would slip
     // past the filter and be re-added by an undo. An entry is never dropped for
     // its displaced half — the removal it belongs to is still undoable.
-    .map((entry) => {
-      if (entry.displacedChanges === undefined) return entry
-      const kept = entry.displacedChanges.filter((change) => !changeIds.has(change.id))
-      if (kept.length === entry.displacedChanges.length) return entry
-      // An entry whose displaced events were all refused keeps no empty array:
-      // "absent means none" is the shape every reader assumes.
-      const { displacedChanges: _dropped, ...rest } = entry
-      return kept.length > 0 ? { ...rest, displacedChanges: kept } : rest
-    })
+    .map((entry) =>
+      withoutChangesIn(
+        withoutChangesIn(entry, 'displacedChanges', changeIds),
+        'revivedChanges',
+        changeIds,
+      ),
+    )
   return { changes, undoStack }
+}
+
+/** `entry` with the changes in `changeIds` taken out of one of its event lists. */
+function withoutChangesIn<T>(
+  entry: UndoEntry<T>,
+  key: 'displacedChanges' | 'revivedChanges',
+  changeIds: ReadonlySet<string>,
+): UndoEntry<T> {
+  const list = entry[key]
+  if (list === undefined) return entry
+  const kept = list.filter((change) => !changeIds.has(change.id))
+  if (kept.length === list.length) return entry
+  const next: UndoEntry<T> = { ...entry }
+  // An entry whose events were all dropped keeps no empty array: "absent
+  // means none" is the shape every reader assumes.
+  if (kept.length > 0) next[key] = kept
+  else delete next[key]
+  return next
+}
+
+/**
+ * Drop the pending `set-categories` events for `cardName` — a card whose last
+ * line a step that pushes no undo entry of its own took away — with every undo
+ * entry naming one (`dropChanges`). Returns `log` itself when nothing matches.
+ */
+export function dropGoneCardCategories<T>(log: ChangeLog<T>, cardName: string): ChangeLog<T> {
+  const key = foldCategoryCardName(cardName)
+  return dropChanges(
+    log,
+    new Set(log.changes.filter((change) => isSetCategoriesFor(change, key)).map((c) => c.id)),
+  )
 }
 
 /**

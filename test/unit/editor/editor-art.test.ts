@@ -138,7 +138,7 @@ describe('planArtFlush', () => {
   test('after a renumbering save, aims the staged write at the line’s new id', () => {
     // A line added this session under &7, renumbered to &8 by the save.
     const art = artOf([], [[7, RING]], [1])
-    const plan = planArtFlush(art, [saveEffect('added', 8, { previousCardId: 7 })])
+    const plan = planArtFlush(art, [saveEffect('added', 8, { previousCardId: 7 })], new Set())
 
     expect(plan.writes).toEqual([{ cardId: 8, stagedId: 7, art: RING }])
     expect([...plan.savedIds].sort((a, b) => a - b)).toEqual([1, 8])

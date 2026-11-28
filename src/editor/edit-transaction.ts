@@ -10,14 +10,16 @@
 
 import type { CardArtRef } from '../list/card-art'
 import type { CardCategoriesRecord } from '../list/card-categories-record'
-import { cardCategoriesOf } from '../list/card-categories-record'
-import type { CardCategory } from '../card/card-categories'
-import type { CardLabel, LabelOverride, SignedCardLabel } from '../card/card-labels'
-import type { CardLanguage } from '../card/card-language'
+import { applyCategoryChangesToRecord, cardCategoriesOf } from '../list/card-categories-record'
+import { sameCardCategories, type CardCategory } from '../card/card-categories'
+import { sameLabelOverride, type CardLabel, type LabelOverride } from '../card/card-labels'
+import { displayLanguage, type CardLanguage } from '../card/card-language'
 import type { Finish } from '../card/finish-condition'
+import { DEFAULT_SECTION } from '../list/deck'
 import {
   type ChangeEvent,
   type ChangeInput,
+  type ConsolidateResult,
   type ListRef,
   type PrintingTuple,
   consolidateSetCategories,
@@ -26,6 +28,7 @@ import {
   consolidateSetLanguage,
   consolidateSetPrinting,
   consolidateSetSection,
+  isSamePrinting,
   movedCopyOf,
   printingOptionsFrom,
 } from '../changes/change-event'
@@ -37,11 +40,13 @@ import {
   adoptMetadata,
   allocateCardId,
   categoriesRecordOf,
+  changesWithoutLatestEdit,
   discard,
   importChanges,
   recordEvent,
   recordLatest,
   recordTags,
+  originalDataFor,
   restoreSession,
   sectionOrderOf,
   undo,
@@ -50,6 +55,7 @@ import {
   type EditorModelOps,
   type EditorState,
   type EventOutcome,
+  type LatestWinsAction,
   type ImportOutcome,
   type LatestOutcome,
   type MetadataAdoption,
@@ -96,31 +102,23 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
   ): EventOutcome
   /**
    * Every latest-wins setter fills a missing `cardId` with
-   * `ops.findCardId(data, cardName)` before it consolidates. The on-disk value
-   * here is `ops.findFinish(baseline, …)`.
+   * `ops.findCardId(data, cardName)`, and reads its own original: the field
+   * as the line would hold it had the session never edited that field on that
+   * line (`originalDataFor`, read with the matching `ops.find*`). So a line on
+   * disk compares with its on-disk value, a line the session added with the
+   * value it was added with, and, while a save is out, a line with the value
+   * the save is sending. Setting the original back cancels the pending edit.
    */
   setFinish(cardName: string, finish: Finish, cardId?: number): LatestOutcome
-  /** The on-disk value is `ops.findLanguage(baseline, …)`. */
   setLanguage(cardName: string, language: CardLanguage, cardId?: number): LatestOutcome
-  setPrinting(
-    cardName: string,
-    target: PrintingTuple,
-    original: PrintingTuple,
-    cardId?: number,
-  ): LatestOutcome
-  setSection(
-    cardName: string,
-    section: string,
-    originalSection: string,
-    cardId?: number,
-  ): LatestOutcome
-  setLabel(
-    cardName: string,
-    labels: LabelOverride,
-    originalLabels: readonly SignedCardLabel[] | undefined,
-    cardId?: number,
-  ): LatestOutcome
-  /** The on-disk value is `cardCategoriesOf(state.baselineCategories, cardName)`. */
+  setPrinting(cardName: string, target: PrintingTuple, cardId?: number): LatestOutcome
+  /** A line no reader finds a section for compares with `DEFAULT_SECTION`. */
+  setSection(cardName: string, section: string, cardId?: number): LatestOutcome
+  setLabel(cardName: string, labels: LabelOverride, cardId?: number): LatestOutcome
+  /**
+   * Name-keyed: the original is the card's categories in the record replayed
+   * without the pending `set-categories` this edit would replace or cancel.
+   */
   setCategories(cardName: string, categories: readonly CardCategory[]): LatestOutcome
   /** `edit.cardId` is filled as for the latest-wins setters. */
   setTags(edit: CardTagsEdit): TagEditOutcome
@@ -139,6 +137,43 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
    * that no longer exists files nothing.
    */
   applyArtPlan(actions: readonly ArtStagingAction[], changeId: string | undefined): void
+}
+
+/** How a setter reads one field of a line and compares two readings. */
+type LineField<TData, V> = {
+  readonly read: (data: TData) => V
+  readonly same: (a: V, b: V) => boolean
+}
+
+/** One latest-wins edit of a line field, as `lineFieldEdit` takes it. */
+type LineFieldEdit<TData, A extends LatestWinsAction, V> = {
+  readonly action: A
+  readonly cardName: string
+  readonly cardId: number | undefined
+  /** The event the consolidation builds, as the reducer applies it. */
+  readonly event: ApplyInput
+  readonly field: LineField<TData, V>
+  /** The value to tell the consolidator is the original when the edit goes back to it. */
+  readonly target: V
+  /**
+   * The consolidation, given the original to compare with (`target` itself
+   * when the edit goes back to it) and what the edit folds into.
+   */
+  readonly consolidate: (
+    changes: readonly ChangeEvent[],
+    original: V,
+    fold: FieldFold<V>,
+  ) => ConsolidateResult
+}
+
+/** What a line-field edit's consolidation may need beside the original. */
+type FieldFold<V> = {
+  /** Whether the edit replaces a pending event of the field. */
+  readonly folds: boolean
+  /** Whether the edit goes back to the original (the field reads `expected` without it). */
+  readonly returns: boolean
+  /** The field as the new event makes it read on the data the user sees. */
+  readonly expected: V
 }
 
 /** Anything that may name a printing's set. */
@@ -182,9 +217,56 @@ export function createEditTransaction<TData, TCardEntry>(
       }),
     )
 
-  const latest = (consolidate: Parameters<typeof recordLatest>[2]): LatestOutcome =>
-    take(recordLatest(current, ops, consolidate))
+  /** `data` with `event` applied, or null when the reducer refuses it there. */
+  const applied = (data: TData, event: ApplyInput): TData | null => {
+    let missed = false
+    const next = ops.applyChange(data, event, {
+      listLabels: current.listLabels,
+      onMiss: () => (missed = true),
+    })
+    return missed ? null : next
+  }
 
+  /**
+   * Record a latest-wins edit of one field of a line, the new event being
+   * `event`. Both decisions are read off the reducer, against `expected`: the
+   * field as `event` makes it read on the data the user sees. The edit goes
+   * back to the original exactly when `expected` is the field as it reads
+   * without the edit it folds into (`originalDataFor`) — then the consolidator
+   * is told the target is the original — and a candidate order holds when the
+   * field reads `expected`. Nothing restates a reducer's rule (a deck's section
+   * aliases, a collection's omitted finish).
+   */
+  const lineFieldEdit = <A extends LatestWinsAction, V>(
+    edit: LineFieldEdit<TData, A, V>,
+  ): LatestOutcome => {
+    const { field, event } = edit
+    const shown = applied(current.data, event)
+    const expected = field.read(shown ?? current.data)
+    return take(
+      recordLatest(current, ops, {
+        action: edit.action,
+        cardName: edit.cardName,
+        cardId: edit.cardId,
+        consolidate: (changes, latestEdit) => {
+          const original = field.read(originalDataFor(current, ops, latestEdit))
+          const returns = shown !== null && field.same(expected, original)
+          const fold: FieldFold<V> = {
+            folds: latestEdit.foldable !== undefined,
+            returns,
+            expected,
+          }
+          return edit.consolidate(changes, returns ? edit.target : original, fold)
+        },
+        holds: (after) => field.same(field.read(after.data), expected),
+      }),
+    )
+  }
+
+  const finishField = (cardName: string, id: number | undefined): LineField<TData, Finish> => ({
+    read: (data) => ops.findFinish(data, cardName, id),
+    same: (a, b) => a === b,
+  })
   /** The latest undo entry naming `changeId` in either slot (a cancel names the change it took back). */
   const entryIndexOf = (changeId: string | undefined): number =>
     changeId === undefined
@@ -236,34 +318,107 @@ export function createEditTransaction<TData, TCardEntry>(
 
     setFinish: (cardName, finish, cardId) => {
       const id = idFor(cardName, cardId)
-      const original = ops.findFinish(current.baseline, cardName, id)
-      return latest((changes) => consolidateSetFinish(changes, cardName, finish, original, id))
+      return lineFieldEdit({
+        action: 'set-finish',
+        cardName,
+        cardId: id,
+        event: { action: 'set-finish', cardName, finish, cardId: id },
+        field: finishField(cardName, id),
+        target: finish,
+        consolidate: (changes, original) =>
+          consolidateSetFinish(changes, cardName, finish, original, id),
+      })
     },
     setLanguage: (cardName, language, cardId) => {
       const id = idFor(cardName, cardId)
-      const original = ops.findLanguage(current.baseline, cardName, id)
-      return latest((changes) => consolidateSetLanguage(changes, cardName, language, original, id))
+      return lineFieldEdit<'set-language', CardLanguage | undefined>({
+        action: 'set-language',
+        cardName,
+        cardId: id,
+        event: { action: 'set-language', cardName, language, cardId: id },
+        field: {
+          read: (data) => ops.findLanguage(data, cardName, id),
+          same: (a, b) => displayLanguage(a) === displayLanguage(b),
+        },
+        target: language,
+        consolidate: (changes, original) =>
+          consolidateSetLanguage(changes, cardName, language, original, id),
+      })
     },
-    setPrinting: (cardName, target, original, cardId) => {
+    setPrinting: (cardName, target, cardId) => {
       const id = idFor(cardName, cardId)
-      return latest((changes) =>
-        consolidateSetPrinting(changes, cardName, withLowerSet(target), withLowerSet(original), id),
-      )
+      const lowered = withLowerSet(target)
+      return lineFieldEdit<'set-printing', PrintingTuple | undefined>({
+        action: 'set-printing',
+        cardName,
+        cardId: id,
+        event: { action: 'set-printing', cardName, ...lowered, cardId: id },
+        field: {
+          read: (data) => ops.findPrinting(data, cardName, id),
+          same: (a, b) => (a === undefined || b === undefined ? a === b : isSamePrinting(a, b)),
+        },
+        target: lowered,
+        consolidate: (changes, original, fold) => {
+          // A replacement carries the printing as the reducer resolved it: the
+          // event it replaces may have set fields this target leaves out. The
+          // comparison is the resolved printing against the original.
+          const recorded =
+            fold.folds && fold.expected !== undefined ? withLowerSet(fold.expected) : lowered
+          const compared = fold.returns ? recorded : withLowerSet(original ?? {})
+          return consolidateSetPrinting(changes, cardName, recorded, compared, id)
+        },
+      })
     },
-    setSection: (cardName, section, originalSection, cardId) => {
+    setSection: (cardName, section, cardId) => {
       const id = idFor(cardName, cardId)
-      return latest((changes) =>
-        consolidateSetSection(changes, cardName, section, originalSection, id),
-      )
+      return lineFieldEdit<'set-section', string | undefined>({
+        action: 'set-section',
+        cardName,
+        cardId: id,
+        event: { action: 'set-section', cardName, section, cardId: id },
+        field: { read: (data) => ops.findSection(data, cardName, id), same: (a, b) => a === b },
+        target: section,
+        consolidate: (changes, original) =>
+          consolidateSetSection(changes, cardName, section, original ?? DEFAULT_SECTION, id),
+      })
     },
-    setLabel: (cardName, labels, originalLabels, cardId) => {
+    setLabel: (cardName, labels, cardId) => {
       const id = idFor(cardName, cardId)
-      return latest((changes) => consolidateSetLabel(changes, cardName, labels, originalLabels, id))
+      return lineFieldEdit<'set-label', LabelOverride | undefined>({
+        action: 'set-label',
+        cardName,
+        cardId: id,
+        event: { action: 'set-label', cardName, labels, cardId: id },
+        field: { read: (data) => ops.findLabels(data, cardName, id), same: sameLabelOverride },
+        target: labels,
+        consolidate: (changes, original) =>
+          consolidateSetLabel(changes, cardName, labels, original, id),
+      })
     },
-    setCategories: (cardName, categories) => {
-      const original = cardCategoriesOf(current.baselineCategories, cardName)
-      return latest((changes) => consolidateSetCategories(changes, cardName, categories, original))
-    },
+    setCategories: (cardName, categories) =>
+      take(
+        recordLatest(current, ops, {
+          action: 'set-categories',
+          cardName,
+          cardId: undefined,
+          consolidate: (changes, edit) => {
+            const record = applyCategoryChangesToRecord(
+              current.baselineCategories,
+              changesWithoutLatestEdit(current, edit),
+            )
+            // The match is by folded name; the consolidation matches by
+            // spelling, so it is given the spelling of the event it folds into.
+            return consolidateSetCategories(
+              changes,
+              edit.foldable?.cardName ?? cardName,
+              categories,
+              cardCategoriesOf(record, cardName),
+            )
+          },
+          holds: (after) =>
+            sameCardCategories(cardCategoriesOf(categoriesRecordOf(after), cardName), categories),
+        }),
+      ),
     setTags: (edit) =>
       take(recordTags(current, ops, { ...edit, cardId: idFor(edit.cardName, edit.cardId) })),
 

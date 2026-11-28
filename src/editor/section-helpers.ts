@@ -1,4 +1,5 @@
 import type { CardContextInfo } from '../list-view/card-context'
+import { findEntryByIdOrName } from '../changes/entry-targeting'
 
 /**
  * Section helpers shared by the flat-list editors (collections and wanted lists), whose entries
@@ -18,15 +19,13 @@ export function countsBySection<E extends SectionedEntry>(entries: E[]): Record<
 }
 
 /**
- * Resolves the section a context-menu target currently belongs to, preferring a card-ID match
- * and falling back to the card name (the canonical entry-targeting precedence).
+ * Resolves the section a context-menu target currently belongs to: the entry its card ID names
+ * first, then the first entry of its name (`findEntryByIdOrName`, the canonical entry-targeting
+ * precedence), so an earlier line of the same name never answers for the exact one.
  */
 export function sectionOfTarget<E extends TargetableEntry>(
   entries: E[],
   target: CardContextInfo,
 ): string | undefined {
-  const cardId = target.cardIds[0]
-  return entries.find(
-    (entry) => (cardId !== undefined && entry.cardId === cardId) || entry.name === target.cardName,
-  )?.section
+  return findEntryByIdOrName(entries, target.cardName, target.cardIds[0])?.section
 }

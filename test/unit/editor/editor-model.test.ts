@@ -9,29 +9,38 @@ import {
   importChanges,
   isDirty,
   recordEvent,
-  recordLatest,
   recordTags,
+  latestEditFor,
+  originalDataFor,
   restoreSession,
   sectionOrderOf,
   undo,
   type EditorModelOps,
   type EditorState,
 } from '../../../src/editor/editor-model'
-import { beginSave, settleSave } from '../../../src/editor/editor-save'
+import {
+  beginSave,
+  planSaveArtFlush,
+  renumberingPlan,
+  settleSave,
+} from '../../../src/editor/editor-save'
 import { NO_ART_FLUSH, stagedArtOf } from '../../../src/editor/editor-art'
 import { createEditTransaction } from '../../../src/editor/edit-transaction'
+import { addCopies, removeCategory } from '../../../src/editor/edit-gestures'
+import { categoryManagerOrder } from '../../../src/editor/category-edits'
+import { structurallyEqual } from '../../../src/editor/same-lines'
 import { loadChanges } from '../../../src/editor/change-log'
 import {
   consolidateSetCategories,
   consolidateSetFinish,
   consolidateSetLanguage,
-  consolidateSetNote,
   consolidateSetPrinting,
+  consolidateSetSection,
   createAddChange,
   createSetLanguageChange,
   type ChangeEvent,
+  type ChangeInput,
 } from '../../../src/changes/change-event'
-import { applyChangesCollectingMisses } from '../../../src/changes/apply-batch'
 import type { DeckData } from '../../../src/list/deck'
 import {
   BINDER,
@@ -41,6 +50,7 @@ import {
   DECK,
   FLAT,
   RING,
+  SOL_PRINTING,
   binderEntries,
   binderState,
   changeCardNames,
@@ -48,15 +58,20 @@ import {
   deckOf,
   deepFreeze,
   expectArtFollowsLines,
+  expectDataIsReplay,
   expectPoolCoversLines,
   flatEntries,
   flatLoad,
+  idlessBoltTwins,
+  idlessFoilAndPlainBolts,
   poolIds,
   refusingOps,
+  replayOf,
   saveEffect,
   stateOf,
   withoutStamps,
   type FlatData,
+  recordLatestEdit,
 } from '../../helpers/editor-model'
 
 /**
@@ -69,19 +84,12 @@ import {
 
 type FlatState = EditorState<FlatData, FlatData[number]>
 
-/** The data the state's pending list replays to over its baseline. */
-function replayOf<TData>(state: EditorState<TData>, ops: EditorModelOps<TData>): TData {
-  return applyChangesCollectingMisses(state.baseline, state.log.changes, ops.applyChange, {
-    listLabels: state.listLabels,
-  }).data
-}
-
 /** Both line invariants, and that the data is the replay of the log. */
 function expectConsistent<TData extends FlatData | DeckData>(
   state: EditorState<TData, unknown>,
   ops: EditorModelOps<TData>,
 ): void {
-  expect(state.data).toEqual(replayOf(state, ops))
+  expectDataIsReplay(state, ops)
   expectPoolCoversLines(state, ops)
   expectArtFollowsLines(state, ops)
 }
@@ -174,7 +182,7 @@ describe('recorded edits', () => {
   })
 
   test('a set-finish applies the very event it records', () => {
-    const step = recordLatest(binderState(), FLAT, (changes) =>
+    const step = recordLatestEdit(binderState(), FLAT, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 2),
     )
 
@@ -192,7 +200,7 @@ describe('refused edits (B4)', () => {
       deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }] })),
       DECK,
     )
-    const step = recordLatest(state, DECK, (changes) =>
+    const step = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 1),
     )
 
@@ -202,7 +210,7 @@ describe('refused edits (B4)', () => {
 
   test('set-language for a card the list does not hold', () => {
     const state = binderState()
-    const step = recordLatest(state, FLAT, (changes) =>
+    const step = recordLatestEdit(state, FLAT, (changes) =>
       consolidateSetLanguage(changes, 'Ghost Card', 'ja', undefined, 9),
     )
 
@@ -238,7 +246,7 @@ describe('refused edits (B4)', () => {
       Main: [{ quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 }],
     })
     const onDisk = { set: 'c21', collectorNumber: '263' }
-    const repinned = recordLatest(stateOf(deckLoad(deck), DECK), DECK, (changes) =>
+    const repinned = recordLatestEdit(stateOf(deckLoad(deck), DECK), DECK, (changes) =>
       consolidateSetPrinting(
         changes,
         'Sol Ring',
@@ -249,7 +257,7 @@ describe('refused edits (B4)', () => {
     ).state
     // A foil with no printing: the consolidation would displace the pending
     // re-pin, but the replay refuses the event it would record instead.
-    const step = recordLatest(repinned, DECK, (changes) =>
+    const step = recordLatestEdit(repinned, DECK, (changes) =>
       consolidateSetPrinting(changes, 'Sol Ring', { finish: 'foil' }, onDisk, 1),
     )
 
@@ -262,19 +270,27 @@ describe('refused edits (B4)', () => {
 })
 
 describe('data equals a replay whenever a pending change goes (D9)', () => {
-  test('B2: un-foiling a card added foil this session is a no-op, and the screen keeps foil', () => {
+  test('B2: a card added foil this session has foil as its original', () => {
     const added = recordEvent(binderState(), FLAT, {
       record: { ...BRAINSTORM, finish: 'foil' },
     }).state
-    // The on-disk value of a card not on disk is nonfoil, so restoring nonfoil
-    // records nothing — and must change nothing on screen either.
-    const step = recordLatest(added, FLAT, (changes) =>
-      consolidateSetFinish(changes, 'Brainstorm', 'nonfoil', 'nonfoil', 3),
+    const original = (state: FlatState) =>
+      FLAT.findFinish(
+        originalDataFor(state, FLAT, latestEditFor(state, FLAT, 'set-finish', 'Brainstorm', 3)),
+        'Brainstorm',
+        3,
+      )
+    expect(original(added)).toBe('foil')
+    const step = recordLatestEdit(added, FLAT, (changes) =>
+      consolidateSetFinish(changes, 'Brainstorm', 'nonfoil', original(added), 3),
     )
 
-    expect(step.outcome).toEqual({ kind: 'unchanged' })
-    expect(step.state).toBe(added)
-    expect(step.state.data.find((e) => e.cardId === 3)?.finish).toBe('foil')
+    expect(step.outcome).toMatchObject({ kind: 'recorded', replaced: null })
+    expect(step.state.data.find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    expect(replayOf(step.state, FLAT).find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    // With the un-foil pending, the original is still the add's value.
+    expect(original(step.state)).toBe('foil')
+    expectConsistent(step.state, FLAT)
   })
 
   test('B3: re-adding a removed line restores the line the file has, note and position', () => {
@@ -295,10 +311,10 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
   })
 
   test('restoring a finish while a pending set-printing also set it shows the replay', () => {
-    let state = recordLatest(binderState(), FLAT, (changes) =>
+    let state = recordLatestEdit(binderState(), FLAT, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 2),
     ).state
-    state = recordLatest(state, FLAT, (changes) =>
+    state = recordLatestEdit(state, FLAT, (changes) =>
       consolidateSetPrinting(
         changes,
         'Sol Ring',
@@ -309,7 +325,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
     ).state
     // Back to the on-disk finish: the pending set-finish goes, and the
     // set-printing's etched is what the file will hold.
-    const step = recordLatest(state, FLAT, (changes) =>
+    const step = recordLatestEdit(state, FLAT, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'nonfoil', 'nonfoil', 2),
     )
 
@@ -324,20 +340,204 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 4 },
     )
     const target = { set: 'cmr', collectorNumber: '472' }
-    const onDisk = { set: 'c21', collectorNumber: '263' }
     const tx = createEditTransaction(
       stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT),
       FLAT,
     )
-    tx.setPrinting('Sol Ring', target, onDisk, 4)
+    tx.setPrinting('Sol Ring', target, 4)
     // No id: the transaction aims it at the name's first line, &3.
-    tx.setPrinting('Sol Ring', { set: 'm21', collectorNumber: '252' }, onDisk)
+    tx.setPrinting('Sol Ring', { set: 'm21', collectorNumber: '252' })
 
     expectConsistent(tx.state, FLAT)
     expect(tx.data.map((e) => [e.cardId, e.set])).toEqual([
       [3, 'm21'],
       [4, 'cmr'],
     ])
+  })
+})
+
+describe('an apply other than the event is taken only when the event leaves the same lines (bug 5)', () => {
+  const idless = (twins = false) =>
+    stateOf<FlatData, FlatData[number]>(
+      flatLoad(twins ? idlessBoltTwins() : idlessFoilAndPlainBolts()),
+      FLAT,
+    )
+
+  /** Remove the entry at `fileOrder`, the event naming its printing as the flat controller does. */
+  const removeAt = (state: FlatState, fileOrder: number) => {
+    const entry = state.data.find((e) => e.fileOrder === fileOrder)!
+    return recordEvent(state, FLAT, {
+      record: {
+        action: 'remove',
+        cardName: entry.name,
+        set: entry.set,
+        collectorNumber: entry.collectorNumber,
+        finish: entry.finish,
+        condition: entry.condition,
+      },
+      apply: { action: 'remove', cardName: entry.name, fileOrder },
+    })
+  }
+
+  test('is refused when the event would take another line', () => {
+    const state = idless()
+    const step = removeAt(state, 1)
+
+    expect(step.outcome).toEqual({ kind: 'refused', reason: 'not-applicable' })
+    expect(step.state).toBe(state)
+  })
+
+  test('is taken when the event takes the same line', () => {
+    const step = removeAt(idless(), 0)
+
+    expect(step.outcome.kind).toBe('recorded')
+    expect(step.state.data.map((e) => e.finish)).toEqual(['nonfoil'])
+    expectConsistent(step.state, FLAT)
+  })
+
+  test('is taken when the lines are interchangeable, whichever position goes', () => {
+    const step = removeAt(idless(true), 1)
+
+    expect(step.outcome.kind).toBe('recorded')
+    expect(step.state.data).toHaveLength(1)
+    expectConsistent(step.state, FLAT)
+  })
+
+  test('is taken when the removal cancels the add of the very line it takes', () => {
+    // A nonfoil Bolt added this session (id-less, the second line), then
+    // removed by its position: the removal cancels the add, and the replay
+    // leaves the lines the position removal did.
+    const added = recordEvent(onlyFoilBolt(), FLAT, { record: NONFOIL_BOLT_ADD }).state
+    const step = removeAt(added, 1)
+
+    expect(step.outcome.kind).toBe('cancelled')
+    expect(step.state.data.map((e) => e.finish)).toEqual(['foil'])
+    expect(step.state.log.changes).toEqual([])
+    expectConsistent(step.state, FLAT)
+  })
+
+  test('is refused when the removal would cancel the add of another line', () => {
+    // Two id-less Bolt lines on disk with notes, and a session copy &3. Removing
+    // line "b" by position records an id-less removal, which would cancel the
+    // session add: the user's line would stay and the session copy vanish.
+    const state = stateOf<FlatData, FlatData[number]>(
+      flatLoad(
+        flatEntries(
+          { name: 'Lightning Bolt', ...BOLT_PRINTING, note: 'a' },
+          { name: 'Lightning Bolt', ...BOLT_PRINTING, note: 'b' },
+        ),
+      ),
+      FLAT,
+    )
+    const added = recordEvent(state, FLAT, {
+      record: { action: 'add', cardName: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 3 },
+    }).state
+    const step = removeAt(added, 1)
+
+    expect(step.outcome).toEqual({ kind: 'refused', reason: 'not-applicable' })
+    expect(step.state).toBe(added)
+  })
+
+  test('is taken when an identical line elsewhere is the one the event takes', () => {
+    const state = stateOf<FlatData, FlatData[number]>(
+      flatLoad(
+        flatEntries(
+          { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' },
+          { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 },
+          { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' },
+        ),
+      ),
+      FLAT,
+    )
+    const step = removeAt(state, 2)
+
+    expect(step.outcome.kind).toBe('recorded')
+    expect(step.state.data.map((e) => e.name)).toEqual(['Sol Ring', 'Lightning Bolt'])
+    expectConsistent(step.state, FLAT)
+  })
+})
+
+/** An id-less nonfoil NM Bolt added: the opposite of the flat controller's removal of it. */
+const NONFOIL_BOLT_ADD = {
+  action: 'add',
+  cardName: 'Lightning Bolt',
+  set: 'lea',
+  collectorNumber: '161',
+  finish: 'nonfoil',
+  condition: 'NM',
+} as const satisfies ChangeInput
+
+/** One id-less foil Bolt line. */
+function onlyFoilBolt(): FlatState {
+  return stateOf<FlatData, FlatData[number]>(
+    flatLoad(
+      flatEntries({ name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', finish: 'foil' }),
+    ),
+    FLAT,
+  )
+}
+
+describe('structurallyEqual', () => {
+  test('plain objects compare key by key, and a key holding undefined reads as absent', () => {
+    expect(structurallyEqual({ a: 1, b: [1, { c: 'x' }] }, { b: [1, { c: 'x' }], a: 1 })).toBe(true)
+    expect(structurallyEqual({ a: 1, b: undefined }, { a: 1 })).toBe(true)
+    expect(structurallyEqual({ a: 1 }, { a: 2 })).toBe(false)
+    expect(structurallyEqual([1, 2], [2, 1])).toBe(false)
+    expect(structurallyEqual([1], { 0: 1 })).toBe(false)
+  })
+
+  test('a Map, Set, Date or class instance is equal only to itself', () => {
+    const map = new Map([[1, 'a']])
+    expect(structurallyEqual(map, map)).toBe(true)
+    expect(structurallyEqual(new Map([[1, 'a']]), new Map([[1, 'b']]))).toBe(false)
+    expect(structurallyEqual(new Set([1]), new Set([2]))).toBe(false)
+    expect(structurallyEqual(new Date(0), new Date(1))).toBe(false)
+    class Point {
+      constructor(readonly x: number) {}
+    }
+    expect(structurallyEqual(new Point(1), new Point(2))).toBe(false)
+    expect(structurallyEqual(new Point(1), { x: 1 })).toBe(false)
+  })
+})
+
+describe('a re-add that cancels a removal brings back what the removal folded (D1)', () => {
+  test('the revived categories go where the removal stood, before a later rename', () => {
+    const tx = createEditTransaction(binderState(), FLAT)
+    tx.setCategories('Sol Ring', ['Burn'])
+    tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 })
+    tx.addChange({ action: 'rename-category', category: 'Burn', newCategory: 'Fire' })
+
+    expect(tx.addCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 }).kind).toBe('cancelled')
+    expect(tx.changes.map((c) => c.action)).toEqual(['set-categories', 'rename-category'])
+    const record = tx.categoriesRecord()
+    expect(record.cards.get('sol ring')?.categories).toEqual(['Fire'])
+    expect(categoryManagerOrder(record)).not.toContain('Burn')
+    expectConsistent(tx.state, FLAT)
+  })
+
+  test('brings back the categories the removal folded, and undo folds them again', () => {
+    const tx = createEditTransaction(binderState(), FLAT)
+    tx.setCategories('Sol Ring', ['Ramp'])
+    const sol = { set: 'c21', collectorNumber: '263', cardId: 2 }
+    tx.removeCard('Sol Ring', sol)
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
+
+    expect(tx.addCard('Sol Ring', sol).kind).toBe('cancelled')
+    expect(withoutStamps(tx.changes)).toEqual([
+      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp'] },
+    ])
+    expect(tx.data.map((e) => e.name)).toEqual(['Lightning Bolt', 'Sol Ring'])
+    expect(categoriesRecordOf(tx.state).cards.get('sol ring')?.categories).toEqual(['Ramp'])
+    expectConsistent(tx.state, FLAT)
+
+    // Undoing the re-add takes the line and its categories away again ...
+    expect(tx.undo().kind).toBe('undone')
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
+    expectConsistent(tx.state, FLAT)
+    // ... and undoing the removal brings both back.
+    expect(tx.undo().kind).toBe('undone')
+    expect(tx.changes.map((c) => c.action)).toEqual(['set-categories'])
+    expectConsistent(tx.state, FLAT)
   })
 })
 
@@ -413,7 +613,7 @@ describe('line effects (D10, I1, I2)', () => {
   })
 
   test("removing a name's last line folds its pending categories onto the removal", () => {
-    const categorized = recordLatest(binderState(), FLAT, (changes) =>
+    const categorized = recordLatestEdit(binderState(), FLAT, (changes) =>
       consolidateSetCategories(changes, 'Sol Ring', ['Ramp'], undefined),
     ).state
     const step = removeEntry(categorized, 2)
@@ -432,7 +632,7 @@ describe('line effects (D10, I1, I2)', () => {
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2 },
     )
     const start = stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT)
-    const categorized = recordLatest(start, FLAT, (changes) =>
+    const categorized = recordLatestEdit(start, FLAT, (changes) =>
       consolidateSetCategories(changes, 'Sol Ring', ['Ramp'], undefined),
     ).state
     const step = removeEntry(categorized, 2)
@@ -813,11 +1013,11 @@ describe('undo', () => {
         9,
       )
     let state: EditorState<DeckData> = stateOf(deckLoad(deck), DECK)
-    state = recordLatest(state, DECK, pin('c19')).state
-    state = recordLatest(state, DECK, (changes) =>
+    state = recordLatestEdit(state, DECK, pin('c19')).state
+    state = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 9),
     ).state
-    const repinned = recordLatest(state, DECK, pin('c20'))
+    const repinned = recordLatestEdit(state, DECK, pin('c20'))
 
     expect(repinned.outcome).toMatchObject({ kind: 'recorded', refused: [] })
     expect(withoutStamps(repinned.state.log.changes)).toMatchObject([
@@ -836,10 +1036,11 @@ describe('undo', () => {
     expectConsistent(back, DECK)
   })
 
-  test('a replacement whose line was removed and re-added since stays after the re-add', () => {
+  test('an edit of a re-added line leaves the removed line’s edit alone, and lands after the re-add', () => {
     // Sol Ring &2 nonfoil on disk: foil it, remove it, re-add it nonfoil (it
-    // takes &2 back), foil the new line. In the first set-finish's place, the
-    // foil would replay before the re-add and the new line would stay nonfoil.
+    // takes &2 back), foil the new line. The first set-finish is the removed
+    // line's (it comes before the add that carries &2 again), so the new one
+    // is appended after the re-add, where it takes effect.
     const tx = createEditTransaction(binderState(), FLAT)
     tx.setFinish('Sol Ring', 'foil', 2)
     const foiled = tx.data.find((e) => e.cardId === 2)!
@@ -853,46 +1054,75 @@ describe('undo', () => {
     tx.addCard('Sol Ring', { set: 'c21', collectorNumber: '263', finish: 'nonfoil', cardId: id })
     expect(tx.setFinish('Sol Ring', 'foil', 2)).toMatchObject({ kind: 'recorded', refused: [] })
 
-    expect(tx.changes.map((c) => c.action)).toEqual(['remove', 'add', 'set-finish'])
+    expect(tx.changes.map((c) => c.action)).toEqual(['set-finish', 'remove', 'add', 'set-finish'])
     expect(FLAT.findFinish(tx.data, 'Sol Ring', 2)).toBe('foil')
     expectConsistent(tx.state, FLAT)
   })
 
-  test('a set-section stays after a section rename it would otherwise jump', () => {
+  test('a set-section given a hand-picked original stays after a section rename it would otherwise jump', () => {
     // In the first set-section's place, the move to C would create a C before
     // the rename turned B into a second one.
+    // The consolidation is given the on-disk section B as the original, so the
+    // move to C is a replacement (the transaction, which reads C as the
+    // original, cancels instead: the case below).
     const deck = deckOf({ A: [], B: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] })
     const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck), DECK), DECK)
-    tx.setSection('Sol Ring', 'A', 'B', 5)
+    tx.setSection('Sol Ring', 'A', 5)
     tx.addChange({ action: 'rename-section', section: 'B', newSection: 'C' })
-    expect(tx.setSection('Sol Ring', 'C', 'B', 5)).toMatchObject({ kind: 'recorded' })
+    const step = recordLatestEdit(tx.state, DECK, (changes) =>
+      consolidateSetSection(changes, 'Sol Ring', 'C', 'B', 5),
+    )
+    expect(step.outcome).toMatchObject({ kind: 'recorded' })
 
-    const sections = tx.data.sections.filter((section) => section.name === 'C')
+    const sections = step.state.data.sections.filter((section) => section.name === 'C')
     expect(sections).toHaveLength(1)
     expect(sections[0]?.cards).toMatchObject([{ name: 'Sol Ring', cardId: 5 }])
+    expectConsistent(step.state, DECK)
+  })
+
+  test('moving a card into the section its own was renamed to cancels its pending move', () => {
+    const deck = deckOf({ A: [], B: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] })
+    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck), DECK), DECK)
+    tx.setSection('Sol Ring', 'A', 5)
+    tx.addChange({ action: 'rename-section', section: 'B', newSection: 'C' })
+
+    expect(tx.setSection('Sol Ring', 'C', 5).kind).toBe('cancelled')
+    expect(tx.changes.map((c) => c.action)).toEqual(['rename-section'])
+    expect(tx.data.sections.find((section) => section.name === 'C')?.cards).toMatchObject([
+      { name: 'Sol Ring', cardId: 5 },
+    ])
     expectConsistent(tx.state, DECK)
   })
 
-  test('a replacement for a line an add made after an id-less event is appended, not refused', () => {
-    // A name-only note, then a second Ponder line under &3, then a note for
-    // &3: the consolidation replaces the id-less note, but in its place the
+  test('an edit of a line made after an id-less edit of its name leaves that edit, and is appended', () => {
+    // A name-only foil (it lands on the first Ponder line), then a second
+    // Ponder line under &3, then a foil for &3: the id-less event was made
+    // before &3's line existed, so it is not &3's to replace; in its place the
     // new one would replay before &3 exists.
     const tx = createEditTransaction(binderState(), FLAT)
     tx.addCard('Ponder', { set: 'm12', collectorNumber: '73' })
-    const first = recordLatest(tx.state, FLAT, (changes) =>
-      consolidateSetNote(changes, 'Ponder', 'first', ''),
+    const first = recordLatestEdit(tx.state, FLAT, (changes) =>
+      consolidateSetFinish(changes, 'Ponder', 'foil', 'nonfoil'),
     )
     expect(first.outcome).toMatchObject({ kind: 'recorded' })
     const pondered = createEditTransaction(first.state, FLAT)
     const id = pondered.allocateId()
     pondered.addCard('Ponder', { set: 'lrw', collectorNumber: '79', cardId: id })
-    const step = recordLatest(pondered.state, FLAT, (changes) =>
-      consolidateSetNote(changes, 'Ponder', 'second', '', id),
+    const step = recordLatestEdit(pondered.state, FLAT, (changes) =>
+      consolidateSetFinish(changes, 'Ponder', 'foil', 'nonfoil', id),
     )
 
-    expect(step.outcome).toMatchObject({ kind: 'recorded', refused: [] })
-    expect(step.state.log.changes.map((c) => c.action)).toEqual(['add', 'add', 'set-note'])
-    expect(step.state.data.find((e) => e.cardId === id)?.note).toBe('second')
+    expect(step.outcome).toMatchObject({ kind: 'recorded', replaced: null, refused: [] })
+    expect(step.state.log.changes.map((c) => c.action)).toEqual([
+      'add',
+      'set-finish',
+      'add',
+      'set-finish',
+    ])
+    expect(step.state.data.filter((e) => e.name === 'Ponder').map((e) => e.finish)).toEqual([
+      'foil',
+      'foil',
+    ])
     expectConsistent(step.state, FLAT)
   })
 
@@ -916,14 +1146,14 @@ describe('undo', () => {
         5,
       )
     let state: EditorState<DeckData> = stateOf(deckLoad(deck), DECK)
-    state = recordLatest(state, DECK, (changes) =>
+    state = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetCategories(changes, 'Brainstorm', ['Draw'], undefined),
     ).state
-    state = recordLatest(state, DECK, pin('c19')).state
-    state = recordLatest(state, DECK, (changes) =>
+    state = recordLatestEdit(state, DECK, pin('c19')).state
+    state = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 5),
     ).state
-    state = recordLatest(state, DECK, pin('c20')).state
+    state = recordLatestEdit(state, DECK, pin('c20')).state
     const removed = recordEvent(state, DECK, {
       record: { action: 'remove', cardName: 'Brainstorm', cardId: 1 },
     })
@@ -949,7 +1179,7 @@ describe('undo', () => {
       tags: ['ramp'],
       currentTags: undefined,
     }).state
-    state = recordLatest(state, FLAT, (changes) =>
+    state = recordLatestEdit(state, FLAT, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 2),
     ).state
     // The undo's replay runs through a reducer that will not take the tag.
@@ -1308,6 +1538,33 @@ describe('invariant helpers', () => {
     expect(() => expectPoolCoversLines(broken, FLAT)).toThrow()
   })
 
+  test('expectPoolCoversLines fails on an id the save that is out sends but the pool holds free', () => {
+    const state = binderState()
+    const broken = { ...state, inFlightIds: new Set([7]) }
+    expect(() => expectPoolCoversLines(broken, FLAT)).toThrow()
+  })
+
+  test('the helper renumberLine renumbers the line of the named card', () => {
+    const data = flatEntries(
+      { name: 'Brainstorm', set: 'ice', collectorNumber: '61', cardId: 3 },
+      { name: 'Ponder', set: 'm12', collectorNumber: '73', cardId: 3 },
+    )
+    expect(FLAT.renumberLine(data, 3, 4, 'Brainstorm').map((e) => [e.name, e.cardId])).toEqual([
+      ['Brainstorm', 4],
+      ['Ponder', 3],
+    ])
+    const deck = deckOf({
+      Main: [
+        { quantity: 1, name: 'Brainstorm', cardId: 3 },
+        { quantity: 1, name: 'Ponder', cardId: 3 },
+      ],
+    })
+    expect(DECK.renumberLine(deck, 3, 4, 'Brainstorm').sections[0]?.cards).toMatchObject([
+      { name: 'Brainstorm', cardId: 4 },
+      { name: 'Ponder', cardId: 3 },
+    ])
+  })
+
   test('expectArtFollowsLines fails on art staged for an id no line holds', () => {
     const state = binderState()
     const broken = { ...state, art: { ...state.art, staged: new Map([[9, RING]]) } }
@@ -1324,13 +1581,43 @@ describe('no operation writes into the state it is given', () => {
   if (begun.outcome.kind !== 'ready') throw new Error('expected a ticket')
   const ticket = begun.outcome.ticket
   const saving = frozen(begun.state)
+  // The save's add taken back while it is out: a removal of its own.
+  const savingRemoved = frozen(
+    recordEvent(saving, FLAT, { record: { ...BRAINSTORM, action: 'remove' } }).state,
+  )
+  const emptied = frozen(removeEntry(removeEntry(binderState(), 1).state, 2).state)
+  const boltRemoved = frozen(removeEntry(binderState(), 1).state)
+  // Sol Ring categorized, then removed: the removal folded the categories.
+  const solFolded = (() => {
+    const tx = createEditTransaction(binderState(), FLAT)
+    tx.setCategories('Sol Ring', ['Ramp'])
+    tx.removeCard('Sol Ring', { set: 'c21', collectorNumber: '263', cardId: 2 })
+    return frozen(tx.state)
+  })()
+  const idlessPair = frozen(
+    stateOf<FlatData, FlatData[number]>(flatLoad(idlessFoilAndPlainBolts()), FLAT),
+  )
+  // Ponder added under &4, with art, while Brainstorm's add is out.
+  const savingPonder = (() => {
+    const tx = createEditTransaction(saving, FLAT)
+    tx.addCard('Ponder', { set: 'm12', collectorNumber: '73', cardId: tx.allocateId() })
+    tx.stageArt(4, RING)
+    return frozen(tx.state)
+  })()
+  const boltAdded = frozen(recordEvent(onlyFoilBolt(), FLAT, { record: NONFOIL_BOLT_ADD }).state)
+  // Brainstorm foiled while its add is out.
+  const savingFoiled = (() => {
+    const tx = createEditTransaction(saving, FLAT)
+    tx.setFinish('Brainstorm', 'foil', 3)
+    return frozen(tx.state)
+  })()
   // Pending although the baseline cannot take it: what only an out-of-model write leaves.
   const allRefused = frozen({
     ...binderState(),
     log: loadChanges([createSetLanguageChange('Ghost Card', { language: 'ja', cardId: 9 })]),
   })
   const foiled = frozen(
-    recordLatest(binderState(), FLAT, (c) =>
+    recordLatestEdit(binderState(), FLAT, (c) =>
       consolidateSetFinish(c, 'Sol Ring', 'foil', 'nonfoil', 2),
     ).state,
   )
@@ -1346,13 +1633,15 @@ describe('no operation writes into the state it is given', () => {
       'recordLatest',
       binderState(),
       (s) =>
-        recordLatest(s, FLAT, (c) => consolidateSetFinish(c, 'Sol Ring', 'foil', 'nonfoil', 2)),
+        recordLatestEdit(s, FLAT, (c) => consolidateSetFinish(c, 'Sol Ring', 'foil', 'nonfoil', 2)),
     ],
     [
       'recordLatest cancelling',
       foiled,
       (s) =>
-        recordLatest(s, FLAT, (c) => consolidateSetFinish(c, 'Sol Ring', 'nonfoil', 'nonfoil', 2)),
+        recordLatestEdit(s, FLAT, (c) =>
+          consolidateSetFinish(c, 'Sol Ring', 'nonfoil', 'nonfoil', 2),
+        ),
     ],
     [
       'recordTags',
@@ -1363,6 +1652,176 @@ describe('no operation writes into the state it is given', () => {
           cardId: 2,
           tags: ['ramp'],
           currentTags: undefined,
+        }),
+    ],
+    [
+      'recordEvent opposite of a sent change',
+      saving,
+      (s) => recordEvent(s, FLAT, { record: { ...BRAINSTORM, action: 'remove' } }),
+    ],
+    [
+      'recordLatest while saving',
+      saving,
+      (s) =>
+        recordLatestEdit(s, FLAT, (c) =>
+          consolidateSetFinish(c, 'Brainstorm', 'foil', 'nonfoil', 3),
+        ),
+    ],
+    [
+      'originalDataFor with a pending edit to leave out',
+      foiled,
+      (s) => originalDataFor(s, FLAT, latestEditFor(s, FLAT, 'set-finish', 'Sol Ring', 2)),
+    ],
+    [
+      'recordTags while saving',
+      saving,
+      (s) =>
+        recordTags(s, FLAT, {
+          cardName: 'Brainstorm',
+          cardId: 3,
+          tags: ['draw'],
+          currentTags: undefined,
+        }),
+    ],
+    [
+      'transaction setFinish on a line the session made',
+      pending,
+      (s) => createEditTransaction(s, FLAT).setFinish('Brainstorm', 'foil', 3),
+    ],
+    [
+      'transaction setPrinting, setSection and setLabel',
+      pending,
+      (s) => {
+        const tx = createEditTransaction(s, FLAT)
+        tx.setPrinting('Brainstorm', { set: 'cmr', collectorNumber: '100' }, 3)
+        tx.setSection('Brainstorm', 'Trades', 3)
+        tx.setLabel('Brainstorm', ['trade'], 3)
+      },
+    ],
+    [
+      'recordEvent whose apply disagrees with its event',
+      idlessPair,
+      (s) =>
+        recordEvent(s, FLAT, {
+          record: {
+            action: 'remove',
+            cardName: 'Lightning Bolt',
+            set: 'lea',
+            collectorNumber: '161',
+          },
+          apply: { action: 'remove', cardName: 'Lightning Bolt', fileOrder: 1 },
+        }),
+    ],
+    [
+      'recordEvent cancelling a removal that folded categories',
+      solFolded,
+      (s) =>
+        recordEvent(s, FLAT, {
+          record: {
+            action: 'add',
+            cardName: 'Sol Ring',
+            set: 'c21',
+            collectorNumber: '263',
+            cardId: 2,
+          },
+        }),
+    ],
+    ['undo of a cancel that revived categories', solFolded, (s) => undo(s, FLAT)],
+    [
+      'removeCategory with a gone card',
+      solFolded,
+      (s) => removeCategory(createEditTransaction(s, FLAT), 'Ramp'),
+    ],
+    [
+      'settleSave saved with a renumbered line',
+      savingFoiled,
+      (s) =>
+        settleSave(
+          s,
+          FLAT,
+          ticket,
+          {
+            kind: 'saved',
+            contentHash: 'h',
+            effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
+            prunedCategories: [],
+          },
+          NO_ART_FLUSH,
+        ),
+    ],
+    [
+      'settleSave saved moving a pending line off the new number',
+      savingPonder,
+      (s) =>
+        settleSave(
+          s,
+          FLAT,
+          ticket,
+          {
+            kind: 'saved',
+            contentHash: 'h',
+            effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
+            prunedCategories: [],
+          },
+          NO_ART_FLUSH,
+        ),
+    ],
+    [
+      'renumberingPlan',
+      savingPonder,
+      (s) =>
+        renumberingPlan(
+          FLAT,
+          ticket.replayed,
+          s.log.changes,
+          [
+            saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' }),
+            saveEffect('updated', 5, { name: 'Card' }),
+          ],
+          s.pool,
+        ),
+    ],
+    [
+      'planSaveArtFlush with an unfollowed renumbering',
+      savingPonder,
+      (s) =>
+        planSaveArtFlush(s, FLAT, ticket, [
+          saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' }),
+        ]),
+    ],
+    [
+      'planSaveArtFlush',
+      savingPonder,
+      (s) => planSaveArtFlush(s, FLAT, ticket, [saveEffect('updated', 4, { previousCardId: 3 })]),
+    ],
+    [
+      'recordEvent cancelling an add with an apply',
+      boltAdded,
+      (s) =>
+        recordEvent(s, FLAT, {
+          record: {
+            action: 'remove',
+            cardName: 'Lightning Bolt',
+            set: 'lea',
+            collectorNumber: '161',
+          },
+          apply: { action: 'remove', cardName: 'Lightning Bolt', fileOrder: 1 },
+        }),
+    ],
+    [
+      'transaction setCategories while saving',
+      saving,
+      (s) => createEditTransaction(s, FLAT).setCategories('Brainstorm', ['Draw']),
+    ],
+    [
+      'addCopies per entry after a cancelled removal',
+      boltRemoved,
+      (s) =>
+        addCopies(createEditTransaction(s, FLAT), {
+          cardName: 'Lightning Bolt',
+          printing: BOLT_PRINTING,
+          art: RING,
+          copies: 2,
         }),
     ],
     ['allocateCardId', binderState(), (s) => allocateCardId(s)],
@@ -1379,6 +1838,29 @@ describe('no operation writes into the state it is given', () => {
     ],
     ['beginSave', pending, (s) => beginSave(s, FLAT)],
     ['beginSave all refused', allRefused, (s) => beginSave(s, FLAT)],
+    ['beginSave of an emptied list', emptied, (s) => beginSave(s, FLAT)],
+    [
+      'settleSave saved with an in-flight edit',
+      savingRemoved,
+      (s) =>
+        settleSave(
+          s,
+          FLAT,
+          ticket,
+          {
+            kind: 'saved',
+            contentHash: 'h',
+            effects: [saveEffect('added', 3)],
+            prunedCategories: [],
+          },
+          NO_ART_FLUSH,
+        ),
+    ],
+    [
+      'settleSave failed with an in-flight edit',
+      savingRemoved,
+      (s) => settleSave(s, FLAT, ticket, { kind: 'failed' }, NO_ART_FLUSH),
+    ],
     [
       'settleSave saved',
       saving,

@@ -5,10 +5,18 @@
  */
 
 import { expect } from 'bun:test'
-import { cardNamesById, deckCardNamesById } from '../../src/card/card-id'
+import { cardNamesById, deckCardNamesById, type NamedEntryWithCardId } from '../../src/card/card-id'
+import type { Finish } from '../../src/card/finish-condition'
+import type { EditTransaction } from '../../src/editor/edit-transaction'
 import type { Card } from '../../src/card/card'
-import type { MissReason } from '../../src/changes/apply-batch'
-import type { ChangeEvent, ChangeInput, ListRef } from '../../src/changes/change-event'
+import { applyChangesCollectingMisses, type MissReason } from '../../src/changes/apply-batch'
+import type {
+  ChangeEvent,
+  ChangeInput,
+  ConsolidateResult,
+  ListRef,
+  PrintingTuple,
+} from '../../src/changes/change-event'
 import type { SaveEffect } from '../../src/changes/save-effects'
 import type { CardArtRef } from '../../src/list/card-art'
 import {
@@ -23,21 +31,64 @@ import {
   deckCountsBySection,
   findDeckCard,
   findDeckCardId,
+  findDeckCardLabels,
   findDeckCardLanguage,
   findDeckCardSection,
   findDeckFinish,
 } from '../../src/editor/deck-config'
 import {
   createEditorState,
+  recordLatest,
+  type AddCardOptions,
   type EditorModelOps,
+  type EventOutcome,
+  type LatestOutcome,
+  type LatestWinsAction,
+  type Step,
   type EditorState,
   type ListLoad,
 } from '../../src/editor/editor-model'
-import { countsBySection, sectionOfTarget } from '../../src/editor/section-helpers'
+import { countsBySection } from '../../src/editor/section-helpers'
+import { sameDeckLines, sameFlatLines } from '../../src/editor/same-lines'
 import type { DeckData } from '../../src/list/deck'
-import type { CollectionCardEntry } from '../../src/list/site-data'
+import type { CollectionCardEntry, WantedListCardEntry } from '../../src/list/site-data'
+import { applyChangeToWantedList } from '../../src/changes/wanted-changes'
+import { toWantedCardEntries, type ParsedWantedEntry } from '../../src/list/wanted-entries'
+import type { CardContextInfo } from '../../src/list-view/card-context'
 
 export type FlatData = CollectionCardEntry[]
+
+/** The printing fields of a line, as a set-printing compares them. */
+function printingOf(line: PrintingTuple | undefined): PrintingTuple | undefined {
+  if (line === undefined) return undefined
+  const { set, collectorNumber, finish, condition, language } = line
+  return { set, collectorNumber, finish, condition, language }
+}
+
+/** The context-menu target the hosts' section lookups take, for one line. */
+function lineTarget(cardName: string, cardId: number | undefined): CardContextInfo {
+  return { cardName, card: null, cardIds: cardId === undefined ? [] : [cardId], quantity: 1 }
+}
+
+/**
+ * `lines` with the last one carrying `from` and naming `cardName` carrying
+ * `to`; `lines` itself when none does.
+ */
+function renumberLast<L extends NamedEntryWithCardId>(
+  lines: L[],
+  from: number,
+  to: number,
+  cardName: string,
+): L[] {
+  const index = lines.findLastIndex((line) => line.cardId === from && line.name === cardName)
+  const line = lines[index]
+  return line === undefined ? lines : lines.with(index, { ...line, cardId: to })
+}
+
+/** The card name of every line of `lines` carrying `cardId`, in order. */
+function namesOn(lines: readonly NamedEntryWithCardId[], cardId: number): string[] {
+  return lines.filter((line) => line.cardId === cardId).map((line) => line.name)
+}
 
 /** A collection's ops, as the flat-list controller builds them (`per-entry`, never merges). */
 export function flatOps(
@@ -49,15 +100,22 @@ export function flatOps(
     applyChange: applyChangeToCollection,
     cardNamesById,
     cardNames: (entries) => entries.map((entry) => entry.name),
-    hasData: (entries) => entries.length > 0,
+    namesWithId: namesOn,
+    sameLines: sameFlatLines,
     findCardId: (entries, cardName) => entries.find((entry) => entry.name === cardName)?.cardId,
     findFinish: (entries, cardName, cardId) =>
       findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
     findLanguage: (entries, cardName, cardId) =>
       findEntryByIdOrName(entries, cardName, cardId)?.language,
+    findPrinting: (entries, cardName, cardId) =>
+      printingOf(findEntryByIdOrName(entries, cardName, cardId)),
+    findSection: (entries, cardName, cardId) =>
+      findEntryByIdOrName(entries, cardName, cardId)?.section,
+    findLabels: (entries, cardName, cardId) =>
+      findEntryByIdOrName(entries, cardName, cardId)?.labels,
     findTags: (entries, cardName, cardId) => findEntryByIdOrName(entries, cardName, cardId)?.tags,
     cardCountsBySection: countsBySection,
-    cardSectionOf: sectionOfTarget,
+    renumberLine: renumberLast,
     ...overrides,
   }
 }
@@ -71,15 +129,37 @@ export function deckOps(): EditorModelOps<DeckData> {
       applyChangeToDeck(deck, change, { ...options, listLabels: options?.listLabels }),
     cardNamesById: deckCardNamesById,
     cardNames: (deck) => deck.sections.flatMap((section) => section.cards.map((c) => c.name)),
+    namesWithId: (deck, cardId) =>
+      namesOn(
+        deck.sections.flatMap((section) => section.cards),
+        cardId,
+      ),
+    sameLines: sameDeckLines,
     mergeLine: deckMergeLine,
-    hasData: () => true,
     findCardId: findDeckCardId,
     findFinish: findDeckFinish,
     findLanguage: findDeckCardLanguage,
+    findPrinting: (deck, cardName, cardId) => printingOf(findDeckCard(deck, cardName, cardId)),
+    findSection: (deck, cardName, cardId) =>
+      findDeckCardSection(deck, lineTarget(cardName, cardId)),
+    findLabels: findDeckCardLabels,
     findTags: (deck, cardName, cardId) => findDeckCard(deck, cardName, cardId)?.tags,
     sectionsOf: (deck) => deck.sections.map((section) => section.name),
     cardCountsBySection: deckCountsBySection,
-    cardSectionOf: findDeckCardSection,
+    renumberLine: (deck, from, to, cardName) => {
+      const sectionIndex = deck.sections.findLastIndex((section) =>
+        section.cards.some((card) => card.cardId === from && card.name === cardName),
+      )
+      const section = deck.sections[sectionIndex]
+      if (section === undefined) return deck
+      return {
+        ...deck,
+        sections: deck.sections.with(sectionIndex, {
+          ...section,
+          cards: renumberLast(section.cards, from, to, cardName),
+        }),
+      }
+    },
   }
 }
 
@@ -158,6 +238,42 @@ export function stateOf<TData, TCardEntry = unknown>(
 export const FLAT = flatOps()
 export const DECK = deckOps()
 
+export type WantedData = WantedListCardEntry[]
+
+/** A wanted list's ops, as the flat-list controller builds them (`per-entry`, never merges). */
+export function wantedOps(): EditorModelOps<WantedData> {
+  return {
+    listType: 'wanted',
+    copyModel: 'per-entry',
+    applyChange: applyChangeToWantedList,
+    cardNamesById,
+    cardNames: (entries) => entries.map((entry) => entry.name),
+    namesWithId: namesOn,
+    sameLines: sameFlatLines,
+    findCardId: (entries, cardName) => entries.find((entry) => entry.name === cardName)?.cardId,
+    findFinish: (entries, cardName, cardId) =>
+      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
+    findLanguage: (entries, cardName, cardId) =>
+      findEntryByIdOrName(entries, cardName, cardId)?.language,
+    findPrinting: (entries, cardName, cardId) =>
+      printingOf(findEntryByIdOrName(entries, cardName, cardId)),
+    findSection: (entries, cardName, cardId) =>
+      findEntryByIdOrName(entries, cardName, cardId)?.section,
+    findLabels: () => undefined,
+    findTags: (entries, cardName, cardId) => findEntryByIdOrName(entries, cardName, cardId)?.tags,
+    cardCountsBySection: countsBySection,
+    renumberLine: renumberLast,
+  }
+}
+
+export const WANTED = wantedOps()
+
+/** A wanted list's load, frozen, through the mapping the save route uses. */
+export function wantedLoad(entries: ParsedWantedEntry[]): ListLoad<WantedData> {
+  const data = toWantedCardEntries(entries)
+  return loadOf(data, [...new Set(data.map((entry) => entry.section))], {})
+}
+
 export const RING: CardArtRef = { file: 'proxies/sol-ring.png' }
 export const BOLT_ART: CardArtRef = { url: 'https://example.test/bolt.png' }
 
@@ -180,6 +296,35 @@ export const BRAINSTORM = {
   collectorNumber: '61',
   cardId: 3,
 } as const satisfies ChangeInput
+
+/** The printing the binder's Sol Ring line holds. */
+export const SOL_PRINTING = { set: 'c21', collectorNumber: '263' } as const satisfies PrintingTuple
+
+/** Add Brainstorm `&3` (ICE:61) through `tx`, with `extra` options. */
+export function addBrainstorm<TCardEntry>(
+  tx: EditTransaction<FlatData, TCardEntry>,
+  extra: AddCardOptions = {},
+): EventOutcome {
+  return tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3, ...extra })
+}
+
+/** Two id-less Lightning Bolt lines of one printing, the first `firstFinish`, the second nonfoil. */
+function idlessBolts(firstFinish: Finish): FlatData {
+  return flatEntries(
+    { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', finish: firstFinish },
+    { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' },
+  )
+}
+
+/** Two id-less Lightning Bolt lines of one printing, foil and nonfoil: different lines. */
+export function idlessFoilAndPlainBolts(): FlatData {
+  return idlessBolts('foil')
+}
+
+/** Two identical id-less Lightning Bolt lines: interchangeable. */
+export function idlessBoltTwins(): FlatData {
+  return idlessBolts('nonfoil')
+}
 
 /** Lightning Bolt `&1` (pinned, with a note) and Sol Ring `&2`, in Main. */
 export function binderEntries(): FlatData {
@@ -262,7 +407,8 @@ function pendingIdsIn(changes: readonly ChangeEvent[]): number[] {
 /**
  * The pool invariants. I1: no `&N` is on two lines, every line's id is used,
  * none is in the free list, and the next sequential id is above them all. I2:
- * every id a pending `add`/`move-to` carries is used and not free.
+ * every id a pending `add`/`move-to` carries or the save that is out sends is
+ * used and not free.
  */
 export function expectPoolCoversLines<TData extends FlatData | DeckData>(
   state: EditorState<TData, unknown>,
@@ -273,10 +419,58 @@ export function expectPoolCoversLines<TData extends FlatData | DeckData>(
   expect([...ops.cardNamesById(state.data).keys()].sort((a, b) => a - b)).toEqual(
     [...live].sort((a, b) => a - b),
   )
-  const held = [...live, ...pendingIdsIn(state.log.changes)]
+  const held = [...live, ...pendingIdsIn(state.log.changes), ...state.inFlightIds]
   expect(held.filter((id) => !state.pool.usedIds.has(id))).toEqual([])
   expect(held.filter((id) => state.pool.availablePool.includes(id))).toEqual([])
   expect(state.pool.nextSequential).toBeGreaterThan(Math.max(0, ...live))
+}
+
+/**
+ * `recordLatest` for a test that holds only a consolidation: the edit's
+ * action, card and id are read off the event the consolidation would add or
+ * take out of the pending list.
+ */
+export function recordLatestEdit<TData, TCardEntry>(
+  state: EditorState<TData, TCardEntry>,
+  ops: EditorModelOps<TData>,
+  consolidate: (changes: readonly ChangeEvent[]) => ConsolidateResult,
+): Step<TData, TCardEntry, LatestOutcome> {
+  const probe = consolidate(state.log.changes)
+  const event = probe.addedChange ?? probe.cancelledChange
+  const action = event?.action
+  const latest: LatestWinsAction =
+    action === 'set-finish' ||
+    action === 'set-language' ||
+    action === 'set-printing' ||
+    action === 'set-section' ||
+    action === 'set-label' ||
+    action === 'set-categories'
+      ? action
+      : 'set-finish'
+  return recordLatest(state, ops, {
+    action: latest,
+    cardName: event !== null && 'cardName' in event ? event.cardName : '',
+    cardId: event !== null && 'cardId' in event ? event.cardId : undefined,
+    consolidate: (changes) => consolidate(changes),
+  })
+}
+
+/** The data the state's pending list replays to over its baseline. */
+export function replayOf<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): TData {
+  return applyChangesCollectingMisses(state.baseline, state.log.changes, ops.applyChange, {
+    listLabels: state.listLabels,
+  }).data
+}
+
+/** The data is the replay of the pending list over the baseline. */
+export function expectDataIsReplay<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+): void {
+  expect(state.data).toEqual(replayOf(state, ops))
 }
 
 /** I3: every staged-art id is on a live line. */

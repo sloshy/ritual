@@ -10,6 +10,7 @@ import {
   toggleFoil,
 } from '../../../src/editor/edit-gestures'
 import { createEditTransaction } from '../../../src/editor/edit-transaction'
+import { categoryManagerOrder } from '../../../src/editor/category-edits'
 import { stagedArtOf } from '../../../src/editor/editor-art'
 import type { CardContextInfo } from '../../../src/list-view/card-context'
 import type { DeckData } from '../../../src/list/deck'
@@ -161,14 +162,8 @@ describe('addCopies', () => {
       { kind: 'recorded', cardId: 4 },
     ])
     expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, 3, 4])
-    // The art plan reads the copies after a restored line as joining it — a
-    // deck's rule, which leaves a flat list's new entries without the art (a
-    // known copy-model gap in `addCardArtPlan`).
-    expect([1, 3, 4].map((id) => stagedArtOf(tx.state.art, id))).toEqual([
-      RING,
-      undefined,
-      undefined,
-    ])
+    // Each entry is its own line: the restored one and both new ones get the art.
+    expect([1, 3, 4].map((id) => stagedArtOf(tx.state.art, id))).toEqual([RING, RING, RING])
     expectPoolCoversLines(tx.state, FLAT)
     expectArtFollowsLines(tx.state, FLAT)
   })
@@ -251,13 +246,18 @@ describe('addCopies', () => {
 })
 
 describe('toggleFoil', () => {
-  test('B2: un-foiling a card added foil this session is a visible no-op', () => {
+  test('B2: un-foiling a card added foil this session is recorded', () => {
     const tx = binderTx()
     tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', finish: 'foil', cardId: 3 })
 
-    expect(toggleFoil(tx, 'Brainstorm', 3)).toEqual({ kind: 'unchanged' })
-    expect(tx.data.find((e) => e.cardId === 3)?.finish).toBe('foil')
-    expect(tx.changes).toHaveLength(1)
+    expect(toggleFoil(tx, 'Brainstorm', 3)).toMatchObject({
+      kind: 'recorded',
+      change: { action: 'set-finish', finish: 'nonfoil' },
+    })
+    expect(tx.data.find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    expect(tx.changes.map((c) => c.action)).toEqual(['add', 'set-finish'])
+    expectPoolCoversLines(tx.state, FLAT)
+    expectArtFollowsLines(tx.state, FLAT)
   })
 
   test('an etched card toggles to nonfoil', () => {
@@ -427,6 +427,83 @@ describe('category gestures', () => {
     expect(record.order).toEqual(['Ramp'])
     expect(record.cards.get('sol ring')?.categories).toEqual(['Ramp'])
     expect(record.cards.has('lightning bolt')).toBe(false)
+  })
+
+  /** Bolt's only line removed, then the category Burn removed while Bolt is gone. */
+  const burnRemovedWhileBoltGone = () => {
+    const tx = categorized()
+    tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+    expect(removeCategory(tx, 'Burn')).toEqual({ kind: 'done', refusedEdits: 0 })
+    expect(categoryManagerOrder(tx.categoriesRecord())).not.toContain('Burn')
+    return tx
+  }
+
+  test('removeCategory records the card whose line is gone too', () => {
+    const tx = burnRemovedWhileBoltGone()
+
+    expect(tx.changes.map((c) => [c.action, 'cardName' in c ? c.cardName : null])).toEqual([
+      ['remove', 'Lightning Bolt'],
+      ['set-categories', 'Lightning Bolt'],
+      ['set-categories', 'Sol Ring'],
+      ['set-category-order', null],
+    ])
+    expectPoolCoversLines(tx.state, FLAT)
+    expectArtFollowsLines(tx.state, FLAT)
+  })
+
+  const readds: [string, (tx: ReturnType<typeof categorized>) => void][] = [
+    [
+      'a re-add that cancels the removal',
+      (tx) => {
+        expect(tx.addCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 }).kind).toBe('cancelled')
+      },
+    ],
+    [
+      'a re-add in another printing',
+      (tx) => {
+        const outcome = tx.addCard('Lightning Bolt', {
+          set: 'm11',
+          collectorNumber: '146',
+          cardId: tx.allocateId(),
+        })
+        expect(outcome.kind).toBe('recorded')
+      },
+    ],
+  ]
+  for (const [how, readd] of readds) {
+    test(`after removeCategory, ${how} brings the card back without the category`, () => {
+      const tx = burnRemovedWhileBoltGone()
+      readd(tx)
+
+      const record = tx.categoriesRecord()
+      expect(tx.data.some((e) => e.name === 'Lightning Bolt')).toBe(true)
+      expect(record.cards.get('lightning bolt')?.categories ?? []).not.toContain('Burn')
+      expect(categoryManagerOrder(record)).not.toContain('Burn')
+      expectPoolCoversLines(tx.state, FLAT)
+      expectArtFollowsLines(tx.state, FLAT)
+    })
+  }
+
+  test('undo takes back the re-add, the category removal and the line removal, step by step', () => {
+    const tx = burnRemovedWhileBoltGone()
+    tx.addCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+
+    tx.undo()
+    expect(tx.data.some((e) => e.name === 'Lightning Bolt')).toBe(false)
+    expect(categoryManagerOrder(tx.categoriesRecord())).not.toContain('Burn')
+    // The category removal's three events, the order first.
+    tx.undo()
+    tx.undo()
+    tx.undo()
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
+    expect(categoryManagerOrder(tx.categoriesRecord())).toContain('Burn')
+    expect(tx.categoriesRecord().cards.get('sol ring')?.categories).toEqual(['Ramp', 'Burn'])
+    tx.undo()
+    expect(tx.changes).toEqual([])
+    expect(tx.data.some((e) => e.name === 'Lightning Bolt')).toBe(true)
+    expect(tx.categoriesRecord().cards.get('lightning bolt')?.categories).toEqual(['Burn'])
+    expectPoolCoversLines(tx.state, FLAT)
+    expectArtFollowsLines(tx.state, FLAT)
   })
 
   test('renameCategory refuses a name another category already holds', () => {

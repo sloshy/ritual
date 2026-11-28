@@ -18,6 +18,10 @@
  * - **I3** every staged-art id is on a live line: staged art follows its line,
  *   and comes back with it on undo.
  *
+ * While a save is out, the changes it sends are frozen (`sentChangeIds`): an
+ * edit can neither cancel nor replace one, so an edit that takes a sent change
+ * back is recorded as an event of its own, and the next save sends it.
+ *
  * The pool is only ever read through {@link ReadonlyCardIdPool}; every write
  * goes to a fresh clone, so an older state never sees ids from a later one.
  *
@@ -27,11 +31,14 @@
 import {
   type CardPrintingOptions,
   type CardTagChange,
+  type ChangeAction,
   type ChangeEvent,
   type ChangeInput,
   type ConsolidateResult,
   type MovedCopySource,
+  type PrintingTuple,
   consolidateTagEdits,
+  isSetCategoriesFor,
   replaySectionOrder,
 } from '../changes/change-event'
 import {
@@ -62,10 +69,12 @@ import {
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
 import type { ListType } from '../list/list-type'
-import type { CardContextInfo } from '../list-view/card-context'
 import {
   EMPTY_CHANGE_LOG,
+  NO_FROZEN_CHANGES,
+  consolidateUnfrozen,
   dropChanges,
+  dropGoneCardCategories,
   foldGoneCardCategories,
   loadChanges,
   popUndo,
@@ -89,12 +98,9 @@ import {
   type EditorArtState,
 } from './editor-art'
 
-/**
- * How a list models multiple copies of the same printing. Decks keep one entry
- * carrying a quantity, so every copy shares a single card ID; collections and
- * wanted lists store one entry per copy, so each copy needs its own ID.
- */
-export type CopyModel = 'quantity' | 'per-entry'
+import type { CopyModel } from './copy-model'
+
+export type { CopyModel } from './copy-model'
 
 /**
  * What an add (or the record of what a remove took away) may carry beyond the
@@ -151,17 +157,48 @@ export type EditorModelOps<TData> = {
   cardNamesById: (data: TData) => ReadonlyMap<number, string>
   /** The card name on every line, with or without an id. */
   cardNames: (data: TData) => string[]
+  /** The card name of every line carrying `cardId`, in file order (a file may hold a number twice). */
+  namesWithId: (data: TData, cardId: number) => readonly string[]
+  /**
+   * Whether two values of the list hold the same multiset of lines: neither
+   * their order nor a flat entry's `fileOrder` is content, so two identical
+   * id-less lines are interchangeable (`same-lines.ts` has the flat and deck
+   * rules).
+   */
+  sameLines: (a: TData, b: TData) => boolean
   mergeLine?: IdReplayOps<TData>['mergeLine']
-  hasData: (data: TData) => boolean
   findCardId: (data: TData, cardName: string) => number | undefined
-  /** One resolver for the live and the on-disk side. */
+  /**
+   * The line readers. Each reads the line whose id is `cardId` AND whose name
+   * is `cardName`, else the first line named `cardName`. The reducers' first
+   * targeting tier matches the id alone, so the two agree only while a number
+   * names one card: the model refuses an event whose id another card's line
+   * carries ({@link idNamesAnotherCard}). The latest-wins edits read their
+   * originals, and what an event did, through them.
+   */
+  /** The line's finish; `'nonfoil'` for a line without one, or when no line matches. */
   findFinish: (data: TData, cardName: string, cardId?: number) => Finish
+  /** The line's written language; undefined means English (a bare line), or no line. */
   findLanguage: (data: TData, cardName: string, cardId?: number) => CardLanguage | undefined
+  /**
+   * The line's printing (set, collector number, finish, condition, language);
+   * an absent field is the line's default. Undefined when no line matches.
+   */
+  findPrinting: (data: TData, cardName: string, cardId?: number) => PrintingTuple | undefined
+  /** The section the line sits in; undefined when no line matches. */
+  findSection: (data: TData, cardName: string, cardId?: number) => string | undefined
+  /** The line's label override; undefined when it carries none (or no line matches). */
+  findLabels: (data: TData, cardName: string, cardId?: number) => LabelOverride | undefined
   /** A line's tags as the data holds them. */
   findTags: (data: TData, cardName: string, cardId?: number) => readonly CardTag[] | undefined
   sectionsOf?: (data: TData) => string[]
   cardCountsBySection?: (data: TData) => Record<string, number>
-  cardSectionOf?: (data: TData, target: CardContextInfo) => string | undefined
+  /**
+   * `data` with the line carrying `from` that names `cardName` carrying `to`
+   * instead (a settle calls it only when one line carries `from`). Pure: new
+   * data, `data` untouched.
+   */
+  renumberLine: (data: TData, from: number, to: number, cardName: string) => TData
 }
 
 /** Identifies one load (and the list it is of). A save answer for another load is dropped. Compared by identity. */
@@ -197,6 +234,11 @@ export type EditorState<TData, TCardEntry = unknown> = {
    * Empty while no save is out.
    */
   readonly inFlightIds: ReadonlySet<number>
+  /**
+   * The ids of the changes the out-going save sends. Frozen until it settles:
+   * no edit cancels or replaces one of them. Empty while no save is out.
+   */
+  readonly sentChangeIds: ReadonlySet<string>
   readonly art: EditorArtState
 }
 
@@ -271,6 +313,7 @@ export function createEditorState<TData, TCardEntry>(
     saving: false,
     reloadOwed: false,
     inFlightIds: NO_IN_FLIGHT_IDS,
+    sentChangeIds: NO_FROZEN_CHANGES,
     art: artStateFromLoad(load.customArt, lineIds(ops, load.data)),
   }
 }
@@ -323,7 +366,10 @@ export function reloadDue(state: EditorState<unknown>): boolean {
 export type LineEffects = {
   /** `&N`s whose line left the list in this step; each was released to the pool. */
   releasedIds: readonly number[]
-  /** Card names whose last line left; their pending `set-categories` were folded onto this step's undo entry. */
+  /**
+   * Card names whose last line left; their pending `set-categories` were
+   * folded onto this step's undo entry, or dropped by a step that pushes none.
+   */
   goneCardNames: readonly string[]
 }
 
@@ -349,9 +395,12 @@ export type LatestOutcome =
    */
   | ({ kind: 'recorded'; change: ChangeEvent; replaced: ChangeEvent | null } & LineEffects &
       ReplayDrop)
-  /** The value is back at the on-disk one: the pending event was removed and the data rebuilt by replay. */
+  /**
+   * The value is back at its original (`originalDataFor`): the pending event
+   * was removed and the data rebuilt by replay.
+   */
   | ({ kind: 'cancelled'; cancelled: ChangeEvent } & LineEffects & ReplayDrop)
-  /** Nothing pending and the value equals the on-disk one: nothing changed. */
+  /** Nothing pending to fold into and the value equals its original: nothing changed. */
   | { kind: 'unchanged' }
   | Refused
 
@@ -428,6 +477,178 @@ export function replayOver<TData, TCardEntry>(
     log: dropChanges(log, new Set(unmatched.map((item) => item.change.id))),
     refused: unmatched,
   }
+}
+
+/**
+ * The actions whose edits are "latest wins": one pending event per field and
+ * line, consolidated by the transaction's setters. A note is not one: it is
+ * recorded with `addChange` and does not consolidate.
+ */
+export type LatestWinsAction = Extract<
+  ChangeAction,
+  'set-finish' | 'set-language' | 'set-printing' | 'set-section' | 'set-label' | 'set-categories'
+>
+
+/** The pending event of a latest-wins action. */
+export type LatestWinsEvent<A extends LatestWinsAction> = ChangeEvent & { action: A }
+
+/**
+ * Whether `change` is a pending event of a latest-wins edit of `action` for
+ * `cardName` / `cardId`: the consolidator's own rule (`consolidateLatestWins`
+ * in `change-event.ts`) — same action and card name, and the same `cardId`
+ * unless either side has none — except that a `set-categories`, which is keyed
+ * by name, matches by folded name (`isSetCategoriesFor`), as the categories
+ * record does.
+ */
+function isLatestEditFor<A extends LatestWinsAction>(
+  change: ChangeEvent,
+  action: A,
+  cardName: string,
+  cardId: number | undefined,
+): change is LatestWinsEvent<A> {
+  if (change.action !== action) return false
+  if (change.action === 'set-categories') {
+    return isSetCategoriesFor(change, foldCategoryCardName(cardName))
+  }
+  return (
+    'cardName' in change &&
+    change.cardName === cardName &&
+    (cardId === undefined ||
+      !('cardId' in change) ||
+      change.cardId === undefined ||
+      change.cardId === cardId)
+  )
+}
+
+/**
+ * Whether a line of the live data carries `cardId` under a name other than
+ * `cardName` — a file holding a number twice. The reducers target by id first
+ * and the readers by id and name together, so an event aimed at such a number
+ * could land on another card than the one the gesture shows: every entry point
+ * that records a card event refuses it (`not-applicable`). Never true in a
+ * list where every number names one line.
+ */
+export function idNamesAnotherCard<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  cardName: string,
+  cardId: number | undefined,
+): boolean {
+  return (
+    cardId !== undefined && ops.namesWithId(state.data, cardId).some((name) => name !== cardName)
+  )
+}
+
+/**
+ * Where the line `cardId` now names was made: the index of the last pending
+ * event before which no line of the replay carried `cardId` and after which
+ * one does. -1 when the id's line is the baseline's and was never re-made.
+ * Read from the replay itself, so an `add` that joins a line, an in-place pin
+ * and a decrement never count. A pending event before that index is an
+ * earlier holder's: the edits of this line never fold into it.
+ */
+export function lineMadeAt<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  cardId: number,
+): number {
+  let data = state.baseline
+  let carried = ops.cardNamesById(data).has(cardId)
+  let madeAt = -1
+  for (const [index, change] of state.log.changes.entries()) {
+    data = ops.applyChange(data, change, { listLabels: state.listLabels })
+    const carries = ops.cardNamesById(data).has(cardId)
+    if (!carried && carries) madeAt = index
+    carried = carries
+  }
+  return madeAt
+}
+
+/**
+ * The ids of the pending changes an edit of the line `cardId` must leave
+ * alone: the ones a save is sending, and every one recorded before the line
+ * was made ({@link lineMadeAt}) — a recycled `&N`'s earlier holder's.
+ */
+export function frozenForLine<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  cardId: number | undefined,
+): ReadonlySet<string> {
+  const madeAt = cardId === undefined ? -1 : lineMadeAt(state, ops, cardId)
+  if (madeAt <= 0) return state.sentChangeIds
+  const frozen = new Set(state.sentChangeIds)
+  for (const change of state.log.changes.slice(0, madeAt)) frozen.add(change.id)
+  return frozen
+}
+
+/** A latest-wins edit of one field on one line, and the pending event it folds into. */
+export type LatestEdit<A extends LatestWinsAction> = {
+  readonly action: A
+  readonly cardName: string
+  readonly cardId: number | undefined
+  /** The one pending event the edit may replace or cancel; undefined when none may be. */
+  readonly foldable: LatestWinsEvent<A> | undefined
+  /**
+   * The ids of the pending changes the edit's consolidation must not see: the
+   * ones a save is sending, the ones before the line was made, and every other
+   * match of the edit.
+   */
+  readonly frozen: ReadonlySet<string>
+}
+
+/**
+ * The latest-wins edit of `action` on this line: the event it folds into is
+ * the LAST event {@link isLatestEditFor} matches that is not frozen for the
+ * line ({@link frozenForLine}: not sent, not an earlier holder's). Every other
+ * match is frozen like a sent change: after a failed save a field can hold two
+ * pending events, and only the later one is the edit to take back.
+ */
+export function latestEditFor<TData, A extends LatestWinsAction>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  action: A,
+  cardName: string,
+  cardId: number | undefined,
+): LatestEdit<A> {
+  const lineFrozen = frozenForLine(state, ops, cardId)
+  const matches = state.log.changes.filter((change): change is LatestWinsEvent<A> =>
+    isLatestEditFor(change, action, cardName, cardId),
+  )
+  const foldable = matches.findLast((change) => !lineFrozen.has(change.id))
+  const frozen = new Set(lineFrozen)
+  for (const change of matches) if (change !== foldable) frozen.add(change.id)
+  return { action, cardName, cardId, foldable, frozen }
+}
+
+/** The pending list without the event `edit` folds into; the list itself when there is none. */
+export function changesWithoutLatestEdit<A extends LatestWinsAction>(
+  state: EditorState<unknown, unknown>,
+  edit: LatestEdit<A>,
+): readonly ChangeEvent[] {
+  const { foldable } = edit
+  return foldable === undefined
+    ? state.log.changes
+    : state.log.changes.filter((change) => change !== foldable)
+}
+
+/**
+ * The data a latest-wins edit reads its original from: the list as it would be
+ * had the session never made that edit on that line — the pending list
+ * replayed without the event the edit folds into, or the data itself when
+ * there is none. The changes a save is sending stay in, so while one is out
+ * the value it sends is the original; a line the session added has the value
+ * it was added with.
+ */
+export function originalDataFor<TData, A extends LatestWinsAction>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  edit: LatestEdit<A>,
+): TData {
+  const changes = changesWithoutLatestEdit(state, edit)
+  if (changes === state.log.changes) return state.data
+  return applyChangesCollectingMisses(state.baseline, changes, ops.applyChange, {
+    listLabels: state.listLabels,
+  }).data
 }
 
 /** The pool after the list moved from one set of lines to another, and the ids that moved. */
@@ -515,10 +736,12 @@ type LineEffectsResult<TCardEntry> = {
 /**
  * Account for the lines a step changed: reconcile the pool with them
  * ({@link poolAfterLines}, against `log`'s pending list), drop the staged art
- * of every id that left (I3), and fold the pending `set-categories` of every
- * card name whose last line left onto the log's last undo entry. With
- * `fileOnEntry` the step pushed that entry, and the dropped art is filed on it
- * too, so undoing the step brings the art back with the line.
+ * of every id that left (I3), and take the pending `set-categories` of every
+ * card name whose last line left out of the pending list. With `fileOnEntry`
+ * the step pushed the log's last undo entry: those events and the dropped art
+ * are filed on it, so undoing the step brings them back with the line. Without
+ * it the last entry belongs to an unrelated step, so the events are dropped
+ * (the card has no line; the server prunes its categories).
  */
 function lineEffects<TData, TCardEntry>(
   ops: EditorModelOps<TData>,
@@ -547,7 +770,11 @@ function lineEffects<TData, TCardEntry>(
     goneCardNames.push(name)
   }
   let nextLog = log
-  for (const name of goneCardNames) nextLog = foldGoneCardCategories(nextLog, name)
+  for (const name of goneCardNames) {
+    nextLog = fileOnEntry
+      ? foldGoneCardCategories(nextLog, name)
+      : dropGoneCardCategories(nextLog, name)
+  }
   if (fileOnEntry) nextLog = fileArtRestores(nextLog, art.restores)
   return { pool, log: nextLog, art: art.art, effects: { releasedIds, goneCardNames } }
 }
@@ -600,17 +827,45 @@ export type RecordEventInput<TCardEntry> = {
 
 /**
  * Apply an edit and record it, or — when it is the opposite of a pending
- * change — take that change back instead and rebuild the data by replay.
+ * change a save is not sending and the line it names has held since — take
+ * that change back instead and rebuild the data by replay.
+ *
+ * An `apply` other than the event (a flat removal aimed at an id-less entry by
+ * file position) is taken only when what the event actually did — added and
+ * applied, or cancelling and replayed — leaves the same lines as `apply` did
+ * (`ops.sameLines`); otherwise the edit is refused (`not-applicable`): the
+ * save and every replay go by the event.
  */
 export function recordEvent<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
   ops: EditorModelOps<TData>,
   input: RecordEventInput<TCardEntry>,
 ): Step<TData, TCardEntry, EventOutcome> {
-  const applied = applyOne(state, ops, input.apply ?? input.record)
-  if (applied.kind === 'refused') return { state, outcome: applied }
-  const recorded = recordChange(state.log, input.record, input.removedCardData)
+  const recordedId = 'cardId' in input.record ? input.record.cardId : undefined
+  if (
+    'cardName' in input.record &&
+    idNamesAnotherCard(state, ops, input.record.cardName, recordedId)
+  ) {
+    return { state, outcome: notApplicable }
+  }
+  const shown = applyOne(state, ops, input.apply ?? input.record)
+  if (shown.kind === 'refused') return { state, outcome: shown }
+  const recorded = recordChange(
+    state.log,
+    input.record,
+    input.removedCardData,
+    frozenForLine(state, ops, recordedId),
+  )
   if (recorded.kind === 'added') {
+    let applied = shown
+    if (input.apply !== undefined) {
+      const asRecorded = applyOne(state, ops, input.record)
+      if (asRecorded.kind === 'refused' || !ops.sameLines(asRecorded.data, shown.data)) {
+        return { state, outcome: notApplicable }
+      }
+      // The event's own result, positions included, as a replay will have it.
+      applied = asRecorded
+    }
     const lines = lineEffects(ops, state.data, applied.data, state, recorded.log, true)
     return {
       state: { ...state, data: applied.data, log: lines.log, pool: lines.pool, art: lines.art },
@@ -618,10 +873,12 @@ export function recordEvent<TData, TCardEntry>(
     }
   }
   const step = replayStep(state, ops, recorded.log, true)
+  if (input.apply !== undefined && !ops.sameLines(step.state.data, shown.data)) {
+    return { state, outcome: notApplicable }
+  }
   let next = step.state
   // An id drawn for an add that ended up restoring a line under another id
   // (or under none) names nothing now: give it back.
-  const recordedId = 'cardId' in input.record ? input.record.cardId : undefined
   const orphaned =
     recordedId === undefined
       ? null
@@ -638,20 +895,49 @@ export function recordEvent<TData, TCardEntry>(
   }
 }
 
+/** A latest-wins edit as {@link recordLatest} takes it. */
+export type LatestEditRequest<TData, TCardEntry, A extends LatestWinsAction> = {
+  readonly action: A
+  readonly cardName: string
+  readonly cardId: number | undefined
+  /**
+   * The consolidation (one of change-event's `consolidateSet*`), given the
+   * pending changes it may see and the edit (`latestEditFor`) to read the
+   * original from.
+   */
+  readonly consolidate: (changes: readonly ChangeEvent[], edit: LatestEdit<A>) => ConsolidateResult
+  /**
+   * Whether a state holds what the edit asked for. A replacement put where
+   * the event it replaces stood is kept only when its replay passes this;
+   * otherwise it is appended, and refused when that fails too.
+   */
+  readonly holds?: (state: EditorState<TData, TCardEntry>) => boolean
+}
+
 /**
- * Record a "latest wins" edit. `consolidate` is one of change-event's
- * `consolidateSet*`, closed over its arguments. The event the consolidation
- * built is the one applied, so the screen holds exactly what the save replays.
- * When the consolidation took a pending event out (replaced or cancelled), the
+ * Record a "latest wins" edit. The consolidation sees only the pending event
+ * the edit folds into ({@link latestEditFor}: everything else is frozen). The
+ * event it builds is the one applied, so the screen holds exactly what the
+ * save replays. When it took a pending event out (replaced or cancelled), the
  * data is rebuilt by replay: the event it replaced may have targeted another
- * line than the new one does.
+ * line than the new one does. A replacement goes where the event it replaces
+ * stood when nothing between depends on the old line and its replay applies
+ * it and `holds`; appended otherwise; refused when the appended order does not
+ * apply it (its own reason) or does not hold (`not-applicable`).
  */
-export function recordLatest<TData, TCardEntry>(
+export function recordLatest<TData, TCardEntry, A extends LatestWinsAction>(
   state: EditorState<TData, TCardEntry>,
   ops: EditorModelOps<TData>,
-  consolidate: (changes: readonly ChangeEvent[]) => ConsolidateResult,
+  request: LatestEditRequest<TData, TCardEntry, A>,
 ): Step<TData, TCardEntry, LatestOutcome> {
-  const recorded = recordConsolidation(state.log, consolidate(state.log.changes))
+  if (idNamesAnotherCard(state, ops, request.cardName, request.cardId)) {
+    return { state, outcome: notApplicable }
+  }
+  const edit = latestEditFor(state, ops, request.action, request.cardName, request.cardId)
+  const result = consolidateUnfrozen(state.log.changes, edit.frozen, (changes) =>
+    request.consolidate(changes, edit),
+  )
+  const recorded = recordConsolidation(state.log, result)
   if (recorded === null) return { state, outcome: { kind: 'unchanged' } }
   if (recorded.kind === 'added' && recorded.replaced === null) {
     const applied = applyOne(state, ops, recorded.change)
@@ -680,26 +966,47 @@ export function recordLatest<TData, TCardEntry>(
       },
     }
   }
-  const { change } = recorded
-  const own = step.refused.find((item) => item.change.id === change.id)
-  if (own !== undefined) return { state, outcome: { kind: 'refused', reason: own.reason } }
+  const { change, replaced } = recorded
+  const takesEffect = (candidate: ReplayStep<TData, TCardEntry>): Refused | null => {
+    const own = candidate.refused.find((item) => item.change.id === change.id)
+    if (own !== undefined) return { kind: 'refused', reason: own.reason }
+    return request.holds === undefined || request.holds(candidate.state) ? null : notApplicable
+  }
+  let taken = step
+  if (takesEffect(step) !== null) {
+    // In its predecessor's place the replacement did not take effect (a later
+    // set-printing rewrote the finish it sets): append it instead.
+    const appended = recordConsolidation(
+      state.log,
+      { ...result, addedChange: change },
+      { placement: 'appended' },
+    )
+    taken = replayStep(state, ops, appended.log, true)
+    const refusal = takesEffect(taken)
+    if (refusal !== null) return { state, outcome: refusal }
+  }
   return {
-    state: step.state,
+    state: taken.state,
     outcome: {
       kind: 'recorded',
       change,
-      replaced: recorded.replaced,
-      ...step.effects,
-      refused: step.refused,
+      replaced,
+      ...taken.effects,
+      refused: taken.refused,
     },
   }
 }
+
+/** The refusal of an edit whose event would not do what it says where it goes. */
+const notApplicable: Refused = { kind: 'refused', reason: 'not-applicable' }
 
 /**
  * Set a card's tags. The per-tag inputs apply in order to the live data — a
  * miss on any refuses the whole edit — and the events consolidate against the
  * live tag set, so a tag added and removed again in one session leaves nothing
- * pending. No replay is needed: the live data takes the same delta either way,
+ * pending — unless the save that is out sends the add, or it was made for an
+ * earlier holder of the line's `&N` ({@link frozenForLine}), which an edit
+ * never cancels. No replay is needed: the live data takes the same delta either way,
  * and tags move no line.
  */
 export function recordTags<TData, TCardEntry>(
@@ -707,6 +1014,9 @@ export function recordTags<TData, TCardEntry>(
   ops: EditorModelOps<TData>,
   edit: CardTagsEdit,
 ): Step<TData, TCardEntry, TagEditOutcome> {
+  if (idNamesAnotherCard(state, ops, edit.cardName, edit.cardId)) {
+    return { state, outcome: notApplicable }
+  }
   const inputs = tagEditInputs(edit)
   if (inputs.length === 0) return { state, outcome: { kind: 'unchanged' } }
   let data = state.data
@@ -715,12 +1025,11 @@ export function recordTags<TData, TCardEntry>(
     if (applied.kind === 'refused') return { state, outcome: applied }
     data = applied.data
   }
-  const result = consolidateTagEdits(
+  const result = consolidateUnfrozen(
     state.log.changes,
-    edit.cardName,
-    edit.tags,
-    edit.currentTags,
-    edit.cardId,
+    frozenForLine(state, ops, edit.cardId),
+    (changes) =>
+      consolidateTagEdits(changes, edit.cardName, edit.tags, edit.currentTags, edit.cardId),
   )
   if (result.addedChanges.length === 0 && result.cancelledChanges.length === 0) {
     return { state, outcome: { kind: 'unchanged' } }

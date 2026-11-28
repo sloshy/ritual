@@ -215,44 +215,68 @@ describe('addCardArtPlan', () => {
   })
 
   test('a new line stages whatever the add carried, art or a clear', () => {
-    expect(addCardArtPlan({ mergeTarget: null, art: RING, copies: [recorded(4)] })).toEqual([
-      [{ kind: 'set', cardId: 4, art: RING }],
-    ])
+    expect(
+      addCardArtPlan({
+        mergeTarget: null,
+        art: RING,
+        copies: [recorded(4)],
+        copyModel: 'per-entry',
+      }),
+    ).toEqual([[{ kind: 'set', cardId: 4, art: RING }]])
     // The clear matters as much as the write: the pool hands out the ids
     // removals freed, so a fresh line can land on an `&N` the sidecar still
     // files art under.
-    expect(addCardArtPlan({ mergeTarget: null, art: null, copies: [recorded(4)] })).toEqual([
-      [{ kind: 'set', cardId: 4, art: null }],
-    ])
+    expect(
+      addCardArtPlan({
+        mergeTarget: null,
+        art: null,
+        copies: [recorded(4)],
+        copyModel: 'per-entry',
+      }),
+    ).toEqual([[{ kind: 'set', cardId: 4, art: null }]])
   })
 
   test('copies sharing one new line stage it once, under the first copy', () => {
     expect(
-      addCardArtPlan({ mergeTarget: null, art: RING, copies: [recorded(4), recorded(4)] }),
+      addCardArtPlan({
+        mergeTarget: null,
+        art: RING,
+        copies: [recorded(4), recorded(4)],
+        copyModel: 'quantity',
+      }),
     ).toEqual([[{ kind: 'set', cardId: 4, art: RING }], []])
   })
 
   test('per-entry copies each stage their own line', () => {
     expect(
-      addCardArtPlan({ mergeTarget: null, art: RING, copies: [recorded(4), recorded(5)] }),
+      addCardArtPlan({
+        mergeTarget: null,
+        art: RING,
+        copies: [recorded(4), recorded(5)],
+        copyModel: 'per-entry',
+      }),
     ).toEqual([[{ kind: 'set', cardId: 4, art: RING }], [{ kind: 'set', cardId: 5, art: RING }]])
   })
 
   test('copies joining an existing line only speak up when art was named', () => {
     const mergeTarget = { cardId: 5 }
-    expect(addCardArtPlan({ mergeTarget, art: RING, copies: [recorded(5)] })).toEqual([
-      [{ kind: 'set', cardId: 5, art: RING }],
-    ])
+    expect(
+      addCardArtPlan({ mergeTarget, art: RING, copies: [recorded(5)], copyModel: 'quantity' }),
+    ).toEqual([[{ kind: 'set', cardId: 5, art: RING }]])
     // Adding a copy without art must never clear what the target line wears.
-    expect(addCardArtPlan({ mergeTarget, art: null, copies: [recorded(5)] })).toEqual([[]])
+    expect(
+      addCardArtPlan({ mergeTarget, art: null, copies: [recorded(5)], copyModel: 'quantity' }),
+    ).toEqual([[]])
   })
 
   test('a merging copy that cancels a pending decrement leaves the line’s art alone', () => {
     const mergeTarget = { cardId: 5 }
-    expect(addCardArtPlan({ mergeTarget, art: null, copies: [cancelled(5, 5)] })).toEqual([[]])
-    expect(addCardArtPlan({ mergeTarget, art: BOLT, copies: [cancelled(5, 5)] })).toEqual([
-      [{ kind: 'set', cardId: 5, art: BOLT }],
-    ])
+    expect(
+      addCardArtPlan({ mergeTarget, art: null, copies: [cancelled(5, 5)], copyModel: 'quantity' }),
+    ).toEqual([[]])
+    expect(
+      addCardArtPlan({ mergeTarget, art: BOLT, copies: [cancelled(5, 5)], copyModel: 'quantity' }),
+    ).toEqual([[{ kind: 'set', cardId: 5, art: BOLT }]])
   })
 
   test('a merge onto a line with no id stages nothing', () => {
@@ -261,6 +285,7 @@ describe('addCardArtPlan', () => {
         mergeTarget: { cardId: undefined },
         art: RING,
         copies: [recorded(undefined)],
+        copyModel: 'quantity',
       }),
     ).toEqual([[]])
   })
@@ -268,9 +293,14 @@ describe('addCardArtPlan', () => {
   test('a plain re-add that cancels a removal takes its staging back', () => {
     // The session now touches nothing, so the surviving line is left exactly as
     // the file has it — art included, and the carried id gives up its staging.
-    expect(addCardArtPlan({ mergeTarget: null, art: null, copies: [cancelled(5, 5)] })).toEqual([
-      [{ kind: 'reset', cardId: 5 }],
-    ])
+    expect(
+      addCardArtPlan({
+        mergeTarget: null,
+        art: null,
+        copies: [cancelled(5, 5)],
+        copyModel: 'per-entry',
+      }),
+    ).toEqual([[{ kind: 'reset', cardId: 5 }]])
   })
 
   test('copies after one that restored its line join that line, never clearing its art', () => {
@@ -278,8 +308,26 @@ describe('addCardArtPlan', () => {
     // copy cancels the removal (the line is back), the second merges onto it —
     // and must not stage a clear that would delete the line's art on save.
     expect(
-      addCardArtPlan({ mergeTarget: null, art: null, copies: [cancelled(5, 5), recorded(5)] }),
+      addCardArtPlan({
+        mergeTarget: null,
+        art: null,
+        copies: [cancelled(5, 5), recorded(5)],
+        copyModel: 'quantity',
+      }),
     ).toEqual([[{ kind: 'reset', cardId: 5 }], []])
+  })
+
+  test('per-entry copies after one that restored its line stage their own lines', () => {
+    // Collection `&5`, removed, then Add Card ×2 of the same printing: the first
+    // copy cancels the removal, the second is a new entry `&6` of its own.
+    const copies = [cancelled(5, 5), recorded(6)]
+    expect(
+      addCardArtPlan({ mergeTarget: null, art: RING, copies, copyModel: 'per-entry' }),
+    ).toEqual([[{ kind: 'set', cardId: 5, art: RING }], [{ kind: 'set', cardId: 6, art: RING }]])
+    // With no art, the new entry still gets the clear a recycled id needs.
+    expect(
+      addCardArtPlan({ mergeTarget: null, art: null, copies, copyModel: 'per-entry' }),
+    ).toEqual([[{ kind: 'reset', cardId: 5 }], [{ kind: 'set', cardId: 6, art: null }]])
   })
 
   test('a re-add carrying art puts it on the line that survived', () => {
@@ -287,13 +335,25 @@ describe('addCardArtPlan', () => {
     // re-add that names art. The pool hands the re-add the number the removal
     // released — which is why the two cancel — so one staging is all it takes,
     // and a reset would undo the write beside it.
-    expect(addCardArtPlan({ mergeTarget: null, art: BOLT, copies: [cancelled(2, 2)] })).toEqual([
-      [{ kind: 'set', cardId: 2, art: BOLT }],
-    ])
+    expect(
+      addCardArtPlan({
+        mergeTarget: null,
+        art: BOLT,
+        copies: [cancelled(2, 2)],
+        copyModel: 'per-entry',
+      }),
+    ).toEqual([[{ kind: 'set', cardId: 2, art: BOLT }]])
   })
 
   test('a cancellation naming a different line retires the carried id first', () => {
-    expect(addCardArtPlan({ mergeTarget: null, art: BOLT, copies: [cancelled(7, 2)] })).toEqual([
+    expect(
+      addCardArtPlan({
+        mergeTarget: null,
+        art: BOLT,
+        copies: [cancelled(7, 2)],
+        copyModel: 'per-entry',
+      }),
+    ).toEqual([
       [
         { kind: 'reset', cardId: 7 },
         { kind: 'set', cardId: 2, art: BOLT },
@@ -307,7 +367,12 @@ describe('addCardArtPlan', () => {
     // number no saved line holds, which the save's liveness filter drops without
     // a word. Taking the staging back keeps the sidecar honest instead.
     expect(
-      addCardArtPlan({ mergeTarget: null, art: RING, copies: [cancelled(7, undefined)] }),
+      addCardArtPlan({
+        mergeTarget: null,
+        art: RING,
+        copies: [cancelled(7, undefined)],
+        copyModel: 'per-entry',
+      }),
     ).toEqual([[{ kind: 'reset', cardId: 7 }]])
   })
 })

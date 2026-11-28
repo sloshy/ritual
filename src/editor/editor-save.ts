@@ -4,19 +4,28 @@
  *
  * The save route replays the posted events over the file rather than writing
  * what is on screen, so begin replays them over the baseline first and leaves
- * out any the engine refuses. Edits made while the request is out stay pending
- * and are replayed over what was saved; a save is an undo boundary.
+ * out any the engine refuses. While the request is out the sent changes are
+ * frozen: an edit that takes one back is recorded as a change of its own. Edits
+ * made meanwhile stay pending and are replayed over what was saved; a save is
+ * an undo boundary.
  */
 
 import type { ChangeEvent } from '../changes/change-event'
 import { replaySectionOrder } from '../changes/change-event'
 import { applyChangesCollectingMisses, type UnmatchedChange } from '../changes/apply-batch'
 import type { SaveEffect } from '../changes/save-effects'
-import { claimId, clonePool } from '../card/card-id'
+import { allocateId, claimId, clonePool, type ReadonlyCardIdPool } from '../card/card-id'
 import { applyCategoryChangesToRecord } from '../list/card-categories-record'
 import { recordWithoutCardNames } from './category-edits'
-import { dropChanges, loadChanges } from './change-log'
-import { settleArtAfterSave, stagedArtOnLines, type ArtFlush } from './editor-art'
+import { NO_FROZEN_CHANGES, dropChanges, loadChanges } from './change-log'
+import {
+  planArtFlush,
+  renumberStagedArt,
+  settleArtAfterSave,
+  stagedArtOnLines,
+  type ArtFlush,
+  type ArtFlushPlan,
+} from './editor-art'
 import {
   NO_IN_FLIGHT_IDS,
   carriedLineIds,
@@ -53,19 +62,21 @@ export type BeginSaveOutcome<TData> =
 
 /**
  * Start a save. With something to post, the state comes back marked `saving`,
- * with the ids the sent `add`/`move-to` events carry held in `inFlightIds`
- * until the settle, and otherwise as it was (data, log, pool and art by identity: the caller
- * publishes nothing else before its request) beside a ticket; the changes the
- * replay refused are dropped at settle, whatever the answer. With nothing to
- * post, the refused changes are dropped from the returned state now. While a
- * save is out, another does not begin.
+ * with the ids the sent `add`/`move-to` events carry held in `inFlightIds` and
+ * the sent changes frozen (`sentChangeIds`) until the settle, and otherwise as
+ * it was (data, log, pool and art by
+ * identity: the caller publishes nothing else before its request) beside a
+ * ticket; the changes the replay refused are dropped at settle, whatever the
+ * answer. With nothing to post, the refused changes are dropped from the
+ * returned state now. While a save is out, another does not begin. A list with
+ * every line removed saves like any other.
  */
 export function beginSave<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
   ops: EditorModelOps<TData>,
 ): Step<TData, TCardEntry, BeginSaveOutcome<TData>> {
   if (state.saving) return { state, outcome: { kind: 'saving' } }
-  if (!ops.hasData(state.data) || state.log.changes.length === 0) {
+  if (state.log.changes.length === 0) {
     return { state, outcome: { kind: 'nothing-to-save', refused: [] } }
   }
   const checked = applyChangesCollectingMisses(state.baseline, state.log.changes, ops.applyChange, {
@@ -78,7 +89,12 @@ export function beginSave<TData, TCardEntry>(
     return { state: step.state, outcome: { kind: 'nothing-to-save', refused: step.refused } }
   }
   return {
-    state: { ...state, saving: true, inFlightIds: new Set(carriedLineIds(sent)) },
+    state: {
+      ...state,
+      saving: true,
+      inFlightIds: new Set(carriedLineIds(sent)),
+      sentChangeIds: new Set(sent.map((change) => change.id)),
+    },
     outcome: {
       kind: 'ready',
       ticket: {
@@ -92,6 +108,161 @@ export function beginSave<TData, TCardEntry>(
       },
     },
   }
+}
+
+/**
+ * `change` with every id `remap` renumbers (its `cardId`, and a `move-to`'s
+ * `replacesCardId`) replaced by the new one. The change itself when it names
+ * none.
+ */
+function renumberedChange(change: ChangeEvent, remap: ReadonlyMap<number, number>): ChangeEvent {
+  let next = change
+  if ('cardId' in next && next.cardId !== undefined) {
+    const to = remap.get(next.cardId)
+    if (to !== undefined) next = { ...next, cardId: to }
+  }
+  if (next.action === 'move-to' && next.replacesCardId !== undefined) {
+    const to = remap.get(next.replacesCardId)
+    if (to !== undefined) next = { ...next, replacesCardId: to }
+  }
+  return next
+}
+
+/** One renumbered line a settle follows: the line carrying `from` that names `cardName` becomes `to`. */
+export type LineRenumbering = {
+  readonly from: number
+  readonly to: number
+  readonly cardName: string
+}
+
+/** How a landed save's renumberings are followed — by its art flush and its settle alike. */
+export type RenumberingPlan = {
+  /**
+   * Old id → new id, applied once per id (never chained) to the pending
+   * events (`cardId`, `replacesCardId`) and the staged art: every followed
+   * p → c, and c → f for a still-pending line the save's numbering took.
+   */
+  readonly ids: ReadonlyMap<number, number>
+  /** The baseline lines to renumber: the followed pairs. */
+  readonly lines: readonly LineRenumbering[]
+  /** The pool with every effect id, every `previousCardId` and every fresh id claimed. */
+  readonly pool: ReadonlyCardIdPool
+  /**
+   * The effects as this editor follows them: a renumbering it does not follow
+   * loses its `previousCardId` (its line stays under p as far as this editor
+   * knows, until the owed reload).
+   */
+  readonly effects: readonly SaveEffect[]
+}
+
+/**
+ * The pending changes a landed save leaves pending: neither sent nor refused
+ * at begin (those the settle drops). What the art flush and the settle both
+ * plan from.
+ */
+export function unsentChanges(
+  state: EditorState<unknown, unknown>,
+  ticket: SaveTicket<unknown>,
+): readonly ChangeEvent[] {
+  const gone = new Set([
+    ...ticket.sent.map((change) => change.id),
+    ...ticket.refused.map((item) => item.change.id),
+  ])
+  return state.log.changes.filter((change) => !gone.has(change.id))
+}
+
+/** `effect` without the renumbering this editor does not follow. */
+function unfollowed(effect: SaveEffect): SaveEffect {
+  const { previousCardId: _previous, ...rest } = effect
+  return rest
+}
+
+/**
+ * How a landed save's renumberings are followed. The server renumbers the
+ * later claimant of a duplicated `&p` to the smallest gap `c` in the written
+ * file and says so with an `updated` effect carrying `previousCardId` p and
+ * the line's name; it cannot know the ids this editor handed out while the
+ * request was out. In order:
+ *
+ * 1. Claim every id an effect reports on a line, and every `previousCardId`
+ *    (the file may still hold a line under p).
+ * 2. A still-pending `add`/`move-to` (`unsent`) carrying an id an effect
+ *    reports and no line of `replayed` (the sent baseline) carries — a
+ *    renumber target, or a number the server gave a line this editor never
+ *    numbered — moves to a fresh id f, drawn now: the file holds that number.
+ * 3. Follow a renumbering only when exactly one line of `replayed` carries p,
+ *    it names the effect's card, and no line of `replayed` carries c.
+ * 4. One map: c → f from step 2, p → c from step 3.
+ *
+ * Pure: `pool` is cloned, never written.
+ */
+export function renumberingPlan<TData>(
+  ops: EditorModelOps<TData>,
+  replayed: TData,
+  unsent: readonly ChangeEvent[],
+  effects: readonly SaveEffect[],
+  pool: ReadonlyCardIdPool,
+): RenumberingPlan {
+  const claimed = clonePool(pool)
+  for (const effect of effects) {
+    if (effect.action !== 'removed') claimId(claimed, effect.cardId)
+    if (effect.previousCardId !== undefined) claimId(claimed, effect.previousCardId)
+  }
+  const onLines = ops.cardNamesById(replayed)
+  const pendingLines = new Set(carriedLineIds(unsent))
+  const ids = new Map<number, number>()
+  for (const effect of effects) {
+    const id = effect.cardId
+    if (effect.action === 'removed' || onLines.has(id) || !pendingLines.has(id) || ids.has(id)) {
+      continue
+    }
+    ids.set(id, allocateId(claimed))
+  }
+  const lines: LineRenumbering[] = []
+  for (const effect of effects) {
+    const from = effect.previousCardId
+    if (from === undefined) continue
+    const names = ops.namesWithId(replayed, from)
+    if (names.length !== 1 || names[0] !== effect.name || onLines.has(effect.cardId)) continue
+    lines.push({ from, to: effect.cardId, cardName: effect.name })
+  }
+  for (const line of lines) ids.set(line.from, line.to)
+  const followed = new Set(lines.map((line) => line.from))
+  return {
+    ids,
+    lines,
+    pool: claimed,
+    effects: effects.map((effect) =>
+      effect.previousCardId === undefined || followed.has(effect.previousCardId)
+        ? effect
+        : unfollowed(effect),
+    ),
+  }
+}
+
+/**
+ * The art flush a landed save allows, planned from the same renumbering plan
+ * the settle uses, so the two agree by construction: writes follow only the
+ * followed renumberings, the staged art of a line still pending (unsent) is
+ * never written, even when its id is one an effect reports, and art staged
+ * under an unfollowed p is not written by this flush and stays staged (the
+ * owed reload settles it).
+ */
+export function planSaveArtFlush<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  ticket: SaveTicket<TData>,
+  effects: readonly SaveEffect[],
+): ArtFlushPlan {
+  const unsent = unsentChanges(state, ticket)
+  const plan = renumberingPlan(ops, ticket.replayed, unsent, effects, state.pool)
+  const followed = new Set(plan.lines.map((line) => line.from))
+  const held = new Set(carriedLineIds(unsent))
+  for (const effect of effects) {
+    const from = effect.previousCardId
+    if (from !== undefined && !followed.has(from)) held.add(from)
+  }
+  return planArtFlush(state.art, plan.effects, held)
 }
 
 /** The commit's answer, as far as the model reads it. */
@@ -126,9 +297,21 @@ export type SettleSaveOutcome =
  * Adopt a save's answer. A landed save makes `ticket.replayed` the baseline and
  * replays whatever is still pending over it — the edits made while the request
  * was out — so with nothing left the data is the new baseline. An in-flight
- * edit that cancelled a change already sent leaves nothing pending, so the
- * saved state shows. Every answer for this load clears `saving` and empties
- * `inFlightIds`.
+ * edit that took a sent change back is one of them, and the next save sends
+ * it. A failed save leaves the sent changes pending beside the in-flight ones,
+ * as they were recorded. Every answer for this load clears `saving` and
+ * empties `inFlightIds` and `sentChangeIds`.
+ *
+ * A failed save collapses nothing: an in-flight edit of a field the save was
+ * sending leaves two pending events for it, both sent by the next save as
+ * recorded (two gestures, two history lines); the next edit of the field folds
+ * into the later one only (`latestEditFor`).
+ *
+ * A landed save that renumbered a line is followed where it can be
+ * ({@link renumberingPlan}): the line in the new baseline, the still-pending
+ * events naming its id and the art staged under it move to the new number.
+ * The list still owes a re-read (`reloadOwed`) either way: the file may hold a
+ * line this state does not know.
  */
 export function settleSave<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
@@ -138,13 +321,13 @@ export function settleSave<TData, TCardEntry>(
   artFlush: ArtFlush,
 ): Step<TData, TCardEntry, SettleSaveOutcome> {
   if (state.load !== ticket.load) return { state, outcome: { kind: 'stale' } }
-  const sentIds = new Set(ticket.sent.map((change) => change.id))
   const refusedIds = new Set(ticket.refused.map((item) => item.change.id))
   const droppedRefused = state.log.changes.filter((change) => refusedIds.has(change.id)).length
   const settled: EditorState<TData, TCardEntry> = {
     ...state,
     saving: false,
     inFlightIds: NO_IN_FLIGHT_IDS,
+    sentChangeIds: NO_FROZEN_CHANGES,
   }
 
   if (result.kind === 'failed') {
@@ -158,30 +341,42 @@ export function settleSave<TData, TCardEntry>(
     }
   }
 
-  const remaining = state.log.changes.filter(
-    (change) => !sentIds.has(change.id) && !refusedIds.has(change.id),
-  )
-  const baseline = ticket.replayed
-  const replayed = replayOver(baseline, state.listLabels, ops, loadChanges(remaining))
-  const claimed = clonePool(state.pool)
+  const unsent = unsentChanges(state, ticket)
   // Every id the file now holds is spoken for, including ones the server gave
   // lines this editor never numbered (a hand-added line without an `&N`).
-  for (const effect of result.effects) {
-    if (effect.action !== 'removed') claimId(claimed, effect.cardId)
+  const plan = renumberingPlan(ops, ticket.replayed, unsent, result.effects, state.pool)
+  const remaining = unsent.map((change) => renumberedChange(change, plan.ids))
+  let baseline = ticket.replayed
+  for (const line of plan.lines) {
+    baseline = ops.renumberLine(baseline, line.from, line.to, line.cardName)
   }
+  const replayed = replayOver(baseline, state.listLabels, ops, loadChanges(remaining))
   // Lines the replay over the saved baseline no longer holds give their ids back.
   const pool = clonePool(
-    poolAfterLines(ops, state.data, replayed.data, claimed, replayed.log.changes, NO_IN_FLIGHT_IDS)
-      .pool,
+    poolAfterLines(
+      ops,
+      state.data,
+      replayed.data,
+      plan.pool,
+      replayed.log.changes,
+      NO_IN_FLIGHT_IDS,
+    ).pool,
   )
   for (const id of ops.cardNamesById(replayed.data).keys()) claimId(pool, id)
+  // Every number the file holds stays claimed, even when no line here carries
+  // it (a hand-added line the server numbered, a pending line moved off its
+  // number), and a renumbered line's old number may still name a line on disk.
+  for (const effect of result.effects) {
+    if (effect.action !== 'removed') claimId(pool, effect.cardId)
+    if (effect.previousCardId !== undefined) claimId(pool, effect.previousCardId)
+  }
   const stillPending = replayed.log.changes.length
   // The server renumbers a line only when two claimed one `&N`; the editor's
   // copy still holds the old number, and only a re-read with nothing pending
   // fixes it — so a renumbering with edits pending is owed to a later settle.
   const owed = state.reloadOwed || result.effects.some((e) => e.previousCardId !== undefined)
   const needsReload = owed && stillPending === 0
-  const art = settleArtAfterSave(state.art, result.effects, artFlush)
+  const art = renumberStagedArt(settleArtAfterSave(state.art, plan.effects, artFlush), plan.ids)
   return {
     state: {
       ...settled,

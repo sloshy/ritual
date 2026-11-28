@@ -425,7 +425,12 @@ export function useEditor<TData, TCardEntry = unknown>(
     // stack makes of an entry carry it along.)
     const staging = config.art
     if (staging) {
-      const plan = addCardArtPlan({ mergeTarget, art, copies: outcomes })
+      const plan = addCardArtPlan({
+        mergeTarget,
+        art,
+        copies: outcomes,
+        copyModel: config.copyModel,
+      })
       for (const [index, actions] of plan.entries()) {
         const entry = entries[index]
         const restores = applyArtActions(actions, staging)

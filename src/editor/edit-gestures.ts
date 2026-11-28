@@ -19,7 +19,6 @@ import type { EventOutcome, LatestOutcome } from './editor-model'
 import { addCardArtPlan, type AddedCopyOutcome } from './pending-art'
 import {
   canonicalSection,
-  moveBaselineSection,
   sectionInfoFrom,
   sectionNameError,
   typedSectionHeading,
@@ -58,9 +57,9 @@ function survivorOf(cancelled: ChangeEvent): number | undefined {
  * after it carry the restored line's id. A refused copy ends the run.
  *
  * The art plan covers every copy at once: a copy that cancelled a removal
- * brings its line back, and the copies after it join that line. Each copy's
- * art edits are filed on the undo entry of its own change, found by the
- * change's id.
+ * brings its line back, and on a deck the copies after it join that line,
+ * while on a flat list each is an entry of its own. Each copy's art edits are
+ * filed on the undo entry of its own change, found by the change's id.
  */
 export function addCopies<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
@@ -90,7 +89,7 @@ export function addCopies<TData, TCardEntry>(
       changeIds.push(outcome.change.id)
     }
   }
-  const plan = addCardArtPlan({ mergeTarget, art: input.art, copies })
+  const plan = addCardArtPlan({ mergeTarget, art: input.art, copies, copyModel: tx.ops.copyModel })
   for (const [index, actions] of plan.entries()) tx.applyArtPlan(actions, changeIds[index])
   return { copies }
 }
@@ -183,8 +182,9 @@ export function removeSection<TData, TCardEntry>(
 /**
  * Move the targeted cards into a section, creating it first when no section
  * matches the typed name (so it persists even if no card lands there). Each
- * move consolidates against the card's on-disk section, so moving a card back
- * cancels its pending move.
+ * move consolidates against the card's original section (see
+ * `EditTransaction.setSection`), so moving a card back cancels its pending
+ * move.
  */
 export function moveCardsToSection<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
@@ -203,12 +203,7 @@ export function moveCardsToSection<TData, TCardEntry>(
   }
   let refusedMoves = 0
   for (const target of targets) {
-    const moved = tx.setSection(
-      target.cardName,
-      destination,
-      moveBaselineSection(tx.baseline, target, tx.ops.cardSectionOf),
-      target.cardIds[0],
-    )
+    const moved = tx.setSection(target.cardName, destination, target.cardIds[0])
     if (moved.kind === 'refused') refusedMoves++
   }
   return { kind: 'done', section: destination, refusedMoves }
@@ -234,9 +229,11 @@ export function renameCategory<TData, TCardEntry>(
 }
 
 /**
- * Remove a category: one `set-categories` per card that held it, then a
- * `set-category-order` without it. The record is read once, before the first
- * edit.
+ * Remove a category: one `set-categories` per card the record says held it,
+ * then a `set-category-order` without it. A card whose lines are all gone
+ * still gets its event: a re-add before the save would otherwise bring the
+ * category back with it (the server prunes the categories of a card that stays
+ * gone). The record is read once, before the first edit.
  */
 export function removeCategory<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
