@@ -5,7 +5,7 @@ import {
   listIdentityKey,
   type ListInfo,
 } from '../../../list/list-identity'
-import { Show, Switch, Match, For, createSignal, createMemo, onCleanup } from 'solid-js'
+import { Show, Switch, Match, For, createSignal, createMemo, latest, onCleanup } from 'solid-js'
 import { useApiText } from '../api-text'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useT, useTKey } from '../../../ui/i18n'
@@ -36,6 +36,8 @@ import { CardSearchModal } from '../../../editor/components/CardSearchModal'
 import { adminSearch } from '../editor-backend'
 import { PageHeading } from '../components/PageHeading'
 import { sellModeEnabled } from '../sell-enabled'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
 
 /** A navigation held back until the user says whether the queued moves may be dropped. */
 type PendingLeave = {
@@ -104,6 +106,8 @@ export function MoveCards(): JSX.Element {
 
   // ── Move flow ────────────────────────────────────────────────────────────────
   const openMoveMenu = (sourceList: ListInfo, target: TileTarget, anchorRect: DOMRect) => {
+    // The queue is locked while a save is out.
+    if (session.saving()) return
     const available = session.availableToMove(sourceList, target)
     if (available <= 0) return
     setFlow({ sourceList, target, available, anchorRect, step: 'menu' })
@@ -211,12 +215,10 @@ export function MoveCards(): JSX.Element {
   })
 
   const showSearch = createMemo(() => session.search().trim().length >= 2)
-  const isLoadingView = createMemo(
-    () => !showSearch() && session.viewedListId() !== null && session.viewedData() === null,
-  )
 
   // Typed, reactive narrowings of the overlaid list data so each page component
-  // receives props that update as pending moves change.
+  // receives props that update as pending moves change. They read the viewed
+  // list's load, so only inside its boundary.
   const deckView = createMemo(() => {
     const d = session.viewedData()
     return d && d.type === 'deck' ? d : null
@@ -236,237 +238,237 @@ export function MoveCards(): JSX.Element {
     <div class="move-page">
       <PageHeading page="move-cards" />
 
-      <div class="move-toolbar">
-        <div class="deck-selector-container move-toolbar-select">
-          <label class="deck-selector-label" for="move-list-select">
-            {t('admin.moveCards.selectorLabel')}
-          </label>
-          <select
-            id="move-list-select"
-            class="deck-selector"
-            value={session.viewedListId() ?? ''}
-            onChange={onSelectorChange}
-          >
-            <option value="">{t('admin.select.chooseList')}</option>
-            <For each={listsByType()}>
-              {(group) => (
-                <optgroup label={tKey(group.labelKey)}>
-                  <For each={group.lists}>
-                    {(list) => <option value={listIdentityKey(list)}>{list.name}</option>}
-                  </For>
-                </optgroup>
-              )}
-            </For>
-          </select>
-        </div>
+      <LoadBoundary fallback={<LoadingNote>{t('admin.moveCards.loadingLists')}</LoadingNote>}>
+        <div class="move-toolbar">
+          <div class="deck-selector-container move-toolbar-select">
+            <label class="deck-selector-label" for="move-list-select">
+              {t('admin.moveCards.selectorLabel')}
+            </label>
+            <select
+              id="move-list-select"
+              class="deck-selector"
+              value={session.viewedListIdNow() ?? ''}
+              onChange={onSelectorChange}
+            >
+              <option value="">{t('admin.select.chooseList')}</option>
+              {/* Keyed, so re-reading the index after a save keeps the options. */}
+              <For each={listsByType()} keyed={(group) => group.type}>
+                {(group) => (
+                  <optgroup label={tKey(group().labelKey)}>
+                    <For each={group().lists} keyed={(list) => listIdentityKey(list)}>
+                      {(list) => <option value={listIdentityKey(list())}>{list().name}</option>}
+                    </For>
+                  </optgroup>
+                )}
+              </For>
+            </select>
+          </div>
 
-        <div class="move-search-field">
-          <label class="deck-selector-label" for="move-search-input">
-            {t('admin.moveCards.searchLabel')}
-          </label>
-          <input
-            id="move-search-input"
-            class="form-input move-search-input"
-            type="text"
-            placeholder={t('admin.moveCards.searchPlaceholder')}
-            value={session.search()}
-            onInput={(e) => session.setSearch(e.currentTarget.value)}
-          />
-        </div>
-
-        <div class="move-toolbar-actions">
-          <button
-            type="button"
-            class="btn-defaults"
-            aria-expanded={filtersOpen() ? 'true' : 'false'}
-            onClick={() => setFiltersOpen((v) => !v)}
-          >
-            <span class="btn-defaults-caret">{filtersOpen() ? '▾' : '▴'}</span>
-            {t('admin.moveCards.filters')}
-          </button>
-          <button type="button" class="btn-changes" onClick={() => setPendingOpen(true)}>
-            {t('admin.moveCards.pending')}
-            <Show when={session.pendingCount() > 0}>
-              <span class="changes-badge">{session.pendingCount()}</span>
-            </Show>
-          </button>
-          <button
-            type="button"
-            class="btn-save"
-            disabled={session.pendingCount() === 0 || session.saving()}
-            onClick={() => void session.commit()}
-          >
-            {session.saving() ? t('admin.moveCards.saving') : t('admin.moveCards.save')}
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger"
-            disabled={session.pendingCount() === 0}
-            onClick={() => session.discardAll()}
-          >
-            {t('admin.moveCards.discard')}
-          </button>
-        </div>
-      </div>
-
-      <Show when={filtersOpen()}>
-        <div class="editor-action-defaults move-filters-dock">
-          <MoveFiltersPanel
-            lists={session.lists()}
-            sourceEnabled={session.sourceEnabled}
-            destEnabled={session.destEnabled}
-            toggleSource={session.toggleSource}
-            toggleDest={session.toggleDest}
-            setAllSources={session.setAllSources}
-            setAllDests={session.setAllDests}
-          />
-        </div>
-      </Show>
-
-      <StatusAlerts status={statusText()} error={heldText(session.error())} />
-
-      <Show
-        when={session.loaded()}
-        fallback={<p class="text-muted">{t('admin.moveCards.loadingLists')}</p>}
-      >
-        <Switch fallback={<p class="text-muted move-empty">{t('admin.moveCards.empty')}</p>}>
-          <Match when={showSearch()}>
-            <MoveSearchResults
-              query={session.search().trim()}
-              results={session.searchResults()}
-              cards={session.cardData.cards}
-              listName={listNameOf}
-              onMove={handleSearchMove}
+          <div class="move-search-field">
+            <label class="deck-selector-label" for="move-search-input">
+              {t('admin.moveCards.searchLabel')}
+            </label>
+            <input
+              id="move-search-input"
+              class="form-input move-search-input"
+              type="text"
+              placeholder={t('admin.moveCards.searchPlaceholder')}
+              value={session.search()}
+              onInput={(e) => session.setSearch(e.currentTarget.value)}
             />
-          </Match>
-          <Match when={isLoadingView()}>
-            <p class="text-muted">
-              {t('admin.moveCards.loadingList', { name: session.viewedList()?.name ?? '' })}
-            </p>
-          </Match>
-          <Match when={deckView()}>
-            {(view) => (
-              // Keyed on the viewed list: the page reads its list's name, key
-              // prefix and grouping once, so another list gets a fresh mount.
-              <Show when={session.viewedListId()} keyed>
-                {(_listId) => (
-                  <DeckPage
-                    enableSellMode={sellModeEnabled()}
-                    deck={view().deck}
-                    cards={session.cardData.cards}
-                    printings={session.cardData.printings}
-                    symbolMap={session.cardData.symbolMap}
-                    slug={session.viewedList()?.slug ?? ''}
-                    useScryfallImgUrls={true}
-                    modalCardName={modalKey()}
-                    onOpenModal={setModalKey}
-                    onCloseModal={closeModal}
-                    currency={priceCurrency()}
-                    onCardMove={handleCardMove}
-                    shareLists={shareLists()}
-                  />
-                )}
-              </Show>
-            )}
-          </Match>
-          <Match when={collectionView()}>
-            {(view) => (
-              // Keyed on the viewed list: the page reads its list's name, key
-              // prefix and grouping once, so another list gets a fresh mount.
-              <Show when={session.viewedListId()} keyed>
-                {(_listId) => (
-                  <CollectionPage
-                    enableSellMode={sellModeEnabled()}
-                    name={view().name}
-                    slug={session.viewedList()?.slug}
-                    entries={view().entries}
-                    sectionOrder={view().sectionOrder}
-                    cards={session.cardData.cards}
-                    printings={session.cardData.printings}
-                    symbolMap={session.cardData.symbolMap}
-                    useScryfallImgUrls={true}
-                    totalPrice={0}
-                    modalCardKey={modalKey()}
-                    onOpenModal={setModalKey}
-                    onCloseModal={closeModal}
-                    currency={priceCurrency()}
-                    onCardMove={handleCardMove}
-                    shareLists={shareLists()}
-                  />
-                )}
-              </Show>
-            )}
-          </Match>
-          <Match when={wantedView()}>
-            {(view) => (
-              // Keyed on the viewed list: the page reads its list's name, key
-              // prefix and grouping once, so another list gets a fresh mount.
-              <Show when={session.viewedListId()} keyed>
-                {(_listId) => (
-                  <WantedListPage
-                    enableSellMode={sellModeEnabled()}
-                    name={view().name}
-                    slug={session.viewedList()?.slug}
-                    entries={view().entries}
-                    sectionOrder={view().sectionOrder}
-                    cards={session.cardData.cards}
-                    printings={session.cardData.printings}
-                    symbolMap={session.cardData.symbolMap}
-                    useScryfallImgUrls={true}
-                    totalPrice={0}
-                    modalCardKey={modalKey()}
-                    onOpenModal={setModalKey}
-                    onCloseModal={closeModal}
-                    currency={priceCurrency()}
-                    onCardMove={handleCardMove}
-                    shareLists={shareLists()}
-                  />
-                )}
-              </Show>
-            )}
-          </Match>
-        </Switch>
-      </Show>
+          </div>
 
-      {/* Move destination menu */}
-      <Show when={flow()?.step === 'menu' ? flow() : null}>
-        {(f) => (
-          <MoveDestinationMenu
-            cardName={f().target.cardName}
-            anchorRect={f().anchorRect}
-            destinations={session.destinationsFor(listIdentityKey(f().sourceList))}
-            onSelect={chooseDest}
-            onClose={cancelFlow}
-          />
-        )}
-      </Show>
+          <div class="move-toolbar-actions">
+            <button
+              type="button"
+              class="btn-defaults"
+              aria-expanded={filtersOpen() ? 'true' : 'false'}
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              <span class="btn-defaults-caret">{filtersOpen() ? '▾' : '▴'}</span>
+              {t('admin.moveCards.filters')}
+            </button>
+            <button type="button" class="btn-changes" onClick={() => setPendingOpen(true)}>
+              {t('admin.moveCards.pending')}
+              <Show when={session.pendingCount() > 0}>
+                <span class="changes-badge">{session.pendingCount()}</span>
+              </Show>
+            </button>
+            <button
+              type="button"
+              class="btn-save"
+              disabled={session.pendingCount() === 0 || session.saving()}
+              onClick={() => session.commit()}
+            >
+              {session.saving() ? t('admin.moveCards.saving') : t('admin.moveCards.save')}
+            </button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              disabled={session.pendingCount() === 0 || session.saving()}
+              onClick={() => session.discardAll()}
+            >
+              {t('admin.moveCards.discard')}
+            </button>
+          </div>
+        </div>
 
-      {/* Printing picker for printing-less cards moving into a collection */}
-      <CardSearchModal
-        open={flow()?.step === 'printing'}
-        initialCardName={flow()?.target.cardName}
-        onClose={cancelFlow}
-        onAddCard={(_name, options) => onPrintingPicked(options)}
-        search={adminSearch}
-        requirePrinting={true}
-        defaults={{ kind: 'collection', sets: [] }}
-      />
+        <Show when={filtersOpen()}>
+          <div class="editor-action-defaults move-filters-dock">
+            <MoveFiltersPanel
+              lists={session.lists()}
+              sourceEnabled={session.sourceEnabled}
+              destEnabled={session.destEnabled}
+              toggleSource={session.toggleSource}
+              toggleDest={session.toggleDest}
+              setAllSources={session.setAllSources}
+              setAllDests={session.setAllDests}
+            />
+          </div>
+        </Show>
 
-      {/* Quantity prompt for multi-copy moves */}
-      <QuantityDialog
-        open={flow()?.step === 'quantity'}
-        title={t('admin.moveCards.quantityTitle')}
-        message={quantityMessage()}
-        total={quantityTotal()}
-        confirmLabel={t('admin.moveCards.moveConfirm')}
-        inputId="move-qty"
-        onConfirm={onQuantity}
-        onCancel={cancelFlow}
-      />
+        <StatusAlerts status={statusText()} error={heldText(session.error())} />
+
+        {/* Dimmed while a save is out: the queue is locked until it answers. */}
+        <div class={{ 'is-pending': session.saving() }}>
+          <Switch fallback={<p class="text-muted move-empty">{t('admin.moveCards.empty')}</p>}>
+            <Match when={showSearch()}>
+              <MoveSearchResults
+                query={session.search().trim()}
+                results={session.searchResults()}
+                cards={session.searchCards()}
+                listName={listNameOf}
+                onMove={handleSearchMove}
+              />
+            </Match>
+            <Match when={session.viewedListId() !== null}>
+              <LoadBoundary
+                on={session.viewedListId()}
+                fallback={
+                  <LoadingNote>
+                    {t('admin.moveCards.loadingList', {
+                      name: latest(() => session.viewedList()?.name ?? ''),
+                    })}
+                  </LoadingNote>
+                }
+              >
+                {/* Keyed on the viewed list: the page reads its list's name, key
+                    prefix and grouping once, so another list gets a fresh mount. */}
+                <Show when={session.viewedList()} keyed>
+                  {(list) => (
+                    <Switch>
+                      <Match when={deckView()}>
+                        {(view) => (
+                          <DeckPage
+                            enableSellMode={sellModeEnabled()}
+                            deck={view().deck}
+                            cards={session.cardData().cards}
+                            printings={session.cardData().printings}
+                            symbolMap={session.cardData().symbolMap}
+                            slug={list.slug}
+                            useScryfallImgUrls={true}
+                            modalCardName={modalKey()}
+                            onOpenModal={setModalKey}
+                            onCloseModal={closeModal}
+                            currency={priceCurrency()}
+                            onCardMove={handleCardMove}
+                            shareLists={shareLists()}
+                          />
+                        )}
+                      </Match>
+                      <Match when={collectionView()}>
+                        {(view) => (
+                          <CollectionPage
+                            enableSellMode={sellModeEnabled()}
+                            name={list.name}
+                            slug={list.slug}
+                            entries={view().entries}
+                            sectionOrder={view().sectionOrder}
+                            cards={session.cardData().cards}
+                            printings={session.cardData().printings}
+                            symbolMap={session.cardData().symbolMap}
+                            useScryfallImgUrls={true}
+                            totalPrice={0}
+                            modalCardKey={modalKey()}
+                            onOpenModal={setModalKey}
+                            onCloseModal={closeModal}
+                            currency={priceCurrency()}
+                            onCardMove={handleCardMove}
+                            shareLists={shareLists()}
+                          />
+                        )}
+                      </Match>
+                      <Match when={wantedView()}>
+                        {(view) => (
+                          <WantedListPage
+                            enableSellMode={sellModeEnabled()}
+                            name={list.name}
+                            slug={list.slug}
+                            entries={view().entries}
+                            sectionOrder={view().sectionOrder}
+                            cards={session.cardData().cards}
+                            printings={session.cardData().printings}
+                            symbolMap={session.cardData().symbolMap}
+                            useScryfallImgUrls={true}
+                            totalPrice={0}
+                            modalCardKey={modalKey()}
+                            onOpenModal={setModalKey}
+                            onCloseModal={closeModal}
+                            currency={priceCurrency()}
+                            onCardMove={handleCardMove}
+                            shareLists={shareLists()}
+                          />
+                        )}
+                      </Match>
+                    </Switch>
+                  )}
+                </Show>
+              </LoadBoundary>
+            </Match>
+          </Switch>
+        </div>
+
+        {/* Move destination menu */}
+        <Show when={flow()?.step === 'menu' ? flow() : null}>
+          {(f) => (
+            <MoveDestinationMenu
+              cardName={f().target.cardName}
+              anchorRect={f().anchorRect}
+              destinations={session.destinationsFor(listIdentityKey(f().sourceList))}
+              onSelect={chooseDest}
+              onClose={cancelFlow}
+            />
+          )}
+        </Show>
+
+        {/* Printing picker for printing-less cards moving into a collection */}
+        <CardSearchModal
+          open={flow()?.step === 'printing'}
+          initialCardName={flow()?.target.cardName}
+          onClose={cancelFlow}
+          onAddCard={(_name, options) => onPrintingPicked(options)}
+          search={adminSearch}
+          requirePrinting={true}
+          defaults={{ kind: 'collection', sets: [] }}
+        />
+
+        {/* Quantity prompt for multi-copy moves */}
+        <QuantityDialog
+          open={flow()?.step === 'quantity'}
+          title={t('admin.moveCards.quantityTitle')}
+          message={quantityMessage()}
+          total={quantityTotal()}
+          confirmLabel={t('admin.moveCards.moveConfirm')}
+          inputId="move-qty"
+          onConfirm={onQuantity}
+          onCancel={cancelFlow}
+        />
+      </LoadBoundary>
 
       <MovePendingDialog
         open={pendingOpen()}
         pending={session.pending()}
+        locked={session.saving()}
         onRemove={session.removePending}
         onDiscardAll={() => {
           session.discardAll()

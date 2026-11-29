@@ -8,6 +8,8 @@ import { useT } from '../../../ui/i18n'
 interface MovePendingDialogProps {
   open: boolean
   pending: PendingMove[]
+  /** While a save is out the queue cannot change: its remove buttons are disabled. */
+  locked?: boolean
   onRemove: (id: string) => void
   onDiscardAll: () => void
   onClose: () => void
@@ -55,6 +57,7 @@ export const MovePendingDialog: Component<MovePendingDialogProps> = (props) => {
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm move-pending-remove"
+                  disabled={props.locked}
                   onClick={() => props.onRemove(move.id)}
                   aria-label={t('admin.movePending.discardOne', { name: move.source.name })}
                 >
@@ -67,7 +70,12 @@ export const MovePendingDialog: Component<MovePendingDialogProps> = (props) => {
       </Show>
       <div class="confirm-dialog-actions">
         <Show when={props.pending.length > 0}>
-          <button type="button" class="btn btn-danger" onClick={() => props.onDiscardAll()}>
+          <button
+            type="button"
+            class="btn btn-danger"
+            disabled={props.locked}
+            onClick={() => props.onDiscardAll()}
+          >
             {t('admin.movePending.discardAll')}
           </button>
         </Show>

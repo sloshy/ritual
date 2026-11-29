@@ -238,7 +238,10 @@ release changes a file format or a generated file, it ships the change as a
 - Admin, Change History: picking another list while one is loading can no longer show the first
   list's history under the second; the edit controls lock while a save is in flight and the page
   shows what was stored.
-
+- Admin, Move Cards: saving no longer flashes a loading message; a list that fails to load offers
+  Try again; the queue is locked while a save is in flight, so a move changed during the save can
+  no longer be left behind. A collection card with no finish token is priced at its printing's
+  price instead of $0.00, and the list picker keeps showing the viewed list after a save.
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you
   imported it), a deck whose name only folds onto the import's (`burn` over `Burn.md`), or

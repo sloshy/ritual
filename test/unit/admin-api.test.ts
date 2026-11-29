@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as api from '../../src/admin/site/api'
+import { collectionEntriesOf, wantedEntriesOf } from '../../src/admin/site/move-card-data'
 import { AdminApiError, type AdminFailureCause } from '../../src/admin/site/api-client'
 import type { StatusResponse } from '../../src/admin/api/status'
 import type {
@@ -318,9 +319,10 @@ describe('listDetail', () => {
     serveJson(body)
     const list: ListInfo = { listType: 'collection', slug: 'binder', name: 'Binder' }
     const detail = await api.listDetail(list)
-    expect(detail.list).toMatchObject({
+    // Converted to the site entry type (the mapping is pinned in move-card-data.test.ts).
+    expect(detail.list).toEqual({
       type: 'collection',
-      entries: [ENTRY],
+      entries: collectionEntriesOf([ENTRY]),
       sectionOrder: ['Binder', 'Box'],
     })
     expect(detail.cardData).toEqual(CARD_DATA)
@@ -339,7 +341,11 @@ describe('listDetail', () => {
     const sent = serveJson(body)
     const list: ListInfo = { listType: 'wanted', slug: 'wish list', name: 'Wish List' }
     const detail = await api.listDetail(list)
-    expect(detail.list).toMatchObject({ type: 'wanted', entries: [wanted], sectionOrder: expected })
+    expect(detail.list).toEqual({
+      type: 'wanted',
+      entries: wantedEntriesOf([wanted]),
+      sectionOrder: expected,
+    })
     expect(sent.sent.map((request) => request.url)).toEqual(['/api/wanted/wish%20list'])
   })
 

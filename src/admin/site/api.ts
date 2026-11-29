@@ -77,6 +77,7 @@ import {
   adminSendWorded,
   type AdminRequestOptions,
 } from './api-client'
+import { collectionEntriesOf, wantedEntriesOf } from './move-card-data'
 
 // ── Request and result types ─────────────────────────────────────────
 
@@ -486,11 +487,6 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
         ? apiMessage('admin.move.loadListFailedReason', { name: list.name, reason })
         : apiMessage('admin.move.loadListFailed', { name: list.name }),
   }
-  // The flat bodies' entries are cast to the site entry types the overlay and the
-  // list view read, though the server sends no `price` or `fileOrder` (either
-  // type) and no `state` (wanted). A collection entry's `finish` and `condition`
-  // are optional on the wire and required on the site type, so that cast goes
-  // through `unknown`.
   switch (list.listType) {
     case 'deck': {
       const body = await adminGet<DeckFullLoadResult>(url, options)
@@ -500,11 +496,7 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
       const body = await adminGet<CollectionFullLoadResult>(url, options)
       const sectionOrder = body.sectionOrder ?? []
       return {
-        list: {
-          type: 'collection',
-          entries: body.entries as unknown as CollectionCardEntry[],
-          sectionOrder,
-        },
+        list: { type: 'collection', entries: collectionEntriesOf(body.entries), sectionOrder },
         cardData: cardDataOf(body),
       }
     }
@@ -512,7 +504,7 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
       const body = await adminGet<WantedFullLoadResult>(url, options)
       const sectionOrder = body.sectionOrder ?? []
       return {
-        list: { type: 'wanted', entries: body.entries as WantedListCardEntry[], sectionOrder },
+        list: { type: 'wanted', entries: wantedEntriesOf(body.entries), sectionOrder },
         cardData: cardDataOf(body),
       }
     }

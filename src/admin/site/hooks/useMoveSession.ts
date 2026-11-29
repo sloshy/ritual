@@ -5,31 +5,18 @@ import {
   type ListIdentityKey,
   type ListInfo,
 } from '../../../list/list-identity'
-import {
-  type Accessor,
-  type Store,
-  type StoreSetter,
-  createSignal,
-  createMemo,
-  createEffect,
-  createStore,
-  onSettled,
-} from 'solid-js'
-import type { DeckData } from '../../../list/deck'
+import { type Accessor, action, createDeferred, createMemo, createSignal, latest } from 'solid-js'
 import type { ScryfallCard } from '../../../scryfall/types'
 import { compareData, compareDisplay } from '../../../i18n/collate'
-import type { CollectionCardEntry, WantedListCardEntry } from '../../../list/site-data'
+import type { CardIndexResponse } from '../../api/card-index'
 import { createChangeId } from '../../../changes/change-event'
 import { joinSentences, saveNoticeSentences } from '../../../editor/save-notices'
 import type { DroppedNote } from '../../../list/move-staging'
 import { t } from '../../../i18n/t'
 import { apiMessage } from '../../../api/result'
 import type { ApiActionMessage } from '../../../api/result'
-import { readSyncMessage } from '../../../sync/message'
-import type { MoveCommitItem, MoveCommitRequest, MoveCommitResponse } from '../../api/move'
+import type { MoveCommitItem, MoveCommitResponse } from '../../api/move'
 import type { MovePhysicalCard } from '../../../card/card-index-types'
-import type { CardIndexResponse } from '../../api/card-index'
-import type { ApiErrorResponse } from '../../../api/http'
 import {
   type PendingMove,
   type MoveDestPrinting,
@@ -50,22 +37,13 @@ import {
   rankNameMatches,
   splitNameTerms,
 } from '../../../card/term-match'
-import { indexPrintingCard } from '../../../editor/card-data-utils'
-import type { MoveCardData, RichListData } from '../api'
-
-/** The overlaid (pending-moves-applied) data passed to the standard list view. */
-export type ViewedListData =
-  | { type: 'deck'; name: string; deck: DeckData }
-  | { type: 'collection'; name: string; entries: CollectionCardEntry[]; sectionOrder: string[] }
-  | { type: 'wanted'; name: string; entries: WantedListCardEntry[]; sectionOrder: string[] }
-
-type DeckLoadResponse = MoveCardData & { success: boolean; deck: DeckData }
-type EntryLoadResponse = MoveCardData & {
-  success: boolean
-  entries: (CollectionCardEntry | WantedListCardEntry)[]
-  sectionOrder?: string[]
-}
-type CardPrintingsResponse = { success: boolean; printings: ScryfallCard[] }
+import { call, reloaded } from '../../../ui/action'
+import { sameItems } from '../../../ui/equals'
+import * as api from '../api'
+import type { MoveCardData, MoveListDetail, RichListData } from '../api'
+import { errorText } from '../api-client'
+import { createNotice } from '../notice'
+import { EMPTY_CARD_DATA, indexPrintingsByName, mergeCardData } from '../move-card-data'
 
 /**
  * What a committed batch of moves did, held as **data** rather than as the
@@ -95,27 +73,40 @@ export function moveStatusText(status: MoveCommitStatus): string {
   ])
 }
 
+/**
+ * The page's state. `lists`, `viewedList` and everything derived from the card
+ * index pend until the index has loaded; `viewedData` and `cardData` also pend
+ * while the viewed list loads, so they are read only inside that list's boundary.
+ */
 export type UseMoveSessionResult = {
-  loaded: Accessor<boolean>
-  /** Held unrendered; render with `useApiText()` so a language switch relabels it. */
+  /** The last commit's failure, held unrendered; render with `useApiText()` so a language switch relabels it. */
   error: Accessor<ApiActionMessage | null>
   /** The last commit's outcome, held as data; render it with {@link moveStatusText}. */
   status: Accessor<MoveCommitStatus | null>
+  /** True while a save is out: the queue is locked until it has answered. */
   saving: Accessor<boolean>
 
   lists: Accessor<ListInfo[]>
-  /** Currently selected list id (null when none / searching). */
+  /**
+   * The id of the list on screen, null before one is picked. It lags a new pick
+   * until that list's load lands, and searching does not clear it.
+   */
   viewedListId: Accessor<ListIdentityKey | null>
+  /** The picker's value: the id as last picked, ahead of the load it started. */
+  viewedListIdNow: Accessor<ListIdentityKey | null>
   selectList: (id: ListIdentityKey | null) => void
   viewedList: Accessor<ListInfo | null>
-  viewedData: Accessor<ViewedListData | null>
-  viewedLoading: Accessor<boolean>
+  /** The viewed list with the queued moves applied, for the standard list view. */
+  viewedData: Accessor<RichListData | null>
 
   search: Accessor<string>
   setSearch: (q: string) => void
   searchResults: Accessor<CardGroup[]>
 
-  cardData: Store<MoveCardData>
+  /** The viewed list's display data plus the looked-up printings; pends while the viewed list loads. */
+  cardData: Accessor<MoveCardData>
+  /** Looked-up cards for the search view's hover previews (never pends). */
+  searchCards: Accessor<Record<string, ScryfallCard | null>>
 
   pending: Accessor<PendingMove[]>
   pendingCount: Accessor<number>
@@ -140,7 +131,8 @@ export type UseMoveSessionResult = {
   ) => void
   removePending: (id: string) => void
   discardAll: () => void
-  commit: () => Promise<void>
+  /** Save the queued moves; does nothing while a save is out or the queue is empty. */
+  commit: () => void
 }
 
 const SOURCES_KEY = 'ritual:admin:move:disabled-sources'
@@ -167,64 +159,36 @@ function persistDisabled(key: string, value: Set<ListIdentityKey>): void {
   localStorage.setItem(key, JSON.stringify([...value]))
 }
 
-/** Extract a human-readable message from an unknown thrown value. */
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+/** The same list under the same name: a re-read index does not reload or remount the viewed list. */
+function sameViewedList(a: ListInfo | null, b: ListInfo | null): boolean {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  return listIdentityKey(a) === listIdentityKey(b) && a.name === b.name
 }
 
-/**
- * Index a card's printings into the merged store: keyed by name (the newest
- * printing as the representative) and by `set:collector_number` (each printing),
- * matching how the deck and entry load endpoints key their `cards` maps. Used as
- * a lightweight fallback for cards moved in from a list that hasn't been opened;
- * the destination entry resolves its own exact printing by `set:collector_number`.
- */
-function indexPrintings(
-  name: string,
-  printings: ScryfallCard[],
-  set: StoreSetter<MoveCardData>,
-): void {
-  if (printings.length === 0) return
-  // Key by lowercased `set:collector_number` (matching how the entries look up),
-  // with foreign-language objects under `set:cn@lang` and the plain slot holding
-  // the default-language object — the same dual keying as the load endpoints.
-  const keyed: Record<string, ScryfallCard | null> = {}
-  for (const p of printings) {
-    indexPrintingCard(keyed, p)
+/** The request body item for one queued move, typed against the route's request. */
+function toCommitItem(move: PendingMove): MoveCommitItem {
+  return {
+    cardKey: move.cardKey,
+    toListType: move.to.listType,
+    toSlug: move.to.slug,
+    set: move.dest.set,
+    collectorNumber: move.dest.collectorNumber,
+    finish: move.dest.finish,
+    condition: move.dest.condition,
   }
-  const newest = [...printings].sort((a, b) =>
-    compareData(b.released_at ?? '', a.released_at ?? ''),
-  )[0]!
-  set((draft) => {
-    draft.printings[name] = printings
-    Object.assign(draft.cards, keyed)
-    draft.cards[name] = newest
-  })
 }
 
 export function useMoveSession(): UseMoveSessionResult {
-  const [loaded, setLoaded] = createSignal(false)
-  const [error, setError] = createSignal<ApiActionMessage | null>(null)
-  const [status, setStatus] = createSignal<MoveCommitStatus | null>(null)
-  const [saving, setSaving] = createSignal(false)
+  const index = createMemo((): Promise<CardIndexResponse> => api.cardIndex())
+  const lists = (): ListInfo[] => index().lists
+  const allCards = (): MovePhysicalCard[] => index().cards
 
-  const [lists, setLists] = createSignal<ListInfo[]>([])
-  const [allCards, setAllCards] = createSignal<MovePhysicalCard[]>([])
   const [pending, setPending] = createSignal<PendingMove[]>([])
-
   const [viewedListId, setViewedListId] = createSignal<ListIdentityKey | null>(null)
   const [search, setSearchSignal] = createSignal('')
-
-  const [richCache, setRichCache] = createSignal<Record<ListIdentityKey, RichListData>>({})
-  const [viewedLoading, setViewedLoading] = createSignal(false)
-  // Bumped after a commit to force the viewed list to reload from disk even though
-  // its id is unchanged (the cached data is now stale).
-  const [refreshKey, setRefreshKey] = createSignal(0)
-  const [cardData, setCardData] = createStore<MoveCardData>({
-    cards: {},
-    printings: {},
-    symbolMap: {},
-  })
+  const [committed, setCommitted] = createSignal<MoveCommitStatus | null>(null)
+  const notice = createNotice()
 
   const [disabledSources, setDisabledSources] = createSignal<Set<ListIdentityKey>>(
     loadDisabled(SOURCES_KEY),
@@ -233,153 +197,48 @@ export function useMoveSession(): UseMoveSessionResult {
     loadDisabled(DESTS_KEY),
   )
 
-  // Names already fetched via the per-card printings endpoint, so re-views don't refetch.
-  const fetchedCardNames = new Set<string>()
-
-  // Merge with per-key writes so only the changed card/printing/symbol slots
-  // notify — readers of a specific `cards[key]` don't re-run on unrelated loads.
-  const mergeCardData = (incoming: Partial<MoveCardData>) => {
-    setCardData((draft) => {
-      Object.assign(draft.cards, incoming.cards)
-      Object.assign(draft.printings, incoming.printings)
-      Object.assign(draft.symbolMap, incoming.symbolMap)
-    })
-  }
-
-  const reloadBulk = async (): Promise<void> => {
-    try {
-      const resp = await fetch('/api/card-index', { credentials: 'same-origin' })
-      const data = (await resp.json()) as CardIndexResponse | ApiErrorResponse
-      if (!data.success) {
-        setError(readSyncMessage(data) ?? apiMessage('admin.app.requestFailed'))
-        return
-      }
-      setLists(data.lists)
-      setAllCards(data.cards)
-      setLoaded(true)
-    } catch (err) {
-      setError(apiMessage('admin.move.loadListsFailed', { reason: errorMessage(err) }))
-    }
-  }
-
-  onSettled(() => void reloadBulk())
-
-  const findList = (id: ListIdentityKey): ListInfo | undefined =>
-    lists().find((l) => listIdentityKey(l) === id)
-
-  const viewedList = createMemo(() => {
-    const id = viewedListId()
-    return id ? (findList(id) ?? null) : null
-  })
-
-  // Fetch the selected list's rich data lazily (once), plus any moved-in cards' data.
-  const loadList = async (list: ListInfo): Promise<void> => {
-    const id = listIdentityKey(list)
-    if (richCache()[id]) return
-    setViewedLoading(true)
-    try {
-      const endpoint =
-        list.listType === 'deck'
-          ? `/api/deck/${encodeURIComponent(list.slug)}`
-          : list.listType === 'collection'
-            ? `/api/collection/${encodeURIComponent(list.slug)}`
-            : `/api/wanted/${encodeURIComponent(list.slug)}`
-      const resp = await fetch(endpoint, { credentials: 'same-origin' })
-      const json = (await resp.json()) as DeckLoadResponse | EntryLoadResponse
-      if (!json.success) {
-        setError(apiMessage('admin.move.loadListFailed', { name: list.name }))
-        return
-      }
-      if (list.listType === 'deck') {
-        const d = json as DeckLoadResponse
-        mergeCardData({ cards: d.cards, printings: d.printings, symbolMap: d.symbolMap })
-        setRichCache((prev) => ({ ...prev, [id]: { type: 'deck', deck: d.deck } }))
-      } else {
-        const e = json as EntryLoadResponse
-        mergeCardData({ cards: e.cards, printings: e.printings, symbolMap: e.symbolMap })
-        const sectionOrder = e.sectionOrder ?? []
-        // Narrow per type so the stored RichListData arm is checked, not cast. The load
-        // endpoints return the entry shape matching the requested list type.
-        const entry: RichListData =
-          list.listType === 'collection'
-            ? { type: 'collection', entries: e.entries as CollectionCardEntry[], sectionOrder }
-            : { type: 'wanted', entries: e.entries as WantedListCardEntry[], sectionOrder }
-        setRichCache((prev) => ({ ...prev, [id]: entry }))
-      }
-    } catch (err) {
-      setError(
-        apiMessage('admin.move.loadListFailedReason', {
-          name: list.name,
-          reason: errorMessage(err),
-        }),
-      )
-    } finally {
-      setViewedLoading(false)
-    }
-  }
-
-  /** Fetch Scryfall data for card names not yet in the merged store (e.g. moved-in from search). */
-  const ensureCardData = async (names: string[]): Promise<void> => {
-    const missing = names.filter((n) => !fetchedCardNames.has(n) && !cardData.printings[n])
-    for (const name of missing) fetchedCardNames.add(name)
-    await Promise.all(
-      missing.map(async (name) => {
-        try {
-          const resp = await fetch(`/api/card-printings?name=${encodeURIComponent(name)}`, {
-            credentials: 'same-origin',
-          })
-          const json = (await resp.json()) as CardPrintingsResponse
-          if (json.success) indexPrintings(name, json.printings, setCardData)
-        } catch {
-          // A missing card simply renders name-only; not fatal to the move flow.
-        }
-      }),
-    )
-  }
-
-  // Load the selected list and its moved-in cards whenever the selection (or a
-  // post-commit refresh, or a lists reload) changes. `lists` is a dependency so a
-  // post-commit `reloadBulk` re-fetches the viewed list even when its id is unchanged.
-  createEffect(
-    () => [viewedListId(), refreshKey(), lists()] as const,
-    ([id]) => {
-      if (!id) return
-      const list = findList(id)
-      if (!list) return
-      void (async () => {
-        await loadList(list)
-        const incoming = pending().filter((m) => listIdentityKey(m.to) === id)
-        await ensureCardData(incoming.map((m) => m.source.name))
-      })()
+  const viewedList = createMemo(
+    (): ListInfo | null => {
+      const id = viewedListId()
+      return id ? (lists().find((l) => listIdentityKey(l) === id) ?? null) : null
     },
+    { equals: sameViewedList },
   )
 
-  const viewedData = createMemo<ViewedListData | null>(() => {
-    const id = viewedListId()
+  /** The viewed list as the server stores it, before any pending move is applied. */
+  const viewedBase = createMemo((): Promise<MoveListDetail> | null => {
     const list = viewedList()
-    if (!id || !list) return null
-    const base = richCache()[id]
-    if (!base) return null
+    return list ? api.listDetail(list) : null
+  })
+
+  const viewedData = createMemo((): RichListData | null => {
+    const list = viewedList()
+    const detail = viewedBase()
+    if (!list || !detail) return null
+    const id = listIdentityKey(list)
+    const base = detail.list
     if (base.type === 'deck') {
-      return { type: 'deck', name: list.name, deck: overlayDeck(base.deck, pending(), id) }
+      return { type: 'deck', deck: overlayDeck(base.deck, pending(), id) }
     }
     if (base.type === 'collection') {
       return {
         type: 'collection',
-        name: list.name,
         entries: overlayCollection(base.entries, pending(), id),
         sectionOrder: base.sectionOrder,
       }
     }
     return {
       type: 'wanted',
-      name: list.name,
       entries: overlayWanted(base.entries, pending(), id),
       sectionOrder: base.sectionOrder,
     }
   })
 
   const pendingKeys = createMemo(() => new Set(pending().map((m) => m.cardKey)))
+
+  // ── Filters ────────────────────────────────────────────────────────────────
+  const sourceEnabled = (id: ListIdentityKey) => !disabledSources().has(id)
+  const destEnabled = (id: ListIdentityKey) => !disabledDests().has(id)
 
   const searchResults = createMemo<CardGroup[]>(() => {
     const query = search().trim()
@@ -401,15 +260,54 @@ export function useMoveSession(): UseMoveSessionResult {
     return rankNameMatches(groups, query, (group) => group.name)
   })
 
-  // Prefetch Scryfall data for the current search matches so their hover previews are ready.
-  createEffect(searchResults, (results) => {
-    if (results.length === 0) return
-    void ensureCardData([...new Set(results.map((g) => g.name))])
-  })
+  // ── Card display data ──────────────────────────────────────────────────────
+  // Printings looked up by name, once per page mount (a commit changes no card's
+  // printings); a failed lookup is cached as no printings, so the card renders
+  // name-only.
+  const printingsCache = new Map<string, Promise<ScryfallCard[]>>()
+  const loadPrintings = (name: string): Promise<ScryfallCard[]> => {
+    const cached = printingsCache.get(name)
+    if (cached !== undefined) return cached
+    const loading = api.cardPrintings(name).catch((): ScryfallCard[] => [])
+    printingsCache.set(name, loading)
+    return loading
+  }
 
-  // ── Filters ────────────────────────────────────────────────────────────────
-  const sourceEnabled = (id: ListIdentityKey) => !disabledSources().has(id)
-  const destEnabled = (id: ListIdentityKey) => !disabledDests().has(id)
+  /** Cards the viewed list's own data may not cover: moved cards and search hits. */
+  const previewNames = createMemo(
+    () =>
+      [
+        ...new Set([...pending().map((m) => m.source.name), ...searchResults().map((g) => g.name)]),
+      ].sort(compareData),
+    { equals: sameItems },
+  )
+
+  // Deferred with a placeholder so the previews may lag without holding or
+  // suspending the page: typing in the search box updates the results at once.
+  // A deferred source must never reject (its readers would see `undefined` after
+  // a retry); this one cannot: each lookup is caught in `loadPrintings`, and the
+  // chain ends in a catch that logs and answers no cards.
+  const extraCardData = createDeferred(
+    (): MoveCardData | Promise<MoveCardData> => {
+      const names = previewNames()
+      if (names.length === 0) return EMPTY_CARD_DATA
+      return Promise.all(
+        names.map((name) => loadPrintings(name).then((printings) => ({ name, printings }))),
+      )
+        .then(indexPrintingsByName)
+        .catch((error: unknown) => {
+          console.error(error)
+          return EMPTY_CARD_DATA
+        })
+    },
+    { loadingValue: EMPTY_CARD_DATA },
+  )
+
+  // Reads `viewedBase`: only inside the viewed list's boundary. The list's own
+  // data wins over a looked-up printing of the same key.
+  const cardData = createMemo((): MoveCardData =>
+    mergeCardData(viewedBase()?.cardData ?? EMPTY_CARD_DATA, extraCardData()),
+  )
 
   const toggle = (
     get: Accessor<Set<ListIdentityKey>>,
@@ -461,10 +359,12 @@ export function useMoveSession(): UseMoveSessionResult {
     dest: ListInfo,
     override?: MoveDestPrinting,
   ) => {
-    setPending(
+    if (notice.busy()) return
+    const cards = allCards()
+    setPending((current) =>
       reconcilePendingMoves({
-        pending: pending(),
-        allCards: allCards(),
+        pending: current,
+        allCards: cards,
         sourceList,
         target,
         count,
@@ -473,60 +373,48 @@ export function useMoveSession(): UseMoveSessionResult {
         newId: createChangeId,
       }),
     )
-    void ensureCardData([target.cardName])
-    setStatus(null)
+    setCommitted(null)
+    notice.clear()
   }
 
-  const removePending = (id: string) => setPending(pending().filter((m) => m.id !== id))
-  const discardAll = () => setPending([])
+  // The queue is locked while a save is out: the server commits what was sent.
+  const removePending = (id: string) => {
+    if (notice.busy()) return
+    setPending((current) => current.filter((m) => m.id !== id))
+  }
+  const discardAll = () => {
+    if (notice.busy()) return
+    setPending([])
+  }
 
-  const commit = async (): Promise<void> => {
-    const moves = pending()
-    if (moves.length === 0) return
-    setSaving(true)
-    setError(null)
-    setStatus(null)
+  // The queue, the badge and the overlaid view stay as they are until the
+  // server has answered and both re-reads have settled; then they change in one
+  // frame. On a failure nothing moves and the error shows.
+  const saveMoves = action(function* (moves: PendingMove[]) {
+    notice.begin()
+    let result: MoveCommitResponse
     try {
-      const resp = await fetch('/api/move/commit', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // Typed against the route's request, so a renamed field breaks the build.
-          moves: moves.map((m): MoveCommitItem => ({
-            cardKey: m.cardKey,
-            toListType: m.to.listType,
-            toSlug: m.to.slug,
-            set: m.dest.set,
-            collectorNumber: m.dest.collectorNumber,
-            finish: m.dest.finish,
-            condition: m.dest.condition,
-          })),
-        } satisfies MoveCommitRequest),
-      })
-      const json = (await resp.json()) as MoveCommitResponse | ApiErrorResponse
-      if (!json.success) {
-        setError(readSyncMessage(json) ?? apiMessage('admin.app.requestFailed'))
-        return
-      }
-      setPending([])
-      // Re-derive everything from disk: the cached list data is now stale.
-      setRichCache({})
-      fetchedCardNames.clear()
-      await reloadBulk()
-      // Force the viewed list (unchanged id) to reload now that its cache is cleared.
-      setRefreshKey((k) => k + 1)
-      setStatus({
-        moved: json.moved,
-        skipped: json.skipped,
-        droppedNotes: json.droppedNotes,
-        prunedCategories: json.prunedCategories ?? [],
-      })
-    } catch (err) {
-      setError(apiMessage('admin.move.saveFailed', { reason: errorMessage(err) }))
-    } finally {
-      setSaving(false)
+      result = yield* call(api.commitMoves(moves.map(toCommitItem)))
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.move.saveFailed', { reason: errorText(error) }))
+      return
     }
+    yield reloaded(index, viewedBase)
+    // Removed by id: what the server committed is what was sent.
+    const sent = new Set(moves.map((move) => move.id))
+    setPending((current) => current.filter((move) => !sent.has(move.id)))
+    setCommitted({
+      moved: result.moved,
+      skipped: result.skipped,
+      droppedNotes: result.droppedNotes,
+      prunedCategories: result.prunedCategories ?? [],
+    })
+  })
+
+  const commit = (): void => {
+    const moves = pending()
+    if (moves.length === 0 || notice.busy()) return
+    void saveMoves(moves)
   }
 
   const selectList = (id: ListIdentityKey | null) => {
@@ -536,20 +424,20 @@ export function useMoveSession(): UseMoveSessionResult {
   const setSearch = (q: string) => setSearchSignal(q)
 
   return {
-    loaded,
-    error,
-    status,
-    saving,
+    error: notice.error,
+    status: () => (notice.busy() ? null : committed()),
+    saving: notice.busy,
     lists,
     viewedListId,
+    viewedListIdNow: () => latest(viewedListId),
     selectList,
     viewedList,
     viewedData,
-    viewedLoading,
     search,
     setSearch,
     searchResults,
     cardData,
+    searchCards: () => extraCardData().cards,
     pending,
     pendingCount: createMemo(() => pending().length),
     destinationsFor,

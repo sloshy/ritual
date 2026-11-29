@@ -58,7 +58,7 @@ import type {
 import type { ListInfo } from '../../../src/list/list-identity'
 import type { RitualConfig } from '../../../src/config/ritual-config'
 import { DEFAULT_SEARCH_DEBOUNCE_MS } from '../../../src/config/search-debounce'
-import { fulfillJson } from './fulfill'
+import { fulfillJson, fulfillJsonRoute } from './fulfill'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
 import { MOCK_COLLECTION_DETAIL, MOCK_WANTED_LIST_DETAIL, makeMockScryfallCard } from './mock-cards'
@@ -1104,14 +1104,13 @@ const MOVE_DATA = {
   lists: MOVE_LISTS,
   cards: [
     {
+      // A bare line: the index, like the load body, carries no finish or condition.
       key: 'collection:move-binder:1:0',
       listType: 'collection',
       listSlug: 'move-binder',
       name: 'Lightning Bolt',
       set: 'lea',
       collectorNumber: '161',
-      finish: 'nonfoil',
-      condition: 'NM',
       cardId: 1,
       copyIndex: 0,
     },
@@ -1132,6 +1131,8 @@ const MOVE_DATA = {
 export type MoveCardsMockOptions = {
   /** Add a second collection, holding the same one card as the first. */
   secondBinder?: boolean
+  /** Refuse every commit with this body (HTTP 400) instead of accepting it. */
+  commitFailure?: ApiErrorResponse
 }
 
 /** The second collection {@link MoveCardsMockOptions.secondBinder} adds. */
@@ -1144,51 +1145,90 @@ const SECOND_BINDER_INFO: ListInfo = {
 /** Its one card's physical-copy key. */
 export const SECOND_BINDER_CARD_KEY = 'collection:move-trade:1:0'
 
+/** The binder's one card, a bare line: its printing and nothing else. */
+export const BINDER_CARD_KEY = 'collection:move-binder:1:0'
+
+/** The id the deck gives the binder's card once it has moved there. */
+const MOVED_BOLT_ID = 6
+
+/** The `moves` of a commit request body, unchecked beyond being an array. */
+function sentMoves(body: unknown): unknown[] {
+  return typeof body === 'object' && body !== null && 'moves' in body && Array.isArray(body.moves)
+    ? body.moves
+    : []
+}
+
+/** Whether a sent move item is the binder's card going to the deck. */
+function isBinderBoltToDeck(item: unknown): boolean {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    'cardKey' in item &&
+    item.cardKey === BINDER_CARD_KEY &&
+    'toSlug' in item &&
+    item.toSlug === 'move-deck'
+  )
+}
+
 /**
  * Mock the admin Move Cards endpoints: the bulk `/api/card-index`, the per-list
  * load endpoints for the three synthetic lists, card printings (for moved-in
  * rendering), and the commit endpoint. `onCommit` receives the parsed POST body.
+ *
+ * The mock is stateful in one respect: once a commit that moves the binder's
+ * Lightning Bolt into the deck succeeds, the card index and both list bodies
+ * answer with the card in the deck, as the server would after writing it.
  */
 export async function mockMoveCardsApi(
   page: Page,
   onCommit?: (body: unknown) => void,
   options: MoveCardsMockOptions = {},
 ): Promise<void> {
-  await fulfillJson(
-    page,
-    '**/api/card-index',
-    options.secondBinder
-      ? {
-          ...MOVE_DATA,
-          lists: [...MOVE_LISTS, SECOND_BINDER_INFO],
-          cards: [
-            ...MOVE_DATA.cards,
-            {
-              ...MOVE_DATA.cards[0]!,
-              key: SECOND_BINDER_CARD_KEY,
-              listSlug: SECOND_BINDER_INFO.slug,
-            },
-          ],
-        }
-      : MOVE_DATA,
-  )
+  let boltInDeck = false
 
-  await fulfillJson(page, '**/api/move/commit', (route: Route) => {
-    const body = route.request().postDataJSON()
+  await fulfillJson(page, '**/api/card-index', (): CardIndexResponse => {
+    const lists = options.secondBinder ? [...MOVE_LISTS, SECOND_BINDER_INFO] : MOVE_LISTS
+    const binderCard: CardIndexResponse['cards'][number] = MOVE_DATA.cards[0]!
+    const deckCards: CardIndexResponse['cards'] = MOVE_DATA.cards.slice(1)
+    const cards: CardIndexResponse['cards'] = boltInDeck
+      ? [
+          ...deckCards,
+          {
+            ...binderCard,
+            key: `deck:move-deck:${MOVED_BOLT_ID}:0`,
+            listType: 'deck',
+            listSlug: 'move-deck',
+            cardId: MOVED_BOLT_ID,
+          },
+        ]
+      : [...MOVE_DATA.cards]
+    if (options.secondBinder) {
+      cards.push({ ...binderCard, key: SECOND_BINDER_CARD_KEY, listSlug: SECOND_BINDER_INFO.slug })
+    }
+    return { ...MOVE_DATA, lists, cards }
+  })
+
+  await page.route('**/api/move/commit', async (route: Route) => {
+    const body: unknown = route.request().postDataJSON()
     onCommit?.(body)
+    if (options.commitFailure !== undefined) {
+      await fulfillJsonRoute(route, options.commitFailure, 400)
+      return
+    }
+    const moves = sentMoves(body)
+    if (moves.some(isBinderBoltToDeck)) boltInDeck = true
     // Echo the requested count rather than a hardcoded 1: a multi-copy commit
     // would otherwise get a response that contradicts what it sent.
-    const moved = Array.isArray(body?.moves) ? body.moves.length : 0
     const response: MoveCommitResponse = {
       success: true,
-      moved,
-      requested: moved,
+      moved: moves.length,
+      requested: moves.length,
       skipped: 0,
       droppedNotes: [],
       warnings: [],
-      ...apiMessage('admin.api.move.moved', { count: moved }),
+      ...apiMessage('admin.api.move.moved', { count: moves.length }),
     }
-    return response
+    await fulfillJsonRoute(route, response)
   })
 
   const binder: CollectionFullLoadResult = {
@@ -1199,8 +1239,6 @@ export async function mockMoveCardsApi(
         name: 'Lightning Bolt',
         set: 'lea',
         collectorNumber: '161',
-        finish: 'nonfoil',
-        condition: 'NM',
         section: 'Main',
         cardId: 1,
         effectiveLabels: [],
@@ -1215,7 +1253,9 @@ export async function mockMoveCardsApi(
     totalCount: 1,
     warnings: [],
   }
-  await fulfillJson(page, '**/api/collection/move-binder', binder)
+  await fulfillJson(page, '**/api/collection/move-binder', (): CollectionFullLoadResult =>
+    boltInDeck ? { ...binder, entries: [], totalCount: 0 } : binder,
+  )
   if (options.secondBinder) {
     await fulfillJson(page, `**/api/collection/${SECOND_BINDER_INFO.slug}`, {
       ...binder,
@@ -1224,18 +1264,11 @@ export async function mockMoveCardsApi(
     })
   }
 
+  const growth = { quantity: 2, name: 'Giant Growth', cardId: 5, effectiveLabels: [] }
   const deck: DeckFullLoadResult = {
     success: true,
     view: 'full',
-    deck: {
-      name: 'Move Deck',
-      sections: [
-        {
-          name: 'Main',
-          cards: [{ quantity: 2, name: 'Giant Growth', cardId: 5, effectiveLabels: [] }],
-        },
-      ],
-    },
+    deck: { name: 'Move Deck', sections: [{ name: 'Main', cards: [growth] }] },
     cards: { 'Giant Growth': MOVE_GROWTH_PRINTINGS[0]! },
     printings: { 'Giant Growth': MOVE_GROWTH_PRINTINGS },
     lowestPriceCards: {},
@@ -1248,7 +1281,24 @@ export async function mockMoveCardsApi(
     totalCount: 2,
     warnings: [],
   }
-  await fulfillJson(page, '**/api/deck/move-deck', deck)
+  await fulfillJson(page, '**/api/deck/move-deck', (): DeckFullLoadResult => {
+    if (!boltInDeck) return deck
+    const bolt = {
+      quantity: 1,
+      name: 'Lightning Bolt',
+      set: 'lea',
+      collectorNumber: '161',
+      cardId: MOVED_BOLT_ID,
+      effectiveLabels: [],
+    }
+    return {
+      ...deck,
+      deck: { name: 'Move Deck', sections: [{ name: 'Main', cards: [growth, bolt] }] },
+      cards: { ...deck.cards, 'lea:161': MOVE_BOLT_CARD, 'Lightning Bolt': MOVE_BOLT_CARD },
+      printings: { ...deck.printings, 'Lightning Bolt': [MOVE_BOLT_CARD] },
+      totalCount: 3,
+    }
+  })
 
   const wishlist: WantedFullLoadResult = {
     success: true,

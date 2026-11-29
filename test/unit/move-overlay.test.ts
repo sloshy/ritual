@@ -13,6 +13,7 @@ import {
   pendingMatchesTile,
   reconcilePendingMoves,
   type PendingMove,
+  type MoveDestPrinting,
 } from '../../src/admin/site/move-overlay'
 import type { MovePhysicalCard } from '../../src/admin/api/move'
 import { listIdentityKey, type ListInfo } from '../../src/list/list-identity'
@@ -424,5 +425,118 @@ describe('reconcilePendingMoves', () => {
       newId,
     })
     expect(result).toHaveLength(2)
+  })
+})
+
+describe('reconcilePendingMoves: what a move sends as its destination printing', () => {
+  let idCounter = 0
+  const newId = () => `dest-${idCounter++}`
+  /** The tile a list view shows for a copy: no printing tokens of its own beyond set and number. */
+  const tileFor = (card: MovePhysicalCard) => ({
+    cardName: card.name,
+    cardIds: card.cardId === undefined ? [] : [card.cardId],
+    set: card.set,
+    collectorNumber: card.collectorNumber,
+    finish: card.finish ?? 'nonfoil',
+    condition: card.condition ?? 'NM',
+  })
+  const queueFresh = (card: MovePhysicalCard, dest: ListInfo, override?: MoveDestPrinting) =>
+    reconcilePendingMoves({
+      pending: [],
+      allCards: [card],
+      sourceList: collList,
+      target: tileFor(card),
+      count: 1,
+      dest,
+      override,
+      newId,
+    })[0]!
+
+  test.each([
+    ['a bare line', {}],
+    ['a foil line', { finish: 'foil' as const }],
+    ['a line with a condition', { condition: 'LP' as const }],
+  ])('a fresh move sends the copy’s own printing for %s', (_label, tokens) => {
+    const card = physical({
+      name: 'Sol Ring',
+      listType: 'collection',
+      listSlug: 'binder',
+      set: 'c19',
+      collectorNumber: '221',
+      cardId: 1,
+      ...tokens,
+    })
+    // The tile shows the defaults resolved; the move still sends only the line's own tokens.
+    expect(queueFresh(card, deckList).dest).toEqual({
+      set: 'c19',
+      collectorNumber: '221',
+      finish: card.finish,
+      condition: card.condition,
+    })
+  })
+
+  test('an override wins for a fresh move', () => {
+    const card = physical({
+      name: 'Sol Ring',
+      listType: 'collection',
+      listSlug: 'binder',
+      cardId: 1,
+    })
+    const override: MoveDestPrinting = { set: 'pln', collectorNumber: '7', finish: 'foil' }
+    expect(queueFresh(card, deckList, override).dest).toEqual(override)
+  })
+
+  /** A → B (a collection) → C, the onward move picked from B's overlaid tile. */
+  const chainThroughCollection = (override?: MoveDestPrinting): PendingMove => {
+    const card = physical({
+      name: 'Sol Ring',
+      listType: 'wanted',
+      listSlug: 'wishlist',
+      set: 'c19',
+      collectorNumber: '221',
+      cardId: 3,
+    })
+    const first = reconcilePendingMoves({
+      pending: [],
+      allCards: [card],
+      sourceList: wantedList,
+      target: { cardName: 'Sol Ring', cardIds: [3], set: 'c19', collectorNumber: '221' },
+      count: 1,
+      dest: collList,
+      newId,
+    })
+    // The card as the collection's overlay renders it: the add fills in the defaults.
+    const landed = overlayCollection([], first, listIdentityKey(collList))[0]!
+    return reconcilePendingMoves({
+      pending: first,
+      allCards: [card],
+      sourceList: collList,
+      target: {
+        cardName: landed.name,
+        cardIds: [],
+        set: landed.set,
+        collectorNumber: landed.collectorNumber,
+        finish: landed.finish,
+        condition: landed.condition,
+      },
+      count: 1,
+      dest: deckList,
+      override,
+      newId,
+    })[0]!
+  }
+
+  test('a retargeted chain move keeps the printing it was queued with', () => {
+    expect(chainThroughCollection().dest).toEqual({
+      set: 'c19',
+      collectorNumber: '221',
+      finish: undefined,
+      condition: undefined,
+    })
+  })
+
+  test('an override wins for a retargeted chain move', () => {
+    const override: MoveDestPrinting = { set: 'pln', collectorNumber: '7', condition: 'LP' }
+    expect(chainThroughCollection(override).dest).toEqual(override)
   })
 })

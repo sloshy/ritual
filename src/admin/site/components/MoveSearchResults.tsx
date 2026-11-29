@@ -12,7 +12,7 @@ import { lookupPrintingCard } from '../../../card/printing-key'
 interface MoveSearchResultsProps {
   query: string
   results: CardGroup[]
-  /** Merged Scryfall card data (keyed by name and `set:collector_number`) for hover previews. */
+  /** The results' looked-up Scryfall cards (keyed by name and `set:collector_number`) for hover previews. */
   cards: Record<string, ScryfallCard | null>
   /** Resolve a list's display name from its type + slug. */
   listName: (type: CardGroup['listType'], slug: string) => string

@@ -15,6 +15,7 @@ import { applyChangeToDeck } from '../../changes/deck-changes'
 import { applyChangeToCollection } from '../../changes/collection-changes'
 import { applyChangeToWantedList } from '../../changes/wanted-changes'
 import type { MovePhysicalCard } from '../../card/card-index-types'
+import type { MoveCommitItem } from '../api/move'
 
 /** Identity of the card a pending move acts on (its printing at the source). */
 export type MoveCard = {
@@ -27,8 +28,15 @@ export type MoveCard = {
   cardId?: number
 }
 
-/** The chosen destination printing — equals the source printing unless it was resolved. */
-export type MoveDestPrinting = Pick<MoveCard, 'set' | 'collectorNumber' | 'finish' | 'condition'>
+/**
+ * The printing a move sends: the copy's own line tokens unless one was resolved.
+ * Picked from the commit item, so a destination field the route gains is
+ * considered where the item is built.
+ */
+export type MoveDestPrinting = Pick<
+  MoveCommitItem,
+  'set' | 'collectorNumber' | 'finish' | 'condition'
+>
 
 /**
  * One queued move. `from` is always the card's on-disk list; `to` is its current
@@ -168,7 +176,11 @@ export type ReconcileMoveParams = {
   /** How many copies to move (1..available). */
   count: number
   dest: ListInfo
-  /** Resolved destination printing (e.g. a printing chosen for a collection); defaults to the tile's. */
+  /**
+   * A resolved destination printing (e.g. one chosen for a collection). It
+   * replaces what every affected move sends; without it a fresh move sends its
+   * copy's own printing and a retargeted move keeps the one it was queued with.
+   */
   override?: MoveDestPrinting
   /** Generates a unique id for a newly-queued move. */
   newId: () => string
@@ -184,6 +196,12 @@ export type ReconcileMoveParams = {
  *
  * Remaining count is then satisfied by queueing fresh moves for not-yet-touched
  * physical copies. A move to the card's own list is a no-op (returns `pending`).
+ *
+ * The tile only finds the copies (`matchesTile`, `pendingMatchesTile`); it is
+ * never what a move sends. Without an `override`, a fresh move's `dest` is the
+ * copy's own printing from the card index (its line's tokens, absent ones
+ * absent), and a retargeted move keeps its `dest`, so a preview's resolved
+ * defaults never reach the server. With an `override`, both take it.
  */
 export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[] {
   const { pending, allCards, sourceList, target, count, dest, override, newId } = params
@@ -201,12 +219,6 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
 
   let remaining = Math.max(1, count)
   const next = [...pending]
-  const destPrinting: MoveDestPrinting = override ?? {
-    set: target.set,
-    collectorNumber: target.collectorNumber,
-    finish: target.finish,
-    condition: target.condition,
-  }
 
   // Reconcile already-queued copies first (cancel when returning to origin, else retarget).
   for (const m of chainMoves) {
@@ -216,7 +228,7 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
     if (destId === listIdentityKey(m.from)) {
       next.splice(idx, 1)
     } else {
-      next[idx] = { ...m, to: dest, dest: destPrinting }
+      next[idx] = { ...m, to: dest, dest: override ?? m.dest }
     }
     remaining--
   }
@@ -238,7 +250,12 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
         note: card.note,
         cardId: card.cardId,
       },
-      dest: destPrinting,
+      dest: override ?? {
+        set: card.set,
+        collectorNumber: card.collectorNumber,
+        finish: card.finish,
+        condition: card.condition,
+      },
     })
     remaining--
   }
