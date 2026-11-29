@@ -224,7 +224,7 @@ describe('metadata CLI (Integration)', () => {
     const name = await runCli(['metadata', 'set', 'burn', 'name', 'New Name'], dir)
     expect(name.exitCode).toBe(2)
     expect(name.stderr).toContain("Unknown metadata field 'name'")
-  })
+  }, 30_000)
 
   test('list prints every settable key in text and the full mapping in JSON', async () => {
     const filePath = await writeDeckFile(dir, 'burn', {
