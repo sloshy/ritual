@@ -27,7 +27,7 @@ import {
   type DeckLandingOptions,
 } from '../changes/deck-changes'
 import type { CardLabel } from '../card/card-labels'
-import { definedPrintingDetails, targetPinsPrinting } from './swap-printings/printing-fields'
+import { definedPrintingDetails } from './swap-printings/printing-fields'
 import type { ChosenPrinting, SwapMove, SwapTarget } from './swap-printings'
 import type { SwapFlatLine } from './swap-sources'
 import type { SwapWizardRequest } from './components/SwapPrintingsWizard'
@@ -74,6 +74,8 @@ function targetFromLine(
  * A deck's lines as wizard targets: every line becomes one target (its single
  * `&N` shared by all its copies), in section then line order. A line that
  * pins a printing can have it re-picked; a name-only line can be given one.
+ * A line without an id is left out: the editor does not edit such a line, and
+ * a move of it would be applied by name.
  */
 export function deckSwapTargets(
   deck: DeckData,
@@ -83,12 +85,17 @@ export function deckSwapTargets(
   const targets: SwapTarget[] = []
   for (const section of deck.sections) {
     for (const card of section.cards) {
-      const cardIds = card.cardId !== undefined ? [card.cardId] : []
+      if (card.cardId === undefined) continue
       const line: SwapFlatLine = { ...card, section: section.name }
       targets.push(
-        targetFromLine(line, cardIds, true, card.quantity, resolveTargetCard(cardData, line), [
-          movedCopyFromLine(card, listDefault),
-        ]),
+        targetFromLine(
+          line,
+          [card.cardId],
+          true,
+          card.quantity,
+          resolveTargetCard(cardData, line),
+          [movedCopyFromLine(card, listDefault)],
+        ),
       )
     }
   }
@@ -130,7 +137,8 @@ function flatGroupKey(entry: SwapFlatLine, card: ScryfallCard | null): string {
  * so identical copies — same name, printing, finish, language, condition and
  * section — fold into one target carrying every copy's `&N` (`quantity` is the
  * copy count), in first-occurrence order. Name-only entries fold per name the
- * same way.
+ * same way. An entry without an id is left out before grouping, as for
+ * {@link deckSwapTargets}, so a target's `quantity` is its `cardIds` count.
  */
 export function flatSwapTargets(
   entries: readonly SwapFlatLine[],
@@ -139,6 +147,7 @@ export function flatSwapTargets(
 ): SwapTarget[] {
   const groups = new Map<string, FlatTargetGroup>()
   for (const entry of entries) {
+    if (entry.cardId === undefined) continue
     const card = resolveTargetCard(cardData, entry)
     const key = flatGroupKey(entry, card)
     let group = groups.get(key)
@@ -147,10 +156,8 @@ export function flatSwapTargets(
       groups.set(key, group)
     }
     group.quantity += 1
-    if (entry.cardId !== undefined) {
-      group.cardIds.push(entry.cardId)
-      group.payloads.push(movedCopyFromLine(entry, listDefault))
-    }
+    group.cardIds.push(entry.cardId)
+    group.payloads.push(movedCopyFromLine(entry, listDefault))
   }
   return [...groups.values()].map((group) =>
     targetFromLine(group.line, group.cardIds, false, group.quantity, group.card, group.payloads),
@@ -158,37 +165,20 @@ export function flatSwapTargets(
 }
 
 /**
- * The {@link swapTargetKey}s of the targets a selection covers: a target whose
- * ids intersect the selection's, or — for a legacy line with no `&N` at all —
- * one naming the same card and printing as a selected tile.
+ * The {@link swapTargetKey}s of the targets a selection covers: every target
+ * whose ids intersect the selection's (every target has one: a line without
+ * an id is never a target).
  */
 export function preselectedKeysFor(
   targets: readonly SwapTarget[],
   selection: readonly CardContextInfo[],
 ): Set<string> {
-  const selectedIds = new Set<number>()
-  const selectedPrintings = new Set<string>()
-  for (const info of selection) {
-    for (const id of info.cardIds) selectedIds.add(id)
-    if (info.set && info.collectorNumber) {
-      selectedPrintings.add(namePrintingKey(info.cardName, info.set, info.collectorNumber))
-    }
-  }
+  const selectedIds = new Set(selection.flatMap((info) => info.cardIds))
   const keys = new Set<string>()
   for (const target of targets) {
-    const byId = target.cardIds.some((id) => selectedIds.has(id))
-    const byPrinting =
-      target.cardIds.length === 0 &&
-      targetPinsPrinting(target) &&
-      selectedPrintings.has(namePrintingKey(target.cardName, target.set, target.collectorNumber))
-    if (byId || byPrinting) keys.add(swapTargetKey(target))
+    if (target.cardIds.some((id) => selectedIds.has(id))) keys.add(swapTargetKey(target))
   }
   return keys
-}
-
-/** A card name plus its printing, the one spelling both sides of the selection match use. */
-function namePrintingKey(name: string, set: string, collectorNumber: string): string {
-  return `${name}|${printingKey(set, collectorNumber)}`
 }
 
 /** Which lines to open the wizard on: every pinned line, or the ones a selection names. */

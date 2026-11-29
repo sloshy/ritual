@@ -613,3 +613,75 @@ test.describe('Collection Editor — art confirmed after the save that gives its
     await expect(bolt.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
   })
 })
+
+test.describe('Collection Editor — a copy added on a removed card’s id', () => {
+  test('shows none of the removed card’s saved art', async ({ page }) => {
+    await gotoAdminDashboard(page)
+    const png = Buffer.from(TINY_PNG.slice(TINY_PNG.indexOf(',') + 1), 'base64')
+    await page.route('https://example.test/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: png }),
+    )
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'art-binder', name: 'Art Binder' }] },
+      { method: 'GET' },
+    )
+    // Sol Ring `&1` has saved art; Lightning Bolt `&2` has none.
+    const ring = collectionLoadBody('art-binder', 'hash-1', RING) as Record<string, unknown>
+    const [ringEntry] = ring.entries as Record<string, unknown>[]
+    await fulfillJson(page, '**/api/collection/art-binder', {
+      ...ring,
+      entries: [
+        ringEntry,
+        {
+          name: BOLT.name,
+          set: BOLT.set,
+          collectorNumber: BOLT.collector_number,
+          finish: 'nonfoil',
+          condition: 'NM',
+          price: 3,
+          fileOrder: 1,
+          section: 'Main',
+          cardId: 2,
+        },
+      ],
+      cards: { 'c21:263': RING, 'lea:161': BOLT },
+      printings: { [RING.name]: [RING], [BOLT.name]: [BOLT] },
+      customArt: { '1': { url: ART_URL } },
+      totalCount: 2,
+    })
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'art-binder')
+    const ringTile = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await expect(ringTile.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
+
+    // Removing Sol Ring frees `&1`; the next copy of Lightning Bolt draws it.
+    await ringTile.locator('.edit-btn-decrement').click()
+    await expect(ringTile).toHaveCount(0)
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await bolt.locator('.edit-btn-increment').click()
+
+    // Two copies, neither carrying the art Sol Ring's line had.
+    await expect(bolt).toHaveCount(2)
+    await expect(page.locator(`.card-item img[src="${ART_URL}"]`)).toHaveCount(0)
+
+    // The save that writes the copy under `&1` is followed by the art clear
+    // the model staged for it.
+    const artRequests = await recordArtRoute(page)
+    const saved = page.waitForResponse('**/api/collection/art-binder/save')
+    await fulfillJson(page, '**/api/collection/art-binder/save', {
+      success: true,
+      message: 'Saved',
+      contentHash: 'hash-2',
+      effects: [
+        { action: 'removed', cardId: 1, name: 'Sol Ring', quantity: 1 },
+        { action: 'added', cardId: 1, name: 'Lightning Bolt', quantity: 1 },
+      ],
+    })
+    await page.locator('.btn-save').click()
+    await saved
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect.poll(() => artRequests).toEqual([{ cardId: 1, art: null }])
+  })
+})

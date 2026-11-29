@@ -116,6 +116,16 @@ export const uiMessages = {
   'ui.editor.saveConflict': 'Content has been modified. Please reload to continue editing.',
   'ui.editor.saveFailed': 'Save failed',
   'ui.editor.saveRequestFailed': 'Failed to save changes',
+  'ui.editor.cardChanged':
+    'This card has changed since it was shown, so nothing was edited. If it keeps happening, save or reload the list.',
+  'ui.editor.lineHasNoId':
+    'This line has no id yet, so it cannot be edited here. Save any other change to this list and it will get one.',
+  'ui.editor.listChangedWhileOpen':
+    'The list changed while the dialog was open; the edit was not applied.',
+  'ui.editor.printingChangeNotApplied':
+    'The new printing was not applied: the card no longer takes the change as the list stands.',
+  'ui.editor.swapNotApplied':
+    'The swap was not applied: one of its moves no longer fits the list as it stands.',
   'ui.editor.saveDroppedRefused': {
     $plural: 'count',
     one: '{count} change no longer applied to the list and was dropped before saving.',

@@ -3,10 +3,10 @@ import { createMemo, type Accessor } from 'solid-js'
 import { withEntryArt, type CardArtRefs } from '../../editor/card-art-view'
 import {
   FlatListEditorShell,
-  type FlatEntry,
   type FlatListController,
   type FlatListEditorShellProps,
 } from '../../editor/flat-list-controller'
+import type { FlatEntry } from '../../editor/flat-entry'
 import type { SearchProvider } from '../../editor/search-provider'
 import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
 import type { CardContextInfo } from '../../list-view/card-context'

@@ -241,6 +241,26 @@ release changes a file format or a generated file, it ships the change as a
   with the session and comes back with the card, but is no longer exported or counted as a
   change. Loading changes while a save is in progress says it loaded nothing instead of
   reporting zero changes.
+- Editors: when a deck holds the same card on two lines, + and − act on the line you clicked
+  (they used to act on the first line of that name, and − could remove it outright); removing
+  every copy of a selected deck card, or moving it to another list, takes the copies the line
+  holds when you do it. In any list, a bulk action on a selected card that was removed since it
+  was selected does nothing, instead of editing another line of the same card. A move to another
+  list sends the printing each copy holds when you move it, and asks for a printing only when a
+  copy it moves has none and the destination is a collection (a copy that has one keeps its own);
+  a printing picked for a move that exists in a single language keeps that language. A line that
+  has no id yet (one added to the file by hand while the server runs) can no longer be edited onto
+  another line of the same card: the editor says the line has no id yet, and saving any other
+  change to the list gives it one (the editor then re-reads the list). Removing a copy you added no longer leaves an edit you
+  made to it on another copy of the same card. Making a card commander when it already is records
+  nothing. A copy added with + no longer shows custom
+  art that belonged to a card you removed. An edit confirmed in a dialog (tags, language,
+  labels, categories, a section or list move, a new printing, a section or category name) after
+  the editor opened another list, re-read this one, or saved with a card renumbered, is not
+  applied to whatever card now has that number; the editor says so each time, and a card menu
+  left open then closes. A category edit of a card you removed is no longer counted or saved
+  while the card is gone, and counts again when you add the card back in any printing. A batch
+  of printing swaps, or a printing change, that no longer fits the list is not applied in part.
 - In the admin editors, a save that also moved cards out of another list no longer drops the
   categories of a card this list still holds when the other list pruned that card's name.
   Custom art confirmed for a card the session added, after the save that wrote its line,

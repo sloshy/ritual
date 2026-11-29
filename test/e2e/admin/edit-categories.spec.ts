@@ -190,6 +190,77 @@ test.describe('Deck Editor — card categories', () => {
   })
 })
 
+test.describe('Deck Editor — categories of a removed card', () => {
+  const RING_CMR = makeMockScryfallCard({
+    id: 'ring-cmr',
+    name: 'Sol Ring',
+    cmc: 1,
+    type_line: 'Artifact',
+    prices: { usd: '1.00' },
+    set: 'cmr',
+    set_name: 'Commander Legends',
+    collector_number: '472',
+  })
+
+  test.beforeEach(async ({ page }) => {
+    await openCategoryDeck(page)
+  })
+
+  test('are not counted while the card is gone, and are sent once it is re-added', async ({
+    page,
+  }) => {
+    const saved = await captureSave(page)
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Sol Ring'] })
+    await fulfillJson(page, '**/api/card-printings*', {
+      success: true,
+      printings: [RING, RING_CMR],
+      complete: true,
+    })
+
+    const dialog = await openEditCategories(page, tile(page, 'Sol Ring'))
+    await dialog.locator('#categories-prompt-input').fill('Ramp')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // The card leaves: its category edit is not a pending change any more.
+    await tile(page, 'Sol Ring').locator('.edit-btn-decrement').click()
+    await expect(page.locator('.card-item').filter({ hasText: 'Sol Ring' })).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // Back in another printing: the edit counts again, and the save sends it.
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await expect(searchInput).toBeVisible({ timeout: 5_000 })
+    await searchInput.fill('Sol Ring')
+    await expect(page.locator('.search-result-item', { hasText: 'Sol Ring' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await page.locator('.printing-select-card', { hasText: 'CMR #472' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('3')
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.changes.length).toBe(3)
+    // In the order recorded; the re-add carries its printing.
+    expect(saved()!.changes).toMatchObject([
+      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp'] },
+      { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
+      { action: 'add', cardName: 'Sol Ring', set: 'cmr', collectorNumber: '472' },
+    ])
+  })
+
+  test('are not sent while the card is gone', async ({ page }) => {
+    const saved = await captureSave(page)
+    const dialog = await openEditCategories(page, tile(page, 'Sol Ring'))
+    await dialog.locator('#categories-prompt-input').fill('Ramp')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await tile(page, 'Sol Ring').locator('.edit-btn-decrement').click()
+    await expect(page.locator('.card-item').filter({ hasText: 'Sol Ring' })).toHaveCount(0)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.changes.length).toBe(1)
+    expect(saved()!.changes).toMatchObject([{ action: 'remove', cardName: 'Sol Ring', cardId: 1 }])
+  })
+})
+
 test.describe('Deck Editor — Manage categories', () => {
   test.beforeEach(async ({ page }) => {
     await openCategoryDeck(page)

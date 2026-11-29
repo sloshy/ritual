@@ -38,6 +38,7 @@ import {
   dormantChangeIds,
   foldedLineNames,
   poolAfterLines,
+  replayApply,
   replayedCategoriesOf,
   replayOver,
   replayStep,
@@ -94,9 +95,12 @@ export function beginSave<TData, TCardEntry>(
   ops: EditorModelOps<TData>,
 ): Step<TData, TCardEntry, BeginSaveOutcome<TData>> {
   if (state.saving) return { state, outcome: { kind: 'saving' } }
-  const checked = applyChangesCollectingMisses(state.baseline, state.log.changes, ops.applyChange, {
-    listLabels: state.listLabels,
-  })
+  const checked = applyChangesCollectingMisses(
+    state.baseline,
+    state.log.changes,
+    replayApply(ops),
+    { listLabels: state.listLabels },
+  )
   const refusedIds = new Set(checked.unmatched.map((item) => item.change.id))
   const dormant = dormantChangeIds(ops, checked.data, state.log.changes)
   const sent = state.log.changes.filter(
@@ -337,6 +341,16 @@ export function settledCategoryLog<TData, TCardEntry>(
     : { changes: [...kept.changes, ...appended], undoStack: kept.undoStack }
 }
 
+/**
+ * Whether `data` holds a line without an `&N`: more lines than lines carrying
+ * one (a number held twice counts each line).
+ */
+function holdsLineWithoutId<TData>(ops: EditorModelOps<TData>, data: TData): boolean {
+  let numbered = 0
+  for (const id of ops.cardNamesById(data).keys()) numbered += ops.namesWithId(data, id).length
+  return ops.cardNames(data).length > numbered
+}
+
 /** The commit's answer, as far as the model reads it. */
 export type SaveResult =
   | {
@@ -389,7 +403,9 @@ export type SettleSaveOutcome =
  * ({@link renumberingPlan}): the line in the new baseline, the still-pending
  * events naming its id and the art staged under it move to the new number.
  * The list still owes a re-read (`reloadOwed`) either way: the file may hold a
- * line this state does not know.
+ * line this state does not know. So does a landed save of a list holding a
+ * line without an id: the save gave it one, which this editor learns only by
+ * re-reading; it counts as a renumbering (`renumberings`) too.
  */
 export function settleSave<TData, TCardEntry>(
   state: EditorState<TData, TCardEntry>,
@@ -455,7 +471,17 @@ export function settleSave<TData, TCardEntry>(
   // The server renumbers a line only when two claimed one `&N`; the editor's
   // copy still holds the old number, and only a re-read with nothing pending
   // fixes it — so a renumbering with edits pending is owed to a later settle.
-  const owed = state.reloadOwed || result.effects.some((e) => e.previousCardId !== undefined)
+  // A save numbers every line it writes, so a line the sent list held without
+  // an id has one in the file now that this editor's copy lacks: that, too,
+  // only a re-read fixes.
+  const renumbered =
+    result.effects.some((e) => e.previousCardId !== undefined) ||
+    holdsLineWithoutId(ops, ticket.replayed)
+  const owed = state.reloadOwed || renumbered
+  // Every renumbering this editor follows counts, a still-pending line moved
+  // off a number the server gave another line (c → f, no `previousCardId`)
+  // included: an id held from before it may name another line now.
+  const followsRenumbering = plan.ids.size > 0 || renumbered
   const needsReload = owed && stillPending === 0
   const art = renumberStagedArt(settleArtAfterSave(state.art, plan.effects, artFlush), plan.ids)
   return {
@@ -476,6 +502,7 @@ export function settleSave<TData, TCardEntry>(
       contentHash: result.contentHash,
       hasSavedThisSession: true,
       reloadOwed: owed && !needsReload,
+      renumberings: state.renumberings + (followsRenumbering ? 1 : 0),
       art: stagedArtOnLines(art, ops.cardNamesById(replayed.data)).art,
     },
     outcome: {

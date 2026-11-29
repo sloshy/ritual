@@ -133,6 +133,26 @@ export const uiMeta = {
   'ui.editor.saveRequestFailed': {
     description: 'Error when the save request never reached the server (offline, dropped network).',
   },
+  'ui.editor.cardChanged': {
+    description:
+      'Error shown in the list editor when a click on one card (the + or − stepper, the foil toggle, setting or unsetting a commander) changed nothing because that card is no longer in the list as it was shown, for example after an undo or another edit took its line away. Nothing was changed.',
+  },
+  'ui.editor.lineHasNoId': {
+    description:
+      'Error shown in the list editor when the user clicks a card (+, −, foil, commander, or a menu item such as tags, language, label, a section or list move, a printing change) whose line in the list file has no id yet, so it cannot be edited; this happens only for a line added to the file by hand while the server runs. "id" is the line\'s internal number in the file, which the user never sees: translate it as a plain word for "identifier" or "number", not as a visible label. Saving any other change gives the line its id, and the editor then re-reads the list.',
+  },
+  'ui.editor.listChangedWhileOpen': {
+    description:
+      'Error shown in the list editor when a dialog opened on a card (tags, language, labels, categories, a section or list move, a printing change, a section or category name) is confirmed after the list on screen changed: another list was opened, or a save renumbered the cards. Nothing was changed.',
+  },
+  'ui.editor.printingChangeNotApplied': {
+    description:
+      'Error shown in the list editor when a printing picked in "Change Printing…" cannot be applied to the card as the list stands (one of its steps was refused). The change is all-or-nothing, so the card keeps its printing.',
+  },
+  'ui.editor.swapNotApplied': {
+    description:
+      'Error shown in the list editor when the "Swap Printings" wizard applies its planned swaps and one of them no longer applies to the list (a card it moves is gone, say). "The swap" names the whole set of swaps the wizard applies at once; it is all-or-nothing, so none was applied.',
+  },
   'ui.editor.addCard': {
     description:
       'The editor action bar\'s primary button. The leading "+" is part of the label, not an icon.',

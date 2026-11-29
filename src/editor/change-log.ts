@@ -3,12 +3,6 @@
  * value. Every function takes a log and returns the next one; nothing here
  * writes to a log it was given. The editor model (`editor-model.ts`) keeps the
  * log beside the data it describes.
- *
- * The gone-card category fold ({@link foldGoneCardCategories}, an entry's
- * `displacedChanges` and `revivedChanges`) is the `useCardChanges` shell's
- * path, for the hosts that call it. The editor model never folds: it keeps a
- * gone card's `set-categories` in the pending list, dormant, so those fields
- * are never set on a model state.
  */
 
 import type { ArtRestore } from './pending-art'
@@ -20,9 +14,7 @@ import {
   type ConsolidateResult,
   areOppositeChanges,
   createChangeId,
-  isSetCategoriesFor,
 } from '../changes/change-event'
-import { foldCategoryCardName } from '../card/card-categories'
 
 /**
  * Stores enough context to fully reverse a single user action.
@@ -35,23 +27,6 @@ export type UndoEntry<T = unknown> = {
   cancelledChange: ChangeEvent | null
   removedCardData?: T
   /**
-   * `set-categories` events folded out of the pending list because this
-   * operation took the last line of their card's name — the web half of the
-   * CLI's `FoldOptions.goneCardName` (`src/commands/session/edit-undo.ts`).
-   * Restored verbatim when this entry is undone. Set only by the shell's fold
-   * ({@link foldGoneCardCategories}); the editor model keeps such events
-   * pending, dormant.
-   */
-  displacedChanges?: ChangeEvent[]
-  /**
-   * The events this operation brought back into the pending list from the
-   * displaced changes of the change it cancelled (a re-add that cancels a
-   * removal brings back what the removal folded). Undoing this entry takes
-   * them out again and files them back on that change's entry. The shell's
-   * path only, as for `displacedChanges`.
-   */
-  revivedChanges?: ChangeEvent[]
-  /**
    * The staged custom art this operation changed, before and after (an Add
    * Card copy's art; see `addCardArtPlan`). Undo puts back exactly that.
    */
@@ -61,7 +36,7 @@ export type UndoEntry<T = unknown> = {
    * pending list when this operation took it out, so undo puts it back in
    * front of that neighbour rather than at the end. Absent when it was last.
    * A neighbour rather than an index: other steps reshape the list in between
-   * (a category fold, a replay's drop), and an index would drift.
+   * (a replay's drop), and an index would drift.
    */
   cancelledBefore?: string
 }
@@ -98,13 +73,7 @@ export const NO_FROZEN_CHANGES: ReadonlySet<string> = Object.freeze(new Set<stri
  * Append `input` (stamped with an id and timestamp), or remove the pending
  * opposite instead (`areOppositeChanges`). Either way one undo entry is pushed,
  * naming both halves. A change whose id is in `frozen` (one a save is sending)
- * is never taken out: an opposite of it is appended like any other edit. A
- * cancelled change whose own undo entry holds displaced events (a removal that
- * folded its card's `set-categories` on the shell's path) gives them back:
- * they return to the pending list where the cancelled change stood, and leave
- * that entry (`revivedChanges`). Known gap on that path: they come back after
- * anything recorded between them and the removal (a category rename), not
- * before it. The editor model never folds, so its entries hold none.
+ * is never taken out: an opposite of it is appended like any other edit.
  */
 export function recordChange<T>(
   log: ChangeLog<T>,
@@ -126,39 +95,21 @@ export function recordChange<T>(
       entry,
     }
   }
-  const ownerIndex = log.undoStack.findLastIndex(
-    (existing) => existing.addedChange?.id === cancelled.id,
-  )
-  const owner = log.undoStack[ownerIndex]
-  const revived = owner?.displacedChanges ?? []
   const entry: UndoEntry<T> = {
     addedChange: null,
     cancelledChange: cancelled,
     removedCardData,
     ...neighbourAfter(log.changes, oppositeIndex),
-    ...(revived.length > 0 ? { revivedChanges: revived } : {}),
   }
-  const undoStack =
-    owner === undefined || revived.length === 0
-      ? log.undoStack
-      : log.undoStack.with(ownerIndex, withoutDisplaced(owner))
   return {
     kind: 'cancelled',
     cancelled,
     log: {
-      changes: log.changes
-        .filter((_, index) => index !== oppositeIndex)
-        .toSpliced(oppositeIndex, 0, ...revived),
-      undoStack: [...undoStack, entry],
+      changes: log.changes.filter((_, index) => index !== oppositeIndex),
+      undoStack: [...log.undoStack, entry],
     },
     entry,
   }
-}
-
-/** `entry` without its displaced changes ("absent means none"). */
-function withoutDisplaced<T>(entry: UndoEntry<T>): UndoEntry<T> {
-  const { displacedChanges: _displaced, ...rest } = entry
-  return rest
 }
 
 /** `cancelledBefore` for the event at `index` of `changes`: the id of the one after it, when there is one. */
@@ -335,36 +286,15 @@ export function recordTagEdit<T>(
 
 /**
  * Pop the last entry and put the pending list back as it was before it: its
- * added change leaves, its revived changes leave and are filed back on the
- * entry of the change it cancelled, its cancelled change returns in front of
- * the event that followed it (`cancelledBefore`; appended when the entry names
- * none or that event is no longer pending), and any displaced changes return,
- * appended: undo is last-in-first-out, so nothing recorded after this entry is
- * still pending. Known gap on the shell's path, the only one that folds: they
- * come back after anything recorded between them and this entry's change (a
- * category rename), not before it. Null when the stack is empty.
+ * added change leaves, and its cancelled change returns in front of the event
+ * that followed it (`cancelledBefore`; appended when the entry names none or
+ * that event is no longer pending). Null when the stack is empty.
  */
 export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
   const entry = log.undoStack.at(-1)
   if (entry === undefined) return null
   const added = entry.addedChange
-  const revivedIds = new Set((entry.revivedChanges ?? []).map((change) => change.id))
-  let changes: readonly ChangeEvent[] = log.changes.filter(
-    (change) => change.id !== added?.id && !revivedIds.has(change.id),
-  )
-  let undoStack = log.undoStack.slice(0, -1)
-  const cancelledId = entry.cancelledChange?.id
-  const ownerIndex =
-    entry.revivedChanges === undefined
-      ? -1
-      : undoStack.findLastIndex((existing) => existing.addedChange?.id === cancelledId)
-  const owner = undoStack[ownerIndex]
-  if (owner !== undefined && entry.revivedChanges !== undefined) {
-    undoStack = undoStack.with(ownerIndex, {
-      ...owner,
-      displacedChanges: [...(owner.displacedChanges ?? []), ...entry.revivedChanges],
-    })
-  }
+  let changes: readonly ChangeEvent[] = log.changes.filter((change) => change.id !== added?.id)
   if (entry.cancelledChange !== null) {
     const before = entry.cancelledBefore
     const neighbour = before === undefined ? -1 : changes.findIndex((c) => c.id === before)
@@ -374,16 +304,13 @@ export function popUndo<T>(log: ChangeLog<T>): Recorded<T> | null {
       entry.cancelledChange,
     )
   }
-  if (entry.displacedChanges !== undefined) changes = [...changes, ...entry.displacedChanges]
-  return { log: { changes, undoStack }, entry }
+  return { log: { changes, undoStack: log.undoStack.slice(0, -1) }, entry }
 }
 
 /**
  * Drop pending changes by id — the ones a replay could not apply, or a landed
  * save's still-dormant category events. Undo entries naming a dropped change
- * in either slot go with it, and a dropped change is taken out of every
- * entry's displaced and revived changes (set on the shell's path only).
- * Returns `log` itself for an empty set.
+ * in either slot go with it. Returns `log` itself for an empty set.
  */
 export function dropChanges<T>(log: ChangeLog<T>, changeIds: ReadonlySet<string>): ChangeLog<T> {
   if (changeIds.size === 0) return log
@@ -391,70 +318,12 @@ export function dropChanges<T>(log: ChangeLog<T>, changeIds: ReadonlySet<string>
   // Both sides: undoing an entry re-adds its `cancelledChange`, so an entry
   // naming a dropped change on either side would resurrect one the engine
   // refused.
-  const undoStack = log.undoStack
-    .filter(
-      (entry) =>
-        (entry.addedChange === null || !changeIds.has(entry.addedChange.id)) &&
-        (entry.cancelledChange === null || !changeIds.has(entry.cancelledChange.id)),
-    )
-    // A folded `set-categories` sits outside those two slots, so it would slip
-    // past the filter and be re-added by an undo. An entry is never dropped for
-    // its displaced half — the removal it belongs to is still undoable.
-    .map((entry) =>
-      withoutChangesIn(
-        withoutChangesIn(entry, 'displacedChanges', changeIds),
-        'revivedChanges',
-        changeIds,
-      ),
-    )
+  const undoStack = log.undoStack.filter(
+    (entry) =>
+      (entry.addedChange === null || !changeIds.has(entry.addedChange.id)) &&
+      (entry.cancelledChange === null || !changeIds.has(entry.cancelledChange.id)),
+  )
   return { changes, undoStack }
-}
-
-/** `entry` with the changes in `changeIds` taken out of one of its event lists. */
-function withoutChangesIn<T>(
-  entry: UndoEntry<T>,
-  key: 'displacedChanges' | 'revivedChanges',
-  changeIds: ReadonlySet<string>,
-): UndoEntry<T> {
-  const list = entry[key]
-  if (list === undefined) return entry
-  const kept = list.filter((change) => !changeIds.has(change.id))
-  if (kept.length === list.length) return entry
-  const next: UndoEntry<T> = { ...entry }
-  // An entry whose events were all dropped keeps no empty array: "absent
-  // means none" is the shape every reader assumes.
-  if (kept.length > 0) next[key] = kept
-  else delete next[key]
-  return next
-}
-
-/**
- * The `useCardChanges` shell's path: fold the pending `set-categories` events
- * for `cardName` out of the pending list, attaching them to the last undo
- * entry — the removal or move that took the list's last line of that name.
- * The editor model never calls it: it keeps those events pending, dormant. A
- * `set-categories` carries no `cardId`, so an id-keyed cancel can never reach
- * it. With no entry to attach to, the events still leave (the card is gone);
- * they simply cannot be restored. Returns `log` itself when nothing matches.
- */
-export function foldGoneCardCategories<T>(log: ChangeLog<T>, cardName: string): ChangeLog<T> {
-  const key = foldCategoryCardName(cardName)
-  const displaced: ChangeEvent[] = []
-  const kept: ChangeEvent[] = []
-  for (const change of log.changes) {
-    if (isSetCategoriesFor(change, key)) displaced.push(change)
-    else kept.push(change)
-  }
-  if (displaced.length === 0) return log
-  const last = log.undoStack.at(-1)
-  if (last === undefined) return { changes: kept, undoStack: log.undoStack }
-  // Merged, not replaced: an entry restores everything folded onto it, so a
-  // gesture that takes the last line of two names keeps both.
-  const merged: UndoEntry<T> = {
-    ...last,
-    displacedChanges: [...(last.displacedChanges ?? []), ...displaced],
-  }
-  return { changes: kept, undoStack: [...log.undoStack.slice(0, -1), merged] }
 }
 
 /**

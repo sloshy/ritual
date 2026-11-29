@@ -135,7 +135,6 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
     initialSlug: props.initialSlug,
     applyChange: applyChangeToCollection,
     printingOf: collectionPrintingOf,
-    listLabels,
   })
   useSlugSync(ctrl.editor.slug, props)
 

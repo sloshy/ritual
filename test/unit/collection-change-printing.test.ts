@@ -57,6 +57,17 @@ describe('applyCollectionChangePrinting', () => {
     ])
   })
 
+  test('a tile without ids answers false and records nothing', () => {
+    const tx = createEditTransaction(binder(), FLAT)
+    const landed = applyCollectionChangePrinting(tx, {
+      target: { ...TILE, cardIds: [] },
+      count: 1,
+      options: { set: 'lea', collectorNumber: '270', condition: 'NM' },
+    })
+    expect(landed).toBe(false)
+    expect(tx.changes).toEqual([])
+  })
+
   test('a count above the group retargets the whole group and no more', () => {
     const tx = createEditTransaction(binder(), FLAT)
     applyCollectionChangePrinting(tx, {

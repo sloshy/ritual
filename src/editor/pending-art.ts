@@ -3,7 +3,6 @@ import type { CardArtRefs } from './card-art-view'
 import type { SaveEffect } from '../changes/save-effects'
 import type { EntryWithCardId } from '../card/card-id'
 import type { CopyModel } from './copy-model'
-import type { UndoEntry } from './change-log'
 
 /**
  * Custom art an editor holds until the list it belongs to has been saved.
@@ -320,56 +319,6 @@ export type StagedArt = CardArtRef | null | undefined
  * the id still holds `after`.
  */
 export type ArtRestore = { cardId: number; before: StagedArt; after: StagedArt }
-
-/**
- * The `&N` an undo entry's step took off the lines: its recorded `remove` or
- * `move-from`, the line a recorded `move-to` replaces under another id (a deck
- * swap splitting a name-only line drains it copy by copy, so the last such
- * entry is the one that empties it), or the pending `add` / `move-to` it
- * cancelled. Undefined when the step took no line away under an id.
- */
-function idRemovedBy(entry: UndoEntry<unknown>): number | undefined {
-  const added = entry.addedChange
-  if ((added?.action === 'remove' || added?.action === 'move-from') && added.cardId !== undefined) {
-    return added.cardId
-  }
-  if (
-    added?.action === 'move-to' &&
-    added.replacesCardId !== undefined &&
-    added.replacesCardId !== added.cardId
-  ) {
-    return added.replacesCardId
-  }
-  const cancelled = entry.cancelledChange
-  if (
-    (cancelled?.action === 'add' || cancelled?.action === 'move-to') &&
-    cancelled.cardId !== undefined
-  ) {
-    return cancelled.cardId
-  }
-  return undefined
-}
-
-/**
- * `undoStack` with each restore filed on the entry whose step took its id off
- * the lines — the last such entry — or, when none names it, on the last entry:
- * undoing that step brings the line back, and its staged art with it. The
- * stack itself when there is nothing to file or no entry to file it on.
- */
-export function fileArtRestoresByRemoval<T>(
-  undoStack: readonly UndoEntry<T>[],
-  restores: readonly ArtRestore[],
-): readonly UndoEntry<T>[] {
-  if (restores.length === 0 || undoStack.length === 0) return undoStack
-  const filed = [...undoStack]
-  for (const restore of restores) {
-    const owner = filed.findLastIndex((entry) => idRemovedBy(entry) === restore.cardId)
-    const at = owner === -1 ? filed.length - 1 : owner
-    const entry = filed[at] as UndoEntry<T>
-    filed[at] = { ...entry, artRestores: [...(entry.artRestores ?? []), restore] }
-  }
-  return filed
-}
 
 /**
  * The edits that undo an action's art: each id it touched goes back to what it

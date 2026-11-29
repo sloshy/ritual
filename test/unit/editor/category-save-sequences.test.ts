@@ -62,12 +62,12 @@ const GESTURES: readonly Gesture[] = [
       step(s, (tx) => {
         const line = tx.data.find((entry) => entry.name === X)
         if (line === undefined) return false
-        const { set, collectorNumber, finish, condition, cardId, fileOrder } = line
+        const { set, collectorNumber, finish, condition, cardId } = line
         return (
           tx.removeCard(
             X,
             { set, collectorNumber, finish, condition, cardId },
-            { apply: { action: 'remove', cardName: X, cardId, fileOrder }, removedCardData: line },
+            { removedCardData: line },
           ).kind !== 'refused'
         )
       }),

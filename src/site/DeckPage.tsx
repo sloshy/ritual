@@ -126,8 +126,8 @@ export interface DeckPageProps extends SellModeProps, ListPageCommonProps {
   slug: string
   primerOpen?: boolean
   sectionId?: string
-  onCardIncrement?: (cardName: string) => void
-  onCardDecrement?: (cardName: string) => void
+  onCardIncrement?: (cardName: string, cardId: number | undefined) => void
+  onCardDecrement?: (cardName: string, cardId: number | undefined) => void
   /** When provided (edit mode), enables bulk edit actions in the multi-select menu. */
   bulkEdit?: DeckBulkEditBundle
 }
@@ -604,8 +604,12 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         currency={props.currency}
         cardId={entryAt()?.cardId}
         editMode={props.editMode}
-        onIncrement={props.editMode ? () => props.onCardIncrement?.(c.name) : undefined}
-        onDecrement={props.editMode ? () => props.onCardDecrement?.(c.name) : undefined}
+        onIncrement={
+          props.editMode ? () => props.onCardIncrement?.(c.name, entryAt()?.cardId) : undefined
+        }
+        onDecrement={
+          props.editMode ? () => props.onCardDecrement?.(c.name, entryAt()?.cardId) : undefined
+        }
         onContextMenu={
           props.editMode
             ? (rect) => props.onCardContextMenu?.(contextInfo(), rect)

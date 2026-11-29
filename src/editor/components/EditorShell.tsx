@@ -215,7 +215,7 @@ export function EditorShell<TData, TCardEntry>(
       {/* Changes dialog */}
       <ChangesDialog
         open={editor.dialogs.showChanges()}
-        changes={editor.changes.changes()}
+        changes={editor.liveChanges()}
         cards={props.cardData.cards}
         printings={props.cardData.printings}
         symbolMap={props.cardData.symbolMap}
@@ -226,7 +226,7 @@ export function EditorShell<TData, TCardEntry>(
       {/* Discard confirm dialog */}
       <DiscardConfirmDialog
         open={editor.dialogs.showDiscard()}
-        changes={editor.changes.changes()}
+        changes={editor.liveChanges()}
         onConfirm={editor.handleDiscard}
         onCancel={editor.handleCancelDiscard}
       />
@@ -278,8 +278,8 @@ export function EditorShell<TData, TCardEntry>(
       {/* Action bar */}
       <Show when={editor.isDataReady()}>
         <EditorActionBar
-          changeCount={editor.changes.changeCount()}
-          canUndo={editor.changes.canUndo()}
+          changeCount={editor.changeCount()}
+          canUndo={editor.canUndo()}
           saving={editor.status.saving}
           defaults={props.defaults}
           sections={editor.sectionInfo()}

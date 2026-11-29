@@ -4,7 +4,7 @@ import {
   type PrintingTuple,
 } from '../changes/change-event'
 import type { CardContextInfo } from '../list-view/card-context'
-import { printingOf } from '../list-view/printing-prompt'
+import { printingOf } from '../list-view/printing-of'
 
 /** The printing a change-printing action moves a tile from and to. */
 export type PrintingRetarget = {

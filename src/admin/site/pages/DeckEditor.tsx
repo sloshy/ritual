@@ -143,7 +143,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   // the filter menu's option memos stay warm) across re-renders.
   const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
 
-  const ctrl = useDeckEditController(buildConfig, props.initialSlug, listLabels)
+  const ctrl = useDeckEditController(buildConfig, props.initialSlug)
   useSlugSync(ctrl.editor.slug, props)
 
   return (

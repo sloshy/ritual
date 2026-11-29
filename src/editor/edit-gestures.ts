@@ -10,12 +10,14 @@ import type { CardArtRef } from '../list/card-art'
 import { orderedCategoryEntries, removeCategoryFromRecord } from '../list/card-categories-record'
 import { hasCardCategory, withoutCardCategory, type CardCategory } from '../card/card-categories'
 import type { LabelOverride } from '../card/card-labels'
+import type { CardLanguage } from '../card/card-language'
+import type { CardTag } from '../card/card-tags'
 import type { MissReason } from '../changes/apply-batch'
 import type { CardPrintingOptions, ChangeEvent } from '../changes/change-event'
 import type { CardContextInfo } from '../list-view/card-context'
 import { categoryManagerOrder, categoryRenameError } from './category-edits'
 import type { EditTransaction } from './edit-transaction'
-import type { EventOutcome, LatestOutcome } from './editor-model'
+import { NO_LINE, type EventOutcome, type LatestOutcome } from './editor-model'
 import { addCardArtPlan, type AddedCopyOutcome } from './pending-art'
 import {
   canonicalSection,
@@ -30,6 +32,8 @@ export type AddCopiesInput = {
   /** Set code already lowercased by the caller. */
   printing: CardPrintingOptions
   labels?: LabelOverride
+  /** The tags every copy lands with (another copy of a tagged entry is tagged alike). */
+  tags?: CardTag[]
   art: CardArtRef | null
   copies: number
 }
@@ -65,17 +69,20 @@ export function addCopies<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
   input: AddCopiesInput,
 ): AddCopiesOutcome {
-  const { cardName, printing, labels } = input
+  const { cardName, printing, labels, tags } = input
   const mergeTarget =
-    tx.ops.mergeLine?.(tx.data, { action: 'add', cardName, ...printing, labels }, tx.listLabels) ??
-    null
+    tx.ops.mergeLine?.(
+      tx.data,
+      { action: 'add', cardName, ...printing, labels, tags },
+      tx.listLabels,
+    ) ?? null
   const shares = tx.ops.copyModel === 'quantity'
   let sharedId = !shares ? undefined : mergeTarget ? mergeTarget.cardId : tx.allocateId()
   const copies: AddedCopyOutcome[] = []
   const changeIds: string[] = []
   for (let i = 0; i < input.copies; i++) {
     const cardId = shares ? sharedId : tx.allocateId()
-    const outcome = tx.addCard(cardName, { ...printing, cardId, labels })
+    const outcome = tx.addCard(cardName, { ...printing, cardId, labels, tags })
     if (outcome.kind === 'refused') break
     if (outcome.kind === 'cancelled') {
       const survivorId = survivorOf(outcome.cancelled)
@@ -94,15 +101,62 @@ export function addCopies<TData, TCardEntry>(
   return { copies }
 }
 
-/** Toggle a card's foil: foil or etched becomes nonfoil, anything else becomes foil. */
+/** A line as {@link lineOfTile} reads it: its card name and its `&N`, when it has one. */
+export type TileLine = { readonly name: string; readonly cardId?: number }
+
+/**
+ * The line a tile names: the one carrying the tile's `&N` under its card
+ * name. The editor does not edit a line that has no id (every event for it
+ * would be addressed by name, and by name an edit can reach another line of
+ * the same card, on screen and in the server's replay), so a tile without an
+ * id names none, and every gesture refuses on that.
+ */
+export function lineOfTile<L extends TileLine>(
+  lines: readonly L[],
+  cardName: string,
+  cardId: number | undefined,
+): L | undefined {
+  if (cardId === undefined) return undefined
+  return lines.find((line) => line.cardId === cardId && line.name === cardName)
+}
+
+/** One line a per-line edit targets: its card name and its `&N` (none for a line without one). */
+export type LineTarget = { cardName: string; cardId: number | undefined }
+
+/**
+ * Set each targeted line's language. A target without an id is refused (the
+ * editor does not edit such a line). Returns how many targets were refused.
+ */
+export function setLanguageOn<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  targets: readonly LineTarget[],
+  language: CardLanguage,
+): number {
+  let refused = 0
+  for (const { cardName, cardId } of targets) {
+    if (cardId === undefined || tx.setLanguage(cardName, language, cardId).kind === 'refused') {
+      refused++
+    }
+  }
+  return refused
+}
+
+/**
+ * Toggle a card's foil: foil or etched becomes nonfoil, anything else becomes
+ * foil. Refused (`NO_LINE`) for a tile without an id.
+ */
 export function toggleFoil<TData, TCardEntry>(
   tx: EditTransaction<TData, TCardEntry>,
   cardName: string,
   cardId: number | undefined,
 ): LatestOutcome {
-  const id = cardId ?? tx.ops.findCardId(tx.data, cardName)
-  const current = tx.ops.findFinish(tx.data, cardName, id)
-  return tx.setFinish(cardName, current === 'foil' || current === 'etched' ? 'nonfoil' : 'foil', id)
+  if (cardId === undefined) return NO_LINE
+  const current = tx.ops.findFinish(tx.data, cardName, cardId)
+  return tx.setFinish(
+    cardName,
+    current === 'foil' || current === 'etched' ? 'nonfoil' : 'foil',
+    cardId,
+  )
 }
 
 /** Why a gesture made no change: what the user typed, the list's state, or the engine. */
@@ -203,8 +257,14 @@ export function moveCardsToSection<TData, TCardEntry>(
   }
   let refusedMoves = 0
   for (const target of targets) {
-    const moved = tx.setSection(target.cardName, destination, target.cardIds[0])
-    if (moved.kind === 'refused') refusedMoves++
+    // A tile without an id is not edited: its move is refused.
+    const [cardId] = target.cardIds
+    if (
+      cardId === undefined ||
+      tx.setSection(target.cardName, destination, cardId).kind === 'refused'
+    ) {
+      refusedMoves++
+    }
   }
   return { kind: 'done', section: destination, refusedMoves }
 }

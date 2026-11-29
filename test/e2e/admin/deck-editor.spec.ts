@@ -16,6 +16,47 @@ import {
 } from '../helpers/mock-admin'
 import { disableSearchDebounce } from '../helpers/search-modal'
 import { holdRoute } from '../helpers/hold'
+import { openSelectionMenu, selectTile } from '../helpers/list-ui'
+import { apiMessage } from '../../../src/api/result'
+import type { ListSaveResponse } from '../../../src/admin/api/list-save'
+import type { SaveEffect } from '../../../src/changes/save-effects'
+
+const BOLT_LEA = makeMockScryfallCard({
+  id: 'bolt-lea',
+  name: 'Lightning Bolt',
+  cmc: 1,
+  type_line: 'Instant',
+  set: 'lea',
+  set_name: 'Limited Edition Alpha',
+  collector_number: '161',
+})
+const BOLT_M10 = makeMockScryfallCard({
+  id: 'bolt-m10',
+  name: 'Lightning Bolt',
+  cmc: 1,
+  type_line: 'Instant',
+  set: 'm10',
+  set_name: 'Magic 2010',
+  collector_number: '146',
+})
+const RING_C21 = makeMockScryfallCard({
+  id: 'ring-c21',
+  name: 'Sol Ring',
+  cmc: 1,
+  type_line: 'Artifact',
+  set: 'c21',
+  set_name: 'Commander 2021',
+  collector_number: '263',
+})
+const STUDY_C21 = makeMockScryfallCard({
+  id: 'study-c21',
+  name: 'Rhystic Study',
+  cmc: 3,
+  type_line: 'Enchantment',
+  set: 'c21',
+  set_name: 'Commander 2021',
+  collector_number: '264',
+})
 
 /**
  * Open the deck editor on a mocked deck. Any other routes a test mocks are
@@ -343,22 +384,12 @@ test.describe('Deck Editor Page', () => {
   })
 
   test.describe('a list that fails to load', () => {
-    const BOLT = makeMockScryfallCard({
-      id: 'bolt-lea',
-      name: 'Lightning Bolt',
-      cmc: 1,
-      type_line: 'Instant',
-      set: 'lea',
-      set_name: 'Limited Edition Alpha',
-      collector_number: '161',
-    })
-
     test('the previous list is neither shown nor saved as it', async ({ page }) => {
       await mockDeckEditorLoad(page, {
         slug: 'load-a',
         name: 'Load A',
         cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
-        printings: { 'Lightning Bolt': [BOLT] },
+        printings: { 'Lightning Bolt': [BOLT_LEA] },
         extra: { contentHash: 'hash-a' },
       })
       await fulfillJson(
@@ -380,7 +411,7 @@ test.describe('Deck Editor Page', () => {
       await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
       await fulfillJson(page, '**/api/card-printings*', {
         success: true,
-        printings: [BOLT],
+        printings: [BOLT_LEA],
         complete: true,
       })
       await gotoAdminDashboard(page)
@@ -408,15 +439,6 @@ test.describe('Deck Editor Page', () => {
   })
 
   test.describe('add card — a copy that merges onto a line', () => {
-    const BOLT = makeMockScryfallCard({
-      id: 'bolt-lea',
-      name: 'Lightning Bolt',
-      cmc: 1,
-      type_line: 'Instant',
-      set: 'lea',
-      set_name: 'Limited Edition Alpha',
-      collector_number: '161',
-    })
     const COUNTERSPELL = makeMockScryfallCard({
       id: 'counterspell-lea',
       name: 'Counterspell',
@@ -433,7 +455,7 @@ test.describe('Deck Editor Page', () => {
       await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
       await fulfillJson(page, '**/api/card-printings*', {
         success: true,
-        printings: [BOLT],
+        printings: [BOLT_LEA],
         complete: true,
       })
       await openMockedDeck(page, {
@@ -445,7 +467,7 @@ test.describe('Deck Editor Page', () => {
           { quantity: 1, name: 'Lightning Bolt', cardId: 1 },
           { quantity: 1, name: 'Counterspell', cardId: 2 },
         ],
-        printings: { 'Lightning Bolt': [BOLT], Counterspell: [COUNTERSPELL] },
+        printings: { 'Lightning Bolt': [BOLT_LEA], Counterspell: [COUNTERSPELL] },
         extra: { contentHash: 'hash-1' },
       })
     })
@@ -504,18 +526,9 @@ test.describe('Deck Editor Page', () => {
     })
 
     test('in sell mode, an added printing is quoted', async ({ page }) => {
-      const BOLT_M10 = makeMockScryfallCard({
-        id: 'bolt-m10',
-        name: 'Lightning Bolt',
-        cmc: 1,
-        type_line: 'Instant',
-        set: 'm10',
-        set_name: 'Magic 2010',
-        collector_number: '146',
-      })
       await fulfillJson(page, '**/api/card-printings*', {
         success: true,
-        printings: [BOLT, BOLT_M10],
+        printings: [BOLT_LEA, BOLT_M10],
         complete: true,
       })
       await mockBuylistApi(page)
@@ -650,16 +663,6 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
 })
 
 test.describe('Deck Editor — a save that answers after switching decks', () => {
-  const RING = makeMockScryfallCard({
-    id: 'ring-c21',
-    name: 'Sol Ring',
-    cmc: 1,
-    type_line: 'Artifact',
-    set: 'c21',
-    set_name: 'Commander 2021',
-    collector_number: '263',
-  })
-
   test('shows nothing of it on the deck now open', async ({ page }) => {
     await disableSearchDebounce(page)
     await gotoAdminDashboard(page)
@@ -700,8 +703,8 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
             },
           ],
         },
-        cards: { 'Sol Ring': RING },
-        printings: { 'Sol Ring': [RING] },
+        cards: { 'Sol Ring': RING_C21 },
+        printings: { 'Sol Ring': [RING_C21] },
         lowestPriceCards: {},
         lowestPriceCardsEur: {},
         lowestPriceCardsTix: {},
@@ -735,5 +738,234 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
     await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+})
+
+test.describe('Deck Editor — a card on two lines', () => {
+  /** One save request's events, as far as these tests read them. */
+  type SavedStep = { action: string; cardName: string; cardId?: number }
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await openMockedDeck(page, {
+      slug: 'two-bolts',
+      name: 'Two Bolts',
+      // The same card twice: `&1` ×1 in LEA, `&2` ×2 in M10.
+      cards: [
+        { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+        { quantity: 2, name: 'Lightning Bolt', set: 'm10', collectorNumber: '146', cardId: 2 },
+      ],
+      printings: { 'Lightning Bolt': [BOLT_LEA, BOLT_M10] },
+      extra: { contentHash: 'hash-1' },
+    })
+  })
+
+  /** The tile of the `&2` line: the one showing two copies. */
+  const secondLine = (page: Page) =>
+    page.locator('.card-item').filter({ has: page.locator('.qty-badge', { hasText: '2x' }) })
+
+  test('+ on the second line adds to that line', async ({ page }) => {
+    const saved = await captureDeckSaves<SavedStep>(page, 'two-bolts')
+    await secondLine(page).locator('.edit-btn-increment').click()
+    await expect(page.locator('.card-item .qty-badge', { hasText: '3x' })).toHaveCount(1)
+    await expect(page.locator('.card-item')).toHaveCount(2)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.length).toBe(1)
+    expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 2 })
+  })
+
+  test('− on the second line takes a copy off that line, leaving the first alone', async ({
+    page,
+  }) => {
+    const saved = await captureDeckSaves<SavedStep>(page, 'two-bolts')
+    await secondLine(page).locator('.edit-btn-decrement').click()
+    // Both lines hold one copy now: neither was removed.
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    await expect(page.locator('.card-item .qty-badge', { hasText: '2x' })).toHaveCount(0)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.length).toBe(1)
+    expect(saved()![0]).toMatchObject({ action: 'remove', cardName: 'Lightning Bolt', cardId: 2 })
+  })
+})
+
+test.describe('Deck Editor — bulk remove of a line whose quantity changed', () => {
+  /** One posted event: its stamps, and the rest compared whole. */
+  type SavedStep = { id: string; timestamp: number } & Record<string, unknown>
+
+  test('removes every copy the line holds when the gesture runs', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await openMockedDeck(page, {
+      slug: 'bulk-remove',
+      name: 'Bulk Remove',
+      cards: [
+        { quantity: 1, name: 'Lightning Bolt', cardId: 1 },
+        { quantity: 1, name: 'Sol Ring', cardId: 2 },
+      ],
+      printings: { 'Lightning Bolt': [BOLT_LEA], 'Sol Ring': [RING_C21] },
+      extra: { contentHash: 'hash-1' },
+    })
+    const saves = await captureListSaves<SavedStep>(page, 'deck', 'bulk-remove')
+    const bolt = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' })
+
+    // Selected while it holds one copy, then given a second.
+    await selectTile(bolt)
+    await bolt.locator('.edit-btn-increment').click()
+    await expect(bolt.locator('.qty-badge')).toHaveText('2x')
+
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Remove from list' }).click()
+
+    await expect(bolt).toHaveCount(0)
+    // The first removal cancels the add; the second removes the copy on disk.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]?.changes.map(({ id: _id, timestamp: _ts, ...rest }) => rest)).toEqual([
+      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+    ])
+  })
+})
+
+test.describe('Deck Editor — a dialog answered after a save renumbered the deck', () => {
+  /** One posted event, without its stamps. */
+  type PostedChange = { id: string; timestamp: number; action: string; cardName?: string }
+
+  const DECK_A: MockEditorDeck = {
+    slug: 'renumber-deck',
+    name: 'Renumber Deck',
+    cards: [
+      { quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 },
+      { quantity: 1, name: 'Rhystic Study', set: 'c21', collectorNumber: '264', cardId: 2 },
+    ],
+    printings: { 'Sol Ring': [RING_C21], 'Rhystic Study': [STUDY_C21] },
+    extra: { contentHash: 'hash-1' },
+  }
+
+  /** The save answers: the n-th with `effects(n)`, keeping every body posted. */
+  async function answerSaves(
+    page: Page,
+    effects: (n: number) => SaveEffect[],
+  ): Promise<() => PostedChange[][]> {
+    const bodies: PostedChange[][] = []
+    await fulfillJson(page, '**/api/deck/renumber-deck/save', (route): ListSaveResponse => {
+      const body = JSON.parse(route.request().postData() ?? '{}') as { changes: PostedChange[] }
+      bodies.push(body.changes)
+      return {
+        success: true,
+        ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: 'Renumber' }),
+        contentHash: `hash-${bodies.length + 1}`,
+        droppedNotes: [],
+        effects: effects(bodies.length),
+      }
+    })
+    return () => bodies
+  }
+
+  /** A renumbering answer: the server moved a line from `&1` to `&9`. */
+  const RENUMBERED: SaveEffect[] = [
+    { action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 },
+  ]
+
+  const study = (page: Page) => page.locator('.card-item').filter({ hasText: 'Rhystic Study' })
+  const ring = (page: Page) => page.locator('.card-item').filter({ hasText: 'Sol Ring' })
+
+  /** Make one edit, hold its save, open Study's language picker, then let the save answer. */
+  async function pickerOpenAcrossASave(page: Page): Promise<void> {
+    const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })
+    await ring(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await held.arrived
+    // Edits stay allowed while a save is out.
+    await study(page).locator('.edit-btn-context').click()
+    await page.locator('.card-context-menu button', { hasText: 'Set Language…' }).click()
+    await expect(page.locator('.move-picker-list')).toBeVisible()
+    const answered = page.waitForResponse('**/api/deck/renumber-deck/save')
+    held.release()
+    await answered
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+  })
+
+  test('a language picked after a renumbering save is not applied, each time it happens', async ({
+    page,
+  }) => {
+    const bodies = await answerSaves(page, (n) => (n <= 2 ? RENUMBERED : []))
+    await openMockedDeck(page, DECK_A)
+
+    for (let round = 1; round <= 2; round++) {
+      await pickerOpenAcrossASave(page)
+      await page.locator('.move-picker-item', { hasText: 'Japanese' }).click()
+      const refusal = page.locator('.toast-stack .alert-error', {
+        hasText: 'The list changed while the dialog was open',
+      })
+      await expect(page.locator('.changes-badge')).toHaveCount(0)
+      // Shown again for the second refusal: a fresh message each time.
+      await expect(refusal).toBeVisible()
+      await expect(refusal).toHaveCount(0, { timeout: 10_000 })
+    }
+
+    // A later save sends no language change.
+    await ring(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await expect.poll(() => bodies().length).toBe(3)
+    expect(bodies()[2]?.map((change) => change.action)).toEqual(['add'])
+  })
+
+  test('a save that renumbers nothing leaves the picker’s edit to apply and save', async ({
+    page,
+  }) => {
+    const bodies = await answerSaves(page, () => [])
+    await openMockedDeck(page, DECK_A)
+
+    await pickerOpenAcrossASave(page)
+    await page.locator('.move-picker-item', { hasText: 'Japanese' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => bodies().length).toBe(2)
+    expect(bodies()[1]).toMatchObject([
+      { action: 'set-language', cardName: 'Rhystic Study', language: 'ja' },
+    ])
+  })
+
+  test('a context menu open when a renumbering save lands closes', async ({ page }) => {
+    await answerSaves(page, () => RENUMBERED)
+    await openMockedDeck(page, DECK_A)
+    const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })
+    await ring(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await held.arrived
+    await study(page).locator('.edit-btn-context').click()
+    const menu = page.locator('.card-context-menu')
+    await expect(menu).toBeVisible()
+
+    const answered = page.waitForResponse('**/api/deck/renumber-deck/save')
+    held.release()
+    await answered
+    await expect(menu).toHaveCount(0)
+  })
+
+  test('a context menu open when a save that renumbers nothing lands stays open', async ({
+    page,
+  }) => {
+    await answerSaves(page, () => [])
+    await openMockedDeck(page, DECK_A)
+    const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })
+    await ring(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await held.arrived
+    await study(page).locator('.edit-btn-context').click()
+    const menu = page.locator('.card-context-menu')
+    await expect(menu).toBeVisible()
+
+    const answered = page.waitForResponse('**/api/deck/renumber-deck/save')
+    held.release()
+    await answered
+    // The save has settled: nothing is pending.
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(menu).toBeVisible()
   })
 })

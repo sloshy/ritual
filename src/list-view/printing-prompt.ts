@@ -63,16 +63,25 @@ export function pickedPrintingLanguage(printing: ScryfallCard): CardLanguage | u
 }
 
 /**
- * Resolve the printing to record when moving a card into `dest`. Moving into a
- * collection requires a concrete printing, so a name-only card opens the picker
- * (above); every other destination keeps the card's current printing — language
- * included, so a `[ja]` line stays `[ja]` across the move. Returns null
- * when the user skips a required prompt — the caller should abort that card's move.
+ * What a move records for a line: the line's own printing (`own`), or a
+ * printing picked for it (`picked`). The gesture applies it to the line as
+ * the list holds it then (`movePrintingOf` in `editor/move-printing.ts`).
+ */
+export type MovePrinting = { kind: 'own' } | { kind: 'picked'; tuple: PrintingTuple }
+
+/**
+ * Decide the printing to record when moving a card into `dest`, from
+ * `current`, the printing of the line as the list holds it when the move is
+ * made. Moving into a collection requires a concrete printing, so a name-only
+ * line opens the picker (above); every other move takes the line's own
+ * printing (`own`) — language included, so a `[ja]` line stays `[ja]` across
+ * the move. Returns null when the user skips a required prompt — the caller
+ * should abort that card's move.
  *
  * Set codes are normalized to lowercase here, the single boundary where a picked
  * printing enters the change pipeline. A picked alternate-language object (one
  * only offered non-English, confirmed via the picker's notice) stamps its
- * language on the recorded printing.
+ * language on the picked printing.
  */
 export async function printingForMove(
   prompts: PromptHost,
@@ -80,59 +89,44 @@ export async function printingForMove(
   dest: ListRef,
   current: PrintingTuple,
   printings: ScryfallCard[],
-): Promise<PrintingTuple | null> {
+): Promise<MovePrinting | null> {
   const hasPrinting = Boolean(current.set && current.collectorNumber)
-  if (dest.type !== 'collection' || hasPrinting) return current
+  if (dest.type !== 'collection' || hasPrinting) return { kind: 'own' }
   const picked = await promptForPrinting(prompts, cardName, printings)
   if (!picked) return null
   return {
-    set: picked.printing.set.toLowerCase(),
-    collectorNumber: picked.printing.collector_number,
-    finish: picked.finish,
-    condition: current.condition,
-    language: pickedPrintingLanguage(picked.printing),
-  }
-}
-
-/** The four printing fields a tile or a selection snapshot carries. */
-export type PrintingFields = Pick<PrintingTuple, 'set' | 'collectorNumber' | 'finish' | 'condition'>
-
-/**
- * The printing a card currently has, as {@link printingForMove}'s `current`.
- * Deliberately without `language`: the move resolves each copy's language
- * from the live entry itself, so a snapshot's stale token never rides along.
- */
-export function printingOf(card: PrintingFields): PrintingTuple {
-  return {
-    set: card.set,
-    collectorNumber: card.collectorNumber,
-    finish: card.finish,
-    condition: card.condition,
+    kind: 'picked',
+    tuple: {
+      set: picked.printing.set.toLowerCase(),
+      collectorNumber: picked.printing.collector_number,
+      finish: picked.finish,
+      condition: current.condition,
+      language: pickedPrintingLanguage(picked.printing),
+    },
   }
 }
 
 /**
  * Move a multi-select out to `dest` one card at a time, prompting for a
  * printing wherever {@link printingForMove} needs one and handing each
- * resolved card to `emit`. A skipped prompt drops that card and moves on.
- * Fire-and-forget: the prompts serialize themselves.
+ * resolved card to `emit`. Each card's printing is decided from `currentOf`,
+ * read when that card's turn comes (the line as the list holds it then, not
+ * the selection's snapshot). A skipped prompt drops that card and moves on;
+ * `emit` answering false (the list changed since the move began) stops the
+ * run, so no further printing is asked for. Fire-and-forget: the prompts
+ * serialize themselves.
  */
 export function bulkMoveToList(
   prompts: PromptHost,
   cards: SelectedCard[],
   dest: ListRef,
-  emit: (card: SelectedCard, dest: ListRef, printing: PrintingTuple) => void,
+  currentOf: (card: SelectedCard) => PrintingTuple,
+  emit: (card: SelectedCard, dest: ListRef, printing: MovePrinting) => boolean,
 ): void {
   void (async () => {
     for (const c of cards) {
-      const printing = await printingForMove(
-        prompts,
-        c.name,
-        dest,
-        printingOf(c),
-        c.printings ?? [],
-      )
-      if (printing) emit(c, dest, printing)
+      const printing = await printingForMove(prompts, c.name, dest, currentOf(c), c.printings ?? [])
+      if (printing && !emit(c, dest, printing)) return
     }
   })()
 }

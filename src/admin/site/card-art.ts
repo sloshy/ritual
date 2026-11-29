@@ -56,7 +56,7 @@ async function writeArtNow<TData, TCardEntry>(
     if (asking) editor.statusActions.setError(flushed.failure)
     return
   }
-  editor.transact((tx) => {
+  void editor.transact((tx) => {
     if (tx.state.load === load) tx.artWritten(write.cardId, write.art)
   })
 }
@@ -125,24 +125,24 @@ export function openCardArt<TData, TCardEntry>(
     current: at.current,
     staged: at.staged,
     onSaved: (ref) => {
-      const answer =
-        editor.transact((tx): ArtAnswer => {
-          const sameLoad = tx.state.load === at.load
-          if (!sameLoad && tx.state.load.slug !== at.load.slug) return 'stale'
-          // A renumbering settle can re-issue the id to another card while
-          // edits are pending, with the load marker unchanged.
-          const namesCard = tx.ops.cardNamesById(tx.data).get(cardId) === target.cardName
-          if (!at.staged) {
-            if (namesCard) tx.artWritten(cardId, ref)
-            return 'adopted'
-          }
-          // A reload of the same list (owed by a renumbering save) may have
-          // moved the line to another number: reported, not dropped silently.
-          if (!sameLoad || !namesCard) return 'gone'
-          if (artLineIsSaved(tx.state.art, cardId)) return 'write'
-          tx.stageArt(cardId, ref)
+      const run = editor.transact((tx): ArtAnswer => {
+        const sameLoad = tx.state.load === at.load
+        if (!sameLoad && tx.state.load.slug !== at.load.slug) return 'stale'
+        // A renumbering settle can re-issue the id to another card while
+        // edits are pending, with the load marker unchanged.
+        const namesCard = tx.ops.cardNamesById(tx.data).get(cardId) === target.cardName
+        if (!at.staged) {
+          if (namesCard) tx.artWritten(cardId, ref)
           return 'adopted'
-        }) ?? 'stale'
+        }
+        // A reload of the same list (owed by a renumbering save) may have
+        // moved the line to another number: reported, not dropped silently.
+        if (!sameLoad || !namesCard) return 'gone'
+        if (artLineIsSaved(tx.state.art, cardId)) return 'write'
+        tx.stageArt(cardId, ref)
+        return 'adopted'
+      })
+      const answer: ArtAnswer = run.kind === 'ran' ? run.result : 'stale'
       if (answer === 'gone') {
         editor.statusActions.setError(
           statusMessage('admin.art.lineGone', { name: target.cardName }),

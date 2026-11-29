@@ -38,15 +38,16 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
   const bulkEdit: FlatBulkEdit = {
     ...ctrl.bulkEdit,
     setLabel: (cards, target) =>
-      setLabelsForCards(
-        ctrl.editor,
-        cards.map((c) => ({ cardName: c.name, cardIds: c.cardIds })),
-        target,
-        ctrl.listLabels(),
+      void ctrl.editor.transact((tx) =>
+        setLabelsForCards(
+          tx,
+          cards.map((c) => ({ cardName: c.name, cardIds: c.cardIds })),
+          target,
+        ),
       ),
-    // The controller's live default, the one its reducer lands changes
-    // against — so the picker rows and the written override cannot disagree.
-    labelDefault: () => ctrl.listLabels(),
+    // The session's default, the one the edit lands changes against — so the
+    // picker rows and the written override cannot disagree.
+    labelDefault: () => ctrl.editor.listLabels(),
     swapPrintings: (cards) => ctrl.openSwapPrintings(cards.map(contextInfoFromSelected)),
   }
 
@@ -60,16 +61,23 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
         importKind: 'collection',
       }}
       onSwapPrinting={(target) => ctrl.openSwapPrintings([target])}
-      onSetLabel={(target) =>
-        promptCardLabels(prompts, 'collection', ctrl.listLabels(), (state) =>
-          setLabelsForCards(
-            ctrl.editor,
-            [{ cardName: target.cardName, cardIds: target.cardIds }],
-            state,
-            ctrl.listLabels(),
-          ),
+      onSetLabel={(target) => {
+        const labels = ctrl.editor.read((state) => state.listLabels)
+        const transact = ctrl.editor.boundTransact()
+        promptCardLabels(
+          prompts,
+          'collection',
+          labels,
+          (state) =>
+            void transact((tx) =>
+              setLabelsForCards(
+                tx,
+                [{ cardName: target.cardName, cardIds: target.cardIds }],
+                state,
+              ),
+            ),
         )
-      }
+      }}
       page={(entries) => (
         <CollectionPage
           name={props.name}
@@ -98,7 +106,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
           onCardDecrement={ctrl.handleDecrement}
           onCardContextMenu={ctrl.handleContextMenu}
           bulkEdit={bulkEdit}
-          unsavedChangeCount={ctrl.editor.changes.changeCount()}
+          unsavedChangeCount={ctrl.editor.changeCount()}
           addedCardNames={ctrl.editor.addedCardNames()}
           shareLists={props.shareLists}
         />

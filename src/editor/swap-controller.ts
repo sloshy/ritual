@@ -1,23 +1,20 @@
 /**
  * The controller half of the "Swap Printings" wizard, shared by the deck and
  * flat-list controllers: holds the open request, builds it from the live list,
- * and applies the wizard's planned moves as change events.
+ * and applies the wizard's planned moves as change events, in one transaction
+ * bound to the list the wizard opened on.
  */
 
 import { type Accessor, createSignal } from 'solid-js'
-import type { ChangeInput } from '../changes/change-event'
-import type { EntryWithCardId } from '../card/card-id'
+import type { CardLabel } from '../card/card-labels'
 import type { ListType } from '../list/list-type'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { listRefKey, type NamedListRef } from '../list-view/combined-list'
 import type { SwapMove, SwapSourceProvider, SwapTarget } from './swap-printings'
-import type { UseEditorResult } from './editor-config'
-import {
-  type SwapListKind,
-  type SwapScope,
-  buildSwapRequest,
-  swapMovesToChanges,
-} from './swap-targets'
+import { applySwapOps, type SwapOpDeps } from './swap-apply'
+import type { Transact, UseEditorResult } from './editor-config'
+import { statusMessage } from './editor-status'
+import { type SwapScope, buildSwapRequest } from './swap-targets'
 import type { SwapPrintingsWizardProps, SwapWizardRequest } from './components/SwapPrintingsWizard'
 
 /** The display settings a host supplies when mounting the wizard. */
@@ -26,24 +23,14 @@ export type SwapWizardDisplay = {
 }
 
 /** What a list controller contributes to the shared swap logic. */
-export type SwapControllerDeps<TData, TCardEntry> = {
+export type SwapControllerDeps<TData, TCardEntry> = SwapOpDeps<TData, TCardEntry> & {
   editor: UseEditorResult<TData, TCardEntry>
   listType: ListType
-  kind: SwapListKind
-  /** The live list as wizard targets (see `deckSwapTargets` / `flatSwapTargets`). */
-  targetsOf: (data: TData) => SwapTarget[]
-  /** The editor's reducer, applied per operation. */
-  applyChange: (data: TData, change: ChangeInput) => TData
-  /** Copies the line with this id holds (a deck line's quantity; 1 on a flat list). */
-  quantityOf: (data: TData, cardId: number) => number
   /**
-   * The standing line an arriving copy of `move`'s printing would merge onto
-   * (see `SwapApplyContext.mergeLine`); probed against the data as the ops
-   * before it left it. A flat-list host answers null.
+   * The live list as wizard targets (see `deckSwapTargets` / `flatSwapTargets`),
+   * under the list's default labels.
    */
-  mergeLine: (data: TData, move: SwapMove, copyIndex: number) => EntryWithCardId | null
-  /** See `SwapApplyContext.pinConvertsInPlace`; probed against the live data. A flat host answers true. */
-  pinConvertsInPlace: (data: TData, move: SwapMove, copyIndex: number, lineId: number) => boolean
+  targetsOf: (data: TData, listLabels: readonly CardLabel[] | undefined) => SwapTarget[]
 }
 
 /** The swap surface a list controller exposes. */
@@ -53,7 +40,10 @@ export type SwapController = {
   /** Open the wizard on every line, or on the lines a selection names (one = single-card entry). */
   openSwapPrintings: (scope: SwapScope) => void
   closeSwapPrintings: () => void
-  /** Record and apply the wizard's planned moves as change events, in one flush. */
+  /**
+   * Record and apply the wizard's planned moves as change events, in one
+   * transaction: all of them or, when one no longer applies, none.
+   */
   applySwapMoves: (moves: SwapMove[]) => void
   /** The list being edited, as the wizard and the planner name it. */
   editedListRef: Accessor<NamedListRef>
@@ -71,6 +61,9 @@ export function createSwapController<TData, TCardEntry>(
 ): SwapController {
   const { editor } = deps
   const [swapRequest, setSwapRequest] = createSignal<SwapWizardRequest | null>(null)
+  // The wizard's apply answers long after it opened: bound to the list it
+  // opened on.
+  let swapTransact: Transact<TData, TCardEntry> | null = null
 
   const editedListRef = (): NamedListRef => {
     const slug = editor.slug() ?? ''
@@ -104,36 +97,24 @@ export function createSwapController<TData, TCardEntry>(
   const openSwapPrintings = (scope: SwapScope): void => {
     // No provider, no wizard mounted: a request nothing renders could never be closed.
     if (!provider) return
-    const data = editor.data()
-    if (data === null) return
-    setSwapRequest(buildSwapRequest(deps.targetsOf(data), scope))
+    const targets = editor.read((state) => deps.targetsOf(state.data, state.listLabels))
+    if (targets === undefined) return
+    swapTransact = editor.boundTransact()
+    setSwapRequest(buildSwapRequest(targets, scope))
   }
 
   const closeSwapPrintings = (): void => {
+    swapTransact = null
     setSwapRequest(null)
   }
 
   const applySwapMoves = (moves: SwapMove[]): void => {
-    const initial = editor.data()
-    if (initial === null) return
-    // The ops are pulled one at a time and each applied to `current` before
-    // the next is produced, so the merge probe reads the list as it stands
-    // after the ops before it (a line an out op drained, or an in op created).
-    let current: TData = initial
-    const ops = swapMovesToChanges(moves, {
-      kind: deps.kind,
-      allocateId: editor.pool.allocate,
-      quantityOf: (cardId) => deps.quantityOf(current, cardId),
-      mergeLine: (move, copyIndex) => deps.mergeLine(current, move, copyIndex),
-      pinConvertsInPlace: (move, copyIndex, lineId) =>
-        deps.pinConvertsInPlace(current, move, copyIndex, lineId),
-    })
-    for (const op of ops) {
-      editor.changes.addChange(op.change)
-      current = deps.applyChange(current, op.change)
-      if (op.release !== undefined) editor.pool.release(op.release)
+    const transact = swapTransact
+    if (transact === null) return
+    const run = transact((tx) => applySwapOps(tx, moves, deps), { keep: (whole) => whole })
+    if (run.kind === 'ran' && !run.result) {
+      editor.statusActions.setError(statusMessage('ui.editor.swapNotApplied'))
     }
-    editor.setData(() => current)
   }
 
   // Getters, not eager reads: the hosts hand this object to `EditorShell`,

@@ -85,27 +85,25 @@ export function findDeckCardTags(
  * is retargeted in place (a single set-printing change). When only some copies
  * change, the entry's quantity is decreased and that many copies of the new
  * printing are added under a fresh card ID — logged as a quantity decrease plus
- * a new add, per the deck's quantity semantics. A refused step ends the run.
+ * a new add, per the deck's quantity semantics. A refused step ends the run and
+ * answers false; nothing to change answers true.
  */
 export function applyDeckChangePrinting<TCardEntry>(
   tx: EditTransaction<DeckData, TCardEntry>,
   request: ChangePrintingRequest,
-): void {
+): boolean {
   const { target, count, options } = request
   const cardId = target.cardIds[0]
-  if (cardId === undefined) return
+  if (cardId === undefined) return false
 
   const retarget = printingRetarget(target, options, 'compare-condition')
-  if (retarget === null) return
+  if (retarget === null) return true
   const { newPrinting } = retarget
 
   const total = target.quantity
   const n = Math.min(Math.max(count, 1), total)
 
-  if (n >= total) {
-    tx.setPrinting(target.cardName, newPrinting, cardId)
-    return
-  }
+  if (n >= total) return tx.setPrinting(target.cardName, newPrinting, cardId).kind !== 'refused'
 
   // Decrement the original entry by n, then add n copies of the new printing
   // under a fresh card ID. The split-off copies are the same cards in a new
@@ -118,13 +116,14 @@ export function applyDeckChangePrinting<TCardEntry>(
   const section = findDeckCardSectionOf(tx.data, target.cardName, cardId)
   for (let i = 0; i < n; i++) {
     const removed = tx.removeCard(target.cardName, { cardId, labels, tags })
-    if (removed.kind === 'refused') return
+    if (removed.kind === 'refused') return false
   }
   const newId = tx.allocateId()
   for (let i = 0; i < n; i++) {
     const added = tx.addCard(target.cardName, { ...options, labels, tags, section, cardId: newId })
-    if (added.kind === 'refused') return
+    if (added.kind === 'refused') return false
   }
+  return true
 }
 
 /** Find a card's ID from deck sections by name. */

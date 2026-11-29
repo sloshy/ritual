@@ -17,6 +17,8 @@ const MODEL_MODULES = [
   'src/editor/editor-art.ts',
   'src/editor/edit-transaction.ts',
   'src/editor/edit-gestures.ts',
+  'src/editor/flat-gestures.ts',
+  'src/editor/deck-gestures.ts',
 ]
 
 /** Package and module specifiers the model may not reach. */

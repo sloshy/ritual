@@ -9,6 +9,8 @@
 
 import { CATEGORIES_PROMPT } from './categories-prompt'
 import type { PromptHost } from '../ui/prompt-host'
+import type { UseEditorResult } from './editor-config'
+import { liveCategoriesOf } from './editor-model'
 import { foldCardCategory, hasCardCategory, type CardCategory } from '../card/card-categories'
 import {
   cardCategoriesOf,
@@ -52,10 +54,10 @@ export function categoryUsageCount(record: CardCategoriesRecord, category: CardC
 }
 
 /** What {@link openCategoriesPrompt} needs of an editor session. */
-export type CategoriesEditTarget = {
-  categoriesRecord: () => CardCategoriesRecord
-  handleSetCategoriesFor: (cardName: string, categories: CardCategory[]) => void
-}
+export type CategoriesEditTarget<TData, TCardEntry> = Pick<
+  UseEditorResult<TData, TCardEntry>,
+  'read' | 'boundTransact'
+>
 
 /**
  * Open the "Edit Categories…" dialog for one card. Identical in every editor
@@ -63,21 +65,24 @@ export type CategoriesEditTarget = {
  * baseline differs between the deck and the flat controllers — so the handler
  * lives here once.
  *
- * Seeded from the **live** record (what the user sees now); the *baseline* an
- * edit is compared against is the loaded one, inside `handleSetCategoriesFor`,
- * which is what makes "restore the original ⇒ record nothing" work.
- * `defaultCategories` is the configured vocabulary, offered after the list's own.
+ * Seeded from the **live** record (what the user sees now); the save is one
+ * `setCategories` through a transaction bound to the list the dialog opened
+ * on, and it consolidates against the loaded record, which is what makes
+ * "restore the original ⇒ record nothing" work. `defaultCategories` is the
+ * configured vocabulary, offered after the list's own.
  */
-export function openCategoriesPrompt(
+export function openCategoriesPrompt<TData, TCardEntry>(
   prompts: PromptHost,
-  editor: CategoriesEditTarget,
+  editor: CategoriesEditTarget<TData, TCardEntry>,
   cardName: string,
   defaultCategories: readonly CardCategory[],
 ): void {
-  const record = editor.categoriesRecord()
+  const record = editor.read((state, ops) => liveCategoriesOf(state, ops))
+  if (record === undefined) return
+  const transact = editor.boundTransact()
   prompts.open(CATEGORIES_PROMPT, {
     current: cardCategoriesOf(record, cardName),
     suggestions: categorySuggestions(record, defaultCategories),
-    onSave: (categories) => editor.handleSetCategoriesFor(cardName, categories),
+    onSave: (categories) => void transact((tx) => tx.setCategories(cardName, categories)),
   })
 }

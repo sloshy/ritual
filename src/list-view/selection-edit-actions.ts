@@ -10,11 +10,11 @@ import type { CardSelectionControl, SelectedCard } from './useCardSelection'
  * `editor/flat-list-controller`) are derived from it; `setCommander` is present
  * only for decks.
  *
- * The two controllers reach the same operations by different routes: a deck maps
- * the selection onto its single-card primitives and operates by card *name*,
- * applying copies as repeated single-step changes; a flat list holds one entry
- * per copy with its own `cardId`, so removals target the specific entries
- * resolved from the selection's `cardIds` — never by name.
+ * Both controllers run each operation as one transaction over the lines the
+ * selection's `cardIds` name, read live: a deck tile is one line under one
+ * `cardId` (its copies are the line's quantity), while a flat list holds one
+ * entry per copy, each with its own `cardId`. A tile with no `cardId` is
+ * addressed by its card's name.
  */
 export type BulkEditBundle = {
   /** Add one more copy of each selected card. */

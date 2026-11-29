@@ -1,33 +1,20 @@
 import type { JSX } from '@solidjs/web'
 import { type Accessor, Show, createMemo, createSignal, useContext } from 'solid-js'
-import type { Finish, Condition } from '../card/finish-condition'
-import { DEFAULT_SECTION } from '../list/deck'
-import { type CardLabel, type LabelOverride } from '../card/card-labels'
-import type { CardLanguage } from '../card/card-language'
 import type { CardTag } from '../card/card-tags'
-import { bulkAddTags, tagSuggestions, type TagTarget } from './card-tags-edit'
+import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions, type TagTarget } from './card-tags-edit'
 import { TAGS_PROMPT } from './tags-prompt'
 import { PromptHostContext } from '../ui/prompt-host'
 import { defaultCategories } from '../config/default-categories'
 import { openCategoriesPrompt } from './card-categories-edit'
-import { holdsCardName } from '../card/card-categories'
-import {
-  movedCopyFromLine,
-  type ChangeInput,
-  type ListRef,
-  type MovedCopyPayload,
-  type PrintingTuple,
-} from '../changes/change-event'
-import type { SelectedCard } from '../list-view/useCardSelection'
-import type { CardContextInfo } from '../list-view/card-context'
+import type { ChangeInput, ListRef, PrintingTuple } from '../changes/change-event'
+import { sectionOrderOf } from './editor-model'
+import type { FlatEntry, FlatPrintingOf } from './flat-entry'
+import type { CardContextInfo, ContextMenuState } from '../list-view/card-context'
 import type { BulkEditBundle } from '../list-view/selection-edit-actions'
-import type { ListPageConfig, UseEditorResult } from './editor-config'
+import type { ListPageConfig, Transact, UseEditorResult } from './editor-config'
 import type { ListType } from '../list/list-type'
-import {
-  bulkMoveToList,
-  printingForMove,
-  printingOf as currentPrintingOf,
-} from '../list-view/printing-prompt'
+import { bulkMoveToList, printingForMove } from '../list-view/printing-prompt'
+import { printingOf as currentPrintingOf, type PrintingFields } from '../list-view/printing-of'
 import { promptListMove, promptSectionMove } from '../list-view/move-prompt'
 import { promptCardLanguage } from '../list-view/language-prompt'
 import { useEditor } from './useEditor'
@@ -45,52 +32,32 @@ import type { SwapPrintingsWizardProps } from './components/SwapPrintingsWizard'
 import { createSwapController, type SwapController } from './swap-controller'
 import { flatSwapTargets } from './swap-targets'
 import { cardNamesById } from '../card/card-id'
-
-/** Minimal flat-list entry shape the shared controller and context menu rely on. */
-export type FlatEntry = {
-  name: string
-  cardId?: number
-  fileOrder?: number
-  section: string
-  set?: string
-  collectorNumber?: string
-  finish?: Finish
-  condition?: Condition
-  /** The line's language token, when present. Absent means `en`. */
-  language?: CardLanguage
-  /** The line's label override, where the list type carries labels. */
-  labels?: LabelOverride
-  /** The line's `#tag` tokens in canonical form; absent when it carries none. */
-  tags?: CardTag[]
-  note?: string
-}
-
-/** The printing fields logged when a flat entry is added or removed. */
-export type FlatPrinting = {
-  set?: string
-  collectorNumber?: string
-  finish?: Finish
-  condition?: Condition
-  /** The copy's language. Omitted means English (the bare-line default). */
-  language?: CardLanguage
-}
-
-/** A change input for flat lists — {@link ChangeInput} plus a `fileOrder` removal target. */
-export type FlatChangeInput = ChangeInput & { fileOrder?: number }
+import { moveCardsToSection, setLanguageOn } from './edit-gestures'
+import {
+  addCopyOfEach,
+  decrementFlatCard,
+  flatEntryOf,
+  incrementFlatCard,
+  moveFlatCopiesToList,
+  removeAllOf,
+  removeCopyOfEach,
+  steppedCopyId,
+  type FlatTileRef,
+} from './flat-gestures'
 
 /**
  * Bulk edit operations over a multi-select of flat-list cards (collections/wanted).
- * Flat entries are one-per-copy with their own `cardId`, so removals target specific
- * entries resolved from the selection's `cardIds` — never by name. No commander.
+ * Flat entries are one-per-copy with their own `cardId`, so every edit targets
+ * the entries the selection's `cardIds` name — never by name. No commander.
  */
 export type FlatBulkEdit = Omit<BulkEditBundle, 'setCommander'>
 
 /**
  * Shared controller for the flat-list editors (collections and wanted lists):
- * owns the entry card-data store, the {@link useEditor} instance, and the
- * quantity-stepper / context-menu / change-printing handlers. Collections and
- * wanted lists differ only in their entry shape and `applyChange`, so both drive
- * their UI from this generic controller.
+ * owns the entry card-data store, the {@link useEditor} instance, the context
+ * menu, and the quantity-stepper / context-menu / change-printing handlers.
+ * Collections and wanted lists differ only in their entry shape and
+ * `applyChange`, so both drive their UI from this generic controller.
  */
 export type FlatListController<E extends FlatEntry> = SwapController & {
   editor: UseEditorResult<E[], E>
@@ -98,41 +65,46 @@ export type FlatListController<E extends FlatEntry> = SwapController & {
   cardActions: EntryCardDataActions
   modalCardKey: Accessor<string | null>
   setModalCardKey: (value: string | null) => void
+  /** The open context menu, or null. Closed whenever the list is replaced or renumbered. */
+  contextMenu: Accessor<ContextMenuState | null>
   handleIncrement: (entry: E) => void
   handleDecrement: (entry: E) => void
   handleContextMenu: (info: CardContextInfo, rect: DOMRect) => void
   handleChangePrinting: () => void
-  /** Move the context-menu's card (every copy of the tile) into another list. */
-  handleMoveCardToList: (target: CardContextInfo, dest: ListRef) => void
+  /**
+   * Move a tile's copies into another list, through `transact` (bound when the
+   * gesture that picked the destination opened). A name-only card moving
+   * into a collection first asks for a printing.
+   */
+  handleMoveCardToList: (target: CardContextInfo, dest: ListRef, transact: Transact<E[], E>) => void
   closeModal: () => void
   closeContextMenu: () => void
   /**
-   * A line's tags as the live data holds them now — what every tag edit seeds
-   * from and consolidates against (see `card-tags-edit.ts`). Every copy of a
-   * grouped tile shares them: differently-tagged copies never share a tile
-   * (`duplicateGroupKey`). A card added this session may have no id yet; the
-   * lookup then resolves the line by name.
+   * A line's tags as the session holds them now — what the tags dialog is
+   * seeded from when it opens. Every copy of a grouped tile shares them:
+   * differently-tagged copies never share a tile (`duplicateGroupKey`).
    */
-  liveTagsOf: (cardName: string, cardId?: number) => readonly CardTag[] | undefined
+  liveTagsOf: (cardName: string, cardId: number | undefined) => readonly CardTag[] | undefined
   /** Bulk edit operations over a multi-select of flat-list cards. */
   bulkEdit: FlatBulkEdit
-  /** The list's live default labels (see the params' `listLabels`). */
-  listLabels: Accessor<CardLabel[] | undefined>
 }
 
 type FlatListControllerParams<E extends FlatEntry> = {
   buildConfig: (cardActions: EntryCardDataActions) => ListPageConfig<E[]>
   initialSlug?: string | null
-  applyChange: ApplyChange<E[], FlatChangeInput>
+  /** The list type's reducer; the editor hands it the list's default labels. */
+  applyChange: ApplyChange<E[], ChangeInput>
   /** Printing fields (set/cn/finish/condition) to log when this entry is added or removed. */
-  printingOf: (entry: E) => FlatPrinting
-  /**
-   * The list's front-matter default labels (collections; a wanted list passes
-   * `() => undefined`), read live: what an entry without an override inherits,
-   * what a move out of the list carries for it, and what every apply here — the
-   * replay a save adopts as its baseline included — lands a copy against.
-   */
-  listLabels: Accessor<CardLabel[] | undefined>
+  printingOf: FlatPrintingOf<E>
+}
+
+/**
+ * The copies a tile's tags or language edit targets: each copy by its `&N`.
+ * A tile whose entry has none targets nothing: the editor does not edit a
+ * line that has no id.
+ */
+export function copyTargets(target: CardContextInfo): TagTarget[] {
+  return target.cardIds.map((cardId) => ({ cardName: target.cardName, cardId }))
 }
 
 export function useFlatListEditController<E extends FlatEntry>(
@@ -143,32 +115,28 @@ export function useFlatListEditController<E extends FlatEntry>(
   const [modalCardKey, setModalCardKey] = createSignal<string | null>(null)
 
   const pageConfig = params.buildConfig(cardActions)
-  /** The list's reducer with its live default labels: every apply in this editor goes through it. */
-  const applyFlat: ApplyChange<E[], FlatChangeInput> = (data, change, options) =>
-    params.applyChange(data, change, { listLabels: params.listLabels(), ...options })
   const editor = useEditor<E[], E>(
     {
-      // Flat entries carry their language directly, so the controller supplies the
-      // set-language original resolver; a page config may still override it.
-      // `findEntryByIdOrName` owns the id-then-name rule this needs — including
-      // the name agreement that keeps a recycled `&N` in the on-disk baseline
-      // from answering for the card that used to hold it.
-      findOriginalLanguage: (entries, cardName, cardId) =>
-        findEntryByIdOrName(entries, cardName, cardId)?.language,
       ...pageConfig,
-      applyChange: applyFlat,
+      applyChange: params.applyChange,
       copyModel: 'per-entry',
-      getOriginalCardNames: cardNamesById,
+      cardNamesById,
     },
     params.initialSlug,
   )
+
+  // Derived from the list's epoch: a reload or a renumbering save closes the
+  // menu, so no item acts on the new load with the old tile's ids.
+  const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(() => {
+    editor.listEpoch()
+    return null
+  })
 
   const swap = createSwapController({
     editor,
     listType: pageConfig.listType,
     kind: 'flat',
-    targetsOf: (entries) => flatSwapTargets(entries, cardData, params.listLabels()),
-    applyChange: applyFlat,
+    targetsOf: (entries, listLabels) => flatSwapTargets(entries, cardData, listLabels),
     // One entry per copy: a flat line always holds exactly one, and an
     // arriving copy never merges onto a standing line.
     quantityOf: () => 1,
@@ -176,193 +144,95 @@ export function useFlatListEditController<E extends FlatEntry>(
     pinConvertsInPlace: () => true,
   })
 
-  const handleIncrement = (entry: E) => {
-    const cardId = editor.pool.allocate()
-    const p = params.printingOf(entry)
-    // The new copy inherits the line's override and tags — a copy of a
-    // `[proxy]` card is a proxy — which is also what keeps increment and
-    // decrement opposites.
-    const labels = entry.labels
-    const tags = entry.tags
-    editor.changes.addCard(entry.name, { ...p, cardId, labels, tags })
-    editor.setData((prev) =>
-      prev
-        ? applyFlat(prev, {
-            action: 'add',
-            cardName: entry.name,
-            ...p,
-            labels,
-            // The live entry must hold the tags the event records, or the copy
-            // shows untagged, splits into a tile of its own, and a move of it
-            // later in the session carries none.
-            tags,
-            cardId,
-          })
-        : prev,
+  /**
+   * The printing a move of a tile's copies is decided from, read from the
+   * entries when the move is made: the first live copy without a printing
+   * when there is one (so a destination that needs a printing asks), else the
+   * first live copy's; `snapshot`'s when every copy has left the list.
+   */
+  const livePrintingOf = (tile: FlatTileRef, snapshot: PrintingFields): PrintingTuple =>
+    currentPrintingOf(
+      editor.read((state) => {
+        const live = tile.cardIds.flatMap((cardId) => {
+          const entry = flatEntryOf(state.data, { cardName: tile.name, cardId })
+          return entry === undefined ? [] : [entry]
+        })
+        return live.find((entry) => !hasSpecificPrinting(entry)) ?? live[0]
+      }) ?? snapshot,
     )
-  }
 
-  /** Does the list still hold any line of `cardName`? (The shared fold rule.) */
-  const listHoldsCardName = (entries: readonly E[], cardName: string): boolean =>
-    holdsCardName(
-      entries.map((entry) => entry.name),
-      cardName,
-    )
+  // The tile's entry by its `&N`, or, for a grouped tile whose representative
+  // has none, its first copy that has one; a tile none of whose copies has an
+  // id is refused.
+  const steppedRef = (entry: E) => ({
+    cardName: entry.name,
+    cardId: editor.read((state) => steppedCopyId(state.data, entry)),
+  })
+
+  const handleIncrement = (entry: E) => {
+    const ref = steppedRef(entry)
+    void editor.transactCard(ref.cardId, (tx) => incrementFlatCard(tx, ref, params.printingOf))
+  }
 
   const handleDecrement = (entry: E) => {
-    if (entry.cardId !== undefined) editor.pool.release(entry.cardId)
-    const p = params.printingOf(entry)
-    // The line's override and tags ride the removal: a re-add under different
-    // ones is not this removal undone, and must not cancel it out.
-    editor.changes.removeCard(
-      entry.name,
-      { ...p, cardId: entry.cardId, labels: entry.labels, tags: entry.tags },
-      { ...entry },
-    )
-    editor.setData((prev) =>
-      prev
-        ? applyFlat(prev, {
-            action: 'remove',
-            cardName: entry.name,
-            set: p.set,
-            collectorNumber: p.collectorNumber,
-            cardId: entry.cardId,
-            fileOrder: entry.fileOrder,
-          })
-        : prev,
-    )
-    // The removal took the list's last line of this name, so its pending
-    // `set-categories` events no longer have a card — fold them onto the undo
-    // entry the removal just pushed (the web half of `FoldOptions.goneCardName`).
-    if (!listHoldsCardName(editor.data() ?? [], entry.name)) {
-      editor.changes.foldGoneCardCategories(entry.name)
-    }
+    const ref = steppedRef(entry)
+    void editor.transactCard(ref.cardId, (tx) => decrementFlatCard(tx, ref, params.printingOf))
   }
 
-  const closeContextMenu = () => editor.setContextMenuCard(null)
+  const closeContextMenu = () => setContextMenu(null)
 
   const handleContextMenu = (info: CardContextInfo, rect: DOMRect) => {
-    editor.setContextMenuCard({ ...info, anchorRect: rect })
+    setContextMenu({ ...info, anchorRect: rect })
   }
 
   const handleChangePrinting = () => {
-    const menu = editor.contextMenuCard()
-    editor.setContextMenuCard(null)
-    if (menu) editor.startChangePrinting(menu)
+    const menu = contextMenu()
+    setContextMenu(null)
+    if (menu && !editor.refusesLineWithoutId(menu.cardIds)) editor.startChangePrinting(menu)
   }
 
-  // Emit one move-from per copy (flat lists hold one entry per copy, each with its
-  // own cardId), updating the live data and freeing each id back to the pool. Each
-  // copy keeps its own language, tags, carried labels (its override applied to
-  // the list's default, `carriedLabels`) and note, resolved per entry before
-  // that entry's move-from removes it (the destination lands them with
-  // `arrivalLabels`); a name-only
-  // card whose printing came from the picker has no entry language, so the
-  // tuple's own stamp (a ja-only pick) wins as the fallback.
-  const emitMove = (
-    cardName: string,
+  const handleMoveCardToList = (
+    target: CardContextInfo,
     dest: ListRef,
-    printing: PrintingTuple,
-    cardIds: number[],
+    transact: Transact<E[], E>,
   ) => {
-    for (const id of cardIds) {
-      const entry = entryByCardId(id)
-      const language = entry?.language ?? printing.language
-      const copy: MovedCopyPayload = movedCopyFromLine(entry, params.listLabels())
-      editor.changes.moveCardToList(cardName, dest, {
-        ...printing,
-        language,
-        ...copy,
-        cardId: id,
-      })
-      editor.setData((prev) =>
-        prev
-          ? applyFlat(prev, {
-              action: 'move-from',
-              cardName,
-              ...printing,
-              language,
-              ...copy,
-              cardId: id,
-              to: dest,
-            })
-          : prev,
-      )
-      editor.pool.release(id)
-    }
-    if (!listHoldsCardName(editor.data() ?? [], cardName)) {
-      editor.changes.foldGoneCardCategories(cardName)
-    }
-  }
-
-  const handleMoveCardToList = (target: CardContextInfo, dest: ListRef) => {
     closeContextMenu()
     void printingForMove(
       prompts,
       target.cardName,
       dest,
-      currentPrintingOf(target),
+      livePrintingOf({ name: target.cardName, cardIds: target.cardIds }, target),
       cardData.printings[target.cardName] ?? [],
     ).then((printing) => {
-      if (printing) emitMove(target.cardName, dest, printing, target.cardIds)
+      if (printing === null) return
+      void transact((tx) =>
+        moveFlatCopiesToList(tx, target.cardName, target.cardIds, dest, printing),
+      )
     })
   }
 
   const closeModal = () => setModalCardKey(null)
 
-  // Resolve a selection cardId back to its live entry — flat removals must target
-  // the specific copy, since each copy is its own entry with its own printing.
-  const entryByCardId = (id: number): E | undefined => editor.data()?.find((e) => e.cardId === id)
-
-  // The entry to add another copy of: prefer a live entry, else synthesize one from
-  // the selection's captured printing (DEFAULT_SECTION when its section is unknown).
-  const entryToAdd = (c: SelectedCard): E => {
-    const live = c.cardIds.map(entryByCardId).find((e): e is E => e !== undefined)
-    if (live) return live
-    return {
-      name: c.name,
-      cardId: c.cardIds[0],
-      section: DEFAULT_SECTION,
-      set: c.set,
-      collectorNumber: c.collectorNumber,
-      finish: c.finish,
-      condition: c.condition,
-      note: c.note,
-    } as E
-  }
-
-  const liveTagsOf = (cardName: string, cardId?: number): readonly CardTag[] | undefined =>
-    findEntryByIdOrName(editor.data() ?? [], cardName, cardId)?.tags
+  const liveTagsOf = (cardName: string, cardId: number | undefined) =>
+    editor.read((state) => findEntryByIdOrName(state.data, cardName, cardId)?.tags)
 
   const bulkEdit: FlatBulkEdit = {
-    addCopy: (cards) => {
-      for (const c of cards) handleIncrement(entryToAdd(c))
-    },
-    removeCopy: (cards) => {
-      // One copy per tile: the first resolvable entry.
-      for (const c of cards) {
-        const entry = c.cardIds.map(entryByCardId).find((e): e is E => e !== undefined)
-        if (entry) handleDecrement(entry)
-      }
-    },
-    removeAll: (cards) => {
-      for (const c of cards) {
-        for (const id of c.cardIds) {
-          const entry = entryByCardId(id)
-          if (entry) handleDecrement(entry)
+    addCopy: (cards) => void editor.transact((tx) => addCopyOfEach(tx, cards, params.printingOf)),
+    removeCopy: (cards) =>
+      void editor.transact((tx) => removeCopyOfEach(tx, cards, params.printingOf)),
+    removeAll: (cards) => void editor.transact((tx) => removeAllOf(tx, cards, params.printingOf)),
+    setFinish: (cards, finish) =>
+      void editor.transact((tx) => {
+        for (const c of cards) {
+          if (!c.scryfallCard?.finishes?.includes(finish)) continue
+          for (const id of c.cardIds) tx.setFinish(c.name, finish, id)
         }
-      }
-    },
-    setFinish: (cards, finish) => {
-      for (const c of cards) {
-        if (!c.scryfallCard?.finishes?.includes(finish)) continue
-        for (const id of c.cardIds) editor.handleSetFinishFor(c.name, finish, id)
-      }
-    },
+      }),
+    // Rendered (the selection menu's enabled state), so it reads the data.
     canSetFinish: (cards, finish) => {
-      // Read unconditionally rather than through `entryByCardId` inside the
-      // loop: `every` short-circuits, so a first card that fails would leave the
-      // caller's memo subscribed to the selection but not to the list data.
+      // Read unconditionally rather than inside the loop: `every`
+      // short-circuits, so a first card that fails would leave the caller's
+      // memo subscribed to the selection but not to the list data.
       const entries = editor.data() ?? []
       return (
         cards.length > 0 &&
@@ -376,38 +246,46 @@ export function useFlatListEditController<E extends FlatEntry>(
         })
       )
     },
-    setLanguage: (cards, language) => {
-      for (const c of cards) {
-        for (const id of c.cardIds) editor.handleSetLanguageFor(c.name, language, id)
-      }
-    },
-    addTags: (cards, onApplied) =>
-      bulkAddTags(prompts, {
-        suggestions: tagSuggestions(editor.data() ?? []),
-        // One target per copy: each copy is its own entry with its own tags.
-        targets: cards.flatMap((c): TagTarget[] =>
-          c.cardIds.length > 0
-            ? c.cardIds.map((cardId) => ({ cardName: c.name, cardId }))
-            : [{ cardName: c.name }],
-        ),
-        liveTagsOf,
-        setTags: editor.handleSetTagsFor,
-        onApplied,
+    setLanguage: (cards, language) =>
+      void editor.transact((tx) => {
+        for (const c of cards) {
+          for (const id of c.cardIds) tx.setLanguage(c.name, language, id)
+        }
       }),
+    addTags: (cards, onApplied) => {
+      const transact = editor.boundTransact()
+      // One target per copy: each copy is its own entry with its own tags.
+      const targets = cards.flatMap((c) =>
+        copyTargets({ cardName: c.name, card: null, cardIds: c.cardIds, quantity: 1 }),
+      )
+      bulkAddTags(prompts, {
+        suggestions: editor.read((state) => tagSuggestions(state.data)) ?? [],
+        apply: (added) => void transact((tx) => addTagsTo(tx, targets, added)),
+        onApplied,
+      })
+    },
     ...sharedBulkEdit(editor),
-    moveToList: (cards, dest) =>
-      bulkMoveToList(prompts, cards, dest, (c, to, printing) =>
-        emitMove(c.name, to, printing, c.cardIds),
-      ),
+    moveToList: (cards, dest) => {
+      const transact = editor.boundTransact()
+      bulkMoveToList(
+        prompts,
+        cards,
+        dest,
+        (c) => livePrintingOf(c, c),
+        (c, to, printing) =>
+          transact((tx) => moveFlatCopiesToList(tx, c.name, c.cardIds, to, printing)).kind ===
+          'ran',
+      )
+    },
   }
 
   return {
-    listLabels: params.listLabels,
     editor,
     cardData,
     cardActions,
     modalCardKey,
     setModalCardKey,
+    contextMenu,
     handleIncrement,
     handleDecrement,
     handleContextMenu,
@@ -431,6 +309,9 @@ type FlatListContextMenuProps<E extends FlatEntry> = {
   onSetCustomArt?: (target: CardContextInfo) => void
 }
 
+/** What the section-move picker opens with: the tile's section and the list's sections. */
+type SectionMoveAt = { current: string | undefined; order: readonly string[] }
+
 /** The flat-list context menu (foil, change printing, section moves) — no commander. */
 export function FlatListContextMenu<E extends FlatEntry>(
   props: FlatListContextMenuProps<E>,
@@ -438,7 +319,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
   const editor = props.ctrl.editor
   const prompts = useContext(PromptHostContext)
   return (
-    <Show when={editor.contextMenuCard()}>
+    <Show when={props.ctrl.contextMenu()}>
       {(menu) => {
         // The live entry behind the tile, resolved by its own `&N` — the menu's
         // captured snapshot goes stale the moment an edit lands while it is
@@ -450,12 +331,22 @@ export function FlatListContextMenu<E extends FlatEntry>(
           () =>
             findEntryByIdOrName(editor.data() ?? [], menu().cardName, menu().cardIds[0]) ?? menu(),
         )
+        // A tile without an id is not edited: an item that would open a
+        // dialog or picker refuses at its click, and opens nothing.
+        const refused = (): boolean => {
+          if (!editor.refusesLineWithoutId(menu().cardIds)) return false
+          props.ctrl.closeContextMenu()
+          return true
+        }
         return (
           <CardContextMenu
             cardName={menu().cardName}
             card={menu().card}
             currentFinish={target().finish}
-            onSetFoil={editor.handleSetFoil}
+            onSetFoil={() => {
+              editor.handleToggleFoil(menu().cardName, menu().cardIds[0])
+              props.ctrl.closeContextMenu()
+            }}
             printingAction={{
               onSelect: props.ctrl.handleChangePrinting,
               get hasPrinting() {
@@ -466,7 +357,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.onSwapPrinting
                 ? () => {
                     const apply = props.onSwapPrinting
-                    if (!apply) return
+                    if (!apply || refused()) return
                     // The menu's snapshot, captured before the close unmounts it
                     // (and its props); the wizard re-resolves the copies by `&N`.
                     const info = menu()
@@ -479,7 +370,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.onSetLabel
                 ? () => {
                     const apply = props.onSetLabel
-                    if (!apply) return
+                    if (!apply || refused()) return
                     const target = menu()
                     props.ctrl.closeContextMenu()
                     apply(target)
@@ -488,8 +379,9 @@ export function FlatListContextMenu<E extends FlatEntry>(
             }
             // Offered for a card added this session too: its art is held with
             // the pending changes and written by the save that gives the line its
-            // `&N` (see `pending-art.ts`). Only a tile with no id at all —
-            // nothing to key art by — hides the item.
+            // `&N` (see `pending-art.ts`). A tile whose entry has no `&N` (a
+            // line added to the file by hand since ids were last assigned) has
+            // nothing to key art by, and hides the item.
             onSetCustomArt={
               props.onSetCustomArt && menu().cardIds[0] !== undefined
                 ? () => {
@@ -502,27 +394,21 @@ export function FlatListContextMenu<E extends FlatEntry>(
                 : undefined
             }
             onEditTags={() => {
+              if (refused()) return
               const target = menu()
               // The tile's live tags seed the field (see `liveTagsOf`).
               const current = props.ctrl.liveTagsOf(target.cardName, target.cardIds[0])
+              const suggestions = editor.read((state) => tagSuggestions(state.data)) ?? []
+              const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
               prompts.open(TAGS_PROMPT, {
                 mode: 'edit',
                 current,
-                suggestions: tagSuggestions(editor.data() ?? []),
-                onSave: (tags) => {
-                  // A card added this session may have no id yet; the editor
-                  // then resolves the line by name.
-                  const ids: readonly (number | undefined)[] =
-                    target.cardIds.length > 0 ? target.cardIds : [undefined]
-                  // The baseline is re-read per copy at save time, not the
-                  // snapshot the dialog was seeded from: the delta decides
-                  // which events exist, so it must be each copy's own live set.
-                  for (const id of ids) {
-                    const live = props.ctrl.liveTagsOf(target.cardName, id)
-                    editor.handleSetTagsFor(target.cardName, tags, live, id)
-                  }
-                },
+                suggestions,
+                // Each copy's own live tags are the baseline at save time, not
+                // the snapshot the dialog was seeded from: the delta decides
+                // which events exist.
+                onSave: (tags) => void transact((tx) => setTagsOn(tx, copyTargets(target), tags)),
               })
             }}
             onEditCategories={() => {
@@ -531,45 +417,54 @@ export function FlatListContextMenu<E extends FlatEntry>(
               openCategoriesPrompt(prompts, editor, target.cardName, defaultCategories())
             }}
             onSetLanguage={() => {
+              if (refused()) return
               const target = menu()
               // The tile's current language, for marking in the picker. The exact
               // copy (by cardId) must win outright before any name fallback, or a
               // [ja] copy behind an English copy of the same card would mark
               // English as current.
-              const current = findEntryByIdOrName(
-                editor.data() ?? [],
-                target.cardName,
-                target.cardIds[0],
-              )?.language
+              const current = editor.read(
+                (state) =>
+                  findEntryByIdOrName(state.data, target.cardName, target.cardIds[0])?.language,
+              )
+              const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
-              promptCardLanguage(prompts, current, (language) => {
-                for (const id of target.cardIds) {
-                  editor.handleSetLanguageFor(target.cardName, language, id)
-                }
-              })
+              promptCardLanguage(
+                prompts,
+                current,
+                (language) =>
+                  void transact((tx) => setLanguageOn(tx, copyTargets(target), language)),
+              )
             }}
             onUnsetCommander={props.ctrl.closeContextMenu}
             anchorRect={menu().anchorRect}
             onClose={props.ctrl.closeContextMenu}
             hideCommander={true}
             onMoveToSection={() => {
+              if (refused()) return
               const target = menu()
-              const d = editor.data()
-              const current = d ? sectionOfTarget(d, target) : undefined
+              const at = editor.read((state, ops): SectionMoveAt => ({
+                current: sectionOfTarget(state.data, target),
+                order: sectionOrderOf(state, ops),
+              }))
+              if (at === undefined) return
+              const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
               promptSectionMove(
                 prompts,
-                editor.sectionOrder().filter((s) => s !== current),
-                (section) => editor.handleMoveCardToSection(target, section),
-                () => editor.promptNewSectionForCard(target),
+                at.order.filter((s) => s !== at.current),
+                (section) => void transact((tx) => moveCardsToSection(tx, [target], section)),
+                () => editor.promptNewSectionForCards([target], transact),
               )
             }}
             moveTargets={editor.moveTargets()}
             onMoveToList={() => {
+              if (refused()) return
               const target = menu()
+              const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
               promptListMove(prompts, editor.moveTargets(), (dest) =>
-                props.ctrl.handleMoveCardToList(target, dest),
+                props.ctrl.handleMoveCardToList(target, dest, transact),
               )
             }}
           />
@@ -624,7 +519,7 @@ export function FlatListEditorShell<E extends FlatEntry>(
       // Art is offered at add time exactly where a card's art can be written:
       // the same authed route behind the context menu's "Set Custom Art…".
       enableAddArt={props.onSetCustomArt !== undefined}
-      listLabels={props.ctrl.listLabels()}
+      listLabels={props.ctrl.editor.listLabels()}
       contextMenu={
         <FlatListContextMenu
           ctrl={props.ctrl}

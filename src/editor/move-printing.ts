@@ -1,0 +1,32 @@
+/**
+ * The printing a move to another list records for one line. Plain: both
+ * gesture modules use it.
+ */
+
+import type { PrintingTuple } from '../changes/change-event'
+import type { MovePrinting } from '../list-view/printing-prompt'
+
+/** A move that takes the line's own printing. */
+export const OWN_PRINTING: MovePrinting = Object.freeze({ kind: 'own' })
+
+/**
+ * What a move of `line` records, read from the line as the transaction holds
+ * it: its own printing (set, collector number, finish, condition, language)
+ * for `own`, so a name-only line stays name-only and a snapshot taken before
+ * the line changed never rides along; for `picked`, the pick with the line's
+ * condition, and the pick's language when it has one (a printing that exists
+ * only in that language), else the line's own.
+ */
+export function movePrintingOf(line: PrintingTuple, printing: MovePrinting): PrintingTuple {
+  if (printing.kind === 'own') {
+    return {
+      set: line.set,
+      collectorNumber: line.collectorNumber,
+      finish: line.finish,
+      condition: line.condition,
+      language: line.language,
+    }
+  }
+  const { tuple } = printing
+  return { ...tuple, condition: line.condition, language: tuple.language ?? line.language }
+}

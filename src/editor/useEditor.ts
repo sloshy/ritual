@@ -4,11 +4,9 @@
  * every edit as one write of the next state: the handlers run the model's
  * operations through an edit transaction ({@link UseEditorResult.transact}),
  * and the save runs `beginSave` → commit → art flush → `settleSave` against
- * the state as the last write left it.
- *
- * The controllers write through a temporary facade (the marked block below):
- * slices of the state written one at a time, reconciled with the model's own
- * rules where the model has one.
+ * the state as the last write left it. A callback that answers later than the
+ * gesture that opened it (a dialog's confirm) edits through a transaction
+ * bound to the list it was opened on ({@link UseEditorResult.boundTransact}).
  */
 
 import { createEffect, createMemo, onSettled, onCleanup } from 'solid-js'
@@ -20,34 +18,27 @@ import {
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
 import { categoryManagerOrder, categoryRenameError } from './category-edits'
-import type { Finish } from '../card/finish-condition'
 import type { ScryfallCard } from '../scryfall/types'
-import type { CardLanguage } from '../card/card-language'
-import type { CardTag } from '../card/card-tags'
+import type { CardLabel } from '../card/card-labels'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { DEFAULT_CURRENCY } from '../pricing/price-currency'
-import {
-  movedCopyOf,
-  printingOptionsFrom,
-  type CardPrintingOptions,
-  type ChangeEvent,
-  type ChangeInput,
-} from '../changes/change-event'
-import { allocateId, clonePool, createIdPool } from '../card/card-id'
-import type { ContextMenuState, CardContextInfo } from '../list-view/card-context'
+import type { CardPrintingOptions, ChangeEvent } from '../changes/change-event'
+import type { CardContextInfo } from '../list-view/card-context'
 import { statusMessage, statusText, type EditorStatusMessage } from './editor-status'
 import { useEditorStatus } from './useEditorStatus'
 import type { ListType } from '../list/list-type'
 import { useT } from '../ui/i18n'
 import { useDialogState } from './useDialogState'
-import { foldGoneCardCategories, recordChange } from './change-log'
 import {
   addedCardNamesOf,
+  bindingIsCurrent,
+  bindingOf,
   createEditorState,
   discard,
+  isDirty,
+  isLineRefusal,
   liveCategoriesOf,
   liveChangesOf,
-  poolAfterLines,
   reloadDue,
   replayedCategoriesOf,
   sectionOrderOf,
@@ -55,6 +46,7 @@ import {
   type EditorState,
   type ListLoad,
   type MetadataAdoption,
+  type TransactBinding,
 } from './editor-model'
 import {
   abandonSave,
@@ -63,9 +55,8 @@ import {
   settleSave,
   type SaveTicket,
 } from './editor-save'
-import { NO_ART_FLUSH, artDisplay, stagedArtOnLines, type ArtFlush } from './editor-art'
-import { fileArtRestoresByRemoval } from './pending-art'
-import { createEditTransaction, type EditTransaction } from './edit-transaction'
+import { NO_ART_FLUSH, artDisplay, type ArtFlush } from './editor-art'
+import { runTransaction, type EditTransaction } from './edit-transaction'
 import {
   addCopies,
   addSection,
@@ -86,13 +77,13 @@ import { sameItems } from '../ui/equals'
 import type {
   AddCardExtras,
   ChangePrintingFlow,
-  EditorChangesFacade,
   EditorConfig,
-  EditorPoolFacade,
   ImportResult,
   ListItem,
   SectionInfo,
   TextPromptState,
+  Transact,
+  TransactResult,
   UseEditorResult,
 } from './editor-config'
 import {
@@ -108,11 +99,8 @@ import { sectionInfoFrom, sectionNameError } from './section-edits'
 /** A navigation deferred until the user confirms discarding unsaved changes. */
 type PendingNavigation = { run: () => void; cancel?: () => void }
 
-/**
- * What a facade data write does with the staged art of the lines it drops:
- * files it on the undo entry that removed each line, or only drops it.
- */
-type ArtRestoreFiling = 'on-undo' | 'drop'
+/** No pending changes: what the editor shows while no list is loaded. */
+const NO_CHANGES: readonly ChangeEvent[] = Object.freeze([])
 
 /** Upper bound on copies a single add-from-search may commit. */
 const MAX_ADD_COPIES = 999
@@ -131,6 +119,9 @@ const REQUEST_FAILED_MESSAGE: EditorStatusMessage = statusMessage('ui.editor.sav
 /** A commit that threw or rejected: the request did not come back. */
 const REQUEST_FAILED: CommitResult = { kind: 'failed', message: REQUEST_FAILED_MESSAGE }
 
+/** A transaction that did not run. */
+const NOT_RUN: TransactResult<never> = { kind: 'not-run' }
+
 export function useEditor<TData, TCardEntry = unknown>(
   config: EditorConfig<TData>,
   initialSlug?: string | null,
@@ -138,10 +129,8 @@ export function useEditor<TData, TCardEntry = unknown>(
   const [slug, setSlug] = createLatestSignal<string | null>(null)
   const [list, setList] = createLatestSignal<ListItem[]>([])
   // The model's state for the loaded list, replaced by every load. Latest-
-  // valued: a handler that edits reads the state the last write left, and the
-  // facade's writers read back what they just wrote.
+  // valued: a handler that edits reads the state the last write left.
   const [session, setSession] = createLatestSignal<EditorState<TData, TCardEntry> | null>(null)
-  const [contextMenuCard, setContextMenuCard] = createLatestSignal<ContextMenuState | null>(null)
   // The change-printing flow on screen plus its bulk-run queue, as one value so
   // a transition that touches both (see `change-printing-flow.ts`) is one write.
   const [printingFlow, setPrintingFlow] = createLatestSignal<PrintingFlowState>(IDLE_PRINTING_FLOW)
@@ -166,7 +155,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     listType: config.listType,
     copyModel: config.copyModel,
     applyChange: config.applyChange,
-    cardNamesById: config.getOriginalCardNames,
+    cardNamesById: config.cardNamesById,
     mergeLine: config.mergeLine,
   }
 
@@ -202,21 +191,79 @@ export function useEditor<TData, TCardEntry = unknown>(
    * loaded list is not the selected one. A transaction runs to its end before
    * the next one starts.
    */
-  const transact = <R>(fn: (tx: EditTransaction<TData, TCardEntry>) => R): R | undefined => {
+  const transact: Transact<TData, TCardEntry> = (fn, options) => {
     if (transacting) throw insideTransaction('transact')
     const prev = session()
-    if (prev === null || !editsLoaded()) return undefined
-    const tx = createEditTransaction(prev, ops)
+    if (prev === null || !editsLoaded()) return NOT_RUN
     transacting = true
-    let result: R
+    let run
     try {
-      result = fn(tx)
+      run = runTransaction(prev, ops, fn, options)
     } finally {
       transacting = false
     }
-    if (tx.state !== prev) publish(tx.state)
-    return result
+    const published = run.next !== prev
+    if (published) publish(run.next)
+    return { kind: 'ran', result: run.result, published }
   }
+
+  /** See `UseEditorResult.refusesLineWithoutId`. */
+  const refusesLineWithoutId = (cardIds: readonly number[]): boolean => {
+    if (cardIds.length > 0) return false
+    statusActions.setError(statusMessage('ui.editor.lineHasNoId'))
+    return true
+  }
+
+  /** {@link transact} for a gesture on one card; see `UseEditorResult.transactCard`. */
+  const transactCard = <R>(
+    cardId: number | undefined,
+    fn: (tx: EditTransaction<TData, TCardEntry>) => R,
+  ): TransactResult<R> => {
+    if (refusesLineWithoutId(cardId === undefined ? [] : [cardId])) return NOT_RUN
+    const run = transact(fn)
+    if (run.kind === 'ran' && isLineRefusal(run.result)) {
+      statusActions.setError(statusMessage('ui.editor.cardChanged'))
+    }
+    return run
+  }
+
+  /**
+   * A transaction bound to the list as it stands now ({@link TransactBinding}).
+   * At call time it runs nothing, and says so in the error status, when the
+   * session holds another load, the selected list is not the loaded one, or a
+   * landed save has renumbered a line since (an id it holds may name another
+   * line now). Bound while no list is loaded, it is inert and says nothing.
+   */
+  const boundTransact = (): Transact<TData, TCardEntry> => {
+    const at = editsLoaded() ? session() : null
+    if (at === null) return () => NOT_RUN
+    const binding = bindingOf(at)
+    return (fn, options) => {
+      const now = session()
+      if (now === null || !bindingIsCurrent(binding, now) || !editsLoaded()) {
+        // A fresh message each time: the toast is keyed on the value, so a
+        // second refusal shows again.
+        statusActions.setError(statusMessage('ui.editor.listChangedWhileOpen'))
+        return NOT_RUN
+      }
+      return transact(fn, options)
+    }
+  }
+
+  // The list's identity for what was opened on it: the load and its
+  // renumberings while the loaded list is the selected one, null otherwise;
+  // changing only when one of them does.
+  const listEpoch = createMemo(
+    (): TransactBinding | null => {
+      const state = session()
+      return state !== null && state.load.slug === slug() ? bindingOf(state) : null
+    },
+    {
+      equals: (a, b) =>
+        a === b ||
+        (a !== null && b !== null && a.load === b.load && a.renumberings === b.renumberings),
+    },
+  )
 
   /**
    * The session as the last write left it, for a handler that changes nothing.
@@ -286,140 +333,33 @@ export function useEditor<TData, TCardEntry = unknown>(
     },
   )
 
-  // ---------------------------------------------------------------------------
-  // TEMPORARY FACADE. The controllers' write path until they edit through
-  // `transact` (`changes`, `pool`, `data`, `setData`, `getOriginal`). Each
-  // member writes one slice of the session (its log, pool or data) as the last
-  // write left it. It exists only so the controllers compile: add no caller.
-
-  /**
-   * Replace the session with `fn`'s answer. Nothing while no list is loaded,
-   * or while the one loaded is not the selected one (as `transact`).
-   */
-  const writeSession = (
-    fn: (prev: EditorState<TData, TCardEntry>) => EditorState<TData, TCardEntry>,
-  ): void => {
-    const prev = session()
-    if (prev === null || !editsLoaded()) return
-    const next = fn(prev)
-    if (next !== prev) publish(next)
-  }
-
-  /**
-   * Record one change. While a save is out, a change it is sending is never
-   * taken back: the opposite is recorded beside it (`sentChangeIds`).
-   */
-  const recordFacade = (input: ChangeInput, removedCardData?: TCardEntry): void =>
-    writeSession((prev) => ({
-      ...prev,
-      log: recordChange(prev.log, input, removedCardData, prev.sentChangeIds).log,
-    }))
-
-  /** The pending changes: the pending list without its dormant category events. */
-  const liveChanges = (): readonly ChangeEvent[] => {
-    const state = session()
-    return state === null ? [] : liveChangesOf(state, ops)
-  }
-
-  const changes: EditorChangesFacade<TCardEntry> = {
-    changes: liveChanges,
-    changeCount: () => liveChanges().length,
-    canUndo: () => (session()?.log.undoStack.length ?? 0) > 0,
-    addChange: (change, removedCardData) => recordFacade(change, removedCardData),
-    decrementCard: (cardName, cardId, removedCardData, labels, tags) =>
-      recordFacade({ action: 'remove', cardName, cardId, labels, tags }, removedCardData),
-    addCard: (cardName, options) => recordFacade({ action: 'add', cardName, ...options }),
-    removeCard: (cardName, options, removedCardData) =>
-      recordFacade({ action: 'remove', cardName, ...options }, removedCardData),
-    moveCardToList: (cardName, to, options = {}, removedCardData) =>
-      // The payload goes through the one normalization every move event does,
-      // as the transaction's `moveCardToList` does.
-      recordFacade(
-        {
-          action: 'move-from',
-          cardName,
-          ...printingOptionsFrom(options),
-          ...movedCopyOf(options),
-          to,
-        },
-        removedCardData,
-      ),
-    // The model's latest-wins edit, which reads the line's own original.
-    setLabel: (cardName, labels, cardId) =>
-      void transact((tx) => tx.setLabel(cardName, labels, cardId)),
-    // The shell's fold of a gone card's category events onto the removal's undo
-    // entry. It has no frozen set: a sent `set-categories` of the card leaves
-    // the pending list with the others (the settle drops a sent event by id).
-    foldGoneCardCategories: (cardName) =>
-      writeSession((prev) => {
-        const log = foldGoneCardCategories(prev.log, cardName)
-        return log === prev.log ? prev : { ...prev, log }
-      }),
-  }
-
-  const pool: EditorPoolFacade = {
-    allocate: () => {
-      const prev = session()
-      // With no editable list there is no pool to write: the id it would draw.
-      if (prev === null || !editsLoaded()) {
-        return allocateId(prev === null ? createIdPool([]) : clonePool(prev.pool))
-      }
-      const next = clonePool(prev.pool)
-      const id = allocateId(next)
-      publish({ ...prev, pool: next })
-      return id
-    },
-    // The pool follows the lines: `setData` releases an id when its last line
-    // leaves (I2), whatever the controller decided.
-    release: () => {},
-  }
-
-  /**
-   * `prev` with `data` as its data, the rest reconciled with what happened to
-   * the lines by the model's rules: the pool releases every id whose line left
-   * and claims every new one (I1, I2), and the staged art of an id that left is
-   * dropped (I3). After a user's gesture (`filing: 'on-undo'`) that art is
-   * filed on the undo entry whose step removed it, so undoing that step brings
-   * it back with the line; otherwise (`'drop'`) it is only dropped.
-   */
-  const withFacadeData = (
-    prev: EditorState<TData, TCardEntry>,
-    data: TData,
-    filing: ArtRestoreFiling,
-  ): EditorState<TData, TCardEntry> => {
-    const { pool } = poolAfterLines(
-      ops,
-      prev.data,
-      data,
-      prev.pool,
-      prev.log.changes,
-      prev.inFlightIds,
-    )
-    const { art, restores } = stagedArtOnLines(prev.art, ops.cardNamesById(data))
-    const undoStack =
-      filing === 'on-undo'
-        ? fileArtRestoresByRemoval(prev.log.undoStack, restores)
-        : prev.log.undoStack
-    const log =
-      undoStack === prev.log.undoStack ? prev.log : { changes: prev.log.changes, undoStack }
-    return { ...prev, data, pool, art, log }
-  }
-
-  /** Replace the session's data ({@link withFacadeData}). */
-  const setData = (update: (prev: TData | null) => TData | null): void =>
-    writeSession((prev) => {
-      const data = update(prev.data)
-      return data === null || data === prev.data ? prev : withFacadeData(prev, data, 'on-undo')
-    })
-
   const data = (): TData | null => session()?.data ?? null
-  const getOriginal = (): TData | null => session()?.baseline ?? null
-
-  // END OF TEMPORARY FACADE.
-  // ---------------------------------------------------------------------------
+  // A memo: the labels keep their identity across edits, so a reader re-runs
+  // only when a load or the Labels modal changes them.
+  const listLabels = createMemo((): readonly CardLabel[] | undefined => session()?.listLabels, {
+    equals: (a, b) => a === b || (a !== undefined && b !== undefined && sameItems(a, b)),
+  })
 
   const contentHash = (): string => session()?.contentHash ?? ''
-  const sessionChanges = (): readonly ChangeEvent[] => session()?.log.changes ?? []
+  const sessionChanges = (): readonly ChangeEvent[] => session()?.log.changes ?? NO_CHANGES
+
+  // For rendering. A handler reads the latest session instead (`dirtyNow`):
+  // a memo answers from before a write the handler just made.
+  const liveChanges = createMemo(
+    (): readonly ChangeEvent[] => {
+      const state = session()
+      return state === null ? NO_CHANGES : liveChangesOf(state, ops)
+    },
+    { equals: sameItems },
+  )
+  const changeCount = createMemo(() => liveChanges().length)
+  const canUndo = createMemo(() => (session()?.log.undoStack.length ?? 0) > 0)
+
+  /** Whether the latest session has pending changes: what the navigation guard asks. */
+  const dirtyNow = (): boolean => {
+    const state = session()
+    return state !== null && isDirty(state, ops)
+  }
 
   /**
    * Route a navigation through the discard guard. With unsaved changes the
@@ -428,7 +368,7 @@ export function useEditor<TData, TCardEntry = unknown>(
    * otherwise it runs immediately. Returns true when it ran synchronously.
    */
   const guardedNavigate = (proceed: () => void, onCancel?: () => void): boolean => {
-    if (changes.changeCount() > 0) {
+    if (dirtyNow()) {
       // A second attempt (e.g. Back pressed twice before answering) supersedes
       // the first, which still has to undo whatever it did to get here.
       pendingNav()?.cancel?.()
@@ -445,7 +385,7 @@ export function useEditor<TData, TCardEntry = unknown>(
   onCleanup(
     navigationGuard.register({
       attempt: (proceed, onCancel) => void guardedNavigate(proceed, onCancel),
-      isDirty: () => changes.changeCount() > 0,
+      isDirty: dirtyNow,
     }),
   )
 
@@ -469,48 +409,8 @@ export function useEditor<TData, TCardEntry = unknown>(
     pending?.cancel?.()
   }
 
-  /**
-   * Set an explicit finish on one targeted card (vs {@link handleSetFoil}'s toggle).
-   * `cardId` should be supplied by the caller when a specific copy is meant — flat
-   * lists have one entry per copy, so resolving by name alone would be ambiguous.
-   * An edit the engine refuses (a foil token on a line that pins no printing)
-   * records nothing, so a mixed bulk selection foils the pinned cards and
-   * skips the name-only ones.
-   */
-  const handleSetFinishFor = (cardName: string, finish: Finish, cardId?: number) => {
-    transact((tx) => tx.setFinish(cardName, finish, cardId))
-  }
-
-  /** Set an explicit language on one targeted card, as {@link handleSetFinishFor} does a finish. */
-  const handleSetLanguageFor = (cardName: string, language: CardLanguage, cardId?: number) => {
-    transact((tx) => tx.setLanguage(cardName, language, cardId))
-  }
-
-  /** `_currentTags` is not read: the edit reads the line's live tags from the session. */
-  const handleSetTagsFor = (
-    cardName: string,
-    tags: readonly CardTag[],
-    _currentTags: readonly CardTag[] | undefined,
-    cardId?: number,
-  ) => {
-    transact((tx) => {
-      const id = cardId ?? tx.ops.findCardId(tx.data, cardName)
-      return tx.setTags({
-        cardName,
-        cardId: id,
-        tags,
-        currentTags: tx.ops.findTags(tx.data, cardName, id),
-      })
-    })
-  }
-
-  const handleSetFoil = () => {
-    const menu = contextMenuCard()
-    if (!menu) return
-    // The tile's own id decides which copy toggles, and which copy's finish
-    // decides the direction; a tile without one resolves by name.
-    transact((tx) => toggleFoil(tx, menu.cardName, menu.cardIds[0]))
-    setContextMenuCard(null)
+  const handleToggleFoil = (cardName: string, cardId: number | undefined) => {
+    void transactCard(cardId, (tx) => toggleFoil(tx, cardName, cardId))
   }
 
   const handleAddCardFromSearch = (
@@ -530,7 +430,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     // The search dialog opens from a keyboard shortcut even while another list
     // is loading: `transact` refuses an add then, which would land on the
     // previous list's data.
-    const outcome = transact((tx) =>
+    const run = transact((tx) =>
       addCopies(tx, {
         cardName,
         printing,
@@ -541,14 +441,21 @@ export function useEditor<TData, TCardEntry = unknown>(
         copies: clampQuantity(quantity, 1, MAX_ADD_COPIES),
       }),
     )
-    if (outcome === undefined || outcome.copies.length === 0) return
+    if (run.kind === 'not-run' || run.result.copies.length === 0) return
     config.addCardData(cardName, scryfallCard, allPrintings)
     // A price hook failure doesn't block adding the card.
     void Promise.resolve(config.onCardAdded?.(cardName, scryfallCard)).catch(() => {})
   }
 
+  // The change-printing flow's transaction, bound when the flow starts: the
+  // printing is picked later, and a whole bulk run edits the list it began on.
+  let printingTransact: Transact<TData, TCardEntry> | null = null
+
   const startChangePrinting = (target: CardContextInfo) => {
     if (!config.applyChangePrinting) return
+    // A running bulk queue is kept behind the menu flow (`startPrintingFlow`),
+    // so it keeps the binding it started with.
+    if (printingFlow().queue.length === 0) printingTransact = boundTransact()
     setPrintingFlow((prev) => startPrintingFlow(prev, target))
   }
 
@@ -557,13 +464,23 @@ export function useEditor<TData, TCardEntry = unknown>(
   }
 
   /** Begin a sequential change-printing run over many targets (bulk multi-select). */
-  const startBulkChangePrinting = (targets: CardContextInfo[]) => {
+  const startBulkChangePrinting = (selected: CardContextInfo[]) => {
+    // A tile without an id is not edited: it gets no turn in the run.
+    const targets = selected.filter((target) => target.cardIds.length > 0)
     if (!config.applyChangePrinting || targets.length === 0) return
+    printingTransact = boundTransact()
     setPrintingFlow((prev) => startBulkPrintingFlow(prev, targets))
   }
 
+  // The flow's binding goes with it: a flow that is over answers nothing.
+  const advanceFlow = (): void => {
+    const next = advancePrintingFlow(printingFlow())
+    if (next.flow === null) printingTransact = null
+    setPrintingFlow(next)
+  }
+
   // Close the flow; while a bulk run is active this opens the next queued card's.
-  const cancelChangePrinting = () => setPrintingFlow(advancePrintingFlow)
+  const cancelChangePrinting = advanceFlow
 
   const handleChangePrintingSelect = (
     options?: CardPrintingOptions,
@@ -572,19 +489,36 @@ export function useEditor<TData, TCardEntry = unknown>(
   ) => {
     const flow = changePrinting()
     const apply = config.applyChangePrinting
-    if (flow && apply && editsLoaded()) {
-      // Register the chosen printing's card data so the editor immediately
-      // shows the new printing's image/price. The card-data store is separate
-      // from the entry list and is keyed by name and set:collector_number, so
-      // without this the entry would update but its rendered card would not.
-      config.addCardData(flow.target.cardName, scryfallCard, allPrintings)
+    const bound = printingTransact
+    if (flow && apply && bound) {
       // The set code is lowercased at this boundary, as an add's is.
       const printing: CardPrintingOptions = options
         ? { ...options, set: options.set?.toLowerCase() }
         : {}
-      transact((tx) => apply(tx, { target: flow.target, count: flow.count, options: printing }))
+      // Whole or not at all: a split whose add is refused keeps no removal.
+      const run = bound(
+        (tx) => apply(tx, { target: flow.target, count: flow.count, options: printing }),
+        { keep: (landed) => landed },
+      )
+      if (run.kind === 'not-run') {
+        // The list changed since the flow started: the rest of a bulk run
+        // names lines of a list no longer open.
+        printingTransact = null
+        setPrintingFlow(IDLE_PRINTING_FLOW)
+        return
+      }
+      if (run.result) {
+        // Register the chosen printing's card data so the editor immediately
+        // shows the new printing's image/price. The card-data store is
+        // separate from the entry list and is keyed by name and
+        // set:collector_number, so without this the entry would update but
+        // its rendered card would not.
+        config.addCardData(flow.target.cardName, scryfallCard, allPrintings)
+      } else {
+        statusActions.setError(statusMessage('ui.editor.printingChangeNotApplied'))
+      }
     }
-    setPrintingFlow(advancePrintingFlow)
+    advanceFlow()
   }
 
   // Sections live in the data for decks (`sectionsOf`) and in a separate order
@@ -619,32 +553,20 @@ export function useEditor<TData, TCardEntry = unknown>(
     cardCategoriesToJson(categoriesRecord()),
   )
 
-  const handleSetCategoriesFor = (cardName: string, categories: CardCategory[]) => {
-    transact((tx) => tx.setCategories(cardName, categories))
-  }
-
-  const handleRenameCategory = (from: CardCategory, to: CardCategory) => {
-    transact((tx) => renameCategory(tx, from, to))
-  }
-
   const handleSetCategoryOrder = (order: CardCategory[]) => {
-    transact((tx) => tx.addChange({ action: 'set-category-order', order }))
+    void transact((tx) => tx.addChange({ action: 'set-category-order', order }))
   }
 
   const handleRemoveCategory = (category: CardCategory) => {
-    transact((tx) => removeCategory(tx, category))
+    void transact((tx) => removeCategory(tx, category))
   }
 
   const handleAddSection = (name: string) => {
-    transact((tx) => addSection(tx, name))
-  }
-
-  const handleRenameSection = (oldName: string, newName: string) => {
-    transact((tx) => renameSection(tx, oldName, newName))
+    void transact((tx) => addSection(tx, name))
   }
 
   const handleRemoveSection = (name: string) => {
-    transact((tx) => removeSection(tx, name))
+    void transact((tx) => removeSection(tx, name))
   }
 
   /**
@@ -652,12 +574,7 @@ export function useEditor<TData, TCardEntry = unknown>(
    * Backs both the single-card menu move and the bulk multi-select move.
    */
   const handleMoveCardsToSection = (targets: CardContextInfo[], section: string) => {
-    transact((tx) => moveCardsToSection(tx, targets, section))
-  }
-
-  const handleMoveCardToSection = (target: CardContextInfo, section: string) => {
-    handleMoveCardsToSection([target], section)
-    setContextMenuCard(null)
+    void transact((tx) => moveCardsToSection(tx, targets, section))
   }
 
   const [textPrompt, setTextPrompt] = createLatestSignal<TextPromptState | null>(null)
@@ -672,9 +589,10 @@ export function useEditor<TData, TCardEntry = unknown>(
       : t('ui.editor.sectionExists', { name: error.clash })
   }
 
-  const promptNewSectionForCards = (targets: CardContextInfo[]) => {
-    // Close the editor-level menu; the deck editor's parallel menu state is cleared by its wrapper.
-    setContextMenuCard(null)
+  const promptNewSectionForCards = (
+    targets: CardContextInfo[],
+    bound: Transact<TData, TCardEntry> = boundTransact(),
+  ) => {
     setTextPrompt({
       title: t('ui.editor.moveToNewSection'),
       label: t('ui.editor.newSectionName'),
@@ -682,15 +600,14 @@ export function useEditor<TData, TCardEntry = unknown>(
       confirmLabel: t('ui.editor.move'),
       validate: (v) => sectionNameMessage(v),
       onConfirm: (v) => {
-        handleMoveCardsToSection(targets, v.trim())
+        void bound((tx) => moveCardsToSection(tx, targets, v.trim()))
         closeTextPrompt()
       },
     })
   }
 
-  const promptNewSectionForCard = (target: CardContextInfo) => promptNewSectionForCards([target])
-
   const promptRenameSection = (oldName: string) => {
+    const bound = boundTransact()
     setTextPrompt({
       title: t('ui.editor.renameSection'),
       label: t('ui.editor.sectionName'),
@@ -698,13 +615,14 @@ export function useEditor<TData, TCardEntry = unknown>(
       confirmLabel: t('ui.editor.rename'),
       validate: (v) => sectionNameMessage(v, oldName),
       onConfirm: (v) => {
-        handleRenameSection(oldName, v.trim())
+        void bound((tx) => renameSection(tx, oldName, v.trim()))
         closeTextPrompt()
       },
     })
   }
 
   const promptRenameCategory = (oldName: CardCategory) => {
+    const bound = boundTransact()
     setTextPrompt({
       title: t('ui.editor.renameCategory'),
       label: t('ui.editor.categoriesLabel'),
@@ -719,7 +637,7 @@ export function useEditor<TData, TCardEntry = unknown>(
         return categoryRenameError(categoryManagerOrder(record), v.trim(), oldName)
       },
       onConfirm: (v) => {
-        handleRenameCategory(oldName, v.trim())
+        void bound((tx) => renameCategory(tx, oldName, v.trim()))
         closeTextPrompt()
       },
     })
@@ -736,11 +654,11 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (status.saving) return
     // An undo can empty the pending list a renumbering save left owing a
     // re-read.
-    const due = transact((tx) => {
+    const run = transact((tx) => {
       tx.undo()
       return reloadDue(tx.state, tx.ops)
     })
-    if (due === true) reload()
+    if (run.kind === 'ran' && run.result) reload()
   }
 
   /**
@@ -766,14 +684,7 @@ export function useEditor<TData, TCardEntry = unknown>(
       return
     }
     const { ticket } = outcome
-    // Facade: a facade write can leave the data apart from the replay of the
-    // pending list (the model's handlers cannot), so the screen takes what
-    // the save sends. Not a user's gesture: the staged art of a line the
-    // replay does not have is dropped, filed on no undo entry.
-    const sending = ops.sameLines(ticket.replayed, begun.state.data)
-      ? begun.state
-      : withFacadeData(begun.state, ticket.replayed, 'drop')
-    if (sending !== prev) publish(sending)
+    if (begun.state !== prev) publish(begun.state)
     statusActions.saveStart()
     let result: CommitResult
     try {
@@ -861,8 +772,9 @@ export function useEditor<TData, TCardEntry = unknown>(
   }
 
   const importChanges = (imported: readonly ChangeEvent[]): ImportResult => {
-    const outcome = transact((tx) => tx.importChanges(imported))
-    if (outcome === undefined) return { kind: 'imported', loaded: 0, conflicts: [] }
+    const run = transact((tx) => tx.importChanges(imported))
+    if (run.kind === 'not-run') return { kind: 'imported', loaded: 0, conflicts: [] }
+    const outcome = run.result
     // The model refuses an import while a save of this list is out.
     if (outcome.kind === 'refused') return { kind: 'saving' }
     // Load display data (image + price) for cards added by the import that the
@@ -888,7 +800,7 @@ export function useEditor<TData, TCardEntry = unknown>(
    * behind "add a copy" — is preserved exactly rather than split into new entries.
    */
   const restoreChanges = (restored: readonly ChangeEvent[]): void => {
-    transact((tx) => tx.restore(restored))
+    void transact((tx) => tx.restore(restored))
   }
 
   /**
@@ -945,24 +857,28 @@ export function useEditor<TData, TCardEntry = unknown>(
     list,
     showSelector: config.showSelector ?? true,
     data,
-    setData,
-    getOriginal,
     contentHash,
+    listLabels,
     adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) =>
       void transact((tx) => tx.adoptMetadata(adoption, setsLabels)),
     currency,
     isDataReady,
 
     transact,
+    transactCard,
+    refusesLineWithoutId,
+    boundTransact,
+    listEpoch,
     read,
     customArt,
     sessionChanges,
+    liveChanges,
+    changeCount,
+    canUndo,
 
     status,
     statusActions,
     dialogs,
-    contextMenuCard,
-    setContextMenuCard: (state) => setContextMenuCard(state),
 
     changePrinting,
     startChangePrinting,
@@ -971,16 +887,11 @@ export function useEditor<TData, TCardEntry = unknown>(
     handleChangePrintingSelect,
     cancelChangePrinting,
 
-    changes,
     addedCardNames,
-    pool,
 
     handleSelect,
     handleCancelDiscard,
-    handleSetFoil,
-    handleSetFinishFor,
-    handleSetLanguageFor,
-    handleSetTagsFor,
+    handleToggleFoil,
     handleAddCardFromSearch,
     handleUndo,
     handleSave,
@@ -991,22 +902,17 @@ export function useEditor<TData, TCardEntry = unknown>(
     sectionOrder,
     categoriesRecord,
     categoriesJson,
-    handleSetCategoriesFor,
-    handleRenameCategory,
     handleSetCategoryOrder,
     handleRemoveCategory,
     sectionInfo,
     handleAddSection,
-    handleRenameSection,
     handleRemoveSection,
-    handleMoveCardToSection,
     handleMoveCardsToSection,
     moveTargets: () => config.moveTargets?.(slug()) ?? [],
     swapSources: () => config.swapSources,
 
     textPrompt,
     closeTextPrompt,
-    promptNewSectionForCard,
     promptNewSectionForCards,
     promptRenameSection,
     promptRenameCategory,

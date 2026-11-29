@@ -756,3 +756,164 @@ test.describe('Collection Editor — the screen holds what the save writes', () 
     expect(saves()[1]!.changes).toHaveLength(1)
   })
 })
+
+test.describe('Collection Editor — a click on a card that changed since it was shown', () => {
+  const FOIL_RING = makeMockScryfallCard({
+    id: 'sol-ring-foil-id',
+    name: 'Sol Ring',
+    cmc: 1,
+    type_line: 'Artifact',
+    prices: { usd: '2.00', usd_foil: '6.00' },
+    finishes: ['nonfoil', 'foil'],
+    set: 'c21',
+    set_name: 'Commander 2021',
+    collector_number: '167',
+  })
+
+  /** Open a collection holding a foil copy with an id and a nonfoil copy of it without one. */
+  async function openTwoRings(page: Page): Promise<void> {
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'two-rings', name: 'Two Rings' }] },
+      { method: 'GET' },
+    )
+    // A foil copy with an id, then a nonfoil copy of the same printing without
+    // one: a removal by name reaches the foil copy, not the one clicked.
+    const entry = { name: 'Sol Ring', set: 'c21', collectorNumber: '167', condition: 'NM' }
+    await fulfillJson(page, '**/api/collection/two-rings', {
+      success: true,
+      slug: 'two-rings',
+      entries: [
+        { ...entry, finish: 'foil', price: 0, fileOrder: 0, section: 'Main', cardId: 1 },
+        { ...entry, finish: 'nonfoil', price: 0, fileOrder: 1, section: 'Main' },
+      ],
+      sectionOrder: ['Main'],
+      cards: { 'c21:167': FOIL_RING, 'Sol Ring': FOIL_RING },
+      printings: { 'Sol Ring': [FOIL_RING] },
+      symbolMap: {},
+      contentHash: 'hash-1',
+    })
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'two-rings')
+  }
+
+  test('− on an id-less copy whose removal would take another copy says so and changes nothing', async ({
+    page,
+  }) => {
+    await openTwoRings(page)
+    const rings = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await expect(rings).toHaveCount(2)
+
+    await rings
+      .filter({ hasNot: page.locator('.foil-card') })
+      .locator('.edit-btn-decrement')
+      .click()
+
+    await expect(
+      page.locator('.toast-stack .alert-error', {
+        hasText: 'This line has no id yet, so it cannot be edited here.',
+      }),
+    ).toBeVisible()
+    await expect(rings).toHaveCount(2)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+
+  test('Foil from the id-less copy’s menu leaves the foil copy with an id foil', async ({
+    page,
+  }) => {
+    await openTwoRings(page)
+    const rings = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await expect(rings.filter({ has: page.locator('.foil-card') })).toHaveCount(1)
+
+    await rings
+      .filter({ hasNot: page.locator('.foil-card') })
+      .locator('.edit-btn-context')
+      .click()
+    // The menu reads the finish by name, so it offers what the foil copy would take.
+    await page.locator('.card-context-menu button', { hasText: /^Set as (Foil|Nonfoil)$/ }).click()
+
+    await expect(rings.filter({ has: page.locator('.foil-card') })).toHaveCount(1)
+    await expect(rings.filter({ hasNot: page.locator('.foil-card') })).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(
+      page.locator('.toast-stack .alert-error', {
+        hasText: 'This line has no id yet, so it cannot be edited here.',
+      }),
+    ).toBeVisible()
+  })
+
+  test('a save re-reads a list that held a line without an id, and the line can then be edited', async ({
+    page,
+  }) => {
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'one-idless', name: 'One Idless' }] },
+      { method: 'GET' },
+    )
+    const ring = { name: 'Sol Ring', set: 'c21', collectorNumber: '167', condition: 'NM' }
+    const loads: number[] = []
+    // The file as the editor first reads it: Sol Ring has no id. Once a save
+    // has numbered it, every later read answers it under `&2`.
+    await fulfillJson(page, '**/api/collection/one-idless', () => {
+      loads.push(loads.length + 1)
+      const numbered = loads.length > 1
+      return {
+        success: true,
+        slug: 'one-idless',
+        entries: [
+          {
+            name: 'Static Orb',
+            set: 'tmp',
+            collectorNumber: '319',
+            finish: 'nonfoil',
+            condition: 'NM',
+            price: 0,
+            fileOrder: 0,
+            section: 'Main',
+            cardId: 1,
+          },
+          {
+            ...ring,
+            finish: 'nonfoil',
+            price: 0,
+            fileOrder: 1,
+            section: 'Main',
+            ...(numbered ? { cardId: 2 } : {}),
+          },
+        ],
+        sectionOrder: ['Main'],
+        cards: { 'c21:167': MOCK_SOL_RING, 'tmp:319': MOCK_STATIC_ORB },
+        printings: { 'Sol Ring': [MOCK_SOL_RING], 'Static Orb': [MOCK_STATIC_ORB] },
+        symbolMap: {},
+        contentHash: numbered ? 'hash-2' : 'hash-1',
+      }
+    })
+    await fulfillJson(page, '**/api/collection/one-idless/save', {
+      success: true,
+      message: 'Saved',
+      contentHash: 'hash-2',
+      effects: [{ action: 'added', cardId: 2, name: 'Sol Ring', quantity: 1 }],
+    })
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'one-idless')
+    const solRing = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await expect(solRing).toHaveCount(1)
+
+    // Another edit, saved: the save numbers Sol Ring, and the editor re-reads the list.
+    await page
+      .locator('.card-item', { hasText: 'Static Orb' })
+      .locator('.edit-btn-increment')
+      .click()
+    await page.locator('.btn-save').click()
+    await expect.poll(() => loads.length).toBe(2)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+
+    await solRing.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toHaveCount(2)
+  })
+})

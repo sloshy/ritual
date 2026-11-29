@@ -20,7 +20,16 @@ import {
 import { swapTargetKey } from '../../src/editor/components/SwapPrintingsWizard'
 import type { SwapFlatLine } from '../../src/editor/swap-sources'
 import { makeScryfallCard } from '../test-utils'
-import { BINDER, CUBE, DECK, boltFoilOnly, boltLea, boltM10 } from './swap-printings/fixtures'
+import {
+  BINDER,
+  CUBE,
+  DECK,
+  boltFoilOnly,
+  boltLea,
+  boltM10,
+  makeCandidate,
+} from './swap-printings/fixtures'
+import { planMoves } from '../../src/editor/swap-printings'
 
 /** A Sol Ring printing that only the `cards` map knows (not in the per-name printings). */
 const solRingC21 = makeScryfallCard({
@@ -114,19 +123,37 @@ describe('deckSwapTargets', () => {
     ])
   })
 
-  test('a legacy line without an id has no cardIds; an uncached printing resolves to null', () => {
+  test('an uncached printing resolves to null', () => {
     const targets = deckSwapTargets(
       deck([
         {
           name: 'Main',
-          cards: [{ quantity: 1, name: 'Lightning Bolt', set: 'zzz', collectorNumber: '9' }],
+          cards: [
+            { quantity: 1, name: 'Lightning Bolt', set: 'zzz', collectorNumber: '9', cardId: 1 },
+          ],
         },
       ]),
       cardData,
       undefined,
     )
-    expect(targets[0]?.cardIds).toEqual([])
     expect(targets[0]?.card).toBeNull()
+  })
+
+  test('a line without an id is not a target; another line of the card with one is', () => {
+    const targets = deckSwapTargets(
+      deck([
+        {
+          name: 'Main',
+          cards: [
+            { quantity: 2, name: 'Lightning Bolt', set: 'm10', collectorNumber: '146', cardId: 1 },
+            { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' },
+          ],
+        },
+      ]),
+      cardData,
+      undefined,
+    )
+    expect(targets.map((t) => [t.cardIds, t.set])).toEqual([[[1], 'm10']])
   })
 
   test('falls back to the printing-keyed cards map, but never to a different printing', () => {
@@ -276,6 +303,48 @@ describe('flatSwapTargets', () => {
   })
 })
 
+describe('lines without an id are never swapped', () => {
+  const entries: SwapFlatLine[] = [
+    { name: 'Lightning Bolt', set: 'm10', collectorNumber: '146', cardId: 5 },
+    { name: 'Lightning Bolt', set: 'm10', collectorNumber: '146' },
+  ]
+
+  test('a flat group of one copy with an id and one without has quantity 1', () => {
+    const targets = flatSwapTargets(entries, cardData, undefined)
+    expect(targets.map((t) => [t.cardIds, t.quantity])).toEqual([[[5], 1]])
+  })
+
+  test('a swap built from the targets records no event without a cardId', () => {
+    const [target] = flatSwapTargets(entries, cardData, undefined)
+    const lea = makeCandidate(BINDER, boltLea, 2, 400)
+    const { moves } = planMoves(
+      {
+        target: target!,
+        candidates: [lea],
+        allocations: [{ candidate: lea, count: target!.quantity }],
+        keep: 0,
+        flags: [],
+      },
+      CUBE,
+      { kind: 'swap' },
+    )
+    let next = 50
+    const ops = [
+      ...swapMovesToChanges(moves, {
+        kind: 'flat',
+        allocateId: () => next++,
+        quantityOf: () => 1,
+        mergeLine: () => null,
+        pinConvertsInPlace: () => true,
+      }),
+    ]
+    expect(ops.map((op) => [op.change.action, cardIdOf(op.change)])).toEqual([
+      ['move-from', 5],
+      ['move-to', 50],
+    ])
+  })
+})
+
 describe('preselectedKeysFor', () => {
   const targets: SwapTarget[] = [
     {
@@ -296,15 +365,6 @@ describe('preselectedKeysFor', () => {
       collectorNumber: '161',
       card: boltLea,
     },
-    {
-      cardName: 'Sol Ring',
-      cardIds: [],
-      sharedLine: true,
-      quantity: 1,
-      set: 'c21',
-      collectorNumber: '263',
-      card: null,
-    },
   ]
   const info = (overrides: Partial<CardContextInfo>): CardContextInfo => ({
     cardName: 'Lightning Bolt',
@@ -319,14 +379,7 @@ describe('preselectedKeysFor', () => {
     expect([...keys]).toEqual([swapTargetKey(targets[0]!)])
   })
 
-  test('an id-less target matches a selected tile by card and printing', () => {
-    const keys = preselectedKeysFor(targets, [
-      info({ cardName: 'Sol Ring', set: 'C21', collectorNumber: '263' }),
-    ])
-    expect([...keys]).toEqual([swapTargetKey(targets[2]!)])
-  })
-
-  test('a printing match alone never pre-checks a target that has ids', () => {
+  test('a printing match alone never pre-checks a target', () => {
     const keys = preselectedKeysFor(targets, [info({ set: 'm10', collectorNumber: '146' })])
     expect(keys.size).toBe(0)
   })

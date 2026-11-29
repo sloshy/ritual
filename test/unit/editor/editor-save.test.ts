@@ -11,6 +11,8 @@ import type { CardTag } from '../../../src/card/card-tags'
 import {
   NO_IN_FLIGHT_IDS,
   allocateCardId,
+  bindingIsCurrent,
+  bindingOf,
   liveCategoriesOf,
   createEditorState,
   discard,
@@ -68,6 +70,12 @@ const GHOST_LANGUAGE: ChangeInput = {
   language: 'ja',
   cardId: 9,
 }
+
+/** The binder's lines (Bolt `&1`, Sol Ring `&2`) as the load's sources. */
+const BINDER_SOURCES = [
+  { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1, note: 'mint' },
+  { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2 },
+] as const
 
 const SOL_RING_REMOVAL: ChangeInput = {
   action: 'remove',
@@ -470,6 +478,107 @@ describe('settleSave — renumbering', () => {
     const step = settleSave(begun.state, FLAT, begun.ticket, renumbered, NO_ART_FLUSH)
     expect(step.outcome).toMatchObject({ needsReload: true })
     expect(step.state.reloadOwed).toBe(false)
+  })
+
+  test('each renumbering save counts, whatever is left pending; one that renumbers nothing does not', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const once = settleSave(begun.state, FLAT, begun.ticket, renumbered, NO_ART_FLUSH).state
+    expect(once.renumberings).toBe(1)
+    const again = begin(record(once, SOL_RING_REMOVAL), FLAT)
+    const plain = settleSave(
+      again.state,
+      FLAT,
+      again.ticket,
+      saved([saveEffect('removed', 2)]),
+      NO_ART_FLUSH,
+    )
+    expect(plain.state.renumberings).toBe(1)
+  })
+
+  test('a settle that moves a still-pending line off the number the server gave another counts', () => {
+    // The save sends Counterspell without an id; while it is out, Brainstorm
+    // is added under &3. The server gives the id-less line &3, so the
+    // pending add moves to a fresh id: an id held from before names another
+    // line now.
+    const begun = begin(
+      record(binderState(), {
+        action: 'add',
+        cardName: 'Counterspell',
+        set: 'ice',
+        collectorNumber: '64',
+      }),
+      FLAT,
+    )
+    const inFlight = record(begun.state, BRAINSTORM)
+    const binding = bindingOf(inFlight)
+    const step = settleSave(
+      inFlight,
+      FLAT,
+      begun.ticket,
+      saved([added(3, { name: 'Counterspell' })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.data.find((e) => e.name === 'Brainstorm')?.cardId).not.toBe(3)
+    expect(step.state.renumberings).toBe(1)
+    expect(bindingIsCurrent(binding, step.state)).toBe(false)
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  describe('a list holding a line without an id', () => {
+    /** The binder plus an id-less Counterspell. */
+    const withIdlessLine = () =>
+      stateOf<FlatData, FlatData[number]>(
+        flatLoad(
+          flatEntries(...BINDER_SOURCES, {
+            name: 'Counterspell',
+            set: 'ice',
+            collectorNumber: '64',
+          }),
+        ),
+        FLAT,
+      )
+    const numbered = saved([added(3, { name: 'Counterspell' })])
+
+    test('a landed save with nothing pending answers needsReload, and counts as a renumbering', () => {
+      const before = record(withIdlessLine(), SOL_RING_REMOVAL)
+      const binding = bindingOf(before)
+      const begun = begin(before, FLAT)
+      const step = settleSave(begun.state, FLAT, begun.ticket, numbered, NO_ART_FLUSH)
+      expect(step.outcome).toMatchObject({ kind: 'saved', needsReload: true, stillPending: 0 })
+      expect(step.state.reloadOwed).toBe(false)
+      expect(step.state.renumberings).toBe(1)
+      expect(bindingIsCurrent(binding, step.state)).toBe(false)
+    })
+
+    test('with an edit pending, the re-read is owed', () => {
+      const begun = begin(record(withIdlessLine(), SOL_RING_REMOVAL), FLAT)
+      const inFlight = record(begun.state, BRAINSTORM)
+      const step = settleSave(inFlight, FLAT, begun.ticket, numbered, NO_ART_FLUSH)
+      expect(step.outcome).toMatchObject({ needsReload: false, stillPending: 1 })
+      expect(step.state.reloadOwed).toBe(true)
+    })
+
+    test('a failed save owes nothing', () => {
+      const begun = begin(record(withIdlessLine(), SOL_RING_REMOVAL), FLAT)
+      const step = settleSave(begun.state, FLAT, begun.ticket, { kind: 'failed' }, NO_ART_FLUSH)
+      expect(step.state.reloadOwed).toBe(false)
+      expect(step.state.renumberings).toBe(0)
+    })
+
+    test('a list whose lines all have ids owes nothing', () => {
+      const begun = begin(record(binderState(), SOL_RING_REMOVAL), FLAT)
+      const step = settleSave(
+        begun.state,
+        FLAT,
+        begun.ticket,
+        saved([saveEffect('removed', 2)]),
+        NO_ART_FLUSH,
+      )
+      expect(step.outcome).toMatchObject({ needsReload: false })
+      expect(step.state.reloadOwed).toBe(false)
+      expect(step.state.renumberings).toBe(0)
+    })
   })
 
   test('with an edit in flight, the reload is owed to the settle that leaves nothing pending', () => {

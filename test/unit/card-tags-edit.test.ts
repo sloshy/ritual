@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { bulkAddTags, tagSuggestions } from '../../src/editor/card-tags-edit'
+import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../src/editor/card-tags-edit'
 import { tagEditInputs } from '../../src/editor/tag-edits'
 import { TAGS_PROMPT } from '../../src/editor/tags-prompt'
 import type { CardTag } from '../../src/card/card-tags'
 import { fakePromptHost } from '../helpers/fake-prompt-host'
+import { flatEntries, flatTx, withoutStamps } from '../helpers/editor-model'
 
 /**
  * The shared pieces behind "Edit Tags…": the live-data inputs a tag edit turns
@@ -44,35 +45,78 @@ describe('tagSuggestions', () => {
   })
 })
 
-/** One `setTags` call the bulk add made, as the controller's setter would see it. */
-type SetTagsCall = {
-  cardName: string
-  tags: readonly CardTag[]
-  currentTags: readonly CardTag[] | undefined
-  cardId: number | undefined
-}
+/** Bolt `&1` tagged Burn, a second Bolt `&2` untagged, and Sol Ring `&3`. */
+const taggedBinder = () =>
+  flatTx(
+    flatEntries(
+      { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1, tags: ['Burn'] },
+      { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 2 },
+      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 3 },
+    ),
+  )
+
+/** Each entry's `[cardId, tags]`. */
+const tagsByLine = (entries: readonly { cardId?: number; tags?: readonly CardTag[] }[]) =>
+  entries.map((entry) => [entry.cardId, entry.tags ?? []])
+
+describe('setTagsOn', () => {
+  test('sets each targeted line to exactly the tags, against its own live set', () => {
+    const tx = taggedBinder()
+    setTagsOn(
+      tx,
+      [
+        { cardName: 'Lightning Bolt', cardId: 1 },
+        { cardName: 'Lightning Bolt', cardId: 2 },
+      ],
+      ['Removal'],
+    )
+    expect(tagsByLine(tx.data)).toEqual([
+      [1, ['Removal']],
+      [2, ['Removal']],
+      [3, []],
+    ])
+    // `&1` drops Burn and gains Removal; `&2` only gains it.
+    expect(withoutStamps(tx.changes)).toEqual([
+      { action: 'add-tag', cardName: 'Lightning Bolt', tag: 'Removal', cardId: 1 },
+      { action: 'remove-tag', cardName: 'Lightning Bolt', tag: 'Burn', cardId: 1 },
+      { action: 'add-tag', cardName: 'Lightning Bolt', tag: 'Removal', cardId: 2 },
+    ])
+  })
+})
+
+describe('addTagsTo', () => {
+  test('unions onto each line, adding only the tags it lacks', () => {
+    const tx = taggedBinder()
+    addTagsTo(
+      tx,
+      [
+        { cardName: 'Lightning Bolt', cardId: 1 },
+        { cardName: 'Sol Ring', cardId: 3 },
+      ],
+      ['Burn', 'Staple'],
+    )
+    expect(tagsByLine(tx.data)).toEqual([
+      [1, ['Burn', 'Staple']],
+      [2, []],
+      [3, ['Burn', 'Staple']],
+    ])
+    expect(withoutStamps(tx.changes)).toEqual([
+      { action: 'add-tag', cardName: 'Lightning Bolt', tag: 'Staple', cardId: 1 },
+      { action: 'add-tag', cardName: 'Sol Ring', tag: 'Burn', cardId: 3 },
+      { action: 'add-tag', cardName: 'Sol Ring', tag: 'Staple', cardId: 3 },
+    ])
+  })
+})
 
 describe('bulkAddTags', () => {
-  test("opens the dialog in add mode and unions onto each target's live tags on save", () => {
-    const calls: SetTagsCall[] = []
-    let applied = 0
+  test('opens the dialog in add mode and hands the typed tags to apply on save', () => {
+    const applied: (readonly CardTag[])[] = []
+    let done = 0
     const prompts = fakePromptHost([TAGS_PROMPT])
     bulkAddTags(prompts, {
       suggestions: ['ramp', 'staple'],
-      targets: [
-        { cardName: 'Sol Ring', cardId: 1 },
-        { cardName: 'Mox Opal', cardId: 3 },
-        // A card added this session, with no `&N` yet.
-        { cardName: 'New Card' },
-      ],
-      liveTagsOf: (_name, cardId) => {
-        if (cardId === 1) return ['ramp']
-        if (cardId === 3) return ['Signed']
-        return undefined
-      },
-      setTags: (cardName, tags, currentTags, cardId) =>
-        calls.push({ cardName, tags, currentTags, cardId }),
-      onApplied: () => applied++,
+      apply: (added) => applied.push(added),
+      onApplied: () => done++,
     })
 
     const prompt = prompts.pending(TAGS_PROMPT)
@@ -80,18 +124,11 @@ describe('bulkAddTags', () => {
     expect(prompt?.current).toBeUndefined()
     expect(prompt?.suggestions).toEqual(['ramp', 'staple'])
     // Nothing is applied — and the selection is not cleared — until a save.
-    expect(calls).toHaveLength(0)
-    expect(applied).toBe(0)
+    expect(applied).toHaveLength(0)
+    expect(done).toBe(0)
 
     prompt?.onSave(['Signed', 'ramp'])
-    // Each target's own live set is the baseline, and a tag it already has is
-    // kept rather than doubled; the union is canonical.
-    expect(calls).toEqual([
-      { cardName: 'Sol Ring', tags: ['ramp', 'Signed'], currentTags: ['ramp'], cardId: 1 },
-      { cardName: 'Mox Opal', tags: ['ramp', 'Signed'], currentTags: ['Signed'], cardId: 3 },
-      { cardName: 'New Card', tags: ['ramp', 'Signed'], currentTags: undefined, cardId: undefined },
-    ])
-    expect(calls[2]?.cardId).toBeUndefined()
-    expect(applied).toBe(1)
+    expect(applied).toEqual([['Signed', 'ramp']])
+    expect(done).toBe(1)
   })
 })

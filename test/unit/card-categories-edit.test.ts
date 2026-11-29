@@ -7,6 +7,8 @@ import {
 import { categoryRenameError, recordWithoutCardNames } from '../../src/editor/category-edits'
 import { CATEGORIES_PROMPT } from '../../src/editor/categories-prompt'
 import { fakePromptHost } from '../helpers/fake-prompt-host'
+import { categorizedBinderTx, type FlatData } from '../helpers/editor-model'
+import { cardCategoriesOf } from '../../src/list/card-categories-record'
 import { categoriesOf, categoriesRecord as record } from '../helpers/card-categories'
 
 describe('categorySuggestions', () => {
@@ -74,22 +76,29 @@ describe('recordWithoutCardNames', () => {
 })
 
 describe('openCategoriesPrompt', () => {
-  test('seeds from the live record and offers vocabulary then configured defaults', () => {
+  test('seeds from the session’s live record and saves through the binding it took at open', () => {
     const prompts = fakePromptHost([CATEGORIES_PROMPT])
-    const saved: string[][] = []
-    openCategoriesPrompt(
+    const tx = categorizedBinderTx()
+    let bound = 0
+    openCategoriesPrompt<FlatData, FlatData[number]>(
       prompts,
       {
-        categoriesRecord: () => record(['Ramp'], { 'Sol Ring': ['Ramp', 'Artifacts'] }),
-        handleSetCategoriesFor: (_name, categories) => saved.push(categories),
+        read: (fn) => fn(tx.state, tx.ops),
+        // Bound when the dialog opens; the save runs through it.
+        boundTransact: () => {
+          bound++
+          return (fn) => ({ kind: 'ran', result: fn(tx), published: true })
+        },
       },
       'sol ring',
       ['Removal'],
     )
+    expect(bound).toBe(1)
     const prompt = prompts.pending(CATEGORIES_PROMPT)
-    expect(prompt?.current).toEqual(['Ramp', 'Artifacts'])
-    expect(prompt?.suggestions).toEqual(['Ramp', 'Artifacts', 'Removal'])
-    prompt?.onSave(['Artifacts'])
-    expect(saved).toEqual([['Artifacts']])
+    // The binder's own sidecar: Sol Ring in Ramp and Burn; order Ramp, Burn.
+    expect(prompt?.current).toEqual(['Ramp', 'Burn'])
+    expect(prompt?.suggestions).toEqual(['Ramp', 'Burn', 'Removal'])
+    prompt?.onSave(['Burn'])
+    expect(cardCategoriesOf(tx.liveCategories(), 'Sol Ring')).toEqual(['Burn'])
   })
 })

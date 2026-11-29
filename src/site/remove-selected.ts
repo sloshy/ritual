@@ -69,20 +69,16 @@ async function moveEventsFor(
   card: SelectedCard,
   dest: ListRef,
 ): Promise<ChangeEvent[] | null> {
-  const printing = await printingForMove(
-    prompts,
-    card.name,
-    dest,
-    {
-      set: card.set,
-      collectorNumber: card.collectorNumber,
-      finish: card.finish,
-      condition: card.condition,
-      language: card.language,
-    },
-    card.printings ?? [],
-  )
-  if (!printing) return null
+  const current: PrintingTuple = {
+    set: card.set,
+    collectorNumber: card.collectorNumber,
+    finish: card.finish,
+    condition: card.condition,
+    language: card.language,
+  }
+  const decided = await printingForMove(prompts, card.name, dest, current, card.printings ?? [])
+  if (!decided) return null
+  const printing = decided.kind === 'own' ? current : decided.tuple
   // Each copy takes its own line's payload — tags, carried labels, note —
   // and the destination lands them with `arrivalLabels`.
   if (card.sourceKind === 'deck') {

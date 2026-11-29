@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { createEditTransaction, type EditTransaction } from '../../../src/editor/edit-transaction'
+import {
+  createEditTransaction,
+  runTransaction,
+  type EditTransaction,
+} from '../../../src/editor/edit-transaction'
 import { stagedArtOf } from '../../../src/editor/editor-art'
 import { createAddChange } from '../../../src/changes/change-event'
 import { removeCategory } from '../../../src/editor/edit-gestures'
@@ -77,17 +81,10 @@ describe('createEditTransaction', () => {
     expect(poolIds(start)).toEqual([1, 2])
   })
 
-  test('removeCard carries what the line was and how to apply it', () => {
+  test('removeCard carries what the line was', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     const bolt = tx.data[0]!
-    tx.removeCard(
-      'Lightning Bolt',
-      { ...BOLT_PRINTING, cardId: 1 },
-      {
-        removedCardData: bolt,
-        apply: { action: 'remove', cardName: 'Lightning Bolt', fileOrder: 0 },
-      },
-    )
+    tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 }, { removedCardData: bolt })
 
     expect(tx.state.log.undoStack.at(-1)?.removedCardData).toBe(bolt)
     expect(tx.data.map((e) => e.name)).toEqual(['Sol Ring'])
@@ -732,5 +729,40 @@ describe('set codes at the write boundary', () => {
       change: { set: 'cmr' },
     })
     expect(tx.data.find((e) => e.cardId === 2)?.set).toBe('cmr')
+  })
+})
+
+describe('runTransaction', () => {
+  test('a kept run hands back the transaction’s state and the callback’s result', () => {
+    const prev = binderState()
+    const run = runTransaction(prev, FLAT, (tx) => addBrainstorm(tx).kind)
+    expect(run.result).toBe('recorded')
+    expect(run.next).not.toBe(prev)
+    expect(changeCardNames(run.next.log.changes)).toEqual(['Brainstorm'])
+  })
+
+  test('keep answering false leaves the state identical', () => {
+    const prev = binderState()
+    const run = runTransaction(prev, FLAT, (tx) => addBrainstorm(tx).kind === 'recorded', {
+      keep: () => false,
+    })
+    expect(run.result).toBe(true)
+    expect(run.next).toBe(prev)
+  })
+
+  test('keep is given the callback’s result', () => {
+    const seen: boolean[] = []
+    runTransaction(binderState(), FLAT, () => true, {
+      keep: (result) => {
+        seen.push(result)
+        return result
+      },
+    })
+    expect(seen).toEqual([true])
+  })
+
+  test('a callback that changes nothing hands back the state itself', () => {
+    const prev = binderState()
+    expect(runTransaction(prev, FLAT, (tx) => tx.data.length).next).toBe(prev)
   })
 })

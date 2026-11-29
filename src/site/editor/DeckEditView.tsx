@@ -95,8 +95,8 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     hasData: () => true,
   })
 
-  const ctrl = useDeckEditController(buildConfig, props.slug, () => props.detail.labels)
-  const changeCount = () => ctrl.editor.changes.changeCount()
+  const ctrl = useDeckEditController(buildConfig, props.slug)
+  const changeCount = () => ctrl.editor.changeCount()
 
   return (
     <EditViewFrame
@@ -110,7 +110,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       onImport={(changes) => ctrl.editor.importChanges(changes)}
       onRestore={(changes) => ctrl.editor.restoreChanges(changes)}
       bulkEdit={ctrl.bulkEdit}
-      changes={() => ctrl.editor.changes.changes()}
+      changes={ctrl.editor.liveChanges}
       sessionChanges={ctrl.editor.sessionChanges}
       ready={() => !ctrl.editor.status.loading && ctrl.editor.data() != null}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}

@@ -146,6 +146,57 @@ describe('addCopies', () => {
     expectPoolCoversLines(tx.state, FLAT)
   })
 
+  test('tags ride every copy: on the events and on the entries they make', () => {
+    const tx = binderTx()
+    addCopies(tx, {
+      cardName: 'Brainstorm',
+      printing: { set: 'ice', collectorNumber: '61' },
+      tags: ['Draw'],
+      art: null,
+      copies: 2,
+    })
+
+    expect(tx.changes.map((change) => ('tags' in change ? change.tags : null))).toEqual([
+      ['Draw'],
+      ['Draw'],
+    ])
+    expect(tx.data.filter((e) => e.name === 'Brainstorm').map((e) => e.tags)).toEqual([
+      ['Draw'],
+      ['Draw'],
+    ])
+  })
+
+  test('deck: a tagged copy merges only onto the line with the same tags', () => {
+    const tx = deckTx(
+      deckOf({
+        Main: [
+          { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 4 },
+          {
+            quantity: 1,
+            name: 'Lightning Bolt',
+            set: 'lea',
+            collectorNumber: '161',
+            cardId: 5,
+            tags: ['Burn'],
+          },
+        ],
+      }),
+    )
+    const outcome = addCopies(tx, {
+      cardName: 'Lightning Bolt',
+      printing: { set: 'lea', collectorNumber: '161' },
+      tags: ['Burn'],
+      art: null,
+      copies: 1,
+    })
+
+    expect(outcome.copies).toEqual([{ kind: 'recorded', cardId: 5 }])
+    expect(tx.data.sections[0]?.cards.map((c) => [c.cardId, c.quantity])).toEqual([
+      [4, 1],
+      [5, 2],
+    ])
+  })
+
   test('flat: a run whose first copy cancels a removal restores that line, and the rest are new', () => {
     const tx = binderTx()
     tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
@@ -287,10 +338,10 @@ describe('toggleFoil', () => {
     expect(tx.changes).toEqual([])
   })
 
-  test('resolves the card by name when the tile has no id', () => {
-    expect(toggleFoil(binderTx(), 'Sol Ring', undefined)).toMatchObject({
-      kind: 'recorded',
-      change: { action: 'set-finish', finish: 'foil', cardId: 2 },
+  test('a tile without an id is refused', () => {
+    expect(toggleFoil(binderTx(), 'Sol Ring', undefined)).toEqual({
+      kind: 'refused',
+      reason: 'no-target',
     })
   })
 })

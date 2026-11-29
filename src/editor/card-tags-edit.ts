@@ -1,6 +1,7 @@
 /**
  * The "Edit Tags…" helpers shared by every list type's context and selection
- * menus: the dialog's one-click suggestions and the bulk "Add Tag…" gesture.
+ * menus: the dialog's one-click suggestions, the two tag edits over a
+ * transaction, and the bulk "Add Tag…" gesture.
  * A tag edit consolidates against the card's *live* tags (not the on-disk
  * baseline the label edit uses): tags are an additive vocabulary diffed one
  * tag at a time, so adding and then removing a tag in one session leaves
@@ -11,6 +12,8 @@ import { normalizeCardTags, withCardTags, type CardTag } from '../card/card-tags
 import { compareDisplay } from '../i18n/collate'
 import { TAGS_PROMPT } from './tags-prompt'
 import type { PromptHost } from '../ui/prompt-host'
+import type { EditTransaction } from './edit-transaction'
+import type { LineTarget } from './edit-gestures'
 
 /** Anything that can carry a tag set — an entry of any list type. */
 export type TaggedEntry = { tags?: readonly CardTag[] }
@@ -26,28 +29,50 @@ export function tagSuggestions(entries: readonly TaggedEntry[]): CardTag[] {
   return normalizeCardTags(entries.flatMap((entry) => entry.tags ?? [])).sort(compareDisplay)
 }
 
-/** One line a bulk tag add targets: its card name and, when it has one, its `&N`. */
-export type TagTarget = { cardName: string; cardId?: number }
+/** One line a tag edit targets: its card name and its `&N` (none for a line without one). */
+export type TagTarget = LineTarget
+
+/**
+ * Set each targeted line's tags to exactly `tags`, consolidating against the
+ * line's live tags as the transaction holds them (the "Edit Tags…" dialog's
+ * save). A target without an id is skipped: the editor does not edit a line
+ * that has no id.
+ */
+export function setTagsOn<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  targets: readonly TagTarget[],
+  tags: readonly CardTag[],
+): void {
+  for (const { cardName, cardId } of targets) {
+    if (cardId === undefined) continue
+    tx.setTags({ cardName, cardId, tags, currentTags: tx.ops.findTags(tx.data, cardName, cardId) })
+  }
+}
+
+/**
+ * Union `added` onto each targeted line's live tags: one `add-tag` per tag a
+ * line lacked, never a replacement. Each line's tags are read from the
+ * transaction as the targets before it left them (two targets may share a
+ * line). A target without an id is skipped, as for {@link setTagsOn}.
+ */
+export function addTagsTo<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  targets: readonly TagTarget[],
+  added: readonly CardTag[],
+): void {
+  for (const { cardName, cardId } of targets) {
+    if (cardId === undefined) continue
+    const live = tx.ops.findTags(tx.data, cardName, cardId)
+    tx.setTags({ cardName, cardId, tags: withCardTags(live, added), currentTags: live })
+  }
+}
 
 /** What the selection menu's "Add Tag…" needs from the controller that opens it. */
 export type BulkAddTagsParams = {
   /** The list's distinct tags, offered as one-click additions ({@link tagSuggestions}). */
   suggestions: readonly CardTag[]
-  /**
-   * Every line the add applies to. The flat controllers expand a tile into its
-   * copies (a card added this session may have no `&N` yet, so one target
-   * with no id resolves by name); a deck tile is one line under one id.
-   */
-  targets: readonly TagTarget[]
-  /** A line's tags as the live data holds them *now*; read per target at save time. */
-  liveTagsOf: (cardName: string, cardId?: number) => readonly CardTag[] | undefined
-  /** The editor's per-line setter — `handleSetTagsFor`. */
-  setTags: (
-    cardName: string,
-    tags: readonly CardTag[],
-    currentTags: readonly CardTag[] | undefined,
-    cardId?: number,
-  ) => void
+  /** Union the typed tags onto every targeted line (the controller's transaction over {@link addTagsTo}). */
+  apply: (added: readonly CardTag[]) => void
   /**
    * Runs once the union has been applied. The selection menu clears its
    * selection here, so cancelling the dialog keeps the cards selected.
@@ -57,10 +82,7 @@ export type BulkAddTagsParams = {
 
 /**
  * The bulk "Add Tag…" gesture, once for every controller: open the tags dialog
- * empty (`mode: 'add'`) and, on save, union the typed tags onto each target's
- * *live* tag set — one `add-tag` per tag a line lacked, never a replacement.
- * The baseline is re-read per target inside the batch, not taken from the
- * selection snapshot: an earlier target in the same batch may share the line.
+ * empty (`mode: 'add'`) and, on save, hand the typed tags to `apply`.
  */
 export function bulkAddTags(prompts: PromptHost, params: BulkAddTagsParams): void {
   prompts.open(TAGS_PROMPT, {
@@ -68,10 +90,7 @@ export function bulkAddTags(prompts: PromptHost, params: BulkAddTagsParams): voi
     current: undefined,
     suggestions: params.suggestions,
     onSave: (added) => {
-      for (const target of params.targets) {
-        const live = params.liveTagsOf(target.cardName, target.cardId)
-        params.setTags(target.cardName, withCardTags(live, added), live, target.cardId)
-      }
+      params.apply(added)
       params.onApplied()
     },
   })

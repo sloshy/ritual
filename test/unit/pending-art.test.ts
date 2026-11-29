@@ -10,14 +10,11 @@ import {
   artIdRemap,
   artIdsClearedBySave,
   artUndoActions,
-  fileArtRestoresByRemoval,
   type StagedArt,
   resolvePendingArt,
   savedCardIdsAfterSave,
 } from '../../src/editor/pending-art'
 import type { SaveEffect } from '../../src/changes/save-effects'
-import type { ChangeEvent } from '../../src/changes/change-event'
-import type { UndoEntry } from '../../src/editor/change-log'
 
 /**
  * The staged-art bookkeeping an editor does around a save: which write lands on
@@ -406,89 +403,5 @@ describe('artUndoActions', () => {
     expect(
       artUndoActions([{ cardId: 5, before: undefined, after: RING }], stagedIn([[5, DIALOG]])),
     ).toEqual([])
-  })
-})
-
-describe('fileArtRestoresByRemoval', () => {
-  const event = (action: string, cardId: number): ChangeEvent =>
-    ({ id: `${action}-${cardId}`, timestamp: 1, action, cardName: 'Card', cardId }) as ChangeEvent
-  const recorded = (change: ChangeEvent): UndoEntry => ({
-    addedChange: change,
-    cancelledChange: null,
-  })
-  const cancelling = (change: ChangeEvent): UndoEntry => ({
-    addedChange: null,
-    cancelledChange: change,
-  })
-  const restore = (cardId: number) => ({ cardId, before: RING, after: undefined })
-
-  test('files each restore on the entry whose step took its id off the lines', () => {
-    // A swap: three removals in one gesture, then one data write.
-    const stack = [
-      recorded(event('remove', 4)),
-      recorded(event('move-from', 5)),
-      cancelling(event('add', 6)),
-      recorded(event('add', 7)),
-    ]
-    const filed = fileArtRestoresByRemoval(stack, [restore(5), restore(4), restore(6)])
-    expect(filed.map((entry) => entry.artRestores?.map((r) => r.cardId))).toEqual([
-      [4],
-      [5],
-      [6],
-      undefined,
-    ])
-  })
-
-  test('the last such entry when two name the id, and the last entry when none does', () => {
-    const stack = [
-      recorded(event('remove', 4)),
-      recorded(event('remove', 4)),
-      recorded(event('add', 9)),
-    ]
-    const filed = fileArtRestoresByRemoval(stack, [restore(4), restore(8)])
-    expect(filed.map((entry) => entry.artRestores?.map((r) => r.cardId))).toEqual([
-      undefined,
-      [4],
-      [8],
-    ])
-  })
-
-  test('a move-to replacing another id removes that id: the last split entry owns its restore', () => {
-    // A swap splitting the name-only line &4 into pinned copies &10 and &11,
-    // after an older removal of a previous holder of the recycled &4.
-    const pin = (cardId: number, replacesCardId: number): ChangeEvent =>
-      ({ ...event('move-to', cardId), replacesCardId }) as ChangeEvent
-    const stack = [
-      recorded(event('remove', 4)),
-      recorded(event('add', 4)),
-      recorded(pin(10, 4)),
-      recorded(pin(11, 4)),
-      recorded(event('add', 12)),
-    ]
-    const filed = fileArtRestoresByRemoval(stack, [restore(4)])
-    expect(filed.map((entry) => entry.artRestores?.map((r) => r.cardId))).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      [4],
-      undefined,
-    ])
-  })
-
-  test('a move-to pinning its own id removes nothing', () => {
-    const inPlace = { ...event('move-to', 4), replacesCardId: 4 } as ChangeEvent
-    const stack = [recorded(event('remove', 4)), recorded(inPlace), recorded(event('add', 9))]
-    const filed = fileArtRestoresByRemoval(stack, [restore(4)])
-    expect(filed.map((entry) => entry.artRestores?.map((r) => r.cardId))).toEqual([
-      [4],
-      undefined,
-      undefined,
-    ])
-  })
-
-  test('hands back the stack itself with nothing to file', () => {
-    const stack = [recorded(event('remove', 4))]
-    expect(fileArtRestoresByRemoval(stack, [])).toBe(stack)
-    expect(fileArtRestoresByRemoval([], [restore(4)])).toEqual([])
   })
 })

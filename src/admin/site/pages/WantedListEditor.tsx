@@ -132,8 +132,6 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
     initialSlug: props.initialSlug,
     applyChange: applyChangeToWantedList,
     printingOf: wantedPrintingOf,
-    // A wanted list carries no labels, so it has no default for a move to carry.
-    listLabels: () => undefined,
   })
   useSlugSync(ctrl.editor.slug, props)
 

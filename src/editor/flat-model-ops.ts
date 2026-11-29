@@ -7,7 +7,7 @@
 import type { PrintingTuple } from '../changes/change-event'
 import { findEntryByIdOrName } from '../changes/entry-targeting'
 import type { ListModelOps } from './editor-config'
-import type { FlatEntry } from './flat-list-controller'
+import type { FlatEntry } from './flat-entry'
 import { sameFlatLines } from './same-lines'
 import { countsBySection } from './section-helpers'
 

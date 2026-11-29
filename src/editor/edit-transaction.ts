@@ -53,7 +53,6 @@ import {
   sectionOrderOf,
   undo,
   type AddCardOptions,
-  type ApplyInput,
   type EditorModelOps,
   type EditorState,
   type EventOutcome,
@@ -72,8 +71,6 @@ import {
 export type RecordExtras<TCardEntry> = {
   /** The line as it was, kept on the undo entry for an editor that restores it. */
   removedCardData?: TCardEntry
-  /** What to apply to the live data instead of the recorded event (a flat removal by file position). */
-  apply?: ApplyInput
 }
 
 export type EditTransaction<TData, TCardEntry = unknown> = {
@@ -95,8 +92,8 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
 
   allocateId(): number
   /** Record `change` (cancelling a pending opposite instead) and apply it. Its set code is stored lowercase. */
-  addChange(change: ChangeInput, apply?: ApplyInput): EventOutcome
-  addCard(cardName: string, options?: AddCardOptions, apply?: ApplyInput): EventOutcome
+  addChange(change: ChangeInput): EventOutcome
+  addCard(cardName: string, options?: AddCardOptions): EventOutcome
   removeCard(
     cardName: string,
     options?: AddCardOptions,
@@ -162,7 +159,7 @@ type LineFieldEdit<TData, A extends LatestWinsAction, V> = {
   readonly cardName: string
   readonly cardId: number | undefined
   /** The event the consolidation builds, as the reducer applies it. */
-  readonly event: ApplyInput
+  readonly event: ChangeInput
   readonly field: LineField<TData, V>
   /** The value to tell the consolidator is the original when the edit goes back to it. */
   readonly target: V
@@ -198,8 +195,8 @@ function withLowerSet<T extends WithSet>(value: T): T {
   return value.set === undefined ? value : { ...value, set: value.set.toLowerCase() }
 }
 
-/** A change (or apply override) with its set code lowercased, when it carries one. */
-function changeWithLowerSet<T extends ApplyInput>(change: T): T {
+/** A change with its set code lowercased, when it carries one. */
+function changeWithLowerSet<T extends ChangeInput>(change: T): T {
   if (!('set' in change) || change.set === undefined) return change
   return { ...change, set: change.set.toLowerCase() }
 }
@@ -223,13 +220,12 @@ export function createEditTransaction<TData, TCardEntry>(
     take(
       recordEvent(current, ops, {
         record: changeWithLowerSet(change),
-        apply: extras.apply === undefined ? undefined : changeWithLowerSet(extras.apply),
         removedCardData: extras.removedCardData,
       }),
     )
 
   /** `data` with `event` applied, or null when the reducer refuses it there. */
-  const applied = (data: TData, event: ApplyInput): TData | null => {
+  const applied = (data: TData, event: ChangeInput): TData | null => {
     let missed = false
     const next = ops.applyChange(data, event, {
       listLabels: current.listLabels,
@@ -312,9 +308,8 @@ export function createEditTransaction<TData, TCardEntry>(
     replayedCategories: () => replayedCategoriesOf(current),
 
     allocateId: () => take(allocateCardId(current)),
-    addChange: (change, apply) => record(change, { apply }),
-    addCard: (cardName, options, apply) =>
-      record({ action: 'add', cardName, ...options }, { apply }),
+    addChange: (change) => record(change),
+    addCard: (cardName, options) => record({ action: 'add', cardName, ...options }),
     removeCard: (cardName, options, extras) =>
       record({ action: 'remove', cardName, ...options }, extras),
     moveCardToList: (cardName, to, options = {}, extras) =>
@@ -470,4 +465,37 @@ export function createEditTransaction<TData, TCardEntry>(
       if (art !== current.art || log !== current.log) current = { ...current, art, log }
     },
   }
+}
+
+/** What a transaction may be told beside its gesture. */
+export type TransactOptions<R> = {
+  /**
+   * Whether to keep what the gesture did, given its result. Omitted, it always
+   * keeps; answering false leaves the state as it was, so a gesture of several
+   * steps lands whole or not at all.
+   */
+  keep?: (result: R) => boolean
+}
+
+/** A gesture run over a state: its result, and the state to publish (`prev` itself when nothing is kept). */
+export type TransactionRun<TData, TCardEntry, R> = {
+  result: R
+  next: EditorState<TData, TCardEntry>
+}
+
+/**
+ * Run one gesture over `prev`: the callback, then `keep` on its result. The
+ * next state is the transaction's, or `prev` itself when `keep` answers false
+ * or the gesture changed nothing.
+ */
+export function runTransaction<TData, TCardEntry, R>(
+  prev: EditorState<TData, TCardEntry>,
+  ops: EditorModelOps<TData>,
+  fn: (tx: EditTransaction<TData, TCardEntry>) => R,
+  options?: TransactOptions<R>,
+): TransactionRun<TData, TCardEntry, R> {
+  const tx = createEditTransaction(prev, ops)
+  const result = fn(tx)
+  const keep = options?.keep?.(result) ?? true
+  return { result, next: keep ? tx.state : prev }
 }

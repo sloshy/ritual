@@ -86,11 +86,9 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
     initialSlug: props.slug,
     applyChange: applyChangeToWantedList,
     printingOf: wantedPrintingOf,
-    // A wanted list carries no labels, so it has no default for a move to carry.
-    listLabels: () => undefined,
   })
 
-  const changeCount = () => ctrl.editor.changes.changeCount()
+  const changeCount = () => ctrl.editor.changeCount()
 
   const safe = () => safeFilename(props.detail.name)
 
@@ -106,7 +104,7 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
       onImport={(changes) => ctrl.editor.importChanges(changes)}
       onRestore={(changes) => ctrl.editor.restoreChanges(changes)}
       bulkEdit={ctrl.bulkEdit}
-      changes={() => ctrl.editor.changes.changes()}
+      changes={ctrl.editor.liveChanges}
       sessionChanges={ctrl.editor.sessionChanges}
       ready={() => !ctrl.editor.status.loading && ctrl.editor.data() != null}
       fileExports={[

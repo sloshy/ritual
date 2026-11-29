@@ -4,21 +4,16 @@ import type { SellModeProps } from '../../list-view/sell-mode'
 import type { CardKingdomCards } from '../../list/site-data'
 import type { DeckData } from '../../list/deck'
 import type { Card } from '../../card/card'
-import { overrideForChoice, type CardLabel, type CardLabelTarget } from '../../card/card-labels'
+import type { CardLabel } from '../../card/card-labels'
 import { DeckPage } from '../DeckPage'
 import type { PriceCurrency } from '../../pricing/price-currency'
-import {
-  movedCopyFromLine,
-  type ChangeInput,
-  type ListRef,
-  type MovedCopyPayload,
-  type PrintingTuple,
-} from '../../changes/change-event'
+import type { ListRef, PrintingTuple } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
 import type { DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
-import { bulkMoveToList, printingForMove, printingOf } from '../../list-view/printing-prompt'
+import { bulkMoveToList, printingForMove } from '../../list-view/printing-prompt'
+import { printingOf, type PrintingFields } from '../../list-view/printing-of'
 import { promptListMove, promptSectionMove } from '../../list-view/move-prompt'
 import { promptCardLabels } from '../../list-view/label-prompt'
 import { promptCardLanguage } from '../../list-view/language-prompt'
@@ -26,13 +21,11 @@ import { TAGS_PROMPT } from '../../editor/tags-prompt'
 import { PromptHostContext } from '../../ui/prompt-host'
 import { defaultCategories } from '../../config/default-categories'
 import { openCategoriesPrompt } from '../../editor/card-categories-edit'
-import { holdsCardName } from '../../card/card-categories'
-import { bulkAddTags, tagSuggestions } from '../../editor/card-tags-edit'
+import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../editor/card-tags-edit'
 import type { CardTag } from '../../card/card-tags'
 import { useEditor } from '../../editor/useEditor'
 import { sharedBulkEdit } from '../../editor/shared-bulk-edit'
-import type { ListPageConfig, UseEditorResult } from '../../editor/editor-config'
-import type { ApplyChange } from '../../changes/apply-batch'
+import type { ListPageConfig, Transact, UseEditorResult } from '../../editor/editor-config'
 import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
 import type { SearchProvider } from '../../editor/search-provider'
 import {
@@ -42,15 +35,19 @@ import {
 } from '../../editor/useDeckCardData'
 import { applyChangeToDeck } from '../../changes/deck-changes'
 import { deckMergeLine } from '../../changes/replay-ids'
+import { findDeckCard, findDeckCardLanguage, findDeckCardSection } from '../../editor/deck-config'
 import {
-  findDeckCard,
-  findDeckCardId,
-  findDeckCardIdInSection,
-  findDeckCardLabels,
-  findDeckCardTags,
-  findDeckCardLanguage,
-  findDeckCardSection,
-} from '../../editor/deck-config'
+  deckLineOf,
+  decrementDeckCard,
+  incrementDeckCard,
+  isInCommanderSection,
+  moveDeckLineToList,
+  removeDeckLine,
+  setDeckCommander,
+  setDeckLabel,
+} from '../../editor/deck-gestures'
+import { moveCardsToSection, setLanguageOn } from '../../editor/edit-gestures'
+import { sectionOrderOf } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../../card/card-printing'
 import { EditorShell } from '../../editor/components/EditorShell'
@@ -64,6 +61,9 @@ import {
 import { withDeckArt, type CardArtRefs } from '../../editor/card-art-view'
 import { deckCardNamesById } from '../../card/card-id'
 
+/** What the section-move picker opens with: the tile's section and the deck's sections. */
+type SectionMoveAt = { current: string | undefined; order: readonly string[] }
+
 /** Deck context-menu state plus whether the targeted card is currently a commander. */
 export type DeckContextMenuState = ContextMenuState & { isInCommanderSection: boolean }
 
@@ -75,42 +75,43 @@ export type DeckContextMenuState = ContextMenuState & { isInCommanderSection: bo
  * stay behaviorally identical.
  */
 export type DeckEditController = SwapController & {
-  /** The deck's live default labels (the `listLabels` accessor this controller was built with). */
-  listLabels: Accessor<CardLabel[] | undefined>
   editor: UseEditorResult<DeckData, Card>
   cardData: DeckCardData
   cardActions: DeckCardDataActions
   modalCardName: Accessor<string | null>
   setModalCardName: (value: string | null) => void
+  /** The open context menu, or null. Closed whenever the list is replaced or renumbered. */
   deckContextMenu: Accessor<DeckContextMenuState | null>
-  handleIncrement: (cardName: string) => void
-  handleDecrement: (cardName: string) => void
+  /** Add one copy to the tile's line (`cardId` is the tile's own `&N`, when it has one). */
+  handleIncrement: (cardName: string, cardId: number | undefined) => void
+  /** Take one copy off the tile's line (`cardId` is the tile's own `&N`, when it has one). */
+  handleDecrement: (cardName: string, cardId: number | undefined) => void
   handleContextMenu: (info: CardContextInfo, rect: DOMRect) => void
   handleChangePrinting: () => void
-  /**
-   * Put one card in a picked label state (`'default'` clears its override) —
-   * the body behind the context menu's "Set Label…" and the multi-select bulk
-   * action.
-   */
-  handleSetLabelFor: (cardName: string, target: CardLabelTarget, cardId?: number) => void
   handleSetCommander: () => void
   handleUnsetCommander: () => void
-  /** Move the context-menu's card (every copy of the entry) into another list. */
-  handleMoveCardToList: (target: CardContextInfo, dest: ListRef) => void
+  /**
+   * Move a tile's line (every copy it holds) into another list, through
+   * `transact` (bound when the gesture that picked the destination opened).
+   * A name-only card moving into a collection first asks for a printing.
+   */
+  handleMoveCardToList: (
+    target: CardContextInfo,
+    dest: ListRef,
+    transact: Transact<DeckData, Card>,
+  ) => void
   closeModal: () => void
   closeContextMenu: () => void
   /**
-   * A line's tags as the live data holds them now — what every tag edit seeds
-   * from and consolidates against (see `card-tags-edit.ts`). A deck entry
-   * holds every copy under one `cardId`, so one lookup covers the tile.
+   * A line's tags as the session holds them now — what the tags dialog is
+   * seeded from when it opens. A deck entry holds every copy under one
+   * `cardId`, so one lookup covers the tile.
    */
-  liveTagsOf: (cardName: string, cardId?: number) => readonly CardTag[] | undefined
+  liveTagsOf: (cardName: string, cardId: number | undefined) => readonly CardTag[] | undefined
   /**
-   * Bulk edit operations over a multi-select of deck cards. Each maps the
-   * selection onto the controller's existing single-card primitives (quantity
-   * steppers, foil/section/commander, change printing), iterating copies where
-   * needed. Decks operate by card name; copies are applied as repeated
-   * single-step changes.
+   * Bulk edit operations over a multi-select of deck cards. Each runs the
+   * deck's per-line gestures over the selection in one transaction, every
+   * line named by its tile's `&N`.
    */
   bulkEdit: DeckBulkEditBundle
 }
@@ -123,31 +124,20 @@ export type DeckEditController = SwapController & {
 export function useDeckEditController(
   buildConfig: (cardActions: DeckCardDataActions) => ListPageConfig<DeckData>,
   initialSlug: string | null | undefined,
-  /**
-   * The deck's front-matter default labels (`proxy`), read live: what a line
-   * without an override inherits, what a move out of the deck carries for it,
-   * and what every apply here — the replay a save adopts as its baseline
-   * included — lands a copy against, exactly as the save route replays it.
-   */
-  listLabels: Accessor<CardLabel[] | undefined>,
 ): DeckEditController {
   const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useDeckCardData()
-  /** The deck reducer with the deck's live default labels: every apply in this editor goes through it. */
-  const applyDeck: ApplyChange<DeckData, ChangeInput> = (data, change, options) =>
-    applyChangeToDeck(data, change, { listLabels: listLabels(), ...options })
   const [modalCardName, setModalCardName] = createSignal<string | null>(null)
-  const [deckContextMenu, setDeckContextMenu] = createSignal<DeckContextMenuState | null>(null)
 
   const editor = useEditor<DeckData, Card>(
     {
-      // Deck entries carry their language directly, so the controller supplies the
-      // set-language original resolver; a page config may still override it.
-      findOriginalLanguage: findDeckCardLanguage,
       ...buildConfig(cardActions),
-      applyChange: applyDeck,
+      // The deck reducer takes its landing options as required; the model
+      // passes the deck's default labels on every apply, and they win.
+      applyChange: (deck, change, options) =>
+        applyChangeToDeck(deck, change, { listLabels: undefined, ...options }),
       copyModel: 'quantity',
-      getOriginalCardNames: deckCardNamesById,
+      cardNamesById: deckCardNamesById,
       // Follows from the data shape, like the copy model: a deck folds a repeat
       // of the same printing into the existing entry, so per-line metadata an
       // add carries has to be aimed at that entry's `&N`.
@@ -156,178 +146,84 @@ export function useDeckEditController(
     initialSlug,
   )
 
-  const handleIncrement = (cardName: string) => {
-    const d = editor.data()
-    const cardId = d ? findDeckCardId(d, cardName) : undefined
-    // The copy joins a line that already has an override and tags, so the
-    // event carries them: both are part of a card's identity, and an add that
-    // claimed none would no longer be the opposite of the matching decrement.
-    const labels = findDeckCardLabels(d, cardName, cardId)
-    const tags = findDeckCardTags(d, cardName, cardId)
-    // One update: the change list and the deck repaint together.
-    editor.changes.addCard(cardName, { cardId, labels, tags })
-    editor.setData((prev) =>
-      prev ? applyDeck(prev, { action: 'add', cardName, labels, tags, cardId }) : prev,
-    )
+  // Derived from the list's epoch: a reload or a renumbering save closes the
+  // menu, so no item acts on the new load with the old tile's id.
+  const [deckContextMenu, setDeckContextMenu] = createSignal<DeckContextMenuState | null>(() => {
+    editor.listEpoch()
+    return null
+  })
+
+  const handleIncrement = (cardName: string, cardId: number | undefined) => {
+    void editor.transactCard(cardId, (tx) => incrementDeckCard(tx, cardName, cardId))
   }
 
-  /** Does the deck still hold any line of `cardName`? (The shared fold rule.) */
-  const deckHoldsCardName = (cardName: string): boolean =>
-    holdsCardName(
-      (editor.data()?.sections ?? []).flatMap((section) => section.cards.map((card) => card.name)),
-      cardName,
-    )
-
-  const handleDecrement = (cardName: string) => {
-    const d = editor.data()
-    const cardId = d ? findDeckCardId(d, cardName) : undefined
-
-    let removedCardData: Card | undefined
-    if (d) {
-      for (const section of d.sections) {
-        const card = section.cards.find((c) => c.name === cardName)
-        if (card && card.quantity <= 1 && card.cardId !== undefined) {
-          removedCardData = { ...card }
-          editor.pool.release(card.cardId)
-          break
-        }
-      }
-    }
-
-    editor.changes.decrementCard(
-      cardName,
-      cardId,
-      removedCardData,
-      findDeckCardLabels(d, cardName, cardId),
-      findDeckCardTags(d, cardName, cardId),
-    )
-    editor.setData((prev) =>
-      prev ? applyDeck(prev, { action: 'remove', cardName, cardId }) : prev,
-    )
-    // The removal took the deck's last line of this name, so its pending
-    // `set-categories` events no longer have a card — fold them onto the undo
-    // entry the removal just pushed (the web half of `FoldOptions.goneCardName`).
-    if (!deckHoldsCardName(cardName)) editor.changes.foldGoneCardCategories(cardName)
+  const handleDecrement = (cardName: string, cardId: number | undefined) => {
+    void editor.transactCard(cardId, (tx) => decrementDeckCard(tx, cardName, cardId))
   }
 
-  const closeContextMenu = () => {
-    setDeckContextMenu(null)
-    editor.setContextMenuCard(null)
-  }
+  const closeContextMenu = () => setDeckContextMenu(null)
 
   const handleContextMenu = (info: CardContextInfo, rect: DOMRect) => {
-    const isInCommanderSection =
-      editor
-        .data()
-        ?.sections.some(
-          (s) =>
-            s.name.toLowerCase().includes('commander') &&
-            s.cards.some((c) => c.name === info.cardName),
-        ) ?? false
-    setDeckContextMenu({ ...info, isInCommanderSection, anchorRect: rect })
-    editor.setContextMenuCard({ ...info, anchorRect: rect })
+    const commander =
+      editor.read((state, ops) =>
+        isInCommanderSection(state.data, ops, state.listLabels, info.cardName, info.cardIds[0]),
+      ) ?? false
+    setDeckContextMenu({ ...info, isInCommanderSection: commander, anchorRect: rect })
   }
 
   const handleChangePrinting = () => {
     const menu = deckContextMenu()
     closeContextMenu()
-    if (menu) editor.startChangePrinting(menu)
-  }
-
-  /**
-   * Give a deck line the picked label state: the minimal override for it under
-   * the deck's live default, or the clear for "Use list default". A deck entry
-   * holds every copy under one `cardId`, so one event covers the whole tile. The
-   * change consolidates against the on-disk override, so restoring a card's
-   * original label cancels the pending change outright.
-   */
-  const handleSetLabelFor = (cardName: string, target: CardLabelTarget, cardId?: number) => {
-    const labels = overrideForChoice(target, listLabels())
-    editor.changes.setLabel(cardName, labels, cardId)
-  }
-
-  const setCommanderFor = (cardName: string) => {
-    const d = editor.data()
-    if (!d) return
-    const cardId = findDeckCardIdInSection(d, cardName, false)
-    editor.changes.addChange({ action: 'set-commander', cardName, cardId })
-    editor.setData((prev) =>
-      prev ? applyDeck(prev, { action: 'set-commander', cardName, cardId }) : prev,
-    )
+    if (menu && !editor.refusesLineWithoutId(menu.cardIds)) editor.startChangePrinting(menu)
   }
 
   const handleSetCommander = () => {
     const menu = deckContextMenu()
     if (!menu) return
-    setCommanderFor(menu.cardName)
+    void editor.transactCard(menu.cardIds[0], (tx) =>
+      setDeckCommander(tx, menu.cardName, menu.cardIds[0], true),
+    )
     closeContextMenu()
   }
 
   const handleUnsetCommander = () => {
     const menu = deckContextMenu()
-    const d = editor.data()
-    if (!menu || !d) return
-    const cardId = findDeckCardIdInSection(d, menu.cardName, true)
-    editor.changes.addChange({ action: 'unset-commander', cardName: menu.cardName, cardId })
-    editor.setData((prev) =>
-      prev ? applyDeck(prev, { action: 'unset-commander', cardName: menu.cardName, cardId }) : prev,
+    if (!menu) return
+    void editor.transactCard(menu.cardIds[0], (tx) =>
+      setDeckCommander(tx, menu.cardName, menu.cardIds[0], false),
     )
     closeContextMenu()
   }
 
-  // Emit one move-from per copy. A deck entry holds all its copies under a single
-  // cardId, so every event shares that id and it is freed to the pool once. The
-  // moved copies keep the entry's language, tags, carried labels (its override
-  // applied to the deck's default, `carriedLabels`) and note, resolved before
-  // the first move-from collapses the entry (the destination lands them with
-  // `arrivalLabels`); a name-only card whose printing came from the picker has no entry
-  // language, so the tuple's own stamp (a ja-only pick) wins as the fallback.
-  const emitMove = (
+  /**
+   * The printing of the line a tile names now, read when a move is made;
+   * `snapshot`'s when that line has left the deck.
+   */
+  const livePrintingOf = (
     cardName: string,
-    dest: ListRef,
-    printing: PrintingTuple,
     cardId: number | undefined,
-    copies: number,
-  ) => {
-    const d = editor.data()
-    const line = d ? findDeckCard(d, cardName, cardId) : undefined
-    const language = line?.language ?? printing.language
-    const copy: MovedCopyPayload = movedCopyFromLine(line, listLabels())
-    for (let i = 0; i < copies; i++) {
-      editor.changes.moveCardToList(cardName, dest, { ...printing, language, ...copy, cardId })
-      editor.setData((prev) =>
-        prev
-          ? applyDeck(prev, {
-              action: 'move-from',
-              cardName,
-              ...printing,
-              language,
-              ...copy,
-              cardId,
-              to: dest,
-            })
-          : prev,
-      )
-    }
-    if (cardId !== undefined) editor.pool.release(cardId)
-    if (!deckHoldsCardName(cardName)) editor.changes.foldGoneCardCategories(cardName)
-  }
+    snapshot: PrintingFields,
+  ): PrintingTuple =>
+    printingOf(editor.read((state) => deckLineOf(state.data, cardName, cardId)) ?? snapshot)
 
-  const moveCardToList = (target: CardContextInfo, dest: ListRef) => {
+  const handleMoveCardToList = (
+    target: CardContextInfo,
+    dest: ListRef,
+    transact: Transact<DeckData, Card>,
+  ) => {
+    closeContextMenu()
     void printingForMove(
       prompts,
       target.cardName,
       dest,
-      printingOf(target),
+      livePrintingOf(target.cardName, target.cardIds[0], target),
       cardData.printings[target.cardName] ?? [],
     ).then((printing) => {
-      if (printing) emitMove(target.cardName, dest, printing, target.cardIds[0], target.quantity)
+      if (printing === null) return
+      void transact((tx) =>
+        moveDeckLineToList(tx, target.cardName, target.cardIds[0], dest, printing),
+      )
     })
-  }
-
-  const handleMoveCardToList = (target: CardContextInfo, dest: ListRef) => {
-    closeContextMenu()
-    moveCardToList(target, dest)
   }
 
   const closeModal = () => setModalCardName(null)
@@ -336,40 +232,44 @@ export function useDeckEditController(
     editor,
     listType: 'deck',
     kind: 'deck',
-    targetsOf: (deck) => deckSwapTargets(deck, cardData, listLabels()),
-    applyChange: applyDeck,
-    quantityOf: (deck, cardId) =>
-      deck.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
-    mergeLine: (deck, move, copyIndex) =>
-      deckSwapMergeLine(deck, move, { listLabels: listLabels() }, copyIndex),
-    pinConvertsInPlace: (deck, move, copyIndex, lineId) =>
-      deckSwapPinConvertsInPlace(deck, move, { listLabels: listLabels() }, copyIndex, lineId),
+    targetsOf: (deck, listLabels) => deckSwapTargets(deck, cardData, listLabels),
+    quantityOf: (tx, cardId) =>
+      tx.data.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
+    mergeLine: (tx, move, copyIndex) =>
+      deckSwapMergeLine(tx.data, move, { listLabels: tx.listLabels }, copyIndex),
+    pinConvertsInPlace: (tx, move, copyIndex, lineId) =>
+      deckSwapPinConvertsInPlace(tx.data, move, { listLabels: tx.listLabels }, copyIndex, lineId),
   })
 
-  const liveTagsOf = (cardName: string, cardId?: number): readonly CardTag[] | undefined => {
-    const d = editor.data()
-    return d ? findDeckCard(d, cardName, cardId)?.tags : undefined
-  }
+  const liveTagsOf = (cardName: string, cardId: number | undefined) =>
+    editor.read((state) => findDeckCard(state.data, cardName, cardId)?.tags)
 
   const bulkEdit: DeckBulkEditBundle = {
-    addCopy: (cards) => {
-      for (const c of cards) handleIncrement(c.name)
-    },
-    removeCopy: (cards) => {
-      for (const c of cards) handleDecrement(c.name)
-    },
-    removeAll: (cards) => {
-      // groupSize is the tile's full copy count; decrement that many times so a
-      // partial selection still removes the whole card. handleDecrement re-reads
-      // the data each call and collapses the line at 0 — self-terminating.
-      for (const c of cards) for (let i = 0; i < c.groupSize; i++) handleDecrement(c.name)
-    },
-    setFinish: (cards, finish) => {
-      for (const c of cards) {
-        if (!c.scryfallCard?.finishes?.includes(finish)) continue
-        editor.handleSetFinishFor(c.name, finish, c.cardIds[0])
-      }
-    },
+    addCopy: (cards) =>
+      void editor.transact((tx) => {
+        for (const c of cards) incrementDeckCard(tx, c.name, c.cardIds[0])
+      }),
+    removeCopy: (cards) =>
+      void editor.transact((tx) => {
+        for (const c of cards) decrementDeckCard(tx, c.name, c.cardIds[0])
+      }),
+    // The whole line, as many copies as it holds now: a partial selection
+    // still removes the whole card.
+    removeAll: (cards) =>
+      void editor.transact((tx) => {
+        for (const c of cards) removeDeckLine(tx, c.name, c.cardIds[0])
+      }),
+    setFinish: (cards, finish) =>
+      void editor.transact((tx) => {
+        for (const c of cards) {
+          // A card without an id is skipped: the editor does not edit such a line.
+          const [cardId] = c.cardIds
+          if (cardId !== undefined && c.scryfallCard?.finishes?.includes(finish)) {
+            tx.setFinish(c.name, finish, cardId)
+          }
+        }
+      }),
+    // Rendered (the selection menu's enabled state), so it reads the data.
     canSetFinish: (cards, finish) => {
       const deck = editor.data()
       return (
@@ -381,34 +281,50 @@ export function useDeckEditController(
         })
       )
     },
-    setLanguage: (cards, language) => {
-      for (const c of cards) editor.handleSetLanguageFor(c.name, language, c.cardIds[0])
-    },
-    setLabel: (cards, target) => {
-      for (const c of cards) handleSetLabelFor(c.name, target, c.cardIds[0])
-    },
-    labelDefault: () => listLabels(),
-    addTags: (cards, onApplied) =>
-      bulkAddTags(prompts, {
-        suggestions: tagSuggestions(editor.data()?.sections.flatMap((s) => s.cards) ?? []),
-        targets: cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] })),
-        liveTagsOf,
-        setTags: editor.handleSetTagsFor,
-        onApplied,
+    setLanguage: (cards, language) =>
+      void editor.transact((tx) => {
+        setLanguageOn(
+          tx,
+          cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] })),
+          language,
+        )
       }),
+    setLabel: (cards, target) =>
+      void editor.transact((tx) => {
+        for (const c of cards) setDeckLabel(tx, c.name, c.cardIds[0], target)
+      }),
+    labelDefault: () => editor.listLabels(),
+    addTags: (cards, onApplied) => {
+      const transact = editor.boundTransact()
+      const targets = cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] }))
+      bulkAddTags(prompts, {
+        suggestions:
+          editor.read((state) => tagSuggestions(state.data.sections.flatMap((s) => s.cards))) ?? [],
+        apply: (added) => void transact((tx) => addTagsTo(tx, targets, added)),
+        onApplied,
+      })
+    },
     ...sharedBulkEdit(editor),
     swapPrintings: (cards) => swap.openSwapPrintings(cards.map(contextInfoFromSelected)),
-    setCommander: (cards) => {
-      for (const c of cards) setCommanderFor(c.name)
+    setCommander: (cards) =>
+      void editor.transact((tx) => {
+        for (const c of cards) setDeckCommander(tx, c.name, c.cardIds[0], true)
+      }),
+    moveToList: (cards, dest) => {
+      const transact = editor.boundTransact()
+      bulkMoveToList(
+        prompts,
+        cards,
+        dest,
+        (c) => livePrintingOf(c.name, c.cardIds[0], c),
+        (c, to, printing) =>
+          transact((tx) => moveDeckLineToList(tx, c.name, c.cardIds[0], to, printing)).kind ===
+          'ran',
+      )
     },
-    moveToList: (cards, dest) =>
-      bulkMoveToList(prompts, cards, dest, (c, to, printing) =>
-        emitMove(c.name, to, printing, c.cardIds[0], c.groupSize),
-      ),
   }
 
   return {
-    listLabels,
     editor,
     cardData,
     cardActions,
@@ -419,7 +335,6 @@ export function useDeckEditController(
     handleDecrement,
     handleContextMenu,
     handleChangePrinting,
-    handleSetLabelFor,
     handleSetCommander,
     handleUnsetCommander,
     handleMoveCardToList,
@@ -501,7 +416,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
       showDiscard={props.showDiscard}
       enableImport={props.enableImport}
       importKind="deck"
-      listLabels={ctrl.listLabels()}
+      listLabels={editor.listLabels()}
       onEditLabels={props.onEditLabels}
       onEditImage={props.onEditImage}
       enableAddArt={props.onSetCustomArt !== undefined}
@@ -511,10 +426,10 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
         <Show when={ctrl.deckContextMenu()}>
           {(menu) => {
             // The live deck card behind the tile, resolved by its own `&N`.
-            // The menu's captured snapshot goes stale as soon as an edit lands
-            // while it is open (this menu does not close on every action), and
-            // a name lookup answers for the wrong copy when the deck holds the
-            // same card twice — one pinned, one name-only.
+            // The menu's captured snapshot goes stale when an edit lands while
+            // it is open (an undo from the keyboard, say), and a name lookup
+            // answers for the wrong copy when the deck holds the same card
+            // twice — one pinned, one name-only.
             // Memoized: three props read it, and `data()` is a whole-value
             // signal, so every list edit invalidates. Falls back to the menu's
             // own snapshot only when the card has left the list entirely, so
@@ -524,17 +439,20 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
               const live = deck ? findDeckCard(deck, menu().cardName, menu().cardIds[0]) : undefined
               return live ?? menu()
             })
+            // A tile without an id is not edited: an item that would open a
+            // dialog or picker refuses at its click, and opens nothing.
+            const refused = (): boolean => {
+              if (!editor.refusesLineWithoutId(menu().cardIds)) return false
+              ctrl.closeContextMenu()
+              return true
+            }
             return (
               <CardContextMenu
                 cardName={menu().cardName}
                 card={menu().card}
                 currentFinish={target().finish}
-                // Closed through the controller: `handleSetFoil` clears the
-                // editor's own menu signal, but the deck editor renders from its
-                // second one, which would otherwise leave the row on screen
-                // relabelled and backed by a handler that no longer has a target.
                 onSetFoil={() => {
-                  editor.handleSetFoil()
+                  editor.handleToggleFoil(menu().cardName, menu().cardIds[0])
                   ctrl.closeContextMenu()
                 }}
                 printingAction={{
@@ -544,6 +462,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   },
                 }}
                 onSwapPrinting={() => {
+                  if (refused()) return
                   // The menu's snapshot, captured before the close unmounts it
                   // (and its props); the wizard re-resolves the line by its `&N`.
                   const info = menu()
@@ -551,31 +470,48 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   ctrl.openSwapPrintings([info])
                 }}
                 onSetLabel={() => {
+                  if (refused()) return
                   const target = menu()
+                  const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
                   // Deck-only choices: `proxy`, "Not a proxy" and "use list default".
-                  promptCardLabels(prompts, 'deck', ctrl.listLabels(), (state) =>
-                    ctrl.handleSetLabelFor(target.cardName, state, target.cardIds[0]),
+                  const labels = editor.read((state) => state.listLabels)
+                  promptCardLabels(
+                    prompts,
+                    'deck',
+                    labels,
+                    (state) =>
+                      void transact((tx) =>
+                        setDeckLabel(tx, target.cardName, target.cardIds[0], state),
+                      ),
                   )
                 }}
                 onEditTags={() => {
+                  if (refused()) return
                   const target = menu()
                   // The line's live tags seed the field (see `liveTagsOf`).
                   const current = ctrl.liveTagsOf(target.cardName, target.cardIds[0])
-                  const suggestions = tagSuggestions(
-                    editor.data()?.sections.flatMap((s) => s.cards) ?? [],
-                  )
+                  const suggestions =
+                    editor.read((state) =>
+                      tagSuggestions(state.data.sections.flatMap((s) => s.cards)),
+                    ) ?? []
+                  const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
                   prompts.open(TAGS_PROMPT, {
                     mode: 'edit',
                     current,
                     suggestions,
-                    // The baseline is re-read at save time, not the snapshot the
-                    // dialog was seeded from: the delta decides which events exist.
-                    onSave: (tags) => {
-                      const live = ctrl.liveTagsOf(target.cardName, target.cardIds[0])
-                      editor.handleSetTagsFor(target.cardName, tags, live, target.cardIds[0])
-                    },
+                    // The line's live tags are the baseline at save time, not the
+                    // snapshot the dialog was seeded from: the delta decides which
+                    // events exist.
+                    onSave: (tags) =>
+                      void transact((tx) =>
+                        setTagsOn(
+                          tx,
+                          [{ cardName: target.cardName, cardId: target.cardIds[0] }],
+                          tags,
+                        ),
+                      ),
                   })
                 }}
                 onEditCategories={() => {
@@ -584,20 +520,31 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   openCategoriesPrompt(prompts, editor, target.cardName, defaultCategories())
                 }}
                 onSetLanguage={() => {
+                  if (refused()) return
                   const target = menu()
-                  const d = editor.data()
-                  const current = d
-                    ? findDeckCardLanguage(d, target.cardName, target.cardIds[0])
-                    : undefined
+                  const current = editor.read((state) =>
+                    findDeckCardLanguage(state.data, target.cardName, target.cardIds[0]),
+                  )
+                  const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
-                  promptCardLanguage(prompts, current, (language) =>
-                    editor.handleSetLanguageFor(target.cardName, language, target.cardIds[0]),
+                  promptCardLanguage(
+                    prompts,
+                    current,
+                    (language) =>
+                      void transact((tx) =>
+                        setLanguageOn(
+                          tx,
+                          [{ cardName: target.cardName, cardId: target.cardIds[0] }],
+                          language,
+                        ),
+                      ),
                   )
                 }}
                 // Offered for a card added this session too: its art is held
                 // with the pending changes and written by the save that gives the
-                // line its `&N` (see `pending-art.ts`). Only a tile with no id at
-                // all — nothing to key art by — hides the item.
+                // line its `&N` (see `pending-art.ts`). A tile whose line has no
+                // `&N` (added to the file by hand since ids were last assigned)
+                // has nothing to key art by, and hides the item.
                 onSetCustomArt={
                   props.onSetCustomArt && menu().cardIds[0] !== undefined
                     ? () => {
@@ -615,23 +562,30 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 anchorRect={menu().anchorRect}
                 onClose={ctrl.closeContextMenu}
                 onMoveToSection={() => {
+                  if (refused()) return
                   const target = menu()
-                  const d = editor.data()
-                  const current = d ? findDeckCardSection(d, target) : undefined
+                  const at = editor.read((state, ops): SectionMoveAt => ({
+                    current: findDeckCardSection(state.data, target),
+                    order: sectionOrderOf(state, ops),
+                  }))
+                  if (at === undefined) return
+                  const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
                   promptSectionMove(
                     prompts,
-                    editor.sectionOrder().filter((s) => s !== current),
-                    (section) => editor.handleMoveCardToSection(target, section),
-                    () => editor.promptNewSectionForCard(target),
+                    at.order.filter((s) => s !== at.current),
+                    (section) => void transact((tx) => moveCardsToSection(tx, [target], section)),
+                    () => editor.promptNewSectionForCards([target], transact),
                   )
                 }}
                 moveTargets={editor.moveTargets()}
                 onMoveToList={() => {
+                  if (refused()) return
                   const target = menu()
+                  const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
                   promptListMove(prompts, editor.moveTargets(), (dest) =>
-                    ctrl.handleMoveCardToList(target, dest),
+                    ctrl.handleMoveCardToList(target, dest, transact),
                   )
                 }}
               />
@@ -673,7 +627,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
             onCardDecrement={ctrl.handleDecrement}
             onCardContextMenu={ctrl.handleContextMenu}
             bulkEdit={ctrl.bulkEdit}
-            unsavedChangeCount={editor.changes.changeCount()}
+            unsavedChangeCount={editor.changeCount()}
             addedCardNames={editor.addedCardNames()}
             shareLists={props.shareLists}
           />

@@ -3,7 +3,6 @@ import {
   EMPTY_CHANGE_LOG,
   consolidateUnfrozen,
   dropChanges,
-  foldGoneCardCategories,
   loadChanges,
   popUndo,
   recordChange,
@@ -31,7 +30,7 @@ import { changeCardNames } from '../../helpers/editor-model'
  * rules themselves are pinned at the engine layer (`change-event.test.ts`,
  * `card-tag-changes.test.ts`, `card-category-changes.test.ts`); this covers
  * what the log adds: which entry each record pushes, what an undo restores,
- * and how drops and folds keep the two lists in step.
+ * and how drops keep the two lists in step.
  */
 
 const RING = { set: 'c21', collectorNumber: '263', finish: 'nonfoil' } as const
@@ -69,11 +68,10 @@ const setTags = (
   return { log: recordTagEdit(log, result), result }
 }
 
-/** The log a removal of Sol Ring leaves after a pending categories assignment, folded. */
-function foldedRemoval(): ChangeLog {
+/** The log a removal of Sol Ring leaves after a pending categories assignment. */
+function categorizedRemoval(): ChangeLog {
   const assigned = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
-  const removed = recordChange(assigned, { action: 'remove', cardName: 'Sol Ring', cardId: 5 }).log
-  return foldGoneCardCategories(removed, 'Sol Ring')
+  return recordChange(assigned, { action: 'remove', cardName: 'Sol Ring', cardId: 5 }).log
 }
 
 describe('recordChange', () => {
@@ -157,13 +155,12 @@ describe('recordChange', () => {
   })
 
   test('no log function writes to the log it was given', () => {
-    const before = foldedRemoval()
+    const before = categorizedRemoval()
     const snapshot = structuredClone(before)
     recordChange(before, { action: 'add', cardName: 'Sol Ring', cardId: 5 })
     recordConsolidation(before, consolidateSetLanguage(before.changes, 'X', 'ja', undefined, 1))
     popUndo(before)
     dropChanges(before, new Set([before.changes[0]!.id]))
-    foldGoneCardCategories(before, 'Sol Ring')
 
     expect(before).toEqual(snapshot)
   })
@@ -330,105 +327,6 @@ describe('recordConsolidation — set-categories', () => {
   })
 })
 
-describe('foldGoneCardCategories', () => {
-  test("moves the name's pending set-categories onto the last undo entry", () => {
-    const log = foldedRemoval()
-
-    expect(log.changes.map((c) => c.action)).toEqual(['remove'])
-    expect(log.undoStack.at(-1)?.displacedChanges).toMatchObject([
-      { action: 'set-categories', cardName: 'Sol Ring' },
-    ])
-  })
-
-  test('undoing that removal restores the folded event', () => {
-    expect(popUndo(foldedRemoval())?.log.changes).toMatchObject([
-      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp'] },
-    ])
-  })
-
-  test('merges onto displaced changes the entry already holds', () => {
-    const both = recordAll(
-      setCategories(
-        consolidated(
-          EMPTY_CHANGE_LOG,
-          consolidateSetCategories([], 'Brainstorm', ['Draw'], undefined),
-        ),
-        ['Ramp'],
-        undefined,
-      ),
-      { action: 'remove', cardName: 'Sol Ring', cardId: 5 },
-    )
-    const log = foldGoneCardCategories(foldGoneCardCategories(both, 'Sol Ring'), 'Brainstorm')
-
-    expect(changeCardNames(log.undoStack.at(-1)?.displacedChanges ?? [])).toEqual([
-      'Sol Ring',
-      'Brainstorm',
-    ])
-  })
-
-  test('the fold matches by name fold, not by raw spelling', () => {
-    const assigned = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
-    const removed = recordChange(assigned, {
-      action: 'remove',
-      cardName: 'sol ring',
-      cardId: 5,
-    }).log
-
-    expect(foldGoneCardCategories(removed, 'SOL RING').changes.map((c) => c.action)).toEqual([
-      'remove',
-    ])
-  })
-
-  test('with no undo entry to attach to, the event leaves and no entry is invented', () => {
-    // An imported list arrives with an empty undo stack. The card is gone, so its
-    // `set-categories` must go too — deliberately unrestorable.
-    const log = foldGoneCardCategories(
-      loadChanges([createSetCategoriesChange('Sol Ring', ['Ramp'])]),
-      'Sol Ring',
-    )
-
-    expect(log).toEqual(EMPTY_CHANGE_LOG)
-  })
-
-  test('a re-add that cancels the removal revives what it folded, and undo refiles it', () => {
-    const readded = recordChange(foldedRemoval(), {
-      action: 'add',
-      cardName: 'Sol Ring',
-      cardId: 5,
-    })
-
-    expect(readded.kind).toBe('cancelled')
-    expect(changeCardNames(readded.log.changes)).toEqual(['Sol Ring'])
-    expect(readded.log.changes.map((c) => c.action)).toEqual(['set-categories'])
-    expect(readded.entry.revivedChanges?.map((c) => c.action)).toEqual(['set-categories'])
-    expect(readded.log.undoStack.at(-2)).not.toHaveProperty('displacedChanges')
-
-    const undone = popUndo(readded.log)!
-    expect(undone.log.changes.map((c) => c.action)).toEqual(['remove'])
-    expect(undone.log.undoStack.at(-1)?.displacedChanges?.map((c) => c.action)).toEqual([
-      'set-categories',
-    ])
-  })
-
-  test('a dropped revived change leaves the entry that revived it', () => {
-    const readded = recordChange(foldedRemoval(), {
-      action: 'add',
-      cardName: 'Sol Ring',
-      cardId: 5,
-    })
-    const revived = readded.log.changes[0]!
-    const dropped = dropChanges(readded.log, new Set([revived.id]))
-    expect(dropped.undoStack.at(-1)).not.toHaveProperty('revivedChanges')
-  })
-
-  test('a fold matching nothing returns the log itself', () => {
-    const log = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
-
-    expect(foldGoneCardCategories(log, 'Rhystic Study')).toBe(log)
-    expect(log.undoStack[0]).not.toHaveProperty('displacedChanges')
-  })
-})
-
 describe('dropChanges', () => {
   test('drops the changes and every undo entry naming one, in either slot', () => {
     const removed = recordAll(EMPTY_CHANGE_LOG, { action: 'remove', cardName: 'Bolt', cardId: 2 })
@@ -443,31 +341,8 @@ describe('dropChanges', () => {
     expect(changeCardNames(log.undoStack.map((entry) => entry.addedChange))).toEqual(['Ring'])
   })
 
-  test('a refused displaced event is stripped, and the entry keeps no empty array', () => {
-    const assigned = setCategories(EMPTY_CHANGE_LOG, ['Ramp'], undefined)
-    const displacedId = assigned.changes[0]!.id
-    const removed = recordChange(assigned, {
-      action: 'remove',
-      cardName: 'Sol Ring',
-      cardId: 5,
-    }).log
-    const log = dropChanges(foldGoneCardCategories(removed, 'Sol Ring'), new Set([displacedId]))
-
-    // The removal is still undoable; only its displaced half is gone…
-    expect(log.undoStack).toHaveLength(1)
-    expect(log.undoStack[0]).not.toHaveProperty('displacedChanges')
-    // …so undo can no longer resurrect the refused event.
-    expect(popUndo(log)?.log.changes).toEqual([])
-  })
-
-  test('an id the entry does not name leaves its displaced events untouched', () => {
-    const log = dropChanges(foldedRemoval(), new Set(['some-other-id']))
-
-    expect(log.undoStack.at(-1)?.displacedChanges).toHaveLength(1)
-  })
-
   test('an empty set returns the log itself', () => {
-    const log = foldedRemoval()
+    const log = categorizedRemoval()
     expect(dropChanges(log, new Set())).toBe(log)
   })
 })

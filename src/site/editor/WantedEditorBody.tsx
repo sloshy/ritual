@@ -66,7 +66,7 @@ export function WantedEditorBody(props: WantedEditorBodyProps): JSX.Element {
           onCardDecrement={ctrl.handleDecrement}
           onCardContextMenu={ctrl.handleContextMenu}
           bulkEdit={bulkEdit}
-          unsavedChangeCount={ctrl.editor.changes.changeCount()}
+          unsavedChangeCount={ctrl.editor.changeCount()}
           addedCardNames={ctrl.editor.addedCardNames()}
           shareLists={props.shareLists}
         />

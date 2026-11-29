@@ -6,7 +6,6 @@
 
 import { expect } from 'bun:test'
 import { cardNamesById, deckCardNamesById } from '../../src/card/card-id'
-import type { Finish } from '../../src/card/finish-condition'
 import { createEditTransaction, type EditTransaction } from '../../src/editor/edit-transaction'
 import { beginSave, type SaveResult, type SaveTicket } from '../../src/editor/editor-save'
 import type { Card } from '../../src/card/card'
@@ -220,24 +219,6 @@ export function addBrainstorm<TCardEntry>(
   extra: AddCardOptions = {},
 ): EventOutcome {
   return tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3, ...extra })
-}
-
-/** Two id-less Lightning Bolt lines of one printing, the first `firstFinish`, the second nonfoil. */
-function idlessBolts(firstFinish: Finish): FlatData {
-  return flatEntries(
-    { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', finish: firstFinish },
-    { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' },
-  )
-}
-
-/** Two id-less Lightning Bolt lines of one printing, foil and nonfoil: different lines. */
-export function idlessFoilAndPlainBolts(): FlatData {
-  return idlessBolts('foil')
-}
-
-/** Two identical id-less Lightning Bolt lines: interchangeable. */
-export function idlessBoltTwins(): FlatData {
-  return idlessBolts('nonfoil')
 }
 
 /** Lightning Bolt `&1` (pinned, with a note) and Sol Ring `&2`, in Main. */
