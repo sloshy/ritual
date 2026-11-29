@@ -7,8 +7,6 @@ import { apiMessage } from '../../api/result'
 import type { ApiActionMessage } from '../../api/result'
 import { readSyncMessage } from '../../sync/message'
 import type { CardArtSaveResponse } from '../api/art'
-import type { MetadataResponse } from '../api/metadata'
-import type { ListMetadataBody } from './api'
 import type { ApiErrorResponse } from '../../api/http'
 
 /**
@@ -49,9 +47,8 @@ export type CardArtWriteResult = { ok: true } | { ok: false; message: ApiActionM
  * `PUT /api/art/:type/:slug` — set (or, with `null`, clear) one card's custom
  * art.
  *
- * Shared by the dialog that writes immediately and by the editors' staged
- * flush after a save, so both report a refusal in the server's own words rather
- * than each inventing a message for the same 400.
+ * Called by the editors' flush of staged art after a save, which reports a
+ * refusal in the server's own words.
  */
 export async function putCardArt(
   listType: ListType,
@@ -78,55 +75,6 @@ export async function putCardArt(
     return { ok: true }
   } catch (e) {
     return { ok: false, message: apiMessage('admin.art.requestFailed', { reason: errorText(e) }) }
-  }
-}
-
-/**
- * What a front-matter write did: the file's new front matter and content hash,
- * or the server's own sentence about why it refused.
- */
-export type ListMetadataWriteResult =
-  | { ok: true; frontMatter: Record<string, unknown>; contentHash: string }
-  | { ok: false; message: ApiActionMessage }
-
-/**
- * `PUT /api/metadata/:type/:slug` — write one or more front-matter keys of a
- * list (its default labels, its cover image) without touching a card line.
- *
- * Every admin dialog that edits front matter goes through here rather than
- * fetching for itself, so they share one refusal wording and one place the
- * request shape is stated. `body` carries the keys being written plus the
- * editor session's `contentHash`; the returned hash **must** be adopted into
- * that session, or the next card save 409s against the file this write just
- * rewrote.
- */
-export async function putListMetadata(
-  listType: ListType,
-  slug: string,
-  body: ListMetadataBody,
-): Promise<ListMetadataWriteResult> {
-  try {
-    const resp = await fetch(`/api/metadata/${listType}/${encodeURIComponent(slug)}`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const parsed = (await resp.json()) as MetadataResponse | ApiErrorResponse
-    if (!resp.ok || !parsed.success) {
-      return {
-        ok: false,
-        message:
-          (parsed.success === false ? readSyncMessage(parsed) : null) ??
-          apiMessage('admin.metadata.saveFailed', { status: resp.status }),
-      }
-    }
-    return { ok: true, frontMatter: parsed.frontMatter, contentHash: parsed.contentHash }
-  } catch (e) {
-    return {
-      ok: false,
-      message: apiMessage('admin.metadata.requestFailed', { reason: errorText(e) }),
-    }
   }
 }
 

@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js'
+import { action, type Component, createSignal, For, Show } from 'solid-js'
 import { Modal } from '../../../ui/Modal'
 import {
   cardLabelDefaultChoicesFor,
@@ -8,9 +8,13 @@ import {
 } from '../../../card/card-labels'
 import type { ListType } from '../../../list/list-type'
 import { useT, useTKey } from '../../../ui/i18n'
-import { putListMetadata } from '../editor-backend'
+import * as api from '../api'
+import { errorText } from '../api-client'
 import { useApiText } from '../api-text'
-import type { ApiActionMessage } from '../../../api/result'
+import { createNotice } from '../notice'
+import { call } from '../../../ui/action'
+import { apiMessage } from '../../../api/result'
+import type { MetadataResponse } from '../../api/metadata'
 
 type ListLabelsModalProps = {
   open: boolean
@@ -51,41 +55,54 @@ export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
     void props.slug
     return [...(props.labels ?? [])]
   })
-  const [saving, setSaving] = createSignal(false)
-  // Held unrendered and rendered in the JSX, so a language switch relabels it.
-  // A landing load clears a stale save error as well.
-  const [error, setError] = createSignal<ApiActionMessage | null>(() => {
-    void props.open
-    void props.slug
-    void props.labels
-    return null
-  })
+  const notice = createNotice()
   const heldText = useApiText()
 
   const isSelected = (choice: CardLabelDefaultChoice): boolean =>
     sameCardLabels(choice.labels, selected())
 
-  const save = async () => {
-    const slug = props.slug
-    if (!slug) return
-    setSaving(true)
-    setError(null)
-    const labels = selected()
-    const result = await putListMetadata(props.type, slug, {
-      labels: labels.length > 0 ? labels : null,
-      contentHash: props.contentHash,
-    })
-    setSaving(false)
-    if (!result.ok) {
-      setError(result.message)
+  // No check that the editor still shows this list is needed after the write:
+  // the dialog cannot be dismissed while it is out, so the editor cannot move
+  // to another list meanwhile.
+  const save = action(function* (
+    type: ListType,
+    slug: string,
+    labels: CardLabel[],
+    contentHash: string,
+  ) {
+    notice.begin()
+    const stored = labels.length > 0 ? labels : null
+    let saved: MetadataResponse
+    try {
+      saved = yield* call(api.saveListMetadata(type, slug, { labels: stored, contentHash }))
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.metadata.requestFailed', { reason: errorText(error) }))
       return
     }
-    props.onSaved(labels.length > 0 ? labels : undefined, result.contentHash)
+    props.onSaved(stored ?? undefined, saved.contentHash)
+    props.onClose()
+  })
+
+  const handleSave = (): void => {
+    const slug = props.slug
+    if (!slug || notice.busy()) return
+    void save(props.type, slug, selected(), props.contentHash)
+  }
+
+  // A dismissal drops the last failure, so the next opening starts without it.
+  const close = (): void => {
+    notice.clear()
     props.onClose()
   }
 
   return (
-    <Modal open={props.open} onClose={props.onClose} size="md" panelClass="modal-panel--prompt">
+    <Modal
+      open={props.open}
+      onClose={close}
+      dismissable={!notice.busy()}
+      size="md"
+      panelClass="modal-panel--prompt"
+    >
       <h3>{t('admin.labels.title')}</h3>
       <p class="dialog-message">{t('admin.labels.desc')}</p>
       <div class="labels-modal-choices" role="radiogroup" aria-label={t('admin.labels.groupLabel')}>
@@ -103,18 +120,20 @@ export const ListLabelsModal: Component<ListLabelsModalProps> = (props) => {
           )}
         </For>
       </div>
-      <Show when={error()}>{(message) => <p class="form-error">{heldText(message())}</p>}</Show>
+      <Show when={notice.error()}>
+        {(message) => <p class="form-error">{heldText(message())}</p>}
+      </Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
+        <button type="button" class="btn btn-secondary" disabled={notice.busy()} onClick={close}>
           {t('ui.dialog.cancel')}
         </button>
         <button
           type="button"
           class="btn btn-primary"
-          disabled={saving() || props.slug === null}
-          onClick={() => void save()}
+          disabled={notice.busy() || props.slug === null}
+          onClick={handleSave}
         >
-          {saving() ? t('admin.labels.saving') : t('admin.labels.save')}
+          {notice.busy() ? t('admin.labels.saving') : t('admin.labels.save')}
         </button>
       </div>
     </Modal>

@@ -3,8 +3,10 @@ import { type Locator, type Page, type Route } from '@playwright/test'
 import type { CardArtRef } from '../../../src/list/card-art'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
+import { collectionLoadBody, expectLockedWhileSaving } from '../helpers/admin-dialogs'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { captureDeckSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
 import { TINY_PNG, makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
@@ -64,31 +66,11 @@ async function openArtCollection(page: Page): Promise<void> {
     { collections: [{ slug: 'art-binder', name: 'Art Binder' }] },
     { method: 'GET' },
   )
-  await fulfillJson(page, '**/api/collection/art-binder', {
-    success: true,
-    slug: 'art-binder',
-    view: 'full',
-    contentHash: 'hash-1',
-    entries: [
-      {
-        name: 'Sol Ring',
-        set: 'c21',
-        collectorNumber: '263',
-        finish: 'nonfoil',
-        condition: 'NM',
-        price: 2,
-        fileOrder: 0,
-        section: 'Main',
-        cardId: 1,
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'c21:263': RING },
-    printings: { 'Sol Ring': [RING] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  })
+  await fulfillJson(
+    page,
+    '**/api/collection/art-binder',
+    collectionLoadBody('art-binder', 'hash-1', RING),
+  )
 
   await openListEditor(page, 'collection')
   await selectList(page, 'collection', 'art-binder')
@@ -255,6 +237,52 @@ test.describe('Collection Editor — custom art', () => {
     await expect(modal).not.toBeVisible()
 
     // Only the accepted reference was ever sent.
+    expect(requests).toEqual([{ cardId: 1, art: { url: ART_URL } }])
+  })
+
+  test('a refused write shows why and keeps the dialog open', async ({ page }) => {
+    const requests = await recordArtRoute(page, {
+      status: 400,
+      respond: () => ({ success: false, message: 'Card 1 is not in this list' }),
+    })
+
+    const modal = await openArtModal(page)
+    await modal.locator('label', { hasText: 'Image on the web' }).click()
+    await modal.locator('#card-art-value').fill(ART_URL)
+    const save = modal.getByRole('button', { name: 'Save', exact: true })
+    await save.click()
+
+    await expect(modal.locator('.form-error')).toHaveText('Card 1 is not in this list')
+    await expect(save).toBeEnabled()
+    await expect(modal.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await expect(modal.locator('#card-art-value')).toHaveValue(ART_URL)
+    expect(requests).toEqual([{ cardId: 1, art: { url: ART_URL } }])
+    // The tile keeps the card's own image.
+    await expect(tileImage(page)).toHaveAttribute('src', TINY_PNG)
+
+    // Dismissed and reopened, the dialog starts without the last failure.
+    await modal.getByRole('button', { name: 'Cancel' }).click()
+    await expect(modal).not.toBeVisible()
+    const reopened = await openArtModal(page)
+    await expect(reopened.locator('.form-error')).toHaveCount(0)
+  })
+
+  test('the dialog stays open until its write has answered', async ({ page }) => {
+    const requests = await recordArtRoute(page)
+    const held = await holdRoute(page, '**/api/art/collection/art-binder', { method: 'PUT' })
+
+    const modal = await openArtModal(page)
+    await modal.locator('label', { hasText: 'Image on the web' }).click()
+    await modal.locator('#card-art-value').fill(ART_URL)
+    await modal.getByRole('button', { name: 'Save', exact: true }).click()
+    await held.arrived
+    await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expectLockedWhileSaving(page, modal)
+
+    held.release()
+    await expect(modal).not.toBeVisible()
+    // The editor adopted the write: the tile shows the art.
+    await expect(tileImage(page)).toHaveAttribute('src', ART_URL)
     expect(requests).toEqual([{ cardId: 1, art: { url: ART_URL } }])
   })
 

@@ -1,4 +1,4 @@
-import { type Component, createSignal, For, Show } from 'solid-js'
+import { action, type Component, createSignal, For, Show } from 'solid-js'
 import { Modal } from '../../../ui/Modal'
 import { useT } from '../../../ui/i18n'
 import type { ListType } from '../../../list/list-type'
@@ -11,9 +11,13 @@ import {
   type ListImageRef,
 } from '../../../list/list-image'
 import type { ListImageCardOption } from '../list-image-cards'
-import { putListMetadata } from '../editor-backend'
+import * as api from '../api'
+import { errorText } from '../api-client'
 import { useApiText } from '../api-text'
-import type { ApiActionMessage } from '../../../api/result'
+import { createNotice } from '../notice'
+import { call } from '../../../ui/action'
+import { apiMessage } from '../../../api/result'
+import type { MetadataResponse } from '../../api/metadata'
 import { nestSync, syncMessage } from '../../../sync/message'
 import { ArtRefField, createArtRefField, type CardArtMode } from './ArtRefField'
 
@@ -73,12 +77,7 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
     const image = subject()
     return image !== undefined && 'card' in image ? image.card : null
   })
-  const [saving, setSaving] = createSignal(false)
-  // Held unrendered and rendered in the JSX, so a language switch relabels it.
-  const [error, setError] = createSignal<ApiActionMessage | null>(() => {
-    void subject()
-    return null
-  })
+  const notice = createNotice()
   const heldText = useApiText()
   // The file/url half is shared with the custom-art dialog; it reads the same
   // text through whichever of the two modes is selected. Its seed reads the
@@ -117,36 +116,51 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
     return current !== undefined && isSameListImageRef(image, current)
   }
 
-  const save = async (): Promise<void> => {
+  // No check that the editor still shows this list is needed after the write:
+  // the dialog cannot be dismissed while it is out, so the editor cannot move
+  // to another list meanwhile.
+  const save = action(function* (
+    type: ListType,
+    slug: string,
+    image: ListImageRef | null,
+    contentHash: string,
+  ) {
+    notice.begin()
+    let saved: MetadataResponse
+    try {
+      saved = yield* call(api.saveListMetadata(type, slug, { image, contentHash }))
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.metadata.requestFailed', { reason: errorText(error) }))
+      return
+    }
+    props.onSaved(image ?? undefined, saved.contentHash)
+    props.onClose()
+  })
+
+  // A dismissal drops the last failure, so the next opening starts without it.
+  const close = (): void => {
+    notice.clear()
+    props.onClose()
+  }
+
+  const handleSave = (): void => {
     const slug = props.slug
     const image = chosen()
-    if (!slug || image === undefined) return
+    if (!slug || image === undefined || notice.busy()) return
     // A dialog opened and closed on Save writes nothing: the write would rotate
     // the file's content hash (and its git history) to say the same thing.
     if (unchanged(image)) {
-      props.onClose()
+      close()
       return
     }
     // Parsed once more as the route will parse it: the field validates the file
     // and URL halves, and this covers the card branch by the same grammar.
     const parsed = image === null ? null : parseListImage(image)
     if (parsed !== null && isListImageRefError(parsed)) {
-      setError(syncMessage('admin.listImage.invalid', { reason: nestSync(parsed.error) }))
+      notice.failWith(syncMessage('admin.listImage.invalid', { reason: nestSync(parsed.error) }))
       return
     }
-    setSaving(true)
-    setError(null)
-    const result = await putListMetadata(props.type, slug, {
-      image: parsed,
-      contentHash: props.contentHash,
-    })
-    setSaving(false)
-    if (!result.ok) {
-      setError(result.message)
-      return
-    }
-    props.onSaved(parsed ?? undefined, result.contentHash)
-    props.onClose()
+    void save(props.type, slug, parsed, props.contentHash)
   }
 
   const modeLabel = (value: ListImageMode): string => {
@@ -157,7 +171,13 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
   }
 
   return (
-    <Modal open={props.open} onClose={props.onClose} size="md" panelClass="modal-panel--prompt">
+    <Modal
+      open={props.open}
+      onClose={close}
+      dismissable={!notice.busy()}
+      size="md"
+      panelClass="modal-panel--prompt"
+    >
       <h3>{t('admin.listImage.title')}</h3>
       <p class="dialog-message">{t('admin.listImage.desc')}</p>
       <div class="card-art-modes" role="radiogroup" aria-label={t('admin.listImage.modeLabel')}>
@@ -228,18 +248,20 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
           invalidMessage={(reason) => t('admin.listImage.invalid', { reason })}
         />
       </Show>
-      <Show when={error()}>{(message) => <p class="form-error">{heldText(message())}</p>}</Show>
+      <Show when={notice.error()}>
+        {(message) => <p class="form-error">{heldText(message())}</p>}
+      </Show>
       <div class="confirm-dialog-actions">
-        <button type="button" class="btn btn-secondary" onClick={() => props.onClose()}>
+        <button type="button" class="btn btn-secondary" disabled={notice.busy()} onClick={close}>
           {t('ui.dialog.cancel')}
         </button>
         <button
           type="button"
           class="btn btn-primary"
-          disabled={saving() || props.slug === null || chosen() === undefined}
-          onClick={() => void save()}
+          disabled={notice.busy() || props.slug === null || chosen() === undefined}
+          onClick={handleSave}
         >
-          {saving() ? t('admin.listImage.saving') : t('admin.listImage.save')}
+          {notice.busy() ? t('admin.listImage.saving') : t('admin.listImage.save')}
         </button>
       </div>
     </Modal>

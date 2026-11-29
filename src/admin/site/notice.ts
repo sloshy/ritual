@@ -30,7 +30,7 @@ export type Notice = {
   fail: (error: unknown, fallback: SyncMessage) => void
   /** Show an error that came from no request (client-side validation, a stream frame). */
   failWith: (message: ApiActionMessage) => void
-  /** Drop both lines (a handler, outside any action). */
+  /** Drop both lines (a handler, outside any action). Does nothing while an action that called `begin` is in flight. */
   clear: () => void
 }
 
@@ -59,6 +59,11 @@ export function createNotice(): Notice {
       setLines({ status: null, error: failureMessage(error, fallback) })
     },
     failWith: (message) => setLines({ status: null, error: message }),
-    clear: () => setLines({ status: null, error: null }),
+    clear: () => {
+      // The action that called `begin()` already cleared the lines, held with it. A
+      // handler write to them now would join that hold and take the frame's other
+      // writes with it.
+      if (!busy()) setLines({ status: null, error: null })
+    },
   }
 }

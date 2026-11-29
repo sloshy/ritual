@@ -332,6 +332,9 @@ release changes a file format or a generated file, it ships the change as a
 - Admin sign-in: a server error is no longer reported as invalid credentials.
 - Admin account setup: when the sign-in right after creating the account fails, the page now
   shows the sign-in form with the reason instead of leaving the create-account form up.
+- Admin: the default-labels, cover-image and custom-art dialogs stay open until their save has
+  answered, so a save that finishes late can no longer be applied to a list opened meanwhile or
+  close a dialog opened since.
 
 ## [1.0.0] - 2026-11-25
 

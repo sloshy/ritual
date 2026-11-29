@@ -3,7 +3,14 @@ import { type Page, type Route } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
+import {
+  collectionLoadBody,
+  contentHashOfNextSave,
+  expectLockedWhileSaving,
+} from '../helpers/admin-dialogs'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -36,31 +43,11 @@ async function openLabelCollection(page: Page): Promise<void> {
     { collections: [{ slug: 'label-binder', name: 'Label Binder' }] },
     { method: 'GET' },
   )
-  await fulfillJson(page, '**/api/collection/label-binder', {
-    success: true,
-    slug: 'label-binder',
-    view: 'full',
-    contentHash: 'hash-1',
-    entries: [
-      {
-        name: 'Sol Ring',
-        set: 'c21',
-        collectorNumber: '263',
-        finish: 'nonfoil',
-        condition: 'NM',
-        price: 2,
-        fileOrder: 0,
-        section: 'Main',
-        cardId: 1,
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'c21:263': RING },
-    printings: { 'Sol Ring': [RING] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  })
+  await fulfillJson(
+    page,
+    '**/api/collection/label-binder',
+    collectionLoadBody('label-binder', 'hash-1', RING),
+  )
 
   await openListEditor(page, 'collection')
 
@@ -132,6 +119,76 @@ test.describe('Collection Editor — card labels', () => {
     await modal.getByRole('button', { name: 'Save' }).click()
     await expect(modal).not.toBeVisible()
     expect(putBody).toEqual({ labels: ['keep'], contentHash: 'hash-2' })
+  })
+
+  test('the Labels dialog stays open until its save has answered', async ({ page }) => {
+    await fulfillJson(page, '**/api/metadata/collection/label-binder', {
+      success: true,
+      slug: 'label-binder',
+      frontMatter: { labels: ['sale', 'trade'] },
+      contentHash: 'hash-2',
+    })
+    const held = await holdRoute(page, '**/api/metadata/collection/label-binder', {
+      method: 'PUT',
+    })
+
+    await page.locator('.btn-labels').click()
+    const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
+    await modal.locator('label', { hasText: 'For sale + trade' }).click()
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await held.arrived
+    await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expectLockedWhileSaving(page, modal)
+
+    held.release()
+    await expect(modal).not.toBeVisible()
+    // The session adopted the answer: the next card save carries its hash.
+    expect(await contentHashOfNextSave(page, 'collection', 'label-binder', 'To keep')).toBe(
+      'hash-2',
+    )
+  })
+
+  test('a refused labels save shows why and keeps the dialog open', async ({ page }) => {
+    let putBody: unknown
+    await fulfillJson(page, '**/api/metadata/collection/label-binder', (route: Route) => {
+      putBody = route.request().postDataJSON()
+      return {
+        success: true,
+        slug: 'label-binder',
+        frontMatter: { labels: ['keep'] },
+        contentHash: 'hash-2',
+      }
+    })
+    const failed = await failFirst(page, '**/api/metadata/collection/label-binder', {
+      method: 'PUT',
+      status: 409,
+      body: { success: false, message: 'The list changed on disk' },
+    })
+
+    await page.locator('.btn-labels').click()
+    const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
+    await modal.locator('label', { hasText: 'To keep' }).click()
+    const save = modal.getByRole('button', { name: 'Save' })
+    await save.click()
+
+    await expect(modal.locator('.form-error')).toHaveText('The list changed on disk')
+    await expect(save).toBeEnabled()
+    await expect(modal.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+
+    // Dismissed and reopened, the dialog starts without the last failure.
+    await modal.getByRole('button', { name: 'Cancel' }).click()
+    await expect(modal).not.toBeVisible()
+    await page.locator('.btn-labels').click()
+    await expect(modal).toBeVisible()
+    await expect(modal.locator('.form-error')).toHaveCount(0)
+
+    // The retry goes through and closes the dialog.
+    await modal.locator('label', { hasText: 'To keep' }).click()
+    await save.click()
+    await expect(modal).not.toBeVisible()
+    expect(failed.reads()).toBe(2)
+    expect(putBody).toEqual({ labels: ['keep'], contentHash: 'hash-1' })
   })
 })
 

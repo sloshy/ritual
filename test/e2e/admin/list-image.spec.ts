@@ -4,7 +4,14 @@ import type { ListImageRef } from '../../../src/list/list-image'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
+import {
+  collectionLoadBody,
+  contentHashOfNextSave,
+  expectLockedWhileSaving,
+} from '../helpers/admin-dialogs'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 import { expectPseudo, languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
@@ -37,18 +44,6 @@ const RING: ScryfallCard = withImage(
 
 /** What the dialog PUTs: the cover (null clears it) and the session's hash. */
 type MetadataRequestBody = { image?: ListImageRef | null; contentHash?: string }
-
-const ENTRY = {
-  name: 'Sol Ring',
-  set: 'c21',
-  collectorNumber: '263',
-  finish: 'nonfoil',
-  condition: 'NM',
-  price: 2,
-  fileOrder: 0,
-  section: 'Main',
-  cardId: 1,
-}
 
 /**
  * Intercept the metadata route, echoing each write back with a fresh hash so
@@ -100,19 +95,7 @@ async function openFlatListEditor(
   const index = type === 'collection' ? 'collections' : 'wanted'
   const listsKey = type === 'collection' ? 'collections' : 'wantedLists'
   await fulfillJson(page, `**/api/${index}`, { [listsKey]: [{ slug, name }] }, { method: 'GET' })
-  await fulfillJson(page, `**/api/${type}/${slug}`, {
-    success: true,
-    slug,
-    view: 'full',
-    contentHash: 'hash-1',
-    entries: [ENTRY],
-    sectionOrder: ['Main'],
-    cards: { 'c21:263': RING },
-    printings: { 'Sol Ring': [RING] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  })
+  await fulfillJson(page, `**/api/${type}/${slug}`, collectionLoadBody(slug, 'hash-1', RING))
 
   await openListEditor(page, type)
   await selectList(page, type, slug)
@@ -218,6 +201,67 @@ test.describe('collection cover image', () => {
       { image: { card: 1 }, contentHash: 'hash-1' },
       { image: null, contentHash: 'hash-2' },
     ])
+  })
+})
+
+test.describe('a cover save in flight or refused', () => {
+  test('the dialog stays open until its save has answered', async ({ page }) => {
+    const bodies = await captureMetadata(page, 'collection/cover-binder')
+    const held = await holdRoute(page, '**/api/metadata/collection/cover-binder', {
+      method: 'PUT',
+    })
+    await openImageCollection(page)
+
+    const modal = await openImageModal(page)
+    await modal.locator('label', { hasText: 'A card in this list' }).click()
+    await modal.locator('#list-image-card').selectOption('1')
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await held.arrived
+    await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expectLockedWhileSaving(page, modal)
+
+    held.release()
+    await expect(modal).not.toBeVisible()
+    expect(bodies).toEqual([{ image: { card: 1 }, contentHash: 'hash-1' }])
+    // The session adopted the answer: the next card save carries its hash.
+    expect(await contentHashOfNextSave(page, 'collection', 'cover-binder', 'To keep')).toBe(
+      'hash-2',
+    )
+  })
+
+  test('a refused one shows why and keeps the dialog open', async ({ page }) => {
+    const bodies = await captureMetadata(page, 'collection/cover-binder')
+    const failed = await failFirst(page, '**/api/metadata/collection/cover-binder', {
+      method: 'PUT',
+      status: 400,
+      body: { success: false, message: 'Card 1 is not in this list' },
+    })
+    await openImageCollection(page)
+
+    const modal = await openImageModal(page)
+    await modal.locator('label', { hasText: 'A card in this list' }).click()
+    await modal.locator('#list-image-card').selectOption('1')
+    const save = modal.getByRole('button', { name: 'Save' })
+    await save.click()
+
+    await expect(modal.locator('.form-error')).toHaveText('Card 1 is not in this list')
+    await expect(save).toBeEnabled()
+    await expect(modal.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await expect(modal.locator('#list-image-card')).toHaveValue('1')
+
+    // Dismissed and reopened, the dialog starts without the last failure.
+    await modal.getByRole('button', { name: 'Cancel' }).click()
+    await expect(modal).not.toBeVisible()
+    const reopened = await openImageModal(page)
+    await expect(reopened.locator('.form-error')).toHaveCount(0)
+
+    // The retry goes through and closes the dialog.
+    await reopened.locator('label', { hasText: 'A card in this list' }).click()
+    await reopened.locator('#list-image-card').selectOption('1')
+    await reopened.getByRole('button', { name: 'Save' }).click()
+    await expect(reopened).not.toBeVisible()
+    expect(failed.reads()).toBe(2)
+    expect(bodies).toEqual([{ image: { card: 1 }, contentHash: 'hash-1' }])
   })
 })
 
