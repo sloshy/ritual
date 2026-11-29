@@ -218,6 +218,22 @@ export const adminMeta = {
     description:
       'Title of the notice shown when a navbar move or remove took a list’s last line of a card, so that card’s categories were dropped from the list.',
   },
+  'admin.layout.cardsSkippedTitle': {
+    description:
+      'Title of the notice shown when the server skipped some copies of a navbar "Remove all selected" or "Move all to list" (no longer in its list, or already on the destination).',
+  },
+  'admin.layout.cardsSkipped': {
+    description:
+      'Body of the skipped-cards notice. {count} is how many copies the server left alone, {requested} how many were sent. The server’s warnings are listed below it.',
+  },
+  'admin.layout.nothingToMoveTitle': {
+    description:
+      'Title of the notice shown when "Move all to list" had nothing to send because of where the cards are.',
+  },
+  'admin.layout.nothingToMove': {
+    description:
+      'Body of the nothing-to-move notice: every selected card is already on the chosen list, or has no list it can be moved from.',
+  },
 
   // ── Shared controls ───────────────────────────────────────────────────
   'admin.select.chooseList': {
@@ -1200,10 +1216,6 @@ export const adminMeta = {
   'admin.moveSearch.moveLabel': {
     description:
       'Accessible name of a search row, which opens the destination popup. {name} is the card.',
-  },
-  'admin.move.nothingToMove': {
-    description:
-      'Result when every selected card was dropped before a move was sent — already on the destination, or its printing prompt was skipped.',
   },
   'admin.move.loadListsFailed': {
     description:

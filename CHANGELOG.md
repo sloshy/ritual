@@ -373,6 +373,16 @@ release changes a file format or a generated file, it ships the change as a
 - Admin: the default-labels, cover-image and custom-art dialogs stay open until their save has
   answered, so a save that finishes late can no longer be applied to a list opened meanwhile or
   close a dialog opened since.
+- Admin: a failed "Remove all selected" or "Move all to list" from the selection menu keeps the
+  selection and reports the failure, a lost connection included; both actions are disabled
+  while one is being sent.
+- Admin: "Move all to list" and "Remove all selected" deselect only the cards they sent. A card
+  whose printing you skipped, or one already on the destination list, stays selected; when
+  nothing can be moved because every card is already there, the page says so.
+- Admin: when the server skips some of the cards of a "Move all to list" or "Remove all
+  selected", the page now says how many, with the server's warnings.
+- Admin: the selection menu's "Move all to list" offers lists created, renamed or deleted since
+  the page was opened, once you move to another page.
 
 ## [1.0.0] - 2026-11-25
 

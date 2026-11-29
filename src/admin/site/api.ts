@@ -534,14 +534,16 @@ export function commitMoves(moves: MoveCommitItem[]): Promise<MoveCommitResponse
 }
 
 /** `POST /api/remove/commit`: remove selected copies across lists. */
-export function removeSelected(removes: RemoveCommitItem[]): Promise<RemoveCommitResponse> {
-  const body: RemoveCommitRequest = { removes }
+export function removeSelected(
+  removes: readonly RemoveCommitItem[],
+): Promise<RemoveCommitResponse> {
+  const body: RemoveCommitRequest = { removes: [...removes] }
   return adminSend<RemoveCommitResponse>('POST', '/api/remove/commit', body)
 }
 
 /** `POST /api/move/selected`: move selected copies to one list. */
-export function moveSelected(moves: SelectedMoveItem[]): Promise<SelectedMoveResponse> {
-  const body: SelectedMoveRequest = { moves }
+export function moveSelected(moves: readonly SelectedMoveItem[]): Promise<SelectedMoveResponse> {
+  const body: SelectedMoveRequest = { moves: [...moves] }
   return adminSend<SelectedMoveResponse>('POST', '/api/move/selected', body)
 }
 

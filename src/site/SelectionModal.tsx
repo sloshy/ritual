@@ -9,7 +9,11 @@ import type {
   SelectionSourceKind,
   SelectionViewScope,
 } from '../list-view/useCardSelection'
-import { CardSelectionContext, groupSelectionsBySource } from '../list-view/useCardSelection'
+import {
+  bulkBusy,
+  CardSelectionContext,
+  groupSelectionsBySource,
+} from '../list-view/useCardSelection'
 import { sameItems } from '../ui/equals'
 import { useSelectionCopy } from './useSelectionCopy'
 import { promptListMove } from '../list-view/move-prompt'
@@ -309,6 +313,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                   <button
                     type="button"
                     class="btn btn-secondary"
+                    disabled={bulkBusy(bulk())}
                     onClick={() => {
                       // Snapshot now: the picker is asynchronous, and the scope,
                       // the selection, or edit mode may change before it resolves.
@@ -326,6 +331,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
                 <button
                   type="button"
                   class="btn btn-danger"
+                  disabled={bulkBusy(bulk())}
                   onClick={() => {
                     bulk().removeAll(selection().selected())
                     close()

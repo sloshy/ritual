@@ -50,7 +50,7 @@ type DeckDataResponse = {
 
 export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('deck', 'admin')
-  const lists = useAdminLists()
+  const lists = useAdminLists().lists
   const { currency: priceCurrency } = usePriceView()
   const prompts = useContext(PromptHostContext)
   // The deck's default card labels, seeded from each load and updated by the

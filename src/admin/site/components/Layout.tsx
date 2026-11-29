@@ -2,11 +2,20 @@ import type { JSX } from '@solidjs/web'
 import type { ParentComponent } from 'solid-js'
 import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
-import { readSyncMessage } from '../../../sync/message'
 import { usePriceView } from '../hooks/usePriceView'
 import { PriceStoreSelect } from '../../../list-view/PriceStoreSelect'
 import { useDefaultLanguage } from '../hooks/useDefaultLanguage'
-import { createEffect, createMemo, createSignal, For, Show, useContext } from 'solid-js'
+import {
+  action,
+  createEffect,
+  createMemo,
+  createOptimistic,
+  createSignal,
+  For,
+  onFlush,
+  Show,
+  useContext,
+} from 'solid-js'
 import { LoadBoundary } from '../../../ui/LoadBoundary'
 import { LoadingNote } from '../../../ui/LoadingNote'
 import { AdminConfigContext } from '../admin-config'
@@ -31,7 +40,16 @@ import {
   type SelectedCard,
   type SelectionBulkActions,
 } from '../../../list-view/useCardSelection'
-import { moveSelectedAdmin, removeSelectedAdmin } from '../remove-selected'
+import {
+  selectionToMoveItems,
+  selectionToRemoveItems,
+  type SelectionMovePlan,
+  type SelectionRemovePlan,
+} from '../remove-selected'
+import * as api from '../api'
+import { failureMessage } from '../api-client'
+import type { RemoveCommitResponse, SelectedMoveResponse } from '../../api/move'
+import { call } from '../../../ui/action'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { useAdminLists, listInfosToNamedRefs } from '../move-targets'
 import type { DroppedNote } from '../../../list/move-staging'
@@ -81,6 +99,17 @@ type LayoutNotice = {
   message: ApiActionMessage
   /** Extra lines listed under the message, one per row. */
   details?: ApiActionMessage[]
+}
+
+/** What a landed navbar remove or move reports beyond the cards it took. */
+type BulkReport = {
+  /** Copies the server could not act on, out of `requested`. */
+  skipped: number
+  requested: number
+  /** The server's own (worded) warnings, shown when it skipped something. */
+  warnings: readonly string[]
+  droppedNotes: readonly DroppedNote[]
+  prunedCategories?: readonly string[]
 }
 
 type NoticeDialogProps = {
@@ -137,11 +166,18 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   const uiLocale = useAdminLocale()
   const routing = useRouting()
   const admin = useContext(AdminConfigContext)
+  // The navbar's "Move all" destinations. A list created, renamed or deleted
+  // since the shell mounted is picked up on the next navigation.
+  const adminLists = useAdminLists()
   // Every arrival at a page re-reads the saved config, quietly, keeping the
-  // shell's configuration source current; nothing below the shell reads it yet.
+  // shell's configuration source current (nothing below the shell reads it),
+  // and re-asks the lists in the background.
   createEffect(
     () => routing.navKey(),
-    () => admin.reload(),
+    () => {
+      admin.reload()
+      adminLists.revalidate()
+    },
     { defer: true },
   )
   // Memoized: the editor rewrites the route as its list selection changes, which
@@ -153,12 +189,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   // server-backed "Remove all selected" that deletes the cards from their lists.
   const selection = useContext(CardSelectionContext)
   const allSelections = useAllSelections()
-  const lists = useAdminLists()
 
-  // Both prompts were `window.confirm`/`window.alert`, which cannot be
-  // translated by the app (the browser supplies the button words in the *OS*
-  // language) and block the tab while open.
-  //
   // The dialog holds the *cards* as well as the count: it does not block the
   // tab the way `window.confirm` did, so re-reading the selection at confirm
   // time would let the removal act on something other than what the title named.
@@ -171,70 +202,138 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   }
 
   /**
-   * Say what a navbar move/remove did beyond moving cards. Neither action has a
-   * status surface, so a dropped note — or a set of categories dropped because
-   * the list lost its last line of that name — would otherwise be silent data
-   * loss. The CLI warns about both (`ritual move`), and so does the editor's
-   * save tail; this is the third client of the same channel.
+   * Say what a navbar move/remove did beyond moving cards, in one dialog.
+   * Neither action has a status surface, so a copy the server skipped, a
+   * dropped note — or a set of categories dropped because the list lost its
+   * last line of that name — would otherwise pass silently. The CLI warns
+   * about these (`ritual move`), and so does the editor's save tail; this is
+   * the third client of the same channel.
    */
-  const reportSideEffects = (
-    droppedNotes: readonly DroppedNote[],
-    prunedCategories: readonly string[] | undefined,
-  ) => {
-    const pruned = prunedCategoriesMessage(prunedCategories ?? [])
-    if (droppedNotes.length > 0) {
+  const reportSideEffects = (report: BulkReport): void => {
+    const pruned = prunedCategoriesMessage(report.prunedCategories ?? [])
+    const prunedLines: ApiActionMessage[] = pruned ? [pruned] : []
+    const noteLines = report.droppedNotes.map((d) =>
+      apiMessage('admin.layout.droppedNote', { name: d.cardName, note: d.note }),
+    )
+    const notesMessage = apiMessage('admin.layout.notesDropped', {
+      count: report.droppedNotes.length,
+    })
+    if (report.skipped > 0) {
+      const details: ApiActionMessage[] = [
+        ...report.warnings,
+        ...(noteLines.length > 0 ? [notesMessage, ...noteLines] : []),
+        ...prunedLines,
+      ]
+      setNotice({
+        title: 'admin.layout.cardsSkippedTitle',
+        message: apiMessage('admin.layout.cardsSkipped', {
+          count: report.skipped,
+          requested: report.requested,
+        }),
+        ...(details.length > 0 ? { details } : {}),
+      })
+      return
+    }
+    if (noteLines.length > 0) {
       setNotice({
         title: 'admin.layout.notesDroppedTitle',
-        message: apiMessage('admin.layout.notesDropped', { count: droppedNotes.length }),
-        details: [
-          ...droppedNotes.map((d) =>
-            apiMessage('admin.layout.droppedNote', { name: d.cardName, note: d.note }),
-          ),
-          ...(pruned ? [pruned] : []),
-        ],
+        message: notesMessage,
+        details: [...noteLines, ...prunedLines],
       })
       return
     }
     if (pruned) setNotice({ title: 'admin.layout.categoriesPrunedTitle', message: pruned })
   }
 
+  // Up from the start of a navbar remove or move until it settles: the menu's
+  // "Remove all" and "Move all" are disabled meanwhile. The cards stay
+  // selectable; the actions write the selection only once the server answered.
+  const [bulkBusy, setBulkBusy] = createOptimistic(false)
+
+  const showFailure = (error: unknown): void => {
+    setNotice({
+      title: 'admin.layout.actionFailedTitle',
+      message: failureMessage(error, apiMessage('admin.app.requestFailed')),
+    })
+  }
+
+  /** Send the planned removals; only the cards that produced an item are deselected. */
+  const removeSelected = action(function* (plan: SelectionRemovePlan) {
+    setBulkBusy(true)
+    let result: RemoveCommitResponse
+    try {
+      result = yield* call(api.removeSelected(plan.removes))
+    } catch (error) {
+      showFailure(error)
+      return
+    }
+    selection.deselect(plan.sent)
+    reportSideEffects({ ...result, droppedNotes: [] })
+  })
+
+  /** Send the planned moves; only the cards that produced a move are deselected. */
+  const moveSelected = action(function* (plan: SelectionMovePlan) {
+    setBulkBusy(true)
+    let result: SelectedMoveResponse
+    try {
+      result = yield* call(api.moveSelected(plan.moves))
+    } catch (error) {
+      showFailure(error)
+      return
+    }
+    selection.deselect(plan.sent)
+    reportSideEffects(result)
+  })
+
   const confirmRemoveAll = () => {
     const target = removeConfirm()
-    setRemoveConfirm(null)
-    if (target === null) return
-    void removeSelectedAdmin(target.cards).then((res) => {
-      if (!res.success) {
-        setNotice({
-          title: 'admin.layout.actionFailedTitle',
-          message: readSyncMessage(res) ?? apiMessage('admin.app.requestFailed'),
-        })
-        return
-      }
-      selection.deselect(target.cards)
-      reportSideEffects([], res.prunedCategories)
-    })
+    // On its own frame: a write in the frame that starts the action is held
+    // with it, which would keep the dialog up for the whole request.
+    onFlush(() => setRemoveConfirm(null))
+    if (target === null || bulkBusy()) return
+    const plan = selectionToRemoveItems(target.cards)
+    // Nothing addressable: nothing is requested, and nothing deselected.
+    if (plan.removes.length === 0) return
+    void removeSelected(plan)
   }
 
-  const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => {
-    void moveSelectedAdmin(prompts, cards, dest).then((res) => {
-      if (!res.success) {
+  // A plain handler, not the action: the printing prompts are answered before
+  // anything is sent. Nothing is requested, and nothing deselected, when every
+  // card was dropped; that is said unless the user dismissed the prompts.
+  const moveAll = async (dest: NamedListRef, cards: SelectedCard[]) => {
+    if (bulkBusy()) return
+    let plan: SelectionMovePlan
+    try {
+      plan = await selectionToMoveItems(prompts, cards, dest)
+    } catch (error) {
+      showFailure(error)
+      return
+    }
+    if (plan.moves.length === 0) {
+      if (plan.declined === 0) {
         setNotice({
-          title: 'admin.layout.actionFailedTitle',
-          message: readSyncMessage(res) ?? apiMessage('admin.app.requestFailed'),
+          title: 'admin.layout.nothingToMoveTitle',
+          message: apiMessage('admin.layout.nothingToMove'),
         })
-        return
       }
-      selection.deselect(cards)
-      reportSideEffects(res.droppedNotes, res.prunedCategories)
-    })
+      return
+    }
+    if (bulkBusy()) return
+    // This runs in an `await` continuation, not the click's own frame: started
+    // after the flush, the action never holds a close its caller wrote around
+    // this call (the move picker's, the Selected Cards dialog's).
+    onFlush(() => void moveSelected(plan))
   }
 
-  const moveAllTargets = (): NamedListRef[] => listInfosToNamedRefs(lists())
+  const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => void moveAll(dest, cards)
+
+  const moveAllTargets = (): NamedListRef[] => listInfosToNamedRefs(adminLists.lists())
 
   const bulkActions: SelectionBulkActions = {
     removeAll: handleRemoveAll,
     moveAll: handleMoveAll,
     moveTargets: moveAllTargets,
+    busy: bulkBusy,
   }
 
   const navList = () => (

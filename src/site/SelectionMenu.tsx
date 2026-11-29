@@ -5,6 +5,7 @@ import { useAnchoredToggle } from '../ui/useAnchoredToggle'
 import { usePointerCoarse } from '../ui/useMediaQuery'
 import type { PriceCurrency } from '../pricing/price-currency'
 import {
+  bulkBusy,
   CardSelectionContext,
   type CardSelectionControl,
   type SelectedCard,
@@ -461,6 +462,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
                 type="button"
                 role="menuitem"
                 class="selection-menu-item"
+                disabled={bulkBusy(bulk())}
                 onClick={() => {
                   // Capture before closing: the picker's callback runs later,
                   // after the close may have unmounted this <Show>.
@@ -477,6 +479,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
               type="button"
               role="menuitem"
               class="selection-menu-item selection-menu-item--danger"
+              disabled={bulkBusy(bulk())}
               onClick={() => {
                 bulk().removeAll(props.selection.selected())
                 props.onClose()

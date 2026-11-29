@@ -50,7 +50,7 @@ function toSwapSourceList(
  * `failed` rather than failing the whole load — or vanishing from it.
  */
 export function createAdminSwapSourceProvider(
-  lists: () => ListInfo[] | undefined,
+  lists: () => readonly ListInfo[],
 ): SwapSourceProvider {
   return {
     lists: () => listInfosToNamedRefs(lists()),

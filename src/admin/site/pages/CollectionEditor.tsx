@@ -53,7 +53,7 @@ type CollectionDataResponse = {
 
 export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('collection', 'admin')
-  const lists = useAdminLists()
+  const lists = useAdminLists().lists
   const { currency: priceCurrency } = usePriceView()
   const prompts = useContext(PromptHostContext)
   // The list's default labels, seeded from each load and updated by the Labels

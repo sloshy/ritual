@@ -497,4 +497,11 @@ export type SelectionBulkActions = {
   moveAll: (dest: NamedListRef, cards: SelectedCard[]) => void
   /** Destination lists for "Move all to list" (slug-bearing, so senders can address by slug). */
   moveTargets: () => NamedListRef[]
+  /** True while a bulk request is out; "Remove all" and "Move all" are disabled meanwhile. */
+  busy?: Accessor<boolean>
+}
+
+/** Whether `actions` has a bulk request out: "Remove all" and "Move all" are disabled meanwhile. */
+export function bulkBusy(actions: SelectionBulkActions): boolean {
+  return actions.busy?.() ?? false
 }

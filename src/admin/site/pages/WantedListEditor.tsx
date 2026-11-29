@@ -50,7 +50,7 @@ type WantedListDataResponse = {
 
 export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('wanted', 'admin')
-  const lists = useAdminLists()
+  const lists = useAdminLists().lists
   const { currency: priceCurrency } = usePriceView()
   const prompts = useContext(PromptHostContext)
   const [ckCards, setCkCards] = createSignal<CardKingdomCards | undefined>(undefined)

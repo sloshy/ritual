@@ -37,6 +37,15 @@ export const adminMessages = {
   },
   'admin.layout.droppedNote': '{name}: "{note}"',
   'admin.layout.categoriesPrunedTitle': 'Some categories were dropped',
+  'admin.layout.cardsSkippedTitle': 'Some cards were skipped',
+  'admin.layout.cardsSkipped': {
+    $plural: 'count',
+    one: '{count} of {requested} copies was left as it was.',
+    other: '{count} of {requested} copies were left as they were.',
+  },
+  'admin.layout.nothingToMoveTitle': 'No cards to move',
+  'admin.layout.nothingToMove':
+    'Every selected card is already on that list, or cannot be moved from here.',
 
   // ── Shared controls ───────────────────────────────────────────────────
   'admin.select.chooseList': '— Choose a list —',
@@ -600,7 +609,6 @@ export const adminMessages = {
   'admin.movePending.discardAll': 'Discard all',
   'admin.moveSearch.empty': 'No cards match “{query}” in the enabled source lists.',
   'admin.moveSearch.moveLabel': 'Move {name} to another list',
-  'admin.move.nothingToMove': 'No cards to move.',
   'admin.move.loadListsFailed': 'Failed to load lists: {reason}',
   'admin.move.loadListFailed': 'Failed to load {name}',
   'admin.move.loadListFailedReason': 'Failed to load {name}: {reason}',
