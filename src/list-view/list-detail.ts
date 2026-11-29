@@ -5,6 +5,7 @@ import { asLoadError } from '../ui/load-error'
 import { isAbortError } from '../util/errors'
 import { dataUrl, detailPath, isRemoteBase, type DataConnection } from './api-base'
 import {
+  canSeedDetail,
   listRefKey,
   seedFromDetails,
   type CombinedListRef,
@@ -116,12 +117,27 @@ export type ListDetailsLoad = {
   failed: NamedListRef[]
 }
 
+/** One list's fetch, carried with its ref: the detail, or `null` when it failed. */
+type SettledListLoad = { ref: NamedListRef; loaded: LoadedListDetail | null }
+
 /**
- * Many lists in parallel, selection order kept. A list that fails is logged
- * and returned in `failed` (a remote backend's failure was already reported by
- * {@link fetchData}); the promise rejects only when aborted. The loaded lists' baked cards and
- * printings are seeded into the session cache (which writes no signal) before
- * it resolves.
+ * Log a list that could not be loaded, worded from the applied locale as plain
+ * state: a fetcher reads nothing reactive.
+ */
+function logFailedList(ref: NamedListRef, ...error: [unknown?]): void {
+  console.error(
+    tIn(appliedLocaleTag(), 'site.lists.loadFailedLog', { list: listRefKey(ref) }),
+    ...error,
+  )
+}
+
+/**
+ * Many lists in parallel, selection order kept. A list that fails to load, or
+ * whose body seeding cannot read ({@link canSeedDetail}), is logged and
+ * returned in `failed` (a remote backend's failure was already reported by
+ * {@link fetchData}). The loaded lists' baked cards and printings are then
+ * seeded into the session cache together (which writes no signal) before it
+ * resolves. The promise rejects only when aborted.
  */
 export async function fetchListDetails(
   connection: DataConnection,
@@ -130,26 +146,29 @@ export async function fetchListDetails(
   signal?: AbortSignal,
 ): Promise<ListDetailsLoad> {
   const settledLoads = await Promise.all(
-    refs.map(async (ref): Promise<LoadedListDetail | null> => {
+    refs.map(async (ref): Promise<SettledListLoad> => {
       try {
         const loaded = await fetchListDetail(connection, ref, signal)
-        return { ref, name: ref.name, ...loaded }
+        return { ref, loaded: { ref, name: ref.name, ...loaded } }
       } catch (error) {
         if (isAbortError(error)) throw error
-        // Worded from the applied locale as plain state: a fetcher reads nothing reactive.
-        console.error(
-          tIn(appliedLocaleTag(), 'site.combined.loadFailedLog', { list: listRefKey(ref) }),
-          error,
-        )
-        return null
+        logFailedList(ref, error)
+        return { ref, loaded: null }
       }
     }),
   )
-  const result: ListDetailsLoad = { lists: [], failed: [] }
-  settledLoads.forEach((loaded, i) => {
-    if (loaded === null) result.failed.push(refs[i]!)
-    else result.lists.push(loaded)
-  })
-  seedFromDetails(cache, result.lists)
-  return result
+  const lists: LoadedListDetail[] = []
+  const failed: NamedListRef[] = []
+  for (const { ref, loaded } of settledLoads) {
+    if (loaded === null) {
+      failed.push(ref)
+    } else if (canSeedDetail(loaded)) {
+      lists.push(loaded)
+    } else {
+      logFailedList(ref)
+      failed.push(ref)
+    }
+  }
+  seedFromDetails(cache, lists)
+  return { lists, failed }
 }

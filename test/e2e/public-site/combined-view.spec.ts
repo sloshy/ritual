@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { openFilterMenu } from '../helpers/filter-menu'
+import { holdRoute } from '../helpers/hold'
 import { mockPublicSiteCombinedLists } from '../helpers/mock-public-site'
 
 /**
@@ -18,15 +19,24 @@ import { mockPublicSiteCombinedLists } from '../helpers/mock-public-site'
  * file's tests depend on. Local to this spec for that reason — `helpers/list-ui.ts`
  * navigates with `page.goto`.
  */
-async function gotoCombined(page: Page, query = 'lists=deck:cv-deck,collection:cv-box') {
+async function navigateCombined(page: Page, query: string) {
   await page.evaluate((q) => {
     window.location.hash = `#/combined?${q}`
   }, query)
+}
+
+/** {@link navigateCombined}, then wait for the combined view's cards. */
+async function gotoCombined(page: Page, query = 'lists=deck:cv-deck,collection:cv-box') {
+  await navigateCombined(page, query)
   // The deck page the beforeEach opened already has `.card-item`s, so wait for
   // the combined view's own title first: otherwise the wait passes on the deck.
   await expect(page.locator('.page-title')).toHaveText('Combined List', { timeout: 15_000 })
   await page.waitForSelector('.card-item', { timeout: 15_000 })
 }
+
+const sortSelect = (page: Page) =>
+  page.locator('.toolbar-group', { hasText: 'Sort:' }).locator('select')
+
 test.describe('Combined list view', () => {
   test.beforeEach(async ({ page }) => {
     await mockPublicSiteCombinedLists(page)
@@ -222,5 +232,107 @@ test.describe('Combined list view', () => {
     // The collection's copy, not the deck's — and the printing renders uppercase.
     await expect(row.locator('.src-tag').first()).toHaveText('Collection')
     await expect(row.locator('.trade-row-name-meta')).toContainText('C19:221')
+  })
+
+  test('a list that fails to load is reported beside the cards of the lists that did', async ({
+    page,
+  }) => {
+    await page.route('**/collections/cv-box.json', (route) =>
+      route.fulfill({ status: 404, body: 'missing' }),
+    )
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+
+    await expect(page.locator('.page-title')).toHaveText('Combined List')
+    await expect(page.locator('.error-container')).toHaveText('Failed to load one or more lists.')
+    // The deck's two tiles render; the collection's Sol Ring is missing.
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    // The header still names every selected list.
+    await expect(page.locator('.combined-source-name')).toHaveText(['CV Deck', 'CV Box'])
+  })
+
+  test('when every list fails, the view says so and Try again loads it', async ({ page }) => {
+    let failing = true
+    for (const url of ['**/decks/cv-deck.json', '**/collections/cv-box.json']) {
+      await page.route(url, (route) =>
+        failing ? route.fulfill({ status: 404, body: 'missing' }) : route.fallback(),
+      )
+    }
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+
+    const failure = page.locator('.load-failed')
+    await expect(failure).toBeVisible()
+    await expect(page.locator('.error-container')).toHaveCount(0)
+
+    failing = false
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+  })
+
+  test("a superseded selection's answer is dropped", async ({ page }) => {
+    const held = await holdRoute(page, '**/collections/cv-box.json')
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+    await held.arrived
+    await navigateCombined(page, 'lists=deck:cv-deck')
+    held.release()
+
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    await expect(page.locator('.combined-source-name')).toHaveText(['CV Deck'])
+    await expect(page.locator('.error-container')).toHaveCount(0)
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+  })
+
+  test('an empty selection shows the empty view at once', async ({ page }) => {
+    await navigateCombined(page, 'lists=')
+
+    await expect(page.locator('.page-title')).toHaveText('Combined List')
+    await expect(page.locator('.combined-empty')).toHaveText('No cards to show.')
+    await expect(page.locator('.loading-spinner')).toHaveCount(0)
+  })
+
+  test('the card modal closes when the selection changes', async ({ page }) => {
+    await gotoCombined(page, 'lists=deck:cv-deck')
+    await page.locator('.card-item').first().locator('.card-binder').click()
+    await expect(page.locator('.card-modal')).toBeVisible()
+
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.card-modal')).toBeHidden()
+  })
+
+  test('the title and toolbar appear with the cards, not above a spinner', async ({ page }) => {
+    const held = await holdRoute(page, '**/collections/cv-box.json')
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+    await held.arrived
+
+    await expect(page.locator('.loading-spinner')).toBeVisible()
+    await expect(page.locator('.page-title')).toBeHidden()
+    await expect(page.locator('.toolbar')).toBeHidden()
+
+    held.release()
+    await expect(page.locator('.page-title')).toHaveText('Combined List')
+    await expect(page.locator('.toolbar')).toBeVisible()
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.loading-spinner')).toHaveCount(0)
+  })
+
+  test('a new selection loads behind the spinner and keeps the view state', async ({ page }) => {
+    await gotoCombined(page, 'lists=deck:cv-deck')
+    await sortSelect(page).selectOption('price')
+    await expect.poll(() => page.url()).toContain('sort=price')
+
+    const held = await holdRoute(page, '**/collections/cv-box.json')
+    // The new hash carries no view state: a remounted view would start again
+    // from the defaults.
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box')
+    await held.arrived
+    await expect(page.locator('.loading-spinner')).toBeVisible()
+    // The live view stays attached behind the spinner, hidden.
+    await expect(page.locator('.page-title')).toBeHidden()
+
+    held.release()
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.loading-spinner')).toHaveCount(0)
+    await expect(sortSelect(page)).toHaveValue('price')
   })
 })

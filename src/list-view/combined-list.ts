@@ -508,7 +508,7 @@ function buildWantedCards(
  */
 export function buildCombinedCards(
   overlay: CardOverlay,
-  loaded: LoadedListDetail[],
+  loaded: readonly LoadedListDetail[],
   currency: PriceCurrency,
   useScryfallImgUrls: boolean,
 ): CombinedCardData[] {
@@ -525,7 +525,7 @@ export function buildCombinedCards(
 }
 
 /** Merge every loaded list's mana-symbol map into one lookup for the combined toolbar/cards. */
-export function mergeSymbolMaps(loaded: LoadedListDetail[]): Record<string, string> {
+export function mergeSymbolMaps(loaded: readonly LoadedListDetail[]): Record<string, string> {
   const merged: Record<string, string> = {}
   for (const list of loaded) Object.assign(merged, list.detail.symbolMap)
   return merged
@@ -557,7 +557,7 @@ export function mergeCardMaps(
  * "none of these lists was quoted" reach the user as an explanation instead of
  * a silently priceless sell mode.
  */
-export function mergeBakedBuylists(loaded: LoadedListDetail[]): BakedBuylist | undefined {
+export function mergeBakedBuylists(loaded: readonly LoadedListDetail[]): BakedBuylist | undefined {
   const merged: BakedBuylist = {}
   let found = false
   for (const list of loaded) {
@@ -597,6 +597,24 @@ export function mergePrintingMaps(
     }
   }
   return merged
+}
+
+/** The two fields of a list detail that {@link seedFromDetails} reads, unchecked. */
+type SeededFields = { cards: unknown; printings: unknown }
+
+/**
+ * Whether {@link seedFromDetails} can read this list: its `cards` and
+ * `printings` are objects and every `printings` value is an array.
+ * Deliberately minimal: it checks only what seeding reads, so that one
+ * malformed body is a failed list instead of a failed load. It is not a
+ * validator of the detail format (the details are regenerable build output).
+ */
+export function canSeedDetail(loaded: LoadedListDetail): boolean {
+  // Read as unknown: the body is whatever the file held.
+  const { cards, printings } = loaded.detail as SeededFields
+  if (typeof cards !== 'object' || cards === null) return false
+  if (typeof printings !== 'object' || printings === null) return false
+  return Object.values(printings).every((list) => Array.isArray(list))
 }
 
 /** Seed the session cache with every loaded list's baked cards and printings. Writes no signal. */

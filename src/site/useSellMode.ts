@@ -167,10 +167,9 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
       // this buyer, so a detail quoted against a *different* buyer explains
       // itself instead of showing a silently priceless page.
       if (baked && seedBuylistQuotes(baked, buyer)) return
-      // Nothing baked. Say so only once there is something to price: a combined
-      // view whose details are still in flight has no cards yet, and announcing
-      // missing prices for a page with nothing on it is noise, not an
-      // explanation.
+      // Nothing baked. Say so only once there is something to price: a view
+      // with no cards (a combined view over an empty selection) has nothing to
+      // explain, and announcing missing prices there is noise.
       if (cards.length > 0) reportBuylistUnavailable(NOT_BAKED)
       return
     }

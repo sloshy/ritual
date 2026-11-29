@@ -61,7 +61,7 @@ const COMBINED_DEFAULTS: ListPageDefaults<GroupBy> = { groupBy: 'source', sortBy
  *
  * Derived per kind from {@link labelFiltersFor} — the same derivation the
  * single-list pages use — and from the list *kinds* rather than the loaded
- * cards, since it must answer before any detail has arrived.
+ * cards, so the chips follow a change of the list set without a remount.
  */
 export function combinedLabelFilters(
   kinds: readonly SelectionSourceKind[],
@@ -87,11 +87,9 @@ interface CombinedCardsViewProps extends SellModeProps {
   title: string
   /** Optional content rendered under the stats line (e.g. the source-list list). */
   header?: JSX.Element
-  /** While true, a spinner replaces the (empty) card grid. */
-  loading?: boolean
-  /** When set, an error banner replaces the card grid. */
-  error?: JSX.Element | string
-  /** Message shown when there are no cards and we are neither loading nor errored. */
+  /** When set, an error banner shows above the cards. */
+  error?: string
+  /** Message shown when there are no cards and no error. */
   emptyMessage?: string
   /** Mirror the toolbar/filter state into the URL query so the view is shareable (combined-list view only). */
   enableUrlState?: boolean
@@ -120,7 +118,17 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const { locale } = useI18n()
-  const [modalTile, setModalTile] = createSignal<CombinedCardData | null>(null)
+  // The list set by content: Search Results rebuilds `selectionLists` with its
+  // cards, and an equal list set must not close the modal.
+  const listsKey = createMemo(() =>
+    props.selectionLists.map((l) => `${l.kind} ${l.name}`).join('\n'),
+  )
+  // The card the modal shows. It closes when the list set changes, so it never
+  // stays up on a tile of the previous selection.
+  const [modalTile, setModalTile] = createSignal<CombinedCardData | null>(() => {
+    listsKey()
+    return null
+  })
 
   const sectionOrder = createMemo(() => {
     const seen = new Set<string>()
@@ -301,13 +309,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
             <div class="error-container">{props.error}</div>
           </Show>
 
-          <Show when={props.loading}>
-            <div class="loading-container">
-              <div class="loading-spinner" />
-            </div>
-          </Show>
-
-          <Show when={!props.loading && props.cards.length === 0 && !props.error}>
+          <Show when={props.cards.length === 0 && !props.error}>
             <div class="combined-empty">{props.emptyMessage ?? t('site.combined.empty')}</div>
           </Show>
         </>

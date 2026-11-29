@@ -487,13 +487,9 @@ export const sitePagesMeta = {
   'site.combined.loadFailed': {
     description: 'Error banner shown when one or more of the combined lists could not be fetched.',
   },
-  'site.combined.loadFailedLog': {
+  'site.lists.loadFailedLog': {
     description:
-      'Browser console line logged when one list of a combined view could not be fetched; the error follows it. {list} is the list as a type:slug token (an identifier, never translated).',
-  },
-  'site.combined.viewFailedLog': {
-    description:
-      'Browser console line logged when a combined view (several lists shown together) failed as a whole after its lists were fetched, so it shows the load-failed banner; the error follows it.',
+      'Browser console line logged when the detail of one list could not be loaded, by every view that loads several lists at once (the combined view, Find, Find Other Printings, swap printings); the error follows it. {list} is the list as a type:slug token (an identifier, never translated).',
   },
   'site.combined.empty': {
     description: 'Shown when a combined view has loaded successfully but holds no cards.',

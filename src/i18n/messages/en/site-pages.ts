@@ -175,8 +175,7 @@ export const sitePagesMessages = {
   },
   'site.combined.combining': 'Combining:',
   'site.combined.loadFailed': 'Failed to load one or more lists.',
-  'site.combined.loadFailedLog': 'Combined view: failed to load {list}:',
-  'site.combined.viewFailedLog': 'Combined view: failed to load the selected lists:',
+  'site.lists.loadFailedLog': 'Failed to load {list}:',
   'site.combined.empty': 'No cards to show.',
 
   // ── Search results page ───────────────────────────────────────────────

@@ -42,6 +42,15 @@ const wantedJson = {
   cards: {},
   printings: {},
 } as unknown as WantedListDetail
+const counterspell = makeScryfallCard({ id: 'counterspell', name: 'Counterspell' })
+const wantedWithCardJson = {
+  name: 'Wants',
+  entries: [],
+  cards: { Counterspell: counterspell },
+  printings: { Counterspell: [counterspell] },
+} as unknown as WantedListDetail
+// A body that parses but is no list detail: it has no `cards` or `printings`.
+const malformedJson = { name: 'x' }
 
 const notFound = (): Response => new Response('missing', { status: 404 })
 const badGateway = (): Response => new Response('down', { status: 502 })
@@ -207,6 +216,64 @@ describe('fetchListDetails', () => {
     await fetchListDetails(recordingConnection(null), cache, [burn])
     expect(cache.cardById('bolt')).toEqual(bolt)
     expect(cache.printingsByName('Lightning Bolt')).toEqual([bolt])
+  })
+
+  test('a list whose body cannot be seeded is failed, beside the lists that loaded', async () => {
+    stubbed = stubFetch({
+      'decks/burn.json': () => Response.json(deckJson),
+      'collections/binder.json': () => Response.json(malformedJson),
+      'wanted/wants.json': () => Response.json(wantedWithCardJson),
+    })
+
+    const load = await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    expect(load.lists.map((list) => list.ref)).toEqual([burn, wants])
+    expect(load.failed).toEqual([binder])
+    expect(consoleError).toHaveBeenCalledTimes(1)
+    expect(String(consoleError.mock.calls[0]![0])).toContain('collection:binder')
+  })
+
+  test('the lists around one that cannot be seeded are seeded', async () => {
+    stubbed = stubFetch({
+      'decks/burn.json': () => Response.json(deckJson),
+      'collections/binder.json': () => Response.json(malformedJson),
+      'wanted/wants.json': () => Response.json(wantedWithCardJson),
+    })
+
+    await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    expect(cache.cardById('bolt')).toEqual(bolt)
+    expect(cache.cardById('counterspell')).toEqual(counterspell)
+    expect(cache.printingsByName('Counterspell')).toEqual([counterspell])
+  })
+
+  test('a list whose printings hold a non-list is failed, and the others seed', async () => {
+    stubbed = stubFetch({
+      'decks/burn.json': () => Response.json(deckJson),
+      'collections/binder.json': () => Response.json({ cards: {}, printings: { X: 5 } }),
+      'wanted/wants.json': () => Response.json(wantedWithCardJson),
+    })
+
+    const load = await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    expect(load.lists.map((list) => list.ref)).toEqual([burn, wants])
+    expect(load.failed).toEqual([binder])
+    expect(cache.cardById('bolt')).toEqual(bolt)
+    expect(cache.cardById('counterspell')).toEqual(counterspell)
+  })
+
+  test("a card's longest printing list is seeded, whichever list carries it", async () => {
+    // The deck, first in the selection, was baked with a partial printing list.
+    const boltReprint = makeScryfallCard({ id: 'bolt-2', name: 'Lightning Bolt' })
+    const binderWithBoltJson = {
+      ...collectionJson,
+      cards: { 'Lightning Bolt': bolt },
+      printings: { 'Lightning Bolt': [bolt, boltReprint] },
+    }
+    stubbed = stubFetch({
+      'decks/burn.json': () => Response.json(deckJson),
+      'collections/binder.json': () => Response.json(binderWithBoltJson),
+    })
+
+    await fetchListDetails(recordingConnection(null), cache, [burn, binder])
+    expect(cache.printingsByName('Lightning Bolt')).toEqual([bolt, boltReprint])
   })
 
   test('rejects when aborted, reporting nothing, with the signal on each request', async () => {

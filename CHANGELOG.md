@@ -210,12 +210,18 @@ release changes a file format or a generated file, it ships the change as a
   still runs on Alpine; building it downloads the musl Bun runtime.
 - Admin: signing in now waits for the site configuration before showing the dashboard; if the
   configuration cannot be read, the page says so and offers Try again.
+- Site: a combined view's title and toolbar now appear with its cards, instead of above a spinner
+  while the lists load.
 
 ### Fixed
 
 - On a live site, Quick Switch finds the cards of a list added after the page was opened (once
   the site has picked up the new list), instead of only the cards of the lists there when it was
   first opened.
+- Combined view: a list that could not be loaded is reported ("Failed to load one or more
+  lists.") instead of silently missing.
+- Combined view: an open card dialog closes when the combined selection changes, instead of
+  staying up on a card of the previous selection (where Add to Trade acted on that card).
 - Site: when the site's index cannot be loaded the page says so and offers Try again instead of
   rendering as an empty site; a list that fails to load offers Try again.
 - On the admin Refresh Cache page, a Card Kingdom buylist status that cannot be read now offers

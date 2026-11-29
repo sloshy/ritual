@@ -1,24 +1,25 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
+import { createMemo, For, onCleanup, Show, useContext } from 'solid-js'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { SiteBackendContext } from './site-backend'
-import { fetchListDetails } from '../list-view/list-detail'
+import { fetchListDetails, type ListDetailsLoad } from '../list-view/list-detail'
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListType } from '../list/list-type'
 import { useI18n } from '../ui/i18n'
 import { formatUnitListParts } from '../i18n/format'
-import { isAbortError } from '../util/errors'
+import { LoadBoundary } from '../ui/LoadBoundary'
+import { LoadError } from '../ui/load-error'
 import { CombinedCardsView } from './CombinedCardsView'
 import type { SelectionListId } from '../list-view/useCardSelection'
 import {
   type CombinedCardData,
-  type LoadedListDetail,
   type NamedListRef,
   buildCombinedCards,
   listHref,
   listRefKey,
   mergeBakedBuylists,
   mergeSymbolMaps,
+  sameListRefs,
 } from '../list-view/combined-list'
 
 /**
@@ -44,49 +45,45 @@ interface CombinedListPageProps {
   allLists?: NamedListRef[]
 }
 
+/**
+ * The combined view. The selected lists' details load under the page's
+ * boundary, and the view is constructed once they have their first value; a
+ * later selection shows the spinner again (the boundary's `on`) while the same
+ * view stays alive behind it, so its sort, grouping and filters carry over.
+ */
 export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
   const { t, locale } = useI18n()
-  const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
-  const [error, setError] = createSignal(false)
 
-  // Fetch every selected list's detail JSON whenever the selection changes. The key
-  // string keeps the effect from re-firing when the array identity changes but the
-  // contents don't. The connection is tracked too, so resolving or degrading the
-  // live backend reloads from the right source.
-  const listsKey = createMemo(() => props.lists.map(listRefKey).join(','))
-  createEffect(
-    () => [listsKey(), backend.connection()] as const,
-    ([, connection]) => {
-      const refs = props.lists
-      setLoaded(null)
-      setError(false)
-      if (refs.length === 0) {
-        setLoaded([])
-        return
+  // The selection by content: a new array naming the same lists is no change.
+  const refs = createMemo(() => props.lists, { equals: sameListRefs })
+  const refsKey = createMemo(() => refs().map(listRefKey).join(','))
+  // Every selected list's detail. The connection is read before the request,
+  // so a backend that resolves or degrades re-reads from the right source; the
+  // request is aborted when re-run or disposed. The loaded lists seed the
+  // shared session cache, so the trade page reuses them. When some lists fail,
+  // the view shows the others with a banner naming the failure; when every
+  // list fails, the load fails and the boundary offers Try again.
+  const load = createMemo(() => {
+    const connection = backend.connection()
+    const lists = refs()
+    // An empty selection has nothing to request; a fresh answer per load.
+    if (lists.length === 0) return { lists: [], failed: [] } satisfies ListDetailsLoad
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    return fetchListDetails(connection, sessionCache, lists, controller.signal).then((result) => {
+      if (result.lists.length === 0 && result.failed.length > 0) {
+        throw new LoadError('site.combined.loadFailed')
       }
-      const controller = new AbortController()
-      void (async () => {
-        try {
-          // Seeds the shared session cache, so the trade page reuses this data.
-          const result = await fetchListDetails(connection, sessionCache, refs, controller.signal)
-          setLoaded(result.lists)
-        } catch (e) {
-          if (isAbortError(e)) return
-          console.error(t('site.combined.viewFailedLog'), e)
-          setError(true)
-          setLoaded([])
-        }
-      })()
-      return () => controller.abort()
-    },
-  )
+      return result
+    })
+  })
 
   // The source lists as the reader's locale lists them, each name a link: the
   // locale places the separators, so the line is never hand-joined in English.
   const sourceParts = createMemo<SourcePart[]>(() => {
-    const lists = props.lists
+    const lists = refs()
     let next = 0
     return formatUnitListParts(
       locale(),
@@ -119,61 +116,71 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
       : t('site.combined.allCards')
   })
 
-  const symbolMap = createMemo(() => mergeSymbolMaps(loaded() ?? []))
+  const symbolMap = createMemo(() => mergeSymbolMaps(load().lists))
 
-  // The baked quotes of every list in the view, merged. Undefined while the
-  // details are still loading as well as when none of them carries quotes —
-  // both are "nothing to seed yet", and the seeding effect re-runs on arrival.
-  const bakedBuylist = createMemo(() => mergeBakedBuylists(loaded() ?? []))
+  // The baked quotes of every list in the view, merged; undefined when none of
+  // them carries quotes.
+  const bakedBuylist = createMemo(() => mergeBakedBuylists(load().lists))
 
-  const combinedCards = createMemo((): CombinedCardData[] => {
-    const l = loaded()
-    if (!l) return []
-    return buildCombinedCards(sessionCache.overlaid(), l, props.currency, props.useScryfallImgUrls)
-  })
+  const combinedCards = createMemo((): CombinedCardData[] =>
+    buildCombinedCards(
+      sessionCache.overlaid(),
+      load().lists,
+      props.currency,
+      props.useScryfallImgUrls,
+    ),
+  )
 
   const selectionLists = createMemo<SelectionListId[]>(() =>
-    props.lists.map((l) => ({ kind: l.type, name: l.name })),
+    refs().map((l) => ({ kind: l.type, name: l.name })),
   )
 
   return (
-    <CombinedCardsView
-      cards={combinedCards()}
-      symbolMap={symbolMap()}
-      selectionLists={selectionLists()}
-      currency={props.currency}
-      useScryfallImgUrls={props.useScryfallImgUrls}
-      enableTrade={props.enableTrade}
-      enableSellMode={props.enableSellMode}
-      bakedBuylist={bakedBuylist}
-      shareLists={props.allLists}
-      enableUrlState
-      title={pageTitle()}
-      loading={loaded() === null}
-      error={error() ? t('site.combined.loadFailed') : undefined}
-      header={
-        <Show
-          when={allLabel()}
-          fallback={
-            <p class="combined-sources">
-              {t('site.combined.combining')}{' '}
-              <For each={sourceParts()}>
-                {(part) =>
-                  part.kind === 'separator' ? (
-                    part.text
-                  ) : (
-                    <a class="combined-source-name" href={listHref(part.list.type, part.list.slug)}>
-                      {part.list.name}
-                    </a>
-                  )
+    <LoadBoundary on={refsKey()}>
+      <Show when={load()}>
+        {(loaded) => (
+          <CombinedCardsView
+            cards={combinedCards()}
+            symbolMap={symbolMap()}
+            selectionLists={selectionLists()}
+            currency={props.currency}
+            useScryfallImgUrls={props.useScryfallImgUrls}
+            enableTrade={props.enableTrade}
+            enableSellMode={props.enableSellMode}
+            bakedBuylist={bakedBuylist}
+            shareLists={props.allLists}
+            enableUrlState
+            title={pageTitle()}
+            error={loaded().failed.length > 0 ? t('site.combined.loadFailed') : undefined}
+            header={
+              <Show
+                when={allLabel()}
+                fallback={
+                  <p class="combined-sources">
+                    {t('site.combined.combining')}{' '}
+                    <For each={sourceParts()}>
+                      {(part) =>
+                        part.kind === 'separator' ? (
+                          part.text
+                        ) : (
+                          <a
+                            class="combined-source-name"
+                            href={listHref(part.list.type, part.list.slug)}
+                          >
+                            {part.list.name}
+                          </a>
+                        )
+                      }
+                    </For>
+                  </p>
                 }
-              </For>
-            </p>
-          }
-        >
-          {(label) => <p class="combined-sources">{label()}</p>}
-        </Show>
-      }
-    />
+              >
+                {(label) => <p class="combined-sources">{label()}</p>}
+              </Show>
+            }
+          />
+        )}
+      </Show>
+    </LoadBoundary>
   )
 }
