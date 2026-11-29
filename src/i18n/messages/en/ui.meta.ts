@@ -70,6 +70,10 @@ export const uiMeta = {
     description:
       'Warning after importing a change bundle: these edits could not be applied — the card is missing, the action does not apply to this kind of list, or it would set a finish on a card with no printing. Ends in a colon because the skipped edits are listed underneath, each with its own reason.',
   },
+  'ui.editor.importWhileSaving': {
+    description:
+      'Shown in the Load Changes dialog when the import was refused because the list is being saved at that moment; nothing was loaded.',
+  },
   'ui.editor.importConflictItem': {
     description:
       'One skipped change in the import dialog: {change} is the rendered change line, {reason} one of the domain.importConflict.* phrases saying why it was skipped.',

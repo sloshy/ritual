@@ -7,7 +7,7 @@ import { useT } from '../../ui/i18n'
 
 interface DiscardConfirmDialogProps {
   open: boolean
-  changes: ChangeEvent[]
+  changes: readonly ChangeEvent[]
   onConfirm: () => void
   onCancel: () => void
 }

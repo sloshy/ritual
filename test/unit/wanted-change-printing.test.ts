@@ -1,57 +1,56 @@
-import { applyChangeToWantedList } from '../../src/changes/wanted-changes'
 import { describe, expect, test } from 'bun:test'
-import { createSignal } from 'solid-js'
 import { applyWantedChangePrinting } from '../../src/editor/wanted-config'
-import type { ChangePrintingTools } from '../../src/editor/editor-config'
-import type { WantedListCardEntry } from '../../src/list/site-data'
+import { createEditTransaction } from '../../src/editor/edit-transaction'
+import { WANTED, stateOf, wantedLoad, withoutStamps } from '../helpers/editor-model'
 import { makeContextInfo } from '../test-utils'
 
-type SetPrintingCall = Parameters<ChangePrintingTools['setPrinting']>
-
-/** Tools that record set-printing calls and refuse everything else. */
-function recordingTools(calls: SetPrintingCall[]): ChangePrintingTools {
-  const refuse = (): never => {
-    throw new Error('not expected on this path')
-  }
-  return {
-    setPrinting: (...args) => calls.push(args),
-    addCard: refuse,
-    decrementCard: refuse,
-    allocateId: refuse,
-  }
+/** A wanted list holding one Sol Ring (LEA:161) under `&1`. */
+function wantedState() {
+  return stateOf(
+    wantedLoad([{ name: 'Sol Ring', set: 'lea', collectorNumber: '161', cardId: 1 }]),
+    WANTED,
+  )
 }
+
+/** The tile of that Sol Ring. */
+const SOL_RING_TILE = makeContextInfo({
+  cardName: 'Sol Ring',
+  cardIds: [1],
+  set: 'lea',
+  collectorNumber: '161',
+  condition: 'NM',
+})
 
 describe('applyWantedChangePrinting', () => {
   test('a condition-only difference is no change: wanted lines carry no condition', () => {
-    const entry: WantedListCardEntry = {
-      name: 'Sol Ring',
-      set: 'lea',
-      collectorNumber: '161',
-      price: 0,
-      fileOrder: 0,
-      section: 'Main',
-      state: 'printing',
-      cardId: 1,
-    }
-    const [data, setData] = createSignal<WantedListCardEntry[] | null>([entry])
-    const calls: SetPrintingCall[] = []
-    applyWantedChangePrinting({
-      applyChange: applyChangeToWantedList,
-      data: [entry],
-      original: [entry],
-      target: makeContextInfo({
-        cardName: 'Sol Ring',
-        cardIds: [1],
-        set: 'lea',
-        collectorNumber: '161',
-        condition: 'NM',
-      }),
+    const state = wantedState()
+    const tx = createEditTransaction(state, WANTED)
+    applyWantedChangePrinting(tx, {
+      target: SOL_RING_TILE,
       count: 1,
       options: { set: 'lea', collectorNumber: '161', condition: 'LP' },
-      tools: recordingTools(calls),
-      setData,
     })
-    expect(calls).toEqual([])
-    expect(data()).toEqual([entry])
+    expect(tx.state).toBe(state)
+  })
+
+  test('another printing retargets the entry with one set-printing that names no condition', () => {
+    const tx = createEditTransaction(wantedState(), WANTED)
+    applyWantedChangePrinting(tx, {
+      target: SOL_RING_TILE,
+      count: 1,
+      options: { set: 'm21', collectorNumber: '220', condition: 'LP' },
+    })
+    expect(withoutStamps(tx.changes)).toEqual([
+      {
+        action: 'set-printing',
+        cardName: 'Sol Ring',
+        set: 'm21',
+        collectorNumber: '220',
+        cardId: 1,
+      },
+    ])
+    expect(tx.data.map((entry) => [entry.cardId, entry.set, entry.collectorNumber])).toEqual([
+      [1, 'm21', '220'],
+    ])
   })
 })

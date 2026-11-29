@@ -6,15 +6,8 @@ import type { ListRef } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
 import type { ListPageConfig } from '../../editor/editor-config'
 import type { DeckCardDataActions } from '../../editor/useDeckCardData'
-import { collectDeckCardIds } from '../../card/card-id'
 import { useEditorDefaults } from '../../editor/useEditorDefaults'
-import {
-  applyDeckChangePrinting,
-  findDeckFinish,
-  findDeckCardId,
-  deckCountsBySection,
-  findDeckCardSection,
-} from '../../editor/deck-config'
+import { DECK_MODEL_OPS, applyDeckChangePrinting } from '../../editor/deck-config'
 import { useDeckEditController, DeckEditorBody } from './DeckEditController'
 import { deckToExportText } from '../../list/deck-text'
 import { cardCategoriesOf } from '../../list/card-categories-record'
@@ -65,8 +58,6 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     extractListItems: () => [{ slug: props.slug, name: deckName() }],
     fetchData: () => Promise.resolve(props.detail),
     showSelector: false,
-    // The public editor exports via the banner, not a save button — commit is unused.
-    commit: () => Promise.resolve(undefined),
     listType: 'deck',
     moveTargets: () => props.moveTargets?.() ?? [],
     swapSources: createPublicSwapSourceProvider(
@@ -79,9 +70,12 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     // directly is safe — the original is never mutated and a discard reloads it.
     processLoadResponse: () => ({
       data: props.detail.deck,
-      poolIds: collectDeckCardIds(props.detail.deck),
       contentHash: '',
-      extra: { categories: props.detail.categories ?? null },
+      sectionOrder: [],
+      categories: props.detail.categories ?? null,
+      categoryWarnings: [],
+      labels: props.detail.labels,
+      customArt: undefined,
     }),
     loadCardData: () =>
       cardActions.load({
@@ -96,17 +90,9 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     onCardAdded: (cardName, scryfallCard) =>
       backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
 
+    model: DECK_MODEL_OPS,
     applyChangePrinting: applyDeckChangePrinting,
     hasData: () => true,
-    findCurrentFinish: findDeckFinish,
-    // One resolver for both: the "original" side reads the same shape, just
-    // the pristine copy of it.
-    findOriginalFinish: findDeckFinish,
-    findCardId: findDeckCardId,
-
-    sectionsOf: (deck) => deck.sections.map((s) => s.name),
-    cardCountsBySection: deckCountsBySection,
-    cardSectionOf: findDeckCardSection,
   })
 
   const ctrl = useDeckEditController(buildConfig, props.slug, () => props.detail.labels)
@@ -125,6 +111,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       onRestore={(changes) => ctrl.editor.restoreChanges(changes)}
       bulkEdit={ctrl.bulkEdit}
       changes={() => ctrl.editor.changes.changes()}
+      sessionChanges={ctrl.editor.sessionChanges}
       ready={() => !ctrl.editor.status.loading && ctrl.editor.data() != null}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       fileExports={[

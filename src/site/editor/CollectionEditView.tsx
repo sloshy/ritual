@@ -5,13 +5,14 @@ import type { ListRef } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
 import type { ListPageConfig } from '../../editor/editor-config'
 import type { EntryCardDataActions } from '../../editor/useEntryCardData'
-import { collectExistingIds } from '../../card/card-id'
 import { useEditorDefaults } from '../../editor/useEditorDefaults'
 import { applyChangeToCollection } from '../../changes/collection-changes'
-import { countsBySection, sectionOfTarget } from '../../editor/section-helpers'
-import { findEntryByIdOrName } from '../../changes/entry-targeting'
 import { useFlatListEditController } from '../../editor/flat-list-controller'
-import { applyCollectionChangePrinting, collectionPrintingOf } from '../../editor/collection-config'
+import {
+  COLLECTION_MODEL_OPS,
+  applyCollectionChangePrinting,
+  collectionPrintingOf,
+} from '../../editor/collection-config'
 import { CollectionEditorBody } from './CollectionEditorBody'
 import { collectionToMarkdown, collectionToCsv, frontMatterFor } from '../../list/list-export'
 import { CollectionPage } from '../CollectionPage'
@@ -54,7 +55,6 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
     extractListItems: () => [{ slug: props.slug, name: props.detail.name }],
     fetchData: () => Promise.resolve(props.detail),
     showSelector: false,
-    commit: () => Promise.resolve(undefined),
     listType: 'collection',
     moveTargets: () => props.moveTargets?.() ?? [],
     swapSources: createPublicSwapSourceProvider(
@@ -65,12 +65,12 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
 
     processLoadResponse: () => ({
       data: props.detail.entries,
-      poolIds: collectExistingIds(props.detail.entries),
       contentHash: '',
-      extra: {
-        sectionOrder: props.detail.sectionOrder ?? [],
-        categories: props.detail.categories ?? null,
-      },
+      sectionOrder: props.detail.sectionOrder ?? [],
+      categories: props.detail.categories ?? null,
+      categoryWarnings: [],
+      labels: props.detail.labels,
+      customArt: undefined,
     }),
     loadCardData: () =>
       cardActions.load({
@@ -82,17 +82,9 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
     onCardAdded: (cardName, scryfallCard) =>
       backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
 
+    model: COLLECTION_MODEL_OPS,
     applyChangePrinting: applyCollectionChangePrinting,
     hasData: (entries) => entries.length > 0,
-
-    findCurrentFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findOriginalFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findCardId: (entries, cardName) => entries.find((e) => e.name === cardName)?.cardId,
-
-    cardCountsBySection: countsBySection,
-    cardSectionOf: sectionOfTarget,
   })
 
   const ctrl = useFlatListEditController<CollectionCardEntry>({
@@ -120,6 +112,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
       onRestore={(changes) => ctrl.editor.restoreChanges(changes)}
       bulkEdit={ctrl.bulkEdit}
       changes={() => ctrl.editor.changes.changes()}
+      sessionChanges={ctrl.editor.sessionChanges}
       ready={() => !ctrl.editor.status.loading && ctrl.editor.data() != null}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       fileExports={[

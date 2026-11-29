@@ -1,4 +1,6 @@
 import { type Page } from '@playwright/test'
+import { expect } from './test'
+import type { Finish } from '../../../src/card/finish-condition'
 import type { CardLanguage } from '../../../src/card/card-language'
 import type { DefaultLanguageOverride } from '../../../src/editor/default-language'
 import type { SearchDebounceOverride } from '../../../src/config/search-debounce'
@@ -35,4 +37,48 @@ export async function setDefaultLanguage(page: Page, code: CardLanguage): Promis
   await page.addInitScript((language: string) => {
     ;(window as unknown as DefaultLanguageOverride).__ritualDefaultLanguage__ = language
   }, code)
+}
+
+/** How {@link addCardFromSearch} walks the add dialog. */
+export type AddCardWalk = {
+  /**
+   * Pick this finish on the finish & condition step. Without it the step is
+   * accepted as the dialog preselects it.
+   */
+  finish?: Finish
+  /**
+   * Whether the dialog shows the finish & condition step for this card: a
+   * collection always does, a deck only for a printing with more than one
+   * finish. Defaults to true.
+   */
+  finishStep?: boolean
+}
+
+/**
+ * Add one copy of `name` through the editor's add dialog: open it with the
+ * keyboard shortcut, search, take the first printing, then commit the finish
+ * & condition step (picking `walk.finish` when given). The page must mock the
+ * autocomplete and printings routes for `name`.
+ */
+export async function addCardFromSearch(
+  page: Page,
+  name: string,
+  walk: AddCardWalk = {},
+): Promise<void> {
+  await page.keyboard.press('Control+Enter')
+  const searchInput = page.locator('.search-modal input[type="text"]')
+  await expect(searchInput).toBeVisible({ timeout: 5_000 })
+  await searchInput.fill(name)
+  await expect(page.locator('.search-result-item', { hasText: name })).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.printing-select-card').first()).toBeVisible()
+  await page.keyboard.press('Enter')
+  if (walk.finishStep ?? true) {
+    await expect(page.locator('.modal-heading-flex')).toContainText('Set finish & condition')
+    if (walk.finish !== undefined) {
+      await page.locator(`.search-modal input[name="finish"][value="${walk.finish}"]`).check()
+    }
+    await page.getByRole('button', { name: 'Add Card', exact: true }).click()
+  }
+  await expect(page.locator('.modal-heading-flex')).toHaveCount(0, { timeout: 5_000 })
 }

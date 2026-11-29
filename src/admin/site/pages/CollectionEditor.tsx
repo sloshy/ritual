@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, useContext } from 'solid-js'
 import type { CardCategoriesJson } from '../../../list/card-categories-record'
 import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardLabel } from '../../../card/card-labels'
@@ -11,14 +11,12 @@ import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
 import type { ListPageConfig } from '../../../editor/editor-config'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
-import { collectExistingIds } from '../../../card/card-id'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { createApiCommit } from '../../../editor/commit'
 import { applyChangeToCollection } from '../../../changes/collection-changes'
-import { countsBySection, sectionOfTarget } from '../../../editor/section-helpers'
-import { findEntryByIdOrName } from '../../../changes/entry-targeting'
 import { useFlatListEditController } from '../../../editor/flat-list-controller'
 import {
+  COLLECTION_MODEL_OPS,
   applyCollectionChangePrinting,
   collectionPrintingOf,
 } from '../../../editor/collection-config'
@@ -28,7 +26,8 @@ import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../mo
 import { createAdminSwapSourceProvider } from '../swap-sources'
 import { usePriceView } from '../hooks/usePriceView'
 import { type EditorSlugProps, useSlugSync } from '../hooks/useSlugSync'
-import { useCardArt } from '../hooks/useCardArt'
+import { createArtFlush, openCardArt } from '../card-art'
+import { PromptHostContext } from '../../../ui/prompt-host'
 import { sellModeEnabled } from '../sell-enabled'
 
 type CollectionListResponse = { collections?: { slug: string; name: string }[] }
@@ -56,6 +55,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('collection', 'admin')
   const lists = useAdminLists()
   const { currency: priceCurrency } = usePriceView()
+  const prompts = useContext(PromptHostContext)
   // The list's default labels, seeded from each load and updated by the Labels
   // modal's save (front matter is not part of the card-change pipeline).
   const [listLabels, setListLabels] = createSignal<CardLabel[] | undefined>(undefined)
@@ -70,7 +70,6 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const [description, setDescription] = createSignal<string | undefined>(undefined)
   const [imageCards, setImageCards] = createSignal<readonly ListImageCardOption[]>([])
   const [imageOpen, setImageOpen] = createSignal(false)
-  const cardArt = useCardArt('collection')
 
   const buildConfig = (
     cardActions: EntryCardDataActions,
@@ -85,25 +84,21 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
     processLoadResponse: (response) => {
       const r = response as CollectionDataResponse
       // Adopted before the failure check: both are per-list state, so a failed
-      // load must clear the previous list's labels and art rather than leave
+      // load must clear the previous list's labels and cover rather than leave
       // them decorating whatever is on screen.
       setListLabels(r.labels)
       setListImage(r.image)
       setDescription(r.description)
       setImageCards(r.success ? flatListImageCardOptions(r.entries, r.cards) : [])
-      // The ids the *saved* list holds: an art edit on any other card has to
-      // wait for the save that gives its line an `&N`.
-      cardArt.adopt(r.slug, r.customArt, r.success ? collectExistingIds(r.entries) : [])
       if (!r.success) return null
       return {
         data: r.entries,
-        poolIds: collectExistingIds(r.entries),
         contentHash: r.contentHash,
-        extra: {
-          sectionOrder: r.sectionOrder ?? [],
-          categories: r.categories ?? null,
-          categoryWarnings: r.categoryWarnings ?? [],
-        },
+        sectionOrder: r.sectionOrder ?? [],
+        categories: r.categories ?? null,
+        categoryWarnings: r.categoryWarnings ?? [],
+        labels: r.labels,
+        customArt: r.customArt,
       }
     },
 
@@ -112,8 +107,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       cardActions.load({ cards: r.cards, printings: r.printings, symbolMap: r.symbolMap })
     },
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
-    art: cardArt,
-    onSaved: cardArt.flush,
+    flushArt: createArtFlush('collection'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await fetchCardPrice(cardName)
       if (!data) return
@@ -124,17 +118,10 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       )
     },
 
+    model: COLLECTION_MODEL_OPS,
     applyChangePrinting: applyCollectionChangePrinting,
     hasData: (entries) => entries.length > 0,
 
-    findCurrentFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findOriginalFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findCardId: (entries, cardName) => entries.find((e) => e.name === cardName)?.cardId,
-
-    cardCountsBySection: countsBySection,
-    cardSectionOf: sectionOfTarget,
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'collection', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),
   })
@@ -150,10 +137,6 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
     printingOf: collectionPrintingOf,
     listLabels,
   })
-  // Wired after the editor exists: a staged art write that fails *after* a
-  // successful save has no dialog left to report into, so it takes over the
-  // editor's own error banner.
-  cardArt.attachStatus(ctrl.editor.statusActions)
   useSlugSync(ctrl.editor.slug, props)
 
   const name = () =>
@@ -174,8 +157,8 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
         enableImport={true}
         onEditLabels={() => setLabelsOpen(true)}
         onEditImage={() => setImageOpen(true)}
-        customArt={cardArt.art()}
-        onSetCustomArt={cardArt.open}
+        customArt={ctrl.editor.customArt()}
+        onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'collection', target)}
         shareLists={shareLists()}
         swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
         onSwapPrintings={() => ctrl.openSwapPrintings('all')}
@@ -190,7 +173,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
         contentHash={ctrl.editor.contentHash()}
         onSaved={(image, contentHash) => {
           setListImage(image)
-          ctrl.editor.setContentHash(contentHash)
+          ctrl.editor.adoptMetadata({ contentHash }, false)
         }}
       />
       <ListLabelsModal
@@ -202,7 +185,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
         contentHash={ctrl.editor.contentHash()}
         onSaved={(labels, contentHash) => {
           setListLabels(labels)
-          ctrl.editor.setContentHash(contentHash)
+          ctrl.editor.adoptMetadata({ contentHash, labels }, true)
         }}
       />
     </>

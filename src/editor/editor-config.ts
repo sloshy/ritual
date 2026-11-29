@@ -4,8 +4,7 @@
  * shapes the two share with the dialogs and controllers.
  */
 
-import type { Accessor, Setter } from 'solid-js'
-import type { Finish } from '../card/finish-condition'
+import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardLanguage } from '../card/card-language'
 import type { CardTag } from '../card/card-tags'
@@ -13,70 +12,50 @@ import type { CardCategory } from '../card/card-categories'
 import type { CardCategoriesJson, CardCategoriesRecord } from '../list/card-categories-record'
 import type { LabelOverride } from '../card/card-labels'
 import type { CardArtRef } from '../list/card-art'
-import type { SaveEffect } from '../changes/save-effects'
+import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListType } from '../list/list-type'
 import type {
   ChangeEvent,
   ChangeInput,
   CardPrintingOptions,
-  PrintingTuple,
   ListRef,
 } from '../changes/change-event'
 import type { ImportConflict } from './import-changes'
 import type { ContextMenuState, CardContextInfo } from '../list-view/card-context'
 import type { EditorStatus, EditorStatusActions } from './useEditorStatus'
+import type { EditorStatusMessage } from './editor-status'
 import type { DialogState } from './useDialogState'
-import type { UseCardIdPoolResult } from './useCardIdPool'
-import type { UseCardChangesResult } from './useCardChanges'
-import type { AddCardOptions, CopyModel } from './editor-model'
+import type {
+  AddCardOptions,
+  CopyModel,
+  EditorModelOps,
+  EditorState,
+  ListLoad,
+  MetadataAdoption,
+  MoveCardOptions,
+} from './editor-model'
+import type { EditTransaction } from './edit-transaction'
 import type { CommitSink } from './commit'
 import type { ApplyChange } from '../changes/apply-batch'
 import type { IdReplayOps } from '../changes/replay-ids'
-import type { ArtStaging } from './pending-art'
+import type { PendingArt } from './pending-art'
+import type { CardArtRefs } from './card-art-view'
 import type { SwapSourceProvider } from './swap-printings'
 
 export type ListItem = { slug: string; name: string }
 
 /**
- * Narrow set of change/pool operations the "change printing" flow needs, built
- * by {@link import('./useEditor').useEditor} from the card-changes and card-id-pool hooks. Kept free of
- * the editor's card-entry generic so the per-list `applyChangePrinting`
- * implementations stay simple.
+ * What a "change printing" action applies: the targeted tile, how many of its
+ * copies to retarget, and the chosen printing (set code already lowercased).
  */
-export type ChangePrintingTools = {
-  setPrinting: (
-    cardName: string,
-    target: PrintingTuple,
-    original: PrintingTuple,
-    cardId?: number,
-  ) => void
-  /** Add a copy; a split's copies keep the line's label override and tags. */
-  addCard: (cardName: string, options?: AddCardOptions) => void
-  /** Take one copy off a line, recording the override and tags it carried. */
-  decrementCard: (
-    cardName: string,
-    cardId?: number,
-    labels?: LabelOverride,
-    tags?: CardTag[],
-  ) => void
-  allocateId: () => number
-}
-
-/** Everything a list-specific `applyChangePrinting` needs to apply the change. */
-export type ChangePrintingContext<TData> = {
-  /** The editor's own reducer — the one its replay uses, list default labels included. */
-  applyChange: ApplyChange<TData, ChangeInput>
-  data: TData
-  original: TData | null
+export type ChangePrintingRequest = {
   /** Identity + current printing of the targeted tile. */
   target: CardContextInfo
   /** How many copies to retarget (1..target.quantity). */
   count: number
   /** The chosen printing (set/collectorNumber/finish/condition); empty = no specific printing. */
   options: CardPrintingOptions
-  tools: ChangePrintingTools
-  setData: Setter<TData | null>
 }
 
 /** UI state for the multi-step change-printing flow. */
@@ -86,12 +65,29 @@ export type ChangePrintingFlow = {
   count: number
 }
 
-export type LoadResult<TData> = {
-  data: TData
-  poolIds: number[]
-  contentHash: string
-  extra: Record<string, unknown>
-}
+/** What a host's `processLoadResponse` makes of a load: the model's load, but for the slug the editor knows. */
+export type LoadResult<TData> = Omit<ListLoad<TData>, 'slug'>
+
+/** The model ops the deck / flat-list controller supplies: the reducer, the copy model, the id map and the merge probe. */
+export type ControllerModelKeys =
+  'listType' | 'copyModel' | 'applyChange' | 'cardNamesById' | 'mergeLine'
+
+/**
+ * Every reader the editor model needs off a list type: the model's ops
+ * without the ones the controller supplies. Each list type's config module
+ * exports its own (`DECK_MODEL_OPS`, `COLLECTION_MODEL_OPS`,
+ * `WANTED_MODEL_OPS`).
+ */
+export type ListModelOps<TData> = Omit<EditorModelOps<TData>, ControllerModelKeys>
+
+/** What an art flush wrote, and its first failure worded for the editor's banner. */
+export type ArtFlushResult = { landed: readonly PendingArt[]; failure: EditorStatusMessage | null }
+
+/**
+ * Write the custom art a landed save released (the staged art of lines the
+ * save gave an `&N`), for the list `slug`. Never rejects.
+ */
+export type ArtFlushSink = (slug: string, writes: readonly PendingArt[]) => Promise<ArtFlushResult>
 
 /**
  * Commit a card chosen in the search dialog. Every argument past the name is
@@ -148,8 +144,15 @@ export type EditorConfig<TData> = {
    * Admin hits `/api/deck/{slug}`; the public site resolves its preloaded data.
    */
   fetchData: (slug: string, signal: AbortSignal) => Promise<unknown>
-  /** Commit (or export) the pending edits. See {@link CommitSink}. */
-  commit: CommitSink
+  /**
+   * Persist the pending edits. See {@link CommitSink}. Omitted where there is
+   * no server (the public editor exports instead).
+   */
+  commit?: CommitSink
+  /** See {@link ArtFlushSink}. Omitted where art cannot be written (the public editor). */
+  flushArt?: ArtFlushSink
+  /** The list type's half of the editor model's ops. See {@link ListModelOps}. */
+  model: ListModelOps<TData>
   /** Whether to render the list selector dropdown. Defaults to true (admin); the public single-item editor hides it. */
   showSelector?: boolean
   /**
@@ -173,15 +176,6 @@ export type EditorConfig<TData> = {
    */
   onCardAdded?: (cardName: string, scryfallCard?: ScryfallCard) => Promise<void> | void
   /**
-   * The host's staged-art table, which Add Card aims custom art at: the
-   * reference an add supplied, a clear for an id the pool handed out that some
-   * earlier card's art is still filed under, a reset when an add that cancelled
-   * a removal gives its staging up. Undoing an add puts back exactly what it
-   * changed there (`addCardArtPlan`, `artUndoActions`). Optional — a host with
-   * no art route (the public editor) simply does not offer art at add time.
-   */
-  art?: ArtStaging
-  /**
    * The line an add (or arriving move) of this card *merges* into, or `null`
    * when it starts a new line — the reducer's own probe, bound to the list's
    * default labels (so the third argument is not read). Decks fold a repeat of
@@ -195,44 +189,25 @@ export type EditorConfig<TData> = {
    * the same probe. Omitted by list types whose adds never merge.
    */
   mergeLine?: IdReplayOps<TData>['mergeLine']
-  /**
-   * Run after a save has succeeded, with what the save reported it did. The
-   * admin editors use it to flush the art they staged for cards that had no line
-   * on disk until this very save — the effects say which `&N` each of those
-   * cards actually got. Awaited by no one: the save is already committed, and
-   * the hook reports its own failures.
-   */
-  onSaved?: (effects: readonly SaveEffect[]) => void | Promise<void>
-
   /** Apply a change to the in-memory data, returning updated data */
   applyChange: ApplyChange<TData, ChangeInput>
   /**
-   * Apply a "change printing" action: emit the appropriate change events (via
-   * `ctx.tools`) and update the in-memory data (via `ctx.setData`). List types
-   * differ — decks split a multi-copy entry into decrement + new-printing add,
-   * while collections/wanted retarget individual entries — so each editor
-   * provides its own implementation. Omitted to disable the feature for a list.
+   * Apply a "change printing" action through an edit transaction, which
+   * records each change and applies it in one step. List types differ — decks
+   * split a multi-copy entry into decrement + new-printing add, while
+   * collections/wanted retarget individual entries — so each editor provides
+   * its own implementation. Omitted to disable the feature for a list.
    */
-  applyChangePrinting?: (ctx: ChangePrintingContext<TData>) => void
+  applyChangePrinting?: <TCardEntry>(
+    tx: EditTransaction<TData, TCardEntry>,
+    request: ChangePrintingRequest,
+  ) => void
   /** Whether the loaded data is non-empty (e.g. entries.length > 0) */
   hasData: (data: TData) => boolean
 
   /**
-   * Resolve the current finish of one targeted card. `cardId` identifies the
-   * copy when the caller has one — a list can hold the same card twice (one
-   * pinned, one name-only), and resolving by name alone answers for whichever
-   * comes first.
-   */
-  findCurrentFinish: (data: TData, cardName: string, cardId?: number) => Finish
-  /** Resolve the original finish for foil toggle comparison. `cardId` as above. */
-  findOriginalFinish: (original: TData, cardName: string, cardId?: number) => Finish
-  /** Find the card ID for a card by name */
-  findCardId: (data: TData, cardName: string) => number | undefined
-  /**
-   * Resolve the on-disk language of a card for set-language consolidation
-   * (undefined for a bare line, which means `en`). Optional because the deck /
-   * flat-list controllers inject a data-shape-appropriate default; a page config
-   * may still override it.
+   * Not read: the controllers still pass it. The model's language reader is
+   * `model.findLanguage`.
    */
   findOriginalLanguage?: (
     original: TData,
@@ -246,18 +221,6 @@ export type EditorConfig<TData> = {
    * the same card. Supplied by the deck / flat-list controller.
    */
   getOriginalCardNames: (original: TData) => ReadonlyMap<number, string>
-
-  /**
-   * Derive the section order directly from the data, when sections live in the data itself
-   * (decks: `deck.sections`). Flat lists (collections/wanted) omit this and instead seed the
-   * order from `extra.sectionOrder` on load, after which it is derived by replaying the
-   * section-structural changes.
-   */
-  sectionsOf?: (data: TData) => string[]
-  /** Count cards per section, used to disable deletion of non-empty sections. */
-  cardCountsBySection?: (data: TData) => Record<string, number>
-  /** Resolve the section a targeted card currently belongs to (for move consolidation). */
-  cardSectionOf?: (data: TData, target: CardContextInfo) => string | undefined
 
   /**
    * The other lists a card in this editor can be moved to. Drives the "Move to
@@ -304,31 +267,64 @@ export type TextPromptState = {
 }
 
 /** Outcome of importing a change file's events into the editor. */
-export type ImportResult = {
-  /** Number of changes loaded as pending edits after re-targeting. */
-  loaded: number
-  /** Changes that could not be re-targeted to a current card and were skipped. */
-  conflicts: ImportConflict[]
-}
+export type ImportResult =
+  | {
+      kind: 'imported'
+      /**
+       * Number of pending changes the import loaded after re-targeting. A
+       * loaded category event whose card has no line is not one: it is dormant.
+       */
+      loaded: number
+      /** Changes that could not be re-targeted to a current card and were skipped. */
+      conflicts: ImportConflict[]
+    }
+  /** A save of this list is in flight: nothing was loaded. */
+  | { kind: 'saving' }
 
 export type UseEditorResult<TData, TCardEntry> = {
   slug: Accessor<string | null>
   list: Accessor<ListItem[]>
   /** Whether the list selector dropdown should be shown (false for the public single-item editor). */
   showSelector: boolean
+  /**
+   * Temporary facade (the marked block in `useEditor.ts`): the controllers'
+   * write path until they edit through {@link UseEditorResult.transact}.
+   * `data` and `getOriginal` read the session as the last write left it;
+   * `setData` replaces its data.
+   */
   data: Accessor<TData | null>
-  setData: Setter<TData | null>
+  setData: (update: (prev: TData | null) => TData | null) => void
+  getOriginal: () => TData | null
   contentHash: Accessor<string>
   /**
-   * Adopt a fresh content hash mid-session — for out-of-band writes to the same
-   * file that return one (the collection Labels metadata save), so the next
-   * card save doesn't 409 against a change this editor itself made.
+   * Adopt what an out-of-band write to the same file returned (the Labels or
+   * Cover Image modal): its content hash, so the next card save does not 409
+   * against a change this editor itself made, and with `setsLabels` the list's
+   * new default labels.
    */
-  setContentHash: (hash: string) => void
+  adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) => void
   /** The currency price displays use (the config's accessor, or a USD constant). */
   currency: Accessor<PriceCurrency>
-  getOriginal: () => TData | null
   isDataReady: () => boolean
+
+  /**
+   * Run one gesture against the session as the last write left it, and
+   * publish what it did in one write. Undefined (nothing run) when no list is
+   * loaded or the loaded list is not the selected one.
+   */
+  transact: <R>(fn: (tx: EditTransaction<TData, TCardEntry>) => R) => R | undefined
+  /** The session as the last write left it, for a handler that changes nothing. Undefined as for `transact`. */
+  read: <R>(
+    fn: (state: EditorState<TData, TCardEntry>, ops: EditorModelOps<TData>) => R,
+  ) => R | undefined
+  /** The custom art to render: the sidecar's, with the session's staged edits over it. */
+  customArt: Accessor<CardArtRefs>
+  /**
+   * The whole pending list, dormant category events included: what a session
+   * restore needs, so a dormant event survives a reload. Everything that means
+   * "the pending changes" reads `changes.changes()` instead.
+   */
+  sessionChanges: Accessor<readonly ChangeEvent[]>
 
   status: EditorStatus
   statusActions: EditorStatusActions
@@ -353,10 +349,16 @@ export type UseEditorResult<TData, TCardEntry> = {
   /** Abandon the change-printing flow. */
   cancelChangePrinting: () => void
 
-  changes: UseCardChangesResult<TCardEntry>
+  /**
+   * Temporary facade: the pending changes (`changes()`, `changeCount()`: the
+   * live ones, dormant category events left out) and the log writes the
+   * controllers make.
+   */
+  changes: EditorChangesFacade<TCardEntry>
   /** Card names added this session (not pre-existing, not moved from another list). */
   addedCardNames: () => string[]
-  pool: UseCardIdPoolResult
+  /** Temporary facade: the controllers' `&N` pool writes. */
+  pool: EditorPoolFacade
 
   handleSelect: (e: Event) => void
   handleCancelDiscard: () => void
@@ -367,9 +369,8 @@ export type UseEditorResult<TData, TCardEntry> = {
   handleSetLanguageFor: (cardName: string, language: CardLanguage, cardId?: number) => void
   /**
    * Set one card's tags to exactly `tags` (backs the "Edit Tags…" menu row on
-   * every list type). `currentTags` are the card's live tags, read by the
-   * caller from the entry it targeted — see `card-tags-edit.ts` for why the
-   * edit consolidates against the live set rather than the on-disk one.
+   * every list type). The edit consolidates against the line's live tags, read
+   * from the session as it stands; `currentTags` is not read.
    */
   handleSetTagsFor: (
     cardName: string,
@@ -401,14 +402,14 @@ export type UseEditorResult<TData, TCardEntry> = {
    * the action set stays at three.
    */
   handleRemoveCategory: (category: CardCategory) => void
-  handleAddCardFromSearch: (...args: Parameters<AddCardFromSearch>) => Promise<void>
+  handleAddCardFromSearch: (...args: Parameters<AddCardFromSearch>) => void
   handleUndo: () => void
   handleSave: () => Promise<void>
   handleDiscard: () => void
   /** Load an imported change file's events as pending edits, re-targeted to current card IDs. */
-  importChanges: (changes: ChangeEvent[]) => ImportResult
+  importChanges: (changes: readonly ChangeEvent[]) => ImportResult
   /** Resume an in-memory edit session verbatim (no re-targeting), preserving exact card IDs. */
-  restoreChanges: (changes: ChangeEvent[]) => void
+  restoreChanges: (changes: readonly ChangeEvent[]) => void
 
   /** Current section names in display order, including empty sections. */
   sectionOrder: Accessor<string[]>
@@ -451,3 +452,41 @@ export type UseEditorResult<TData, TCardEntry> = {
  * replays it, and a page cannot wire a reducer that forgets them.
  */
 export type ListPageConfig<TData> = Omit<ListEditorConfig<TData>, 'applyChange' | 'mergeLine'>
+
+// ---------------------------------------------------------------------------
+// TEMPORARY FACADE TYPES: the controllers' write path until they edit through
+// `transact`; deleted with the facade block in `useEditor.ts`.
+
+/** The facade's pending-change members: the reads the shell renders, and the writes the controllers make. */
+export type EditorChangesFacade<T = unknown> = {
+  /** The pending changes: the live ones, dormant category events left out. */
+  changes: () => readonly ChangeEvent[]
+  changeCount: () => number
+  canUndo: () => boolean
+  addChange: (change: ChangeInput, removedCardData?: T) => void
+  decrementCard: (
+    cardName: string,
+    cardId?: number,
+    removedCardData?: T,
+    labels?: LabelOverride,
+    tags?: CardTag[],
+  ) => void
+  addCard: (cardName: string, options?: AddCardOptions) => void
+  removeCard: (cardName: string, options?: AddCardOptions, removedCardData?: T) => void
+  moveCardToList: (
+    cardName: string,
+    to: ListRef,
+    options?: MoveCardOptions,
+    removedCardData?: T,
+  ) => void
+  /** The model's latest-wins label edit, which reads the line's own original and applies it. */
+  setLabel: (cardName: string, labels: LabelOverride, cardId?: number) => void
+  foldGoneCardCategories: (cardName: string) => void
+}
+
+/** The facade's `&N` pool members. */
+export type EditorPoolFacade = {
+  allocate: () => number
+  /** Not read: the pool follows the lines (`setData` reconciles it). */
+  release: (id: number) => void
+}

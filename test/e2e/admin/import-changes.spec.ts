@@ -78,6 +78,29 @@ test.describe('Import changes (admin)', () => {
     await expect(page.locator('.changes-badge')).toHaveText('2')
   })
 
+  test('a category edit for a card the list lacks is loaded but not counted', async ({ page }) => {
+    const bundle = JSON.parse(CHANGE_BUNDLE) as { lists: { changes: unknown[] }[] }
+    // Ghost Card has no line: its set-categories is kept, dormant, and is no
+    // pending change until a line of it arrives.
+    bundle.lists[0]!.changes.push({
+      id: 'c',
+      timestamp: 3,
+      action: 'set-categories',
+      cardName: 'Ghost Card',
+      categories: ['Ramp'],
+    })
+    await page.locator('.btn-import').click()
+    const dialog = page.locator('.import-dialog')
+    await dialog.locator('.import-dialog-textarea').fill(JSON.stringify(bundle))
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click()
+
+    await expect(dialog).toContainText('Loaded 2 changes')
+    // Loaded, not skipped.
+    await expect(dialog).not.toContainText('could not be applied')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+  })
+
   test('a finish the list cannot hold is skipped, and named as such', async ({ page }) => {
     await page.locator('.btn-import').click()
     const dialog = page.locator('.import-dialog')

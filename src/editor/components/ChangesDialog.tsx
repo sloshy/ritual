@@ -12,7 +12,7 @@ import { useT } from '../../ui/i18n'
 
 interface ChangesDialogProps {
   open: boolean
-  changes: ChangeEvent[]
+  changes: readonly ChangeEvent[]
   cards: Record<string, ScryfallCard | null>
   printings?: Record<string, ScryfallCard[]>
   symbolMap?: Record<string, string>

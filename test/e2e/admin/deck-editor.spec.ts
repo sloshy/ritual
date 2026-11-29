@@ -9,11 +9,13 @@ import type { BuylistQuoteRequest, BuylistQuotesResponse } from '../../../src/bu
 import type { BuylistQuoteBody } from '../../../src/api/buylist'
 import {
   captureDeckSaves,
+  captureListSaves,
   mockBuylistApi,
   mockDeckEditorLoad,
   type MockEditorDeck,
 } from '../helpers/mock-admin'
 import { disableSearchDebounce } from '../helpers/search-modal'
+import { holdRoute } from '../helpers/hold'
 
 /**
  * Open the deck editor on a mocked deck. Any other routes a test mocks are
@@ -572,5 +574,166 @@ test.describe('Deck Editor Page', () => {
       await expect.poll(() => saved()?.length).toBe(1)
       expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 3 })
     })
+  })
+})
+
+test.describe('Deck Editor — decrementing one of two lines of a card', () => {
+  const SHOCK = makeMockScryfallCard({
+    id: 'shock-m21',
+    name: 'Shock',
+    cmc: 1,
+    type_line: 'Instant',
+    set: 'm21',
+    set_name: 'Core Set 2021',
+    collector_number: '159',
+  })
+  const OPT = makeMockScryfallCard({
+    id: 'opt-xln',
+    name: 'Opt',
+    cmc: 1,
+    type_line: 'Instant',
+    set: 'xln',
+    set_name: 'Ixalan',
+    collector_number: '65',
+  })
+  /** One save request's events, as far as this test reads them. */
+  type SavedAdd = { action: string; cardName: string; cardId?: number }
+
+  test('does not free the other line’s id', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Opt'] })
+    await fulfillJson(page, '**/api/card-printings*', {
+      success: true,
+      printings: [OPT],
+      complete: true,
+    })
+    const line = { name: 'Shock', set: 'm21', collectorNumber: '159' }
+    await openMockedDeck(page, {
+      slug: 'two-lines',
+      name: 'Two Lines',
+      cards: [],
+      printings: { Shock: [SHOCK], Opt: [OPT] },
+      extra: {
+        contentHash: 'hash-1',
+        deck: {
+          name: 'Two Lines',
+          sections: [
+            { name: 'Main', cards: [{ ...line, quantity: 2, cardId: 1, effectiveLabels: [] }] },
+            {
+              name: 'Sideboard',
+              cards: [{ ...line, quantity: 1, cardId: 2, effectiveLabels: [] }],
+            },
+          ],
+        },
+      },
+    })
+    const saved = await captureDeckSaves<SavedAdd>(page, 'two-lines')
+
+    const mainShock = page.locator('.card-item').filter({ hasText: 'Shock' }).first()
+    await mainShock.locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // Both Shock lines are still in the deck, so &1 and &2 are both taken.
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await expect(searchInput).toBeVisible({ timeout: 5_000 })
+    await searchInput.fill('Opt')
+    await expect(page.locator('.search-result-item', { hasText: 'Opt' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await page.locator('.printing-select-card', { hasText: 'XLN #65' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.length).toBe(2)
+    expect(saved()![1]).toMatchObject({ action: 'add', cardName: 'Opt', cardId: 3 })
+  })
+})
+
+test.describe('Deck Editor — a save that answers after switching decks', () => {
+  const RING = makeMockScryfallCard({
+    id: 'ring-c21',
+    name: 'Sol Ring',
+    cmc: 1,
+    type_line: 'Artifact',
+    set: 'c21',
+    set_name: 'Commander 2021',
+    collector_number: '263',
+  })
+
+  test('shows nothing of it on the deck now open', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/decks',
+      {
+        decks: [
+          { slug: 'deck-a', name: 'Deck A' },
+          { slug: 'deck-b', name: 'Deck B' },
+        ],
+      },
+      { method: 'GET' },
+    )
+    for (const slug of ['deck-a', 'deck-b']) {
+      await fulfillJson(page, `**/api/deck/${slug}`, {
+        success: true,
+        view: 'full',
+        slug,
+        totalCount: 2,
+        warnings: [],
+        contentHash: `${slug}-hash`,
+        deck: {
+          name: slug,
+          sections: [
+            {
+              name: 'Main',
+              cards: [
+                {
+                  quantity: 2,
+                  name: 'Sol Ring',
+                  set: 'c21',
+                  collectorNumber: '263',
+                  cardId: 1,
+                  effectiveLabels: [],
+                },
+              ],
+            },
+          ],
+        },
+        cards: { 'Sol Ring': RING },
+        printings: { 'Sol Ring': [RING] },
+        lowestPriceCards: {},
+        lowestPriceCardsEur: {},
+        lowestPriceCardsTix: {},
+        symbolMap: {},
+        frontMatter: {},
+      })
+    }
+    const saves = await captureListSaves(page, 'deck', 'deck-a')
+    const held = await holdRoute(page, '**/api/deck/deck-a/save', { method: 'POST' })
+
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', 'deck-a')
+    const ring = page.locator('.card-item').filter({ hasText: 'Sol Ring' }).first()
+    await ring.waitFor({ state: 'visible', timeout: 15_000 })
+    await ring.locator('.edit-btn-decrement').click()
+    await page.locator('.btn-save').click()
+    await held.arrived
+
+    // Away to deck B while A's save is out, discarding what is still pending.
+    await page.locator('#deck-select').selectOption('deck-b')
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    await expect(page.locator('#deck-select')).toHaveValue('deck-b')
+    await expect(ring.locator('.qty-badge')).toHaveText('2x')
+
+    const answered = page.waitForResponse('**/api/deck/deck-a/save')
+    held.release()
+    await answered
+    expect(saves()).toHaveLength(1)
+    // A's answer leaves B alone: no "saved" toast, and B's own save is free.
+    await ring.locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeEnabled()
   })
 })

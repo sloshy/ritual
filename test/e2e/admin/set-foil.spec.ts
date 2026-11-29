@@ -3,6 +3,8 @@ import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
+import { captureListSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -195,5 +197,64 @@ test.describe('Deck Editor — set as foil', () => {
     await menu.locator('button', { hasText: 'Set as Nonfoil' }).click()
 
     await expect(tile.locator('.foil-card')).toHaveCount(0)
+  })
+})
+
+test.describe('Deck Editor — a foil toggled back while its save is out', () => {
+  /** One save request's events, as far as this test reads them. */
+  type SavedFinish = { action: string; cardName?: string; finish?: string; cardId?: number }
+
+  test('stays pending, shows nonfoil, and the next save sends it', async ({ page }) => {
+    await gotoAdminDashboard(page)
+    await mockDeckEditorLoad(page, {
+      slug: 'foil-back',
+      name: 'Foil Back',
+      cards: [
+        { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 5 },
+      ],
+      printings: { 'Lightning Bolt': [BOLT] },
+      extra: { contentHash: 'hash-1' },
+    })
+    const saves = await captureListSaves<SavedFinish>(page, 'deck', 'foil-back')
+    const held = await holdRoute(page, '**/api/deck/foil-back/save', { method: 'POST' })
+
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', 'foil-back')
+    const tile = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' }).first()
+    await tile.waitFor({ state: 'visible', timeout: 15_000 })
+    const menu = page.locator('.card-context-menu')
+
+    await tile.locator('.edit-btn-context').click()
+    await menu.locator('button', { hasText: 'Set as Foil' }).click()
+    await expect(tile.locator('.foil-card')).toHaveCount(1)
+    await page.locator('.btn-save').click()
+    await held.arrived
+
+    // Back to nonfoil while the save that sets foil is out: the sent change
+    // and the new one are both pending.
+    await tile.locator('.edit-btn-context').click()
+    await menu.locator('button', { hasText: 'Set as Nonfoil' }).click()
+    await expect(tile.locator('.foil-card')).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    held.release()
+
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.changes).toMatchObject([{ action: 'set-finish', finish: 'foil', cardId: 5 }])
+    // The file now holds foil, so the way back is a change of its own.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(tile.locator('.foil-card')).toHaveCount(0)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(2)
+    // Against the file the first save wrote.
+    expect(saves()[1]).toMatchObject({ contentHash: 'hash-2', continueSession: true })
+    expect(saves()[1]!.changes).toEqual([
+      expect.objectContaining({
+        action: 'set-finish',
+        cardName: 'Lightning Bolt',
+        finish: 'nonfoil',
+        cardId: 5,
+      }),
+    ])
   })
 })

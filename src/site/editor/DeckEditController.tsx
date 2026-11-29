@@ -135,7 +135,7 @@ export function useDeckEditController(
   const [cardData, cardActions] = useDeckCardData()
   /** The deck reducer with the deck's live default labels: every apply in this editor goes through it. */
   const applyDeck: ApplyChange<DeckData, ChangeInput> = (data, change, options) =>
-    applyChangeToDeck(data, change, { ...options, listLabels: listLabels() })
+    applyChangeToDeck(data, change, { listLabels: listLabels(), ...options })
   const [modalCardName, setModalCardName] = createSignal<string | null>(null)
   const [deckContextMenu, setDeckContextMenu] = createSignal<DeckContextMenuState | null>(null)
 
@@ -151,7 +151,7 @@ export function useDeckEditController(
       // Follows from the data shape, like the copy model: a deck folds a repeat
       // of the same printing into the existing entry, so per-line metadata an
       // add carries has to be aimed at that entry's `&N`.
-      mergeLine: (data, change) => deckMergeLine(data, change, listLabels()),
+      mergeLine: deckMergeLine,
     },
     initialSlug,
   )
@@ -243,11 +243,7 @@ export function useDeckEditController(
    */
   const handleSetLabelFor = (cardName: string, target: CardLabelTarget, cardId?: number) => {
     const labels = overrideForChoice(target, listLabels())
-    const originalLabels = findDeckCardLabels(editor.getOriginal(), cardName, cardId)
-    editor.changes.setLabel(cardName, labels, originalLabels, cardId)
-    editor.setData((prev) =>
-      prev ? applyDeck(prev, { action: 'set-label', cardName, labels, cardId }) : prev,
-    )
+    editor.changes.setLabel(cardName, labels, cardId)
   }
 
   const setCommanderFor = (cardName: string) => {

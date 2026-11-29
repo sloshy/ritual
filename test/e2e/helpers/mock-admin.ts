@@ -237,6 +237,38 @@ export async function captureDeckSaves<TChange>(
   return () => saved
 }
 
+/** One save request as the editor posted it. */
+export type CapturedSave<TChange> = {
+  changes: TChange[]
+  contentHash: string
+  continueSession?: boolean
+}
+
+/**
+ * Answer every save of the list at `/api/{listType}/{slug}/save` with success,
+ * the n-th answer carrying `hash-{n + 1}`, and keep every request body in
+ * order: read them through the returned getter.
+ */
+export async function captureListSaves<TChange>(
+  page: Page,
+  listType: 'deck' | 'collection' | 'wanted',
+  slug: string,
+): Promise<() => readonly CapturedSave<TChange>[]> {
+  const saves: CapturedSave<TChange>[] = []
+  await fulfillJson(page, `**/api/${listType}/${slug}/save`, (route): ListSaveResponse => {
+    const body = JSON.parse(route.request().postData() ?? '{}') as CapturedSave<TChange>
+    saves.push(body)
+    return {
+      success: true,
+      ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: slug }),
+      contentHash: `hash-${saves.length + 1}`,
+      droppedNotes: [],
+      effects: [],
+    }
+  })
+  return () => saves
+}
+
 /**
  * Mock the collections list API endpoint
  */

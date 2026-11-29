@@ -145,7 +145,7 @@ export function useFlatListEditController<E extends FlatEntry>(
   const pageConfig = params.buildConfig(cardActions)
   /** The list's reducer with its live default labels: every apply in this editor goes through it. */
   const applyFlat: ApplyChange<E[], FlatChangeInput> = (data, change, options) =>
-    params.applyChange(data, change, { ...options, listLabels: params.listLabels() })
+    params.applyChange(data, change, { listLabels: params.listLabels(), ...options })
   const editor = useEditor<E[], E>(
     {
       // Flat entries carry their language directly, so the controller supplies the

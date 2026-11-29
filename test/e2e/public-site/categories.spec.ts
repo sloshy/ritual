@@ -2,6 +2,7 @@ import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import {
   MOCK_SITE_DEFAULT_CATEGORY,
+  mockPickerPrintings,
   mockPublicSiteCollectionWithCategories,
   mockPublicSiteCollectionWithDuplicateNames,
   mockPublicSiteDeckWithCategories,
@@ -14,6 +15,10 @@ import {
   switchToListView,
 } from '../helpers/list-ui'
 import { filterRow, openFilterMenu } from '../helpers/filter-menu'
+import { fulfillJson } from '../helpers/fulfill'
+import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { disableSearchDebounce } from '../helpers/search-modal'
+import { readFileSync } from 'node:fs'
 
 /**
  * Card categories on the public site: the two groupings (primary only, and every
@@ -314,5 +319,100 @@ test.describe('Public editor — Edit Categories…', () => {
     await dialog.locator('#categories-prompt-input').fill('Ramp, b\u0001ad')
     await expect(dialog.locator('.form-error')).toContainText('Invalid category')
     await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+})
+
+/**
+ * A category edit for a card the list does not hold is dormant: kept with the
+ * session, so it survives a reload, but never exported or counted until a line
+ * of the card arrives.
+ */
+test.describe('Public editor — a category edit for a card the list lacks', () => {
+  const GHOST = makeMockScryfallCard({
+    id: 'ghost-tst',
+    name: 'Ghost Card',
+    cmc: 1,
+    type_line: 'Artifact',
+    prices: { usd: '1.00' },
+    set: 'tst',
+    collector_number: '9',
+  })
+
+  test('survives saving to the browser and comes back with the card', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await mockPublicSiteCollectionWithCategories(page)
+    await enterEditMode(page, '#/collection/category-binder')
+
+    await page.locator('.edit-banner').getByRole('button', { name: 'Load Changes' }).click()
+    const loader = page.locator('.import-dialog')
+    await loader.locator('.import-dialog-textarea').fill(
+      JSON.stringify({
+        format: 'ritual-change-bundle',
+        version: 1,
+        moves: [],
+        exportedAt: '2026-06-04T00:00:00.000Z',
+        lists: [
+          {
+            kind: 'collection',
+            slug: 'category-binder',
+            name: 'Category Binder',
+            changes: [
+              {
+                id: 'g',
+                timestamp: 1,
+                action: 'set-categories',
+                cardName: 'Ghost Card',
+                categories: ['Ramp'],
+              },
+            ],
+          },
+        ],
+      }),
+    )
+    await loader.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(loader).toContainText('Loaded 0 changes')
+    await loader.getByRole('button', { name: 'Done' }).click()
+
+    // One live change beside it.
+    const dialog = await openEditCategories(page, tile(page, 'plain card'))
+    await dialog.locator('#categories-prompt-input').fill('Draw')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.edit-banner .btn-export').click()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.export-panel button', { hasText: 'Download change list' }).click(),
+    ])
+    const exported = readFileSync(await download.path(), 'utf-8')
+    expect(exported).toContain('Plain Card')
+    expect(exported).not.toContain('Ghost Card')
+    await page.locator('.export-panel button', { hasText: 'Save edits to this browser' }).click()
+    await page.locator('.export-panel-close').click()
+
+    await page.reload()
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    await page.locator('.btn-edit').click()
+    const restoreBar = page.locator('.edit-restore-bar')
+    await restoreBar.getByRole('button', { name: 'Restore' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // The card arrives: its category edit counts again, and holds Ramp.
+    await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+      object: 'catalog',
+      total_values: 1,
+      data: ['Ghost Card'],
+    })
+    await mockPickerPrintings(page, [GHOST])
+    await page.locator('.btn-add').click()
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await expect(searchInput).toBeVisible({ timeout: 5_000 })
+    await searchInput.fill('Ghost')
+    await page.locator('.search-result-item', { hasText: 'Ghost Card' }).click()
+    await page.locator('.printing-select-card').first().click()
+    await page.locator('.btn-add-card', { hasText: 'Add Card' }).first().click()
+    await expect(page.locator('.changes-badge')).toHaveText('3')
+    const ghost = await openEditCategories(page, tile(page, 'ghost card'))
+    await expect(ghost.locator('#categories-prompt-input')).toHaveValue('Ramp')
   })
 })

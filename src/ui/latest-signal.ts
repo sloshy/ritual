@@ -18,9 +18,18 @@ import { createSignal, type Accessor, type Setter, type SignalOptions } from 'so
  * Never write one inside an `action()`, or in a frame whose writes feed an
  * async computation (an async or lazy memo, a projection): a held transition
  * would keep the signal's committed value while this answers the pending one,
- * and readers would tear. Re-audit every latest signal before introducing an
- * async computation that reads it. (Solid exposes no cheap way to detect an
- * action context, so this is not guarded at runtime.)
+ * and readers would tear. The one exception is a write in a sync-generator
+ * action when all of these hold: the action is alone in its transaction (no
+ * other action joined it, and it was not called from another's body); it has
+ * at least one `yield`; it resumes at top level (from the yielded promise, not
+ * synchronously inside another action); nothing it wrote or refreshed earlier
+ * is still in flight; and the write is its last synchronous step, after its
+ * final `yield`. Then the action lands in the call stack that wrote, so
+ * nothing can read between the write and the commit. The admin dialogs'
+ * `onSaved` callbacks write the editor's session that way. Re-audit every
+ * latest signal before introducing an async computation that reads it. (Solid
+ * exposes no cheap way to detect an action context, so this is not guarded at
+ * runtime.)
  *
  * Only the accessor is latest-valued. A `createMemo` over it still answers
  * from before the write until the flush, so state a handler reads back must be

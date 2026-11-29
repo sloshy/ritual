@@ -487,3 +487,23 @@ export function settleSave<TData, TCardEntry>(
     },
   }
 }
+
+/**
+ * Give up on a save whose answer could not be carried through (planning its
+ * art flush or settling it threw): `saving` cleared and `inFlightIds` and
+ * `sentChangeIds` emptied, everything else as it stands, so the sent changes
+ * stay pending as recorded and edits, undo and discard work again. The state
+ * itself, by identity, when it belongs to another load than the ticket's.
+ */
+export function abandonSave<TData, TCardEntry>(
+  state: EditorState<TData, TCardEntry>,
+  ticket: SaveTicket<TData>,
+): EditorState<TData, TCardEntry> {
+  if (state.load !== ticket.load) return state
+  return {
+    ...state,
+    saving: false,
+    inFlightIds: NO_IN_FLIGHT_IDS,
+    sentChangeIds: NO_FROZEN_CHANGES,
+  }
+}

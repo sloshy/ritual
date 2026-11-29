@@ -1,8 +1,9 @@
 import type { WantedListCardEntry } from '../list/site-data'
 import { printingRetarget } from './printing-retarget'
-import type { ChangePrintingContext } from './editor-config'
-import { findEntryPrintingById } from '../changes/entry-targeting'
+import type { ChangePrintingRequest, ListModelOps } from './editor-config'
+import type { EditTransaction } from './edit-transaction'
 import type { FlatPrinting } from './flat-list-controller'
+import { flatModelOps } from './flat-model-ops'
 
 /** Printing fields logged when a wanted entry is added/removed (wanted lists carry no condition). */
 export function wantedPrintingOf(entry: WantedListCardEntry): FlatPrinting {
@@ -19,29 +20,19 @@ export function wantedPrintingOf(entry: WantedListCardEntry): FlatPrinting {
  * so this simply retargets that entry with one set-printing change. Wanted-list
  * entries carry no condition, so none is set here.
  */
-export function applyWantedChangePrinting(ctx: ChangePrintingContext<WantedListCardEntry[]>): void {
-  const { target, options, tools, setData, original } = ctx
+export function applyWantedChangePrinting<TCardEntry>(
+  tx: EditTransaction<WantedListCardEntry[], TCardEntry>,
+  request: ChangePrintingRequest,
+): void {
+  const { target, options } = request
   const cardId = target.cardIds[0]
   if (cardId === undefined) return
-
   // Wanted lines carry no condition, so the comparison names none.
   const retarget = printingRetarget(target, options, 'ignore-condition')
   if (retarget === null) return
-  const { newPrinting, currentPrinting } = retarget
-
-  const origPrinting = findEntryPrintingById(original, cardId) ?? currentPrinting
-  tools.setPrinting(target.cardName, newPrinting, origPrinting, cardId)
-  setData((prev) =>
-    prev
-      ? ctx.applyChange(prev, {
-          action: 'set-printing',
-          cardName: target.cardName,
-          set: options.set,
-          collectorNumber: options.collectorNumber,
-          finish: options.finish,
-          language: options.language,
-          cardId,
-        })
-      : prev,
-  )
+  tx.setPrinting(target.cardName, retarget.newPrinting, cardId)
 }
+
+/** A wanted list's half of the model ops. */
+export const WANTED_MODEL_OPS: ListModelOps<WantedListCardEntry[]> =
+  flatModelOps<WantedListCardEntry>()

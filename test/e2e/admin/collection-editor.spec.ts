@@ -7,9 +7,13 @@ import { fulfillJson } from '../helpers/fulfill'
 import { expectPseudo, languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
 import { apiMessage } from '../../../src/api/result'
 import { describeUnmatchedChanges } from '../../../src/changes/apply-batch'
-import { createAddChange } from '../../../src/changes/change-event'
+import { createAddChange, type ChangeInput } from '../../../src/changes/change-event'
+import { applyChangeToCollection } from '../../../src/changes/collection-changes'
+import type { CollectionCardEntry } from '../../../src/list/site-data'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
-import { disableSearchDebounce } from '../helpers/search-modal'
+import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
+import { captureListSaves, type CapturedSave } from '../helpers/mock-admin'
+import { holdRoute } from '../helpers/hold'
 
 const MOCK_SOL_RING = makeMockScryfallCard({
   id: 'sol-ring-id',
@@ -581,5 +585,174 @@ test.describe('Collection Editor — move to list keeps the copy’s labels and 
         expect.objectContaining({ action: 'move-from', labels: ['sale'], note: 'mint' }),
       ]),
     )
+  })
+})
+
+test.describe('Collection Editor — the screen holds what the save writes', () => {
+  /** A Lightning Bolt printing offered in both finishes. */
+  const MOCK_BOLT = makeMockScryfallCard({
+    id: 'bolt-lea',
+    name: 'Lightning Bolt',
+    cmc: 1,
+    type_line: 'Instant',
+    prices: { usd: '1.00', usd_foil: '3.00' },
+    finishes: ['nonfoil', 'foil'],
+    set: 'lea',
+    set_name: 'Limited Edition Alpha',
+    collector_number: '161',
+  })
+  /** A card whose name sorts before Sol Ring, so a tile's position can only come from file order. */
+  const MOCK_ABRADE = makeMockScryfallCard({
+    id: 'abrade-hou',
+    name: 'Abrade',
+    cmc: 2,
+    type_line: 'Instant',
+    prices: { usd: '0.10' },
+    set: 'hou',
+    set_name: 'Hour of Devastation',
+    collector_number: '83',
+  })
+  /** The binder as the file holds it: a Sol Ring with a note, then an Abrade. */
+  const ENTRIES: CollectionCardEntry[] = [
+    {
+      name: 'Sol Ring',
+      set: 'c21',
+      collectorNumber: '167',
+      finish: 'nonfoil',
+      condition: 'NM',
+      note: 'mint',
+      price: 0,
+      fileOrder: 0,
+      section: 'Main',
+      cardId: 1,
+    },
+    {
+      name: 'Abrade',
+      set: 'hou',
+      collectorNumber: '83',
+      finish: 'nonfoil',
+      condition: 'NM',
+      price: 0,
+      fileOrder: 1,
+      section: 'Main',
+      cardId: 2,
+    },
+  ]
+  let saves: () => readonly CapturedSave<ChangeInput>[]
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'binder', name: 'Binder' }] },
+      { method: 'GET' },
+    )
+    await fulfillJson(page, '**/api/collection/binder', {
+      success: true,
+      slug: 'binder',
+      entries: ENTRIES,
+      sectionOrder: ['Main'],
+      cards: {
+        'c21:167': MOCK_SOL_RING,
+        'Sol Ring': MOCK_SOL_RING,
+        'hou:83': MOCK_ABRADE,
+        Abrade: MOCK_ABRADE,
+      },
+      printings: { 'Sol Ring': [MOCK_SOL_RING], Abrade: [MOCK_ABRADE] },
+      symbolMap: {},
+      contentHash: 'hash-1',
+    })
+    saves = await captureListSaves<ChangeInput>(page, 'collection', 'binder')
+    await fulfillJson(page, '**/api/autocomplete*', (route: Route) => {
+      const query = new URL(route.request().url()).searchParams.get('q') ?? ''
+      return {
+        success: true,
+        names: ['Lightning Bolt', 'Sol Ring'].filter((name) =>
+          name.toLowerCase().startsWith(query.toLowerCase()),
+        ),
+      }
+    })
+    await fulfillJson(page, '**/api/card-printings*', (route: Route) => {
+      const name = new URL(route.request().url()).searchParams.get('name')
+      return { success: true, printings: [name === 'Sol Ring' ? MOCK_SOL_RING : MOCK_BOLT] }
+    })
+
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'binder')
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+  })
+
+  test('un-foiling a card added foil this session shows and saves nonfoil', async ({ page }) => {
+    await addCardFromSearch(page, 'Lightning Bolt', { finish: 'foil' })
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await expect(bolt.locator('.foil-card')).toHaveCount(1)
+
+    await bolt.locator('.edit-btn-context').click()
+    await page.locator('.card-context-menu button', { hasText: 'Set as Nonfoil' }).click()
+    await expect(bolt.locator('.foil-card')).toHaveCount(0)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    // Whatever shape the events take, the file they make holds a nonfoil Bolt.
+    const written = saves()[0]!.changes.reduce(
+      (entries, change) => applyChangeToCollection(entries, change),
+      ENTRIES,
+    )
+    expect(written.filter((entry) => entry.name === 'Lightning Bolt')).toMatchObject([
+      { finish: 'nonfoil' },
+    ])
+  })
+
+  test('re-adding a removed line restores the line the file has', async ({ page }) => {
+    const solRing = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await solRing.locator('.edit-btn-decrement').click()
+    await expect(solRing).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await addCardFromSearch(page, 'Sol Ring')
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    // Where the file has it (first, before a name that sorts earlier), with
+    // the note the file keeps.
+    await expect(page.locator('.card-item').first()).toContainText('Sol Ring')
+    await solRing.locator('.card-binder').click()
+    await expect(page.locator('.card-modal-details .modal-note')).toContainText('mint')
+  })
+
+  test('a label set back while its save is out stays pending and the next save sends it', async ({
+    page,
+  }) => {
+    const held = await holdRoute(page, '**/api/collection/binder/save', { method: 'POST' })
+    const solRing = page.locator('.card-item').filter({ hasText: 'Sol Ring' }).first()
+    const setLabel = async (choice: string): Promise<void> => {
+      await solRing.locator('.edit-btn-context').click()
+      await page.locator('.card-context-menu button', { hasText: 'Set Label…' }).click()
+      await page.locator('.move-picker-list .move-picker-item', { hasText: choice }).click()
+    }
+
+    await setLabel('To keep')
+    await expect(solRing.locator('.card-label-badge.label-keep')).toHaveText('keep')
+    await page.locator('.btn-save').click()
+    await held.arrived
+
+    // Back to the list default while the save that sets `keep` is out.
+    await setLabel('Use list default')
+    await expect(solRing.locator('.card-label-badge')).toHaveCount(0)
+    held.release()
+
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.changes).toMatchObject([{ action: 'set-label', labels: ['keep'] }])
+    // The file now holds `keep`: the way back is a change of its own.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(solRing.locator('.card-label-badge')).toHaveCount(0)
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(2)
+    expect(saves()[1]).toMatchObject({
+      contentHash: 'hash-2',
+      changes: [{ action: 'set-label', cardName: 'Sol Ring', cardId: 1 }],
+    })
+    expect(saves()[1]!.changes).toHaveLength(1)
   })
 })

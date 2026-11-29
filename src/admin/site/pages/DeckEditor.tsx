@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, useContext } from 'solid-js'
 import type { CardCategoriesJson } from '../../../list/card-categories-record'
 import type { DeckData } from '../../../list/deck'
 import type { ScryfallCard } from '../../../scryfall/types'
@@ -9,23 +9,17 @@ import type { CardArtRecord } from '../../../list/card-art'
 import type { ListImageRef } from '../../../list/list-image'
 import type { ListPageConfig } from '../../../editor/editor-config'
 import type { DeckCardDataActions } from '../../../editor/useDeckCardData'
-import { collectDeckCardIds } from '../../../card/card-id'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { createApiCommit } from '../../../editor/commit'
-import {
-  applyDeckChangePrinting,
-  findDeckFinish,
-  findDeckCardId,
-  deckCountsBySection,
-  findDeckCardSection,
-} from '../../../editor/deck-config'
+import { DECK_MODEL_OPS, applyDeckChangePrinting } from '../../../editor/deck-config'
 import { useDeckEditController, DeckEditorBody } from '../../../site/editor/DeckEditController'
 import { adminSearch, fetchAdminJson, fetchCardPrice } from '../editor-backend'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
 import { createAdminSwapSourceProvider } from '../swap-sources'
 import { usePriceView } from '../hooks/usePriceView'
 import { type EditorSlugProps, useSlugSync } from '../hooks/useSlugSync'
-import { useCardArt } from '../hooks/useCardArt'
+import { createArtFlush, openCardArt } from '../card-art'
+import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListLabelsModal } from '../components/ListLabelsModal'
 import { ListImageModal } from '../components/ListImageModal'
 import { deckImageCardOptions, type ListImageCardOption } from '../list-image-cards'
@@ -58,7 +52,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('deck', 'admin')
   const lists = useAdminLists()
   const { currency: priceCurrency } = usePriceView()
-  const cardArt = useCardArt('deck')
+  const prompts = useContext(PromptHostContext)
   // The deck's default card labels, seeded from each load and updated by the
   // Labels modal's save (front matter is not part of the card-change pipeline).
   const [listLabels, setListLabels] = createSignal<CardLabel[] | undefined>(undefined)
@@ -69,8 +63,9 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   //
   // Deliberately *not* cleared when a load fails: `useEditor` leaves the
   // previous deck on screen in that case, so the picks it was loaded with are
-  // the consistent thing to keep showing. (List labels and art clear instead,
-  // because a stale badge reads as this deck's own metadata.)
+  // the consistent thing to keep showing. (The list labels clear instead,
+  // because a stale badge reads as this deck's own metadata; the custom art
+  // belongs to the session, which stays the previous deck's.)
   const [ckCards, setCkCards] = createSignal<CardKingdomCards | undefined>(undefined)
   const [labelsOpen, setLabelsOpen] = createSignal(false)
   // The deck's cover image, seeded from each load and updated by the Cover
@@ -92,23 +87,21 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
     processLoadResponse: (response) => {
       const r = response as DeckDataResponse
       // Adopted before the failure check: both are per-list state, so a failed
-      // load must clear the previous deck's labels and art rather than leave
-      // them decorating whatever is on screen.
+      // load must clear the previous deck's labels rather than leave them
+      // decorating whatever is on screen.
       setListLabels(r.labels)
       setListImage(r.image)
       setImageCards(r.success ? deckImageCardOptions(r.deck, r.cards) : [])
-      // The ids the *saved* deck holds: an art edit on any other card has to
-      // wait for the save that gives its line an `&N`.
-      cardArt.adopt(r.slug, r.customArt, r.success ? collectDeckCardIds(r.deck) : [])
       if (!r.success) return null
       return {
         data: r.deck,
-        poolIds: collectDeckCardIds(r.deck),
         contentHash: r.contentHash,
-        extra: {
-          categories: r.categories ?? null,
-          categoryWarnings: r.categoryWarnings ?? [],
-        },
+        // A deck derives its section order from its data.
+        sectionOrder: [],
+        categories: r.categories ?? null,
+        categoryWarnings: r.categoryWarnings ?? [],
+        labels: r.labels,
+        customArt: r.customArt,
       }
     },
 
@@ -125,8 +118,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       })
     },
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
-    art: cardArt,
-    onSaved: cardArt.flush,
+    flushArt: createArtFlush('deck'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await fetchCardPrice(cardName)
       if (!data) return
@@ -140,17 +132,9 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       )
     },
 
+    model: DECK_MODEL_OPS,
     applyChangePrinting: applyDeckChangePrinting,
     hasData: () => true,
-    findCurrentFinish: findDeckFinish,
-    // One resolver for both: the "original" side reads the same shape, just
-    // the pristine copy of it.
-    findOriginalFinish: findDeckFinish,
-    findCardId: findDeckCardId,
-
-    sectionsOf: (deck) => deck.sections.map((s) => s.name),
-    cardCountsBySection: deckCountsBySection,
-    cardSectionOf: findDeckCardSection,
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'deck', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),
   })
@@ -160,10 +144,6 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
 
   const ctrl = useDeckEditController(buildConfig, props.initialSlug, listLabels)
-  // Wired after the editor exists: a staged art write that fails *after* a
-  // successful save has no dialog left to report into, so it takes over the
-  // editor's own error banner.
-  cardArt.attachStatus(ctrl.editor.statusActions)
   useSlugSync(ctrl.editor.slug, props)
 
   return (
@@ -180,8 +160,8 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
         cardsCardKingdom={ckCards()}
         onEditLabels={() => setLabelsOpen(true)}
         onEditImage={() => setImageOpen(true)}
-        customArt={cardArt.art()}
-        onSetCustomArt={cardArt.open}
+        customArt={ctrl.editor.customArt()}
+        onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'deck', target)}
         shareLists={shareLists()}
         swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
         onSwapPrintings={() => ctrl.openSwapPrintings('all')}
@@ -196,7 +176,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
         contentHash={ctrl.editor.contentHash()}
         onSaved={(image, contentHash) => {
           setListImage(image)
-          ctrl.editor.setContentHash(contentHash)
+          ctrl.editor.adoptMetadata({ contentHash }, false)
         }}
       />
       <ListLabelsModal
@@ -208,7 +188,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
         contentHash={ctrl.editor.contentHash()}
         onSaved={(labels, contentHash) => {
           setListLabels(labels)
-          ctrl.editor.setContentHash(contentHash)
+          ctrl.editor.adoptMetadata({ contentHash, labels }, true)
         }}
       />
     </>

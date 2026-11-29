@@ -26,5 +26,12 @@ test('a read before the flush sees the write, where a plain signal and a memo do
     chained: ['a', 'b'],
     clearedReturn: undefined,
     clearedRead: undefined,
+    // Written after an action's only `yield` with an optimistic flag raised
+    // first: in the stack that resumed it, the action has landed, so a memo
+    // over the accessor agrees with it and the flag has dropped.
+    afterYield: { latest: 7, memo: 21, busy: false },
+    // The control: written before the `yield`, the action holds the write, so
+    // the accessor runs ahead of the memo.
+    beforeYield: { latest: 7, memo: 3, busy: true },
   })
 })

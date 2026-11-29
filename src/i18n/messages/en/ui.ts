@@ -55,6 +55,8 @@ export const uiMessages = {
     other: '{count} changes could not be applied to this list and were skipped:',
   },
   'ui.editor.importConflictItem': '{change} — {reason}',
+  'ui.editor.importWhileSaving':
+    'Nothing was loaded: a save of this list is in progress. Try again once it has finished.',
   'ui.editor.droppedNoteItem': '{name} ("{note}")',
   'ui.editor.droppedNotes': {
     $plural: 'count',

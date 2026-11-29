@@ -219,6 +219,21 @@ release changes a file format or a generated file, it ships the change as a
 - In the list editors, picking a different printing for a card you had already pinned and set
   foil in the same session keeps the foil. The second pick used to be queued after the foil, so
   the save applied the foil to a card with no printing yet and dropped it.
+- Editors: un-foiling a card added as foil in the same session now saves it as nonfoil;
+  re-adding a line you removed restores the line as the file has it; an edit made while a save
+  is in flight that undoes something the save is sending (a finish, a label) is kept and sent by
+  the next save; decrementing one of two lines of the same card in a deck no longer frees the
+  other line's number for the next card added; cards added before a list's default labels
+  change land under the new defaults at once (a deck copy that now matches a line folds onto
+  it). A category edit for a card the list does not hold (from a loaded change file) is kept
+  with the session and comes back with the card, but is no longer exported or counted as a
+  change. Loading changes while a save is in progress says it loaded nothing instead of
+  reporting zero changes.
+- In the admin editors, a save that also moved cards out of another list no longer drops the
+  categories of a card this list still holds when the other list pruned that card's name.
+  Custom art confirmed for a card the session added, after the save that wrote its line,
+  is written and shown instead of staying unsaved. A save answer the editor cannot read is
+  reported as a failed save.
 - Dialogs on the public and admin sites keep their contents in place while they close. Before,
   the contents of a closing dialog were removed and rebuilt for an instant as its exit animation
   began.

@@ -513,6 +513,12 @@ export type ImportOutcome =
   | {
       kind: 'imported'
       loaded: number
+      /**
+       * How many of the `loaded` events are dormant in the resulting state (a
+       * `set-categories` whose card has no line): loaded, but not pending
+       * changes ({@link liveChangesOf}).
+       */
+      dormant: number
       conflicts: ImportConflict[]
       /** Cards the import added that the on-disk list does not hold (display data to fetch). */
       addedCardNames: string[]
@@ -1235,6 +1241,7 @@ export function importChanges<TData, TCardEntry>(
     outcome: {
       kind: 'imported',
       loaded: result.applied.length,
+      dormant: dormantChangeIds(ops, result.data, result.applied).size,
       conflicts: result.conflicts,
       addedCardNames: addedCardNamesFrom(result.applied, (name) =>
         ops.findCardId(state.baseline, name),

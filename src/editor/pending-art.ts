@@ -3,6 +3,7 @@ import type { CardArtRefs } from './card-art-view'
 import type { SaveEffect } from '../changes/save-effects'
 import type { EntryWithCardId } from '../card/card-id'
 import type { CopyModel } from './copy-model'
+import type { UndoEntry } from './change-log'
 
 /**
  * Custom art an editor holds until the list it belongs to has been saved.
@@ -19,8 +20,8 @@ import type { CopyModel } from './copy-model'
  * `updated` effect carrying `previousCardId`, which is the only way a client
  * learns its optimistic id was renumbered — hence {@link artIdRemap}.
  *
- * Everything here is a pure function of its inputs; the hook that owns the
- * signals (`src/admin/site/hooks/useCardArt.ts`) is a shell around them.
+ * Everything here is a pure function of its inputs; the editor model keeps
+ * the tables they work on (`editor-art.ts`).
  */
 
 /** One art write waiting on a save: the id it was staged under, and the reference. */
@@ -201,7 +202,7 @@ export type ArtStagingAction =
   /** Stage this reference (or, with `null`, a clear) against the id. */
   | { kind: 'set'; cardId: number; art: CardArtRef | null }
 
-/** What one added copy came to — the two outcomes `useCardChanges.addCard` reports. */
+/** What one added copy came to: its event recorded, or a pending removal cancelled instead. */
 export type AddedCopyOutcome =
   | {
       kind: 'recorded'
@@ -314,20 +315,6 @@ export function addCardArtPlan(add: AddCardArt): ArtStagingAction[][] {
 export type StagedArt = CardArtRef | null | undefined
 
 /**
- * The staged-art table as an editor host offers it (the admin's `useCardArt`).
- * One object, so a host cannot stage art without also letting an undo read
- * what it staged.
- */
-export type ArtStaging = {
-  /** Stage a reference (or, with `null`, a clear) against an id. */
-  stage: (cardId: number, art: CardArtRef | null) => void
-  /** Drop whatever is staged against an id, so the list's own art applies again. */
-  reset: (cardId: number) => void
-  /** What is staged against an id right now. */
-  staged: (cardId: number) => StagedArt
-}
-
-/**
  * What an action did to one staged-art id: what the id held before it, and
  * what it held right after — so an undo can put back `before`, and only while
  * the id still holds `after`.
@@ -335,26 +322,53 @@ export type ArtStaging = {
 export type ArtRestore = { cardId: number; before: StagedArt; after: StagedArt }
 
 /**
- * Make `actions` through `staging`, recording each touched id's staged art
- * before and after them (one entry per id, in the order first touched).
+ * The `&N` an undo entry's step took off the lines: its recorded `remove` or
+ * `move-from`, the line a recorded `move-to` replaces under another id (a deck
+ * swap splitting a name-only line drains it copy by copy, so the last such
+ * entry is the one that empties it), or the pending `add` / `move-to` it
+ * cancelled. Undefined when the step took no line away under an id.
  */
-export function applyArtActions(
-  actions: readonly ArtStagingAction[],
-  staging: ArtStaging,
-): ArtRestore[] {
-  const before = new Map<number, StagedArt>()
-  for (const action of actions) {
-    if (!before.has(action.cardId)) before.set(action.cardId, staging.staged(action.cardId))
+function idRemovedBy(entry: UndoEntry<unknown>): number | undefined {
+  const added = entry.addedChange
+  if ((added?.action === 'remove' || added?.action === 'move-from') && added.cardId !== undefined) {
+    return added.cardId
   }
-  for (const action of actions) {
-    if (action.kind === 'reset') staging.reset(action.cardId)
-    else staging.stage(action.cardId, action.art)
+  if (
+    added?.action === 'move-to' &&
+    added.replacesCardId !== undefined &&
+    added.replacesCardId !== added.cardId
+  ) {
+    return added.replacesCardId
   }
-  return [...before].map(([cardId, was]) => ({
-    cardId,
-    before: was,
-    after: staging.staged(cardId),
-  }))
+  const cancelled = entry.cancelledChange
+  if (
+    (cancelled?.action === 'add' || cancelled?.action === 'move-to') &&
+    cancelled.cardId !== undefined
+  ) {
+    return cancelled.cardId
+  }
+  return undefined
+}
+
+/**
+ * `undoStack` with each restore filed on the entry whose step took its id off
+ * the lines — the last such entry — or, when none names it, on the last entry:
+ * undoing that step brings the line back, and its staged art with it. The
+ * stack itself when there is nothing to file or no entry to file it on.
+ */
+export function fileArtRestoresByRemoval<T>(
+  undoStack: readonly UndoEntry<T>[],
+  restores: readonly ArtRestore[],
+): readonly UndoEntry<T>[] {
+  if (restores.length === 0 || undoStack.length === 0) return undoStack
+  const filed = [...undoStack]
+  for (const restore of restores) {
+    const owner = filed.findLastIndex((entry) => idRemovedBy(entry) === restore.cardId)
+    const at = owner === -1 ? filed.length - 1 : owner
+    const entry = filed[at] as UndoEntry<T>
+    filed[at] = { ...entry, artRestores: [...(entry.artRestores ?? []), restore] }
+  }
+  return filed
 }
 
 /**

@@ -9,7 +9,6 @@
 import type { UseEditorResult } from './editor-config'
 import type { CollectionCardEntry } from '../list/site-data'
 import { overrideForChoice, type CardLabel, type CardLabelTarget } from '../card/card-labels'
-import { applyChangeToCollection } from '../changes/collection-changes'
 
 /** The card identity a label edit targets: the tile's name and every copy's id. */
 export type LabelTarget = { cardName: string; cardIds: number[] }
@@ -30,18 +29,7 @@ export function setLabelsForCards(
   const labels = overrideForChoice(state, listDefault)
   for (const target of targets) {
     for (const cardId of target.cardIds) {
-      const originalLabels = editor.getOriginal()?.find((e) => e.cardId === cardId)?.labels
-      editor.changes.setLabel(target.cardName, labels, originalLabels, cardId)
-      editor.setData((prev) =>
-        prev !== null
-          ? // Against the same default the controller's reducer applies with.
-            applyChangeToCollection(
-              prev,
-              { action: 'set-label', cardName: target.cardName, labels, cardId },
-              { listLabels: listDefault },
-            )
-          : prev,
-      )
+      editor.changes.setLabel(target.cardName, labels, cardId)
     }
   }
 }

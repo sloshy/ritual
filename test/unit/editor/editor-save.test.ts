@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  abandonSave,
   beginSave,
   planSaveArtFlush,
   settleSave,
@@ -1015,5 +1016,32 @@ describe('settleSave — failed and stale', () => {
 
     expect(step.outcome).toEqual({ kind: 'stale' })
     expect(step.state).toBe(reloaded)
+  })
+})
+
+describe('abandonSave', () => {
+  test('clears the save and keeps the sent and in-flight changes pending, as recorded', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const inFlight = record(begun.state, SOL_RING_REMOVAL)
+    expect(inFlight.inFlightIds.size).toBeGreaterThan(0)
+    const abandoned = abandonSave(inFlight, begun.ticket)
+
+    expect(abandoned.saving).toBe(false)
+    expect(abandoned.inFlightIds.size).toBe(0)
+    expect(abandoned.sentChangeIds.size).toBe(0)
+    expect(abandoned.log).toBe(inFlight.log)
+    expect(abandoned.data).toBe(inFlight.data)
+    expect(abandoned.pool).toBe(inFlight.pool)
+    expect(abandoned.art).toBe(inFlight.art)
+    expectModelInvariants(abandoned, FLAT)
+    // The next save begins and sends both, in the order they were recorded.
+    expect(begin(abandoned, FLAT).ticket.sent.map((c) => c.action)).toEqual(['add', 'remove'])
+  })
+
+  test('hands back a state of another load by identity', () => {
+    const load = flatLoad(binderEntries())
+    const { ticket } = begin(record(stateOf(load, FLAT), BRAINSTORM), FLAT)
+    const reloaded = createEditorState<FlatData, FlatData[number]>(load, FLAT)
+    expect(abandonSave(reloaded, ticket)).toBe(reloaded)
   })
 })

@@ -263,6 +263,9 @@ export const adminMessages = {
     other: 'Custom art could not be saved for {count} cards, starting with card {cardId}: {reason}',
   },
 
+  'admin.art.lineGone':
+    'The custom art for {name} was not kept: its card line is no longer in this list.',
+
   // ── Change History ────────────────────────────────────────────────────
   'admin.combine.title': 'Combine change sets',
   'admin.combine.message':

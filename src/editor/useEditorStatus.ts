@@ -22,6 +22,8 @@ export type EditorStatusActions = {
   saveStart: () => void
   saveSuccess: (message: EditorStatusMessage) => void
   saveError: (error: EditorStatusMessage) => void
+  /** End the saving state without a message: the answer belongs to a list no longer on screen. */
+  saveAbandoned: () => void
   setError: (error: EditorStatusMessage) => void
 }
 
@@ -62,6 +64,10 @@ export function useEditorStatus(): [EditorStatus, EditorStatusActions] {
       setState((s) => {
         s.saving = false
         s.error = error
+      }),
+    saveAbandoned: () =>
+      setState((s) => {
+        s.saving = false
       }),
     setError: (error) =>
       setState((s) => {

@@ -15,6 +15,9 @@ import { useT } from '../../ui/i18n'
 import { changeProblemRef } from '../../changes/change-problem-message'
 import { renderSyncMessage, syncList, syncRef, type SyncMessageRef } from '../../sync/message'
 
+/** An import that loaded its changes. */
+type ImportedChanges = Extract<ImportResult, { kind: 'imported' }>
+
 type ImportChangesDialogProps = {
   open: boolean
   onClose: () => void
@@ -25,7 +28,7 @@ type ImportChangesDialogProps = {
   /** Display name of the list being edited — the other key a bundle may name it by. */
   expectedName?: string
   /** Apply the matched change list's events; returns the import outcome. */
-  onImport: (changes: ChangeEvent[]) => ImportResult
+  onImport: (changes: readonly ChangeEvent[]) => ImportResult
 }
 
 /**
@@ -50,6 +53,11 @@ export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) 
     opened() ? null : (prev ?? null),
   )
   const t = useT()
+  // The import's outcome when it loaded something into the list.
+  const imported = (): ImportedChanges | null => {
+    const r = result()
+    return r?.kind === 'imported' ? r : null
+  }
 
   const handleFile = async (input: HTMLInputElement) => {
     const file = input.files?.[0]
@@ -150,7 +158,16 @@ export const ImportChangesDialog: Component<ImportChangesDialogProps> = (props) 
         </div>
       </Show>
 
-      <Show when={result()}>
+      <Show when={result()?.kind === 'saving'}>
+        <p class="form-error">{t('ui.editor.importWhileSaving')}</p>
+        <div class="confirm-dialog-actions">
+          <button type="button" class="btn btn-primary" onClick={() => props.onClose()}>
+            {t('ui.dialog.done')}
+          </button>
+        </div>
+      </Show>
+
+      <Show when={imported()}>
         {(r) => (
           <>
             <p class="dialog-message">{t('ui.editor.importLoaded', { count: r().loaded })}</p>

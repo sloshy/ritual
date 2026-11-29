@@ -312,3 +312,79 @@ test.describe('Deck Editor — signed labels under a proxy default', () => {
     })
   })
 })
+
+test.describe('Deck Editor — a new default label lands the pending adds under it', () => {
+  test('a pending copy merges onto the proxy line once proxy is the default', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/decks',
+      { decks: [{ slug: 'proxy-deck', name: 'Proxy Deck' }] },
+      { method: 'GET' },
+    )
+    await fulfillJson(page, '**/api/deck/proxy-deck', {
+      success: true,
+      slug: 'proxy-deck',
+      contentHash: 'hash-1',
+      deck: {
+        name: 'Proxy Deck',
+        sections: [
+          {
+            name: 'Main',
+            cards: [
+              {
+                quantity: 1,
+                name: 'Sol Ring',
+                set: 'c21',
+                collectorNumber: '263',
+                labels: ['proxy'],
+                cardId: 1,
+              },
+            ],
+          },
+        ],
+      },
+      cards: { 'Sol Ring': RING },
+      printings: { 'Sol Ring': [RING] },
+      lowestPriceCards: {},
+      lowestPriceCardsEur: {},
+      lowestPriceCardsTix: {},
+      symbolMap: {},
+      frontMatter: {},
+    })
+    await fulfillJson(page, '**/api/metadata/deck/proxy-deck', {
+      success: true,
+      slug: 'proxy-deck',
+      frontMatter: { labels: ['proxy'] },
+      contentHash: 'hash-2',
+    })
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Sol Ring'] })
+    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [RING] })
+
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', 'proxy-deck')
+    const rings = page.locator('.card-item').filter({ hasText: 'Sol Ring' })
+    await rings.first().waitFor({ state: 'visible', timeout: 15_000 })
+
+    // A plain copy is not the proxy line: it lands as a line of its own.
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await expect(searchInput).toBeVisible({ timeout: 5_000 })
+    await searchInput.fill('Sol Ring')
+    await expect(page.locator('.search-result-item', { hasText: 'Sol Ring' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await page.locator('.printing-select-card', { hasText: 'C21 #263' }).click()
+    await expect(rings).toHaveCount(2)
+
+    // With proxy the deck's default, the pending copy is a proxy too, and
+    // folds onto the proxy line, before anything is saved.
+    await page.locator('.btn-labels').click()
+    const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
+    await modal.locator('label', { hasText: 'Proxy' }).click()
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await expect(modal).not.toBeVisible()
+    await expect(rings).toHaveCount(1)
+    await expect(rings.locator('.qty-badge')).toHaveText('2x')
+  })
+})

@@ -2,13 +2,20 @@ import type { ChangeEvent } from '../../changes/change-event'
 import { t } from '../../i18n/t'
 import type { ListType } from '../../list/list-type'
 
-/** One list's remembered pending edits (plus its display name, for export labels). */
+/**
+ * One list's remembered edits (plus its display name, for export labels): the
+ * whole pending list, which a restore replays, and the live changes, which are
+ * what an export writes and what counts as work to lose. They differ by the
+ * dormant category events (a `set-categories` whose card has no line), which
+ * a restore keeps and nothing exports.
+ */
 type EditSession = {
   name: string
   changes: ChangeEvent[]
+  live: ChangeEvent[]
 }
 
-/** A list's remembered session, as surfaced by {@link listEditSessions}. */
+/** A list's remembered live changes, as surfaced by {@link listEditSessions}. */
 export type EditSessionSnapshot = {
   kind: ListType
   slug: string
@@ -31,18 +38,23 @@ const sessions = new Map<string, EditSession>()
 
 const keyOf = (kind: ListType, slug: string): string => `${kind}:${slug}`
 
-/** Replace a list's remembered pending edits with the current change list. */
+/**
+ * Replace a list's remembered edits: `changes` the whole pending list, `live`
+ * the pending changes without the dormant ones.
+ */
 export function rememberEditSession(
   kind: ListType,
   slug: string,
   name: string,
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
+  live: readonly ChangeEvent[],
 ): void {
-  sessions.set(keyOf(kind, slug), { name, changes: [...changes] })
+  sessions.set(keyOf(kind, slug), { name, changes: [...changes], live: [...live] })
 }
 
 /**
- * The pending edits remembered for a list this session, or undefined if the list
+ * The whole pending list remembered for a list this session (what a restore
+ * replays), or undefined if the list
  * has not been opened in an editor (nor targeted by a cross-list removal) yet. An
  * empty array means the list was opened but currently has no edits.
  */
@@ -59,20 +71,21 @@ export function appendEditSession(
   kind: ListType,
   slug: string,
   name: string,
-  changes: ChangeEvent[],
+  changes: readonly ChangeEvent[],
 ): void {
   if (changes.length === 0) return
   const existing = sessions.get(keyOf(kind, slug))
   sessions.set(keyOf(kind, slug), {
     name,
     changes: [...(existing?.changes ?? []), ...changes],
+    live: [...(existing?.live ?? []), ...changes],
   })
 }
 
-/** Whether any remembered session currently holds at least one pending edit. */
+/** Whether any remembered session currently holds at least one pending change (a live one). */
 export function hasAnyEditSession(): boolean {
   for (const session of sessions.values()) {
-    if (session.changes.length > 0) return true
+    if (session.live.length > 0) return true
   }
   return false
 }
@@ -85,13 +98,13 @@ export function hasAnyEditSession(): boolean {
 export function listEditSessions(): EditSessionSnapshot[] {
   const snapshots: EditSessionSnapshot[] = []
   for (const [key, session] of sessions) {
-    if (session.changes.length === 0) continue
+    if (session.live.length === 0) continue
     const separator = key.indexOf(':')
     snapshots.push({
       kind: key.slice(0, separator) as ListType,
       slug: key.slice(separator + 1),
       name: session.name,
-      changes: [...session.changes],
+      changes: [...session.live],
     })
   }
   return snapshots

@@ -9,7 +9,7 @@ import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { captureDeckSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
 import { TINY_PNG, makeMockScryfallCard, withImage } from '../helpers/mock-cards'
-import { disableSearchDebounce } from '../helpers/search-modal'
+import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { expectPseudo, languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
 
 /**
@@ -571,5 +571,45 @@ test.describe('Collection Editor — custom art in another language', () => {
     await expectPseudo(refusal, true)
     await expect(refusal).not.toContainText('escapes the art directory')
     await expect(refusal).toContainText('../outside/sol-ring.png')
+  })
+})
+
+test.describe('Collection Editor — art confirmed after the save that gives its line an id', () => {
+  test.beforeEach(async ({ page }) => {
+    await openArtCollection(page)
+  })
+
+  test('is written through the art route and shown, not left staged', async ({ page }) => {
+    const artRequests = await recordArtRoute(page)
+    await mockAddCardSearch(page)
+    await fulfillJson(page, '**/api/collection/art-binder/save', {
+      success: true,
+      message: 'Saved',
+      contentHash: 'hash-2',
+      effects: [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }],
+    })
+    const held = await holdRoute(page, '**/api/collection/art-binder/save', { method: 'POST' })
+
+    await addCardFromSearch(page, 'Lightning Bolt')
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await page.locator('.btn-save').click()
+    await held.arrived
+
+    // The dialog opens while the line has no `&N` in the file yet: it offers
+    // to stage the art for the save.
+    await bolt.locator('.edit-btn-context').click()
+    await page.locator('.card-context-menu button', { hasText: 'Set Custom Art…' }).click()
+    const modal = page.locator('.modal-panel', { hasText: 'Custom Art' })
+    await expect(modal).toBeVisible()
+    held.release()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+
+    await modal.locator('label', { hasText: 'Image on the web' }).click()
+    await modal.locator('#card-art-value').fill(ART_URL)
+    await modal.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(modal).not.toBeVisible()
+
+    await expect.poll(() => artRequests).toEqual([{ cardId: 2, art: { url: ART_URL } }])
+    await expect(bolt.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
   })
 })

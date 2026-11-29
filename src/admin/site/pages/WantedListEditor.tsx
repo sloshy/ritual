@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, useContext } from 'solid-js'
 import type { CardCategoriesJson } from '../../../list/card-categories-record'
 import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardKingdomCards, WantedListCardEntry } from '../../../list/site-data'
@@ -7,20 +7,22 @@ import type { CardArtRecord } from '../../../list/card-art'
 import type { ListImageRef } from '../../../list/list-image'
 import type { ListPageConfig } from '../../../editor/editor-config'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
-import { collectExistingIds } from '../../../card/card-id'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { createApiCommit } from '../../../editor/commit'
 import { applyChangeToWantedList } from '../../../changes/wanted-changes'
-import { countsBySection, sectionOfTarget } from '../../../editor/section-helpers'
-import { findEntryByIdOrName } from '../../../changes/entry-targeting'
 import { useFlatListEditController } from '../../../editor/flat-list-controller'
-import { applyWantedChangePrinting, wantedPrintingOf } from '../../../editor/wanted-config'
+import {
+  WANTED_MODEL_OPS,
+  applyWantedChangePrinting,
+  wantedPrintingOf,
+} from '../../../editor/wanted-config'
 import { WantedEditorBody } from '../../../site/editor/WantedEditorBody'
 import { adminSearch, fetchAdminJson, fetchCardPrice } from '../editor-backend'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
 import { usePriceView } from '../hooks/usePriceView'
 import { type EditorSlugProps, useSlugSync } from '../hooks/useSlugSync'
-import { useCardArt } from '../hooks/useCardArt'
+import { createArtFlush, openCardArt } from '../card-art'
+import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
 import { sellModeEnabled } from '../sell-enabled'
@@ -50,7 +52,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('wanted', 'admin')
   const lists = useAdminLists()
   const { currency: priceCurrency } = usePriceView()
-  const cardArt = useCardArt('wanted')
+  const prompts = useContext(PromptHostContext)
   const [ckCards, setCkCards] = createSignal<CardKingdomCards | undefined>(undefined)
   // The list's cover image, seeded from each load and updated by the Cover
   // Image modal's save — one of the two front-matter keys a wanted list carries
@@ -77,25 +79,21 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
 
     processLoadResponse: (response) => {
       const r = response as WantedListDataResponse
-      // Adopted before the failure check: the cover and the art are per-list
-      // state, so a failed load must clear the previous list's rather than
-      // leave them decorating whatever is on screen.
+      // Adopted before the failure check: the cover is per-list state, so a
+      // failed load must clear the previous list's rather than leave it
+      // decorating whatever is on screen.
       setListImage(r.image)
       setDescription(r.description)
       setImageCards(r.success ? flatListImageCardOptions(r.entries, r.cards) : [])
-      // The ids the *saved* list holds: an art edit on any other card has to
-      // wait for the save that gives its line an `&N`.
-      cardArt.adopt(r.slug, r.customArt, r.success ? collectExistingIds(r.entries) : [])
       if (!r.success) return null
       return {
         data: r.entries,
-        poolIds: collectExistingIds(r.entries),
         contentHash: r.contentHash,
-        extra: {
-          sectionOrder: r.sectionOrder ?? [],
-          categories: r.categories ?? null,
-          categoryWarnings: r.categoryWarnings ?? [],
-        },
+        sectionOrder: r.sectionOrder ?? [],
+        categories: r.categories ?? null,
+        categoryWarnings: r.categoryWarnings ?? [],
+        labels: undefined,
+        customArt: r.customArt,
       }
     },
 
@@ -107,8 +105,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       cardActions.load({ cards: r.cards, printings: r.printings, symbolMap: r.symbolMap })
     },
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
-    art: cardArt,
-    onSaved: cardArt.flush,
+    flushArt: createArtFlush('wanted'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await fetchCardPrice(cardName)
       if (!data) return
@@ -119,17 +116,10 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       )
     },
 
+    model: WANTED_MODEL_OPS,
     applyChangePrinting: applyWantedChangePrinting,
     hasData: (entries) => entries.length > 0,
 
-    findCurrentFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findOriginalFinish: (entries, cardName, cardId) =>
-      findEntryByIdOrName(entries, cardName, cardId)?.finish ?? 'nonfoil',
-    findCardId: (entries, cardName) => entries.find((e) => e.name === cardName)?.cardId,
-
-    cardCountsBySection: countsBySection,
-    cardSectionOf: sectionOfTarget,
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'wanted', currentSlug),
   })
 
@@ -145,10 +135,6 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
     // A wanted list carries no labels, so it has no default for a move to carry.
     listLabels: () => undefined,
   })
-  // Wired after the editor exists: a staged art write that fails *after* a
-  // successful save has no dialog left to report into, so it takes over the
-  // editor's own error banner.
-  cardArt.attachStatus(ctrl.editor.statusActions)
   useSlugSync(ctrl.editor.slug, props)
 
   const name = () =>
@@ -166,8 +152,8 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
         name={name()}
         description={description()}
         enableImport={true}
-        customArt={cardArt.art()}
-        onSetCustomArt={cardArt.open}
+        customArt={ctrl.editor.customArt()}
+        onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'wanted', target)}
         cardsCardKingdom={ckCards()}
         shareLists={shareLists()}
         onEditImage={() => setImageOpen(true)}
@@ -182,7 +168,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
         contentHash={ctrl.editor.contentHash()}
         onSaved={(image, contentHash) => {
           setListImage(image)
-          ctrl.editor.setContentHash(contentHash)
+          ctrl.editor.adoptMetadata({ contentHash }, false)
         }}
       />
     </>

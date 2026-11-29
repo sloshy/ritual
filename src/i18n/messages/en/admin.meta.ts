@@ -686,6 +686,11 @@ export const adminMeta = {
       'Error banner shown when the list saved but writing back the custom art it had been holding failed afterwards. {count} is how many cards failed; {cardId} is the first failing card line’s internal &N number, and {reason} is the server’s own sentence about that one.',
   },
 
+  'admin.art.lineGone': {
+    description:
+      'Error banner shown when the user confirmed custom art for a card whose line left the list (removed, or renumbered by a save) while the art dialog was open. {name} is the card name.',
+  },
+
   // ── Change History ────────────────────────────────────────────────────
   'admin.combine.title': {
     description: 'Title of the dialog merging one change set into another.',

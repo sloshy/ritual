@@ -1,0 +1,192 @@
+/**
+ * The admin editors' custom art: opening the art dialog for a tile, and the
+ * flush that writes the art a landed save released.
+ *
+ * The art itself is part of the editor model (`state.art`, see
+ * `src/editor/editor-art.ts`): the sidecar's references, the session's staged
+ * edits and the ids the file holds. Art is written by its own route into a
+ * sidecar no card save touches. For a line already in the file the dialog
+ * writes at once; for one this session added it cannot, because the route
+ * refuses an `&N` no card line carries, so the edit is staged and the save's
+ * flush writes it once the save reports which id the line got.
+ */
+
+import type { ApiActionMessage } from '../../api/result'
+import type { CardContextInfo } from '../../list-view/card-context'
+import type { ListType } from '../../list/list-type'
+import type { CardArtRef } from '../../list/card-art'
+import type { LoadMarker } from '../../editor/editor-model'
+import { artDisplay, artLineIsSaved } from '../../editor/editor-art'
+import type { ArtFlushSink, UseEditorResult } from '../../editor/editor-config'
+import type { PendingArt } from '../../editor/pending-art'
+import type { PromptHost } from '../../ui/prompt-host'
+import { nestSync, syncMessage, type SyncText } from '../../sync/message'
+import { CARD_ART_PROMPT } from './card-art-prompt'
+import { putCardArt } from './editor-backend'
+import { statusMessage } from '../../editor/editor-status'
+
+/** The line the dialog was opened for, read from the session when it opened. */
+type ArtTarget = {
+  /** The load it belongs to: the answer is adopted into that load only. */
+  load: LoadMarker
+  /** The line is not in the saved file yet, so its art is staged for the next save. */
+  staged: boolean
+  current: CardArtRef | null
+}
+
+/** One staged write that did not reach the sidecar, and why — held unrendered. */
+type ArtWriteFailure = { cardId: number; reason: SyncText }
+
+/**
+ * Write one answer the dialog would have staged through the art route, now
+ * that its line is in the file, and adopt it into the load it was opened for;
+ * a failure is reported in the editor's status.
+ */
+async function writeArtNow<TData, TCardEntry>(
+  editor: UseEditorResult<TData, TCardEntry>,
+  type: ListType,
+  load: LoadMarker,
+  write: PendingArt,
+): Promise<void> {
+  const flushed = await createArtFlush(type)(load.slug, [write])
+  if (flushed.failure !== null) {
+    // Shown only while the list that asked is still the one loaded, as the
+    // write itself is adopted only into that load.
+    const asking = editor.read((state) => state.load === load) === true
+    if (asking) editor.statusActions.setError(flushed.failure)
+    return
+  }
+  editor.transact((tx) => {
+    if (tx.state.load === load) tx.artWritten(write.cardId, write.art)
+  })
+}
+
+/** A held message as a nestable param: its reference when keyed, literal prose as it is. */
+function heldMessageParam(message: ApiActionMessage): SyncText {
+  return typeof message === 'string' ? message : nestSync(message)
+}
+
+/** What the dialog's answer came to, decided when it arrives. */
+type ArtAnswer =
+  /** Another list replaced the one the dialog opened on: the answer belongs to no list on screen. */
+  | 'stale'
+  /**
+   * A staged answer whose id may name no line of its card any more (renumbered,
+   * removed, re-issued to another card, or the list re-read).
+   */
+  | 'gone'
+  /**
+   * Staged for the save that gives the line its `&N`, or the dialog's own write
+   * recorded as the sidecar's wherever the id still names its card.
+   */
+  | 'adopted'
+  /** Opened as staged, but a save gave the line its `&N` meanwhile: write it now. */
+  | 'write'
+
+/**
+ * Open the art dialog for a tile: its first copy, since art is per card line
+ * and a tile grouping identical copies renders the first one's. A tile with no
+ * `&N`, or an editor with no list loaded and selected, is ignored.
+ *
+ * The answer is adopted only into the load the dialog was opened for: an
+ * answer for a load that was replaced meanwhile (a reload after a renumbering
+ * save, a discard in place) is dropped. Whether it is staged or written is
+ * decided when it arrives: a save that landed while the dialog was open may
+ * have given the line its `&N`, and then the answer is written through the
+ * art route. A staged answer whose id no longer names its card is reported.
+ *
+ * A line already in the file was written by the dialog itself before the
+ * answer arrives, so its answer is never an error: it is recorded into the
+ * load it was opened for, or into a re-read of the same list while the id
+ * still names the card, and otherwise left for the next load to show.
+ */
+export function openCardArt<TData, TCardEntry>(
+  prompts: PromptHost,
+  editor: UseEditorResult<TData, TCardEntry>,
+  type: ListType,
+  target: CardContextInfo,
+): void {
+  const cardId = target.cardIds[0]
+  if (cardId === undefined) return
+  const at = editor.read((state): ArtTarget => ({
+    load: state.load,
+    // A line the saved file does not have yet cannot be written to: the art
+    // route refuses an id the list does not hold. The dialog says so and the
+    // edit joins the staged ones instead.
+    staged: !artLineIsSaved(state.art, cardId),
+    current: artDisplay(state.art).get(cardId) ?? null,
+  }))
+  if (at === undefined) return
+  prompts.open(CARD_ART_PROMPT, {
+    listType: type,
+    slug: at.load.slug,
+    cardId,
+    cardName: target.cardName,
+    current: at.current,
+    staged: at.staged,
+    onSaved: (ref) => {
+      const answer =
+        editor.transact((tx): ArtAnswer => {
+          const sameLoad = tx.state.load === at.load
+          if (!sameLoad && tx.state.load.slug !== at.load.slug) return 'stale'
+          // A renumbering settle can re-issue the id to another card while
+          // edits are pending, with the load marker unchanged.
+          const namesCard = tx.ops.cardNamesById(tx.data).get(cardId) === target.cardName
+          if (!at.staged) {
+            if (namesCard) tx.artWritten(cardId, ref)
+            return 'adopted'
+          }
+          // A reload of the same list (owed by a renumbering save) may have
+          // moved the line to another number: reported, not dropped silently.
+          if (!sameLoad || !namesCard) return 'gone'
+          if (artLineIsSaved(tx.state.art, cardId)) return 'write'
+          tx.stageArt(cardId, ref)
+          return 'adopted'
+        }) ?? 'stale'
+      if (answer === 'gone') {
+        editor.statusActions.setError(
+          statusMessage('admin.art.lineGone', { name: target.cardName }),
+        )
+      } else if (answer === 'write') {
+        void writeArtNow(editor, type, at.load, { cardId, stagedId: cardId, art: ref })
+      }
+    },
+  })
+}
+
+/**
+ * The admin's art flush (`EditorConfig.flushArt`): every write is attempted
+ * in turn, and the first failure is worded for the editor's banner. Writes
+ * nothing of its own; never rejects.
+ */
+export function createArtFlush(type: ListType): ArtFlushSink {
+  return async (slug, writes) => {
+    const landed: PendingArt[] = []
+    let failures = 0
+    let first: ArtWriteFailure | null = null
+    for (const write of writes) {
+      const result = await putCardArt(type, slug, write.cardId, write.art)
+      if (result.ok) {
+        landed.push(write)
+        continue
+      }
+      failures++
+      // Held unrendered and nested in the banner's message, so the route's
+      // refusal relabels with the sentence around it on a language switch.
+      first ??= { cardId: write.cardId, reason: heldMessageParam(result.message) }
+    }
+    if (first === null) return { landed, failure: null }
+    return {
+      landed,
+      failure: {
+        kind: 'message',
+        message: syncMessage('admin.art.pendingFailed', {
+          count: failures,
+          // As a string: the `&N` is the line's own token, never a formatted number.
+          cardId: String(first.cardId),
+          reason: first.reason,
+        }),
+      },
+    }
+  }
+}

@@ -1,67 +1,16 @@
 /**
- * Apply an "Edit Tags…" gesture to an editor session — the shared body behind
- * the card context menu on every list type (collections and wanted lists via
- * the flat-list controller, decks via the deck controller). Lives beside
- * `collection-labels.ts` and follows its shape: record the change events, then
- * apply the same edit to the live data so the tile updates at once.
- *
- * The events are recorded against the card's *live* tags (not the on-disk
+ * The "Edit Tags…" helpers shared by every list type's context and selection
+ * menus: the dialog's one-click suggestions and the bulk "Add Tag…" gesture.
+ * A tag edit consolidates against the card's *live* tags (not the on-disk
  * baseline the label edit uses): tags are an additive vocabulary diffed one
- * tag at a time, and `consolidateTagEdits` cancels a `remove-tag` against a
- * pending `add-tag` of the same tag, so adding and then removing a tag in one
- * session leaves nothing pending. The live data is updated from the tag delta
- * itself, which is the right edit whether an event was recorded or cancelled
- * a pending opposite.
+ * tag at a time, so adding and then removing a tag in one session leaves
+ * nothing pending (`recordTags` in `editor-model.ts`).
  */
 
-import type { Setter } from 'solid-js'
-import type { ChangeInput } from '../changes/change-event'
-import type { ApplyChange } from '../changes/apply-batch'
 import { normalizeCardTags, withCardTags, type CardTag } from '../card/card-tags'
 import { compareDisplay } from '../i18n/collate'
-import type { TagEditResult, UseCardChangesResult } from './useCardChanges'
 import { TAGS_PROMPT } from './tags-prompt'
 import type { PromptHost } from '../ui/prompt-host'
-import { tagEditInputs, type CardTagsEdit } from './tag-edits'
-
-/** The slice of an editor session a tag edit needs. */
-export type TagEditSession<TData, TCardEntry> = {
-  changes: UseCardChangesResult<TCardEntry>
-  setData: Setter<TData | null>
-  applyChange: ApplyChange<TData, ChangeInput>
-}
-
-/** The empty result: nothing recorded, nothing pending. */
-const NO_TAG_EDIT: TagEditResult = { addedChanges: [], cancelledChanges: [] }
-
-/**
- * Apply a tag edit to the live data and record its events, in one flush so the
- * tile and the changes badge update together. The data is updated *first*, and
- * nothing is recorded when the engine refuses (`onMiss` — the line could not be
- * found): a change the file never took must not reach the changelog, the same
- * rule `handleSetFinishFor` applies. Returns what was recorded (see
- * {@link TagEditResult}); a no-op or refused edit records nothing.
- */
-export function applyCardTagsEdit<TData, TCardEntry>(
-  session: TagEditSession<TData, TCardEntry>,
-  edit: CardTagsEdit,
-): TagEditResult {
-  const inputs = tagEditInputs(edit)
-  if (inputs.length === 0) return NO_TAG_EDIT
-  let missed = false
-  session.setData((prev) => {
-    if (prev === null) return prev
-    let next: TData = prev
-    for (const input of inputs) {
-      next = session.applyChange(next, input, { onMiss: () => (missed = true) })
-    }
-    // Every input targets the same line, so a miss is all-or-nothing; keep
-    // the data exactly as it was rather than half an edit.
-    return missed ? prev : next
-  })
-  if (missed) return NO_TAG_EDIT
-  return session.changes.setTags(edit.cardName, edit.tags, edit.currentTags, edit.cardId)
-}
 
 /** Anything that can carry a tag set — an entry of any list type. */
 export type TaggedEntry = { tags?: readonly CardTag[] }

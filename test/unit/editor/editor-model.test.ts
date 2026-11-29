@@ -37,6 +37,7 @@ import {
   consolidateSetPrinting,
   consolidateSetSection,
   createAddChange,
+  createSetCategoriesChange,
   createSetLanguageChange,
   type ChangeEvent,
   type ChangeInput,
@@ -1210,6 +1211,59 @@ describe('recordTags', () => {
   })
 })
 
+describe('refused replays and per-line tag edits', () => {
+  test('a pending foil the deck reducer refuses on a line with no printing is reported and dropped', () => {
+    // The case a refused replay exists for: the set-printing that pinned the
+    // card is gone (undone, or never restored), so the set-finish that relied
+    // on it can no longer apply to the on-disk line.
+    const deck = deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 9 }] })
+    const setFoil = {
+      id: 'c-foil',
+      timestamp: 1,
+      action: 'set-finish',
+      cardName: 'Sol Ring',
+      cardId: 9,
+      finish: 'foil',
+    } as const satisfies ChangeEvent
+    const step = restoreSession(stateOf<DeckData>(deckLoad(deck), DECK), DECK, [setFoil])
+
+    expect(step.outcome).toEqual({
+      kind: 'restored',
+      restored: 0,
+      refused: [{ change: setFoil, reason: 'needs-printing' }],
+    })
+    expect(step.state.log.changes).toEqual([])
+    expect(step.state.data.sections[0]?.cards[0]?.finish).toBeUndefined()
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('a tag edit aimed at one of two same-name lines by its id leaves the other’s tags', () => {
+    const tx = createEditTransaction(
+      stateOf(
+        flatLoad(
+          flatEntries(
+            { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1, tags: ['old'] },
+            { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2, tags: ['old'] },
+          ),
+        ),
+        FLAT,
+      ),
+      FLAT,
+    )
+    tx.setTags({ cardName: 'Sol Ring', cardId: 1, tags: ['ramp'], currentTags: ['old'] })
+
+    expect(tx.changes.map((change) => change.action)).toEqual(['add-tag', 'remove-tag'])
+    expect(tx.data.map((entry) => [entry.cardId, entry.tags])).toEqual([
+      [1, ['ramp']],
+      [2, ['old']],
+    ])
+    // Setting the line's tags back cancels both pending events.
+    tx.setTags({ cardName: 'Sol Ring', cardId: 1, tags: ['old'], currentTags: ['ramp'] })
+    expect(tx.changes).toEqual([])
+    expect(tx.data.map((entry) => entry.tags)).toEqual([['old'], ['old']])
+  })
+})
+
 describe('importChanges', () => {
   test('re-targets ids, rebuilds the pool from the imported lines, and reports conflicts', () => {
     const step = importChanges(binderState(), FLAT, [
@@ -1256,6 +1310,59 @@ describe('importChanges', () => {
       ['Brainstorm', 3],
     ])
     expectModelInvariants(step.state, FLAT)
+  })
+
+  test('counts the loaded set-categories whose card has no line as dormant', () => {
+    const step = importChanges(binderState(), FLAT, [
+      createSetCategoriesChange('Sol Ring', ['Ramp']),
+      createSetCategoriesChange('Ghost Card', ['Burn']),
+      {
+        id: 'r',
+        timestamp: 1,
+        action: 'remove',
+        cardName: 'Lightning Bolt',
+        ...BOLT_PRINTING,
+        cardId: 1,
+      },
+      createSetCategoriesChange('Lightning Bolt', ['Burn']),
+    ])
+
+    // Ghost Card never had a line and Bolt's only line is removed: both of
+    // their category events are loaded, and neither is a pending change.
+    expect(step.outcome).toMatchObject({ kind: 'imported', loaded: 4, dormant: 2 })
+    expect(liveChangesOf(step.state, FLAT)).toHaveLength(2)
+    // Dormant, not dropped: every loaded event is in the pending list.
+    expect(changeCardNames(step.state.log.changes)).toEqual([
+      'Sol Ring',
+      'Ghost Card',
+      'Lightning Bolt',
+      'Lightning Bolt',
+    ])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('counts nothing dormant when every loaded event has its card', () => {
+    const step = importChanges(binderState(), FLAT, [
+      createSetCategoriesChange('Sol Ring', ['Ramp']),
+    ])
+    expect(step.outcome).toMatchObject({ kind: 'imported', loaded: 1, dormant: 0 })
+  })
+
+  test('matches a card’s category event by its folded name', () => {
+    const step = importChanges(binderState(), FLAT, [
+      createSetCategoriesChange('SOL RING', ['Ramp']),
+    ])
+    expect(step.outcome).toMatchObject({ kind: 'imported', loaded: 1, dormant: 0 })
+  })
+
+  test('a category event before the add that brings its card is not dormant', () => {
+    const step = importChanges(binderState(), FLAT, [
+      createSetCategoriesChange('Brainstorm', ['Draw']),
+      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 }),
+    ])
+    // Dormancy is read off the data the import leaves: Brainstorm has a line.
+    expect(step.outcome).toMatchObject({ kind: 'imported', loaded: 2, dormant: 0 })
+    expect(liveChangesOf(step.state, FLAT)).toHaveLength(2)
   })
 
   test('keeps the id an imported copy that merged onto a deck line carries', () => {

@@ -4,10 +4,12 @@ import type { Finish } from '../card/finish-condition'
 import type { LabelOverride } from '../card/card-labels'
 import type { CardTag } from '../card/card-tags'
 import type { CardLanguage } from '../card/card-language'
-import type { PrintingTuple } from '../changes/change-event'
 import { printingRetarget } from './printing-retarget'
 import type { CardContextInfo } from '../list-view/card-context'
-import type { ChangePrintingContext } from './editor-config'
+import type { ChangePrintingRequest, ListModelOps } from './editor-config'
+import type { EditTransaction } from './edit-transaction'
+import { sameDeckLines } from './same-lines'
+import { printingTupleOf } from './flat-model-ops'
 
 /**
  * Deck-specific helpers wiring a deck into the shared {@link useEditor} engine.
@@ -78,101 +80,50 @@ export function findDeckCardTags(
   return deck ? findDeckCard(deck, cardName, cardId)?.tags : undefined
 }
 
-/** Find a card's on-disk printing by card ID, for change-printing revert detection. */
-export function findOriginalDeckPrinting(
-  deck: DeckData | null,
-  cardId: number,
-): PrintingTuple | undefined {
-  if (!deck) return undefined
-  for (const section of deck.sections) {
-    const card = section.cards.find((c) => c.cardId === cardId)
-    if (card) {
-      return {
-        set: card.set,
-        collectorNumber: card.collectorNumber,
-        finish: card.finish,
-        condition: card.condition,
-      }
-    }
-  }
-  return undefined
-}
-
 /**
  * Apply a "change printing" action to a deck. When every copy changes, the entry
  * is retargeted in place (a single set-printing change). When only some copies
  * change, the entry's quantity is decreased and that many copies of the new
  * printing are added under a fresh card ID — logged as a quantity decrease plus
- * a new add, per the deck's quantity semantics.
+ * a new add, per the deck's quantity semantics. A refused step ends the run.
  */
-export function applyDeckChangePrinting(ctx: ChangePrintingContext<DeckData>): void {
-  const { target, count, options, tools, setData, original } = ctx
+export function applyDeckChangePrinting<TCardEntry>(
+  tx: EditTransaction<DeckData, TCardEntry>,
+  request: ChangePrintingRequest,
+): void {
+  const { target, count, options } = request
   const cardId = target.cardIds[0]
   if (cardId === undefined) return
 
   const retarget = printingRetarget(target, options, 'compare-condition')
   if (retarget === null) return
-  const { newPrinting, currentPrinting } = retarget
+  const { newPrinting } = retarget
 
   const total = target.quantity
   const n = Math.min(Math.max(count, 1), total)
 
   if (n >= total) {
-    const origPrinting = findOriginalDeckPrinting(original, cardId) ?? currentPrinting
-    tools.setPrinting(target.cardName, newPrinting, origPrinting, cardId)
-    setData((prev) =>
-      prev
-        ? ctx.applyChange(prev, {
-            action: 'set-printing',
-            cardName: target.cardName,
-            set: newPrinting.set,
-            collectorNumber: newPrinting.collectorNumber,
-            finish: newPrinting.finish,
-            condition: newPrinting.condition,
-            language: newPrinting.language,
-            cardId,
-          })
-        : prev,
-    )
+    tx.setPrinting(target.cardName, newPrinting, cardId)
     return
   }
 
   // Decrement the original entry by n, then add n copies of the new printing
-  // under a fresh card ID. The writes land in one flush, so the deck view repaints
-  // once, not 2n times.
-  // The split-off copies are the same cards in a new printing: they keep the
-  // line's label override and tags (labels and tags are deck merge identity, so
-  // a proxy split never lands as a real card, nor folds into one).
-  const labels = findDeckCardLabels(ctx.data, target.cardName, cardId)
-  const tags = findDeckCardTags(ctx.data, target.cardName, cardId)
-  // And in the line's own section: a Sideboard split stays in the Sideboard.
-  const section = ctx.data.sections.find((s) => s.cards.some((c) => c.cardId === cardId))?.name
+  // under a fresh card ID. The split-off copies are the same cards in a new
+  // printing: they keep the line's label override and tags (labels and tags
+  // are deck merge identity, so a proxy split never lands as a real card, nor
+  // folds into one), and the line's own section: a Sideboard split stays in
+  // the Sideboard.
+  const labels = findDeckCardLabels(tx.data, target.cardName, cardId)
+  const tags = findDeckCardTags(tx.data, target.cardName, cardId)
+  const section = findDeckCardSectionOf(tx.data, target.cardName, cardId)
   for (let i = 0; i < n; i++) {
-    tools.decrementCard(target.cardName, cardId, labels, tags)
-    setData((prev) =>
-      prev ? ctx.applyChange(prev, { action: 'remove', cardName: target.cardName, cardId }) : prev,
-    )
+    const removed = tx.removeCard(target.cardName, { cardId, labels, tags })
+    if (removed.kind === 'refused') return
   }
-  const newId = tools.allocateId()
+  const newId = tx.allocateId()
   for (let i = 0; i < n; i++) {
-    tools.addCard(target.cardName, { ...options, labels, tags, section, cardId: newId })
-    setData((prev) =>
-      prev
-        ? ctx.applyChange(prev, {
-            action: 'add',
-            cardName: target.cardName,
-            set: options.set,
-            collectorNumber: options.collectorNumber,
-            finish: options.finish,
-            condition: options.condition,
-            language: options.language,
-            labels,
-            tags,
-            section,
-            cardId: newId,
-          })
-        : prev,
-    )
+    const added = tx.addCard(target.cardName, { ...options, labels, tags, section, cardId: newId })
+    if (added.kind === 'refused') return
   }
 }
 
@@ -213,7 +164,65 @@ export function deckCountsBySection(deck: DeckData): Record<string, number> {
  * answers for the exact one.
  */
 export function findDeckCardSection(deck: DeckData, target: CardContextInfo): string | undefined {
-  const card = findDeckCard(deck, target.cardName, target.cardIds[0])
+  return findDeckCardSectionOf(deck, target.cardName, target.cardIds[0])
+}
+
+/** The section of the line {@link findDeckCard} finds; undefined when no line matches. */
+export function findDeckCardSectionOf(
+  deck: DeckData,
+  cardName: string,
+  cardId?: number,
+): string | undefined {
+  const card = findDeckCard(deck, cardName, cardId)
   if (card === undefined) return undefined
   return deck.sections.find((section) => section.cards.includes(card))?.name
+}
+
+/** Every line of the deck, section by section. */
+function deckLines(deck: DeckData): Card[] {
+  return deck.sections.flatMap((section) => section.cards)
+}
+
+/**
+ * The deck's half of the editor model's list-type ops: every reader the model
+ * needs off a deck; the deck controller supplies the reducer, the copy model,
+ * the id map and the merge probe.
+ */
+export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
+  cardNames: (deck) => deckLines(deck).map((card) => card.name),
+  namesWithId: (deck, cardId) =>
+    deckLines(deck)
+      .filter((card) => card.cardId === cardId)
+      .map((card) => card.name),
+  sameLines: sameDeckLines,
+  findCardId: findDeckCardId,
+  findFinish: findDeckFinish,
+  findLanguage: findDeckCardLanguage,
+  findPrinting: (deck, cardName, cardId) => printingTupleOf(findDeckCard(deck, cardName, cardId)),
+  findSection: findDeckCardSectionOf,
+  findLabels: findDeckCardLabels,
+  findTags: findDeckCardTags,
+  sectionsOf: (deck) => deck.sections.map((section) => section.name),
+  cardCountsBySection: deckCountsBySection,
+  renumberLine: (deck, from, to, cardName) => {
+    // The last line carrying `from` under `cardName`: the later claimant of a
+    // duplicated number is the one the save renumbered.
+    const sectionIndex = deck.sections.findLastIndex((section) =>
+      section.cards.some((card) => card.cardId === from && card.name === cardName),
+    )
+    const section = deck.sections[sectionIndex]
+    if (section === undefined) return deck
+    const cardIndex = section.cards.findLastIndex(
+      (card) => card.cardId === from && card.name === cardName,
+    )
+    const card = section.cards[cardIndex]
+    if (card === undefined) return deck
+    return {
+      ...deck,
+      sections: deck.sections.with(sectionIndex, {
+        ...section,
+        cards: section.cards.with(cardIndex, { ...card, cardId: to }),
+      }),
+    }
+  },
 }

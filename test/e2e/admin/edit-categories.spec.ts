@@ -172,6 +172,22 @@ test.describe('Deck Editor — card categories', () => {
     await expect(page.locator('.toast-stack')).toContainText('Sol Ring')
     await expect(page.locator('.toast-stack')).toContainText('bad JSON')
   })
+
+  test('a pruned name the deck still holds keeps its categories on screen', async ({ page }) => {
+    // The answer's prunes also name what the other lists a cross-list move
+    // rewrote pruned: Sol Ring is pruned elsewhere, and this deck still has it.
+    const saved = await captureSave(page, { prunedCategories: ['Sol Ring'] })
+
+    const study = await openEditCategories(page, tile(page, 'Rhystic Study'))
+    await study.locator('#categories-prompt-input').fill('Ramp')
+    await study.getByRole('button', { name: 'Save' }).click()
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saved()?.changes.length).toBe(1)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+
+    const ring = await openEditCategories(page, tile(page, 'Sol Ring'))
+    await expect(ring.locator('#categories-prompt-input')).toHaveValue('Ramp, Artifacts')
+  })
 })
 
 test.describe('Deck Editor — Manage categories', () => {

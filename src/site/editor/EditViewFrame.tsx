@@ -51,17 +51,23 @@ type EditViewFrameProps = {
    * returning the import outcome. Backs both restoring a saved session and the
    * Load Changes dialog.
    */
-  onImport: (changes: ChangeEvent[]) => ImportResult
+  onImport: (changes: readonly ChangeEvent[]) => ImportResult
   /**
    * Resume an in-memory edit session verbatim (no re-targeting). Used to restore a
    * list's pending edits when it is reopened after navigating away, preserving exact
    * card IDs — unlike {@link onImport}, which re-aims an externally-authored file.
    */
-  onRestore: (changes: ChangeEvent[]) => void
+  onRestore: (changes: readonly ChangeEvent[]) => void
   /** The editor's bulk-edit bundle, registered as the active session for cross-list removal. */
   bulkEdit: BulkEditBundle
-  /** The editor's live change list, mirrored into the in-memory session so edits survive navigation. */
-  changes: () => ChangeEvent[]
+  /** The editor's pending changes: what the export writes. */
+  changes: () => readonly ChangeEvent[]
+  /**
+   * The editor's whole pending list, dormant category events included,
+   * mirrored into the in-memory session and saved to the browser so a
+   * restore brings every edit back.
+   */
+  sessionChanges: () => readonly ChangeEvent[]
   /** Whether the editor has finished loading its data (so remembered edits can be re-targeted). */
   ready: () => boolean
   fileExports?: ListFileExport[]
@@ -88,7 +94,13 @@ type EditViewFrameProps = {
 type MountedList = { kind: ListType; slug: string; listName: string }
 
 /** The live edits the frame mirrors into its list's in-memory session. */
-type MirroredEdits = { list: MountedList; changes: ChangeEvent[] }
+type MirroredEdits = {
+  list: MountedList
+  /** The whole pending list, which a restore replays. */
+  changes: readonly ChangeEvent[]
+  /** The pending changes, which an export writes. */
+  live: readonly ChangeEvent[]
+}
 
 export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   const [view, setView] = createSignal<EditView>('edited')
@@ -186,11 +198,13 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   // in place; exiting edit mode clears every session (see app's exitEditMode).
   createEffect(
     (): MirroredEdits | null =>
-      props.ready() && !pendingImport() ? { list: mounted(), changes: props.changes() } : null,
+      props.ready() && !pendingImport()
+        ? { list: mounted(), changes: props.sessionChanges(), live: props.changes() }
+        : null,
     (mirrored) => {
       if (!mirrored) return
-      const { list, changes } = mirrored
-      rememberEditSession(list.kind, list.slug, list.listName, changes)
+      const { list, changes, live } = mirrored
+      rememberEditSession(list.kind, list.slug, list.listName, changes, live)
     },
   )
 
@@ -199,7 +213,8 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
     kind: props.kind,
     slug: props.slug,
     name: props.listName,
-    changes: props.changes(),
+    // A copy: the group is a bundle's list, which takes an array of its own.
+    changes: [...props.changes()],
   })
 
   /**
@@ -222,7 +237,10 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   }
 
   const handleSaveToBrowser = (): void => {
-    saveEditSession(currentGroup(), new Date().toISOString())
+    saveEditSession(
+      { ...currentGroup(), changes: [...props.sessionChanges()] },
+      new Date().toISOString(),
+    )
     setSavedExists(true)
   }
 

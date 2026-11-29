@@ -69,6 +69,14 @@ describe('the editor model’s import graph', () => {
   })
 
   test('the walk sees a forbidden import when there is one', () => {
-    expect(forbiddenReaches(['src/editor/useCardChanges.ts'])).not.toEqual([])
+    expect(forbiddenReaches(['src/editor/useEditor.ts'])).not.toEqual([])
+  })
+
+  test('the walk follows relative imports to a forbidden one', () => {
+    // `card-tags-edit.ts` imports no Solid module itself: it reaches one
+    // through `tags-prompt.ts`, which imports the prompt host.
+    expect(forbiddenReaches(['src/editor/card-tags-edit.ts'])).toContain(
+      'src/ui/prompt-host.ts → solid-js',
+    )
   })
 })
