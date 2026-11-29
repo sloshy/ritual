@@ -338,6 +338,10 @@ export const adminMeta = {
   'admin.totp.setupFailed': {
     description: 'Error when the server refused to begin two-factor enrollment.',
   },
+  'admin.totp.statusFailed': {
+    description:
+      'Shown in the Settings page\'s two-factor block when the server\'s answer to "is two-factor sign-in on?" could not be read; a Try again button follows it.',
+  },
   'admin.totp.startFailed': {
     description: 'Error when the request to begin two-factor enrollment never completed.',
   },

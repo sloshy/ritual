@@ -78,6 +78,12 @@ type SellModeServer = {
   puts: () => Partial<RitualConfig>[]
 }
 
+/** Options for {@link mockSellModeServer}. */
+type SellModeServerOptions = {
+  /** The server was started with `--sell-mode`: its status reports sell mode on whatever is stored. */
+  sellModeFlag?: boolean
+}
+
 /**
  * Stand in for a server whose stored `site.sellMode` starts at `initial`.
  *
@@ -86,7 +92,11 @@ type SellModeServer = {
  * `PUT /api/config` replaces `site` wholesale. That is what makes the save →
  * status re-read → surfaces flip chain observable at all.
  */
-async function mockSellModeServer(page: Page, initial: boolean): Promise<SellModeServer> {
+async function mockSellModeServer(
+  page: Page,
+  initial: boolean,
+  options: SellModeServerOptions = {},
+): Promise<SellModeServer> {
   let stored: RitualConfig = initial
     ? // The banned printing is a canary, not sell-mode data: it is a `site`
       // sibling the page's default seeding could never reproduce, so the
@@ -98,7 +108,9 @@ async function mockSellModeServer(page: Page, initial: boolean): Promise<SellMod
       }
     : MOCK_CONFIG
   const puts: Partial<RitualConfig>[] = []
-  await fulfillJson(page, '**/api/status', () => mockStatusResponse(stored.site?.sellMode === true))
+  await fulfillJson(page, '**/api/status', () =>
+    mockStatusResponse(options.sellModeFlag === true || stored.site?.sellMode === true),
+  )
   await fulfillJson(page, '**/api/config', (route: Route): ConfigResponse => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON() as Partial<RitualConfig>
@@ -187,5 +199,23 @@ test.describe('Admin Settings — the Offer sell mode checkbox', () => {
     await openAdminPage(page, 'Refresh Cache')
     await expect(page.locator('main button:has-text("Refresh Cache")')).toBeVisible()
     await expect(page.locator('.cache-card')).toHaveCount(0)
+  })
+
+  test('a server started with --sell-mode keeps the sell surfaces after an untick', async ({
+    page,
+  }) => {
+    // The effective value comes from the server's status, not from the config
+    // the page just saved: this server reports sell mode on whatever is stored.
+    const server = await mockSellModeServer(page, true, { sellModeFlag: true })
+    await mockBuylistApi(page)
+    await gotoAdminDashboard(page)
+
+    await openSettings(page)
+    await page.locator(SELL_CHECKBOX).uncheck()
+    await saveSettings(page)
+    expect(server.puts().at(-1)?.site).not.toHaveProperty('sellMode')
+
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveCount(1)
   })
 })

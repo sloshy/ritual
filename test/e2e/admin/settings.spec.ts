@@ -1,13 +1,20 @@
 import { test, expect } from '../helpers/test'
-import { type Route } from '@playwright/test'
+import { type Page, type Route } from '@playwright/test'
 import type { ConfigResponse } from '../../../src/admin/api/config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { fulfillJson } from '../helpers/fulfill'
+import { openAdminPage, openDeckWithCards } from '../helpers/editor-nav'
+import { apiMessage } from '../../../src/api/result'
+import { failFirst } from '../helpers/fail-first'
+import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
+import { offerLocales, PSEUDO_LOCALE, setLocale } from '../helpers/i18n'
+import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { mockConfigApi, mockStatusApi, mockTotpApi, MOCK_CONFIG } from '../helpers/mock-admin'
 
 type ConfigPutBody = {
   defaultLanguage?: string
+  defaultPriceSource?: string
   priceSources?: string[]
   defaultCategories?: string[]
   cacheSource?: string
@@ -42,8 +49,7 @@ test.describe('Settings Page', () => {
     await mockTotpApi(page)
     await mockStatusApi(page)
     await gotoAdminDashboard(page)
-    await page.locator('.admin-sidebar .admin-nav-item:has-text("Settings")').click()
-    await expect(page.locator('.section-heading')).toContainText('Settings')
+    await openAdminPage(page, 'Settings')
   })
 
   test('directory path inputs are pre-populated from config', async ({ page }) => {
@@ -155,8 +161,7 @@ test.describe('Settings Page', () => {
     }))
     await page.reload()
     // A reload resets the hash-routed SPA to the dashboard; navigate back.
-    await page.locator('.admin-sidebar .admin-nav-item:has-text("Settings")').click()
-    await expect(page.locator('.section-heading')).toContainText('Settings')
+    await openAdminPage(page, 'Settings')
 
     const main = page.locator('main')
     await expect(main.locator('input[name="cacheFeedUrl"]')).toHaveValue(
@@ -201,8 +206,7 @@ test.describe('Settings Page', () => {
         route.request().method() === 'GET' ? { ...MOCK_CONFIG, cacheDir: 'cache' } : MOCK_CONFIG,
     }))
     await page.reload()
-    await page.locator('.admin-sidebar .admin-nav-item:has-text("Settings")').click()
-    await expect(page.locator('.section-heading')).toContainText('Settings')
+    await openAdminPage(page, 'Settings')
 
     const input = page.locator('main input[name="cacheDir"]')
     await expect(input).toHaveValue('cache')
@@ -322,34 +326,66 @@ test.describe('Settings Page', () => {
     await expect(field).toHaveValue('Ramp, Board Wipes')
   })
 
-  test('Default Categories typed while a save is in flight survive the save landing', async ({
-    page,
-  }) => {
+  test('the form is locked while a save is in flight', async ({ page }) => {
     const main = page.locator('main')
     const field = main.locator('input[name="defaultCategories"]')
+    const decksDir = main.locator('input[name="decksDir"]')
+    const save = main.locator('button.btn-primary', { hasText: /^Sav/ })
     await expect(field).toHaveValue('Ramp, Draw, Removal')
 
-    // Hold the PUT until the field has been edited again.
-    let release: () => void = () => {}
-    const held = new Promise<void>((resolve) => (release = resolve))
-    await page.route('**/api/config', async (route) => {
-      if (route.request().method() !== 'PUT') return route.fallback()
-      await held
-      return route.fallback()
+    const put = await holdRoute(page, '**/api/config', { method: 'PUT' })
+    await field.fill('Ramp,Board  Wipes')
+    await save.click()
+    await put.arrived
+
+    // Nothing can be typed while the save is out, so nothing typed can be lost
+    // when it lands: every control is disabled, the two-factor block's too.
+    await expect(save).toHaveText('Saving...')
+    await expect(save).toBeDisabled()
+    await expect(field).toBeDisabled()
+    await expect(decksDir).toBeDisabled()
+    await expect(main.locator('button', { hasText: 'Set Up TOTP' })).toBeDisabled()
+
+    // The save also waits for the status re-read it asks for: the form stays
+    // locked, with no success line, until that has answered too.
+    const status = await holdRoute(page, '**/api/status')
+    put.release()
+    await status.arrived
+    await expect(save).toBeDisabled()
+    await expect(field).toBeDisabled()
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+
+    status.release()
+    await expect(main.locator('.alert-success')).toHaveText('Settings saved')
+    await expect(field).toBeEnabled()
+    await expect(decksDir).toBeEnabled()
+    await expect(save).toHaveText('Save Settings')
+  })
+
+  test('a refused save shows the server’s words and keeps the typed values', async ({ page }) => {
+    const main = page.locator('main')
+    const decksDir = main.locator('input[name="decksDir"]')
+    const save = main.locator('button.btn-primary', { hasText: /^Sav/ })
+    await failFirst(page, '**/api/config', {
+      method: 'PUT',
+      status: 400,
+      body: { success: false, ...apiMessage('admin.api.config.notString', { key: 'decksDir' }) },
     })
 
-    await field.fill('Ramp, Board Wipes')
-    const response = page.waitForResponse(
-      (res) => res.url().includes('/api/config') && res.request().method() === 'PUT',
-    )
-    await main.locator('button:has-text("Save")').click()
-    await field.fill('Ramp, Tokens,')
-    release()
-    await response
-    await expect(main.locator('.alert-success')).toBeVisible({ timeout: 5000 })
+    await decksDir.fill('my-decks')
+    await save.click()
 
-    // The newer draft keeps its typed spelling, trailing comma and all.
-    await expect(field).toHaveValue('Ramp, Tokens,')
+    await expect(main.locator('.alert-error')).toHaveText('"decksDir" must be a string')
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+    await expect(decksDir).toBeEnabled()
+    await expect(decksDir).toHaveValue('my-decks')
+    await expect(save).toHaveText('Save Settings')
+    await expect(save).toBeEnabled()
+
+    // The refusal does not stick: the next save goes through.
+    await save.click()
+    await expect(main.locator('.alert-success')).toHaveText('Settings saved')
+    await expect(main.locator('.alert-error')).toHaveCount(0)
   })
 
   test('editing public-site include and exclude lists persists to the config and shows success', async ({
@@ -414,6 +450,46 @@ test.describe('Settings Page', () => {
     expect(clearBody.site ?? {}).not.toHaveProperty('apiBaseUrl')
   })
 
+  test('typing a list one entry per line keeps the newline', async ({ page }) => {
+    const main = page.locator('main')
+    const proxies = main.locator('textarea[name="trustedProxies"]')
+    // Typed key by key, as a person does: the list is stored when the field is
+    // left, so the newline being typed is not normalised away under the cursor.
+    await proxies.click()
+    await proxies.pressSequentially('10.0.0.1\n10.0.0.2')
+    await expect(proxies).toHaveValue('10.0.0.1\n10.0.0.2')
+
+    const requestPromise = page.waitForRequest(
+      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
+    )
+    await main.locator('button:has-text("Save")').click()
+    const body = JSON.parse((await requestPromise).postData() ?? '{}') as ConfigPutBody
+    expect(body.admin?.trustedProxies).toEqual(['10.0.0.1', '10.0.0.2'])
+  })
+
+  test('the default price store saves the picked store, and Auto clears it', async ({ page }) => {
+    const main = page.locator('main')
+    const select = main.locator('select[name="defaultPriceSource"]')
+    await select.selectOption('cardkingdom')
+
+    const setRequest = page.waitForRequest(
+      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
+    )
+    await main.locator('button:has-text("Save")').click()
+    const setBody = JSON.parse((await setRequest).postData() ?? '{}') as ConfigPutBody
+    expect(setBody.defaultPriceSource).toBe('cardkingdom')
+    await expect(main.locator('.alert-success')).toHaveText('Settings saved')
+
+    // Auto is the empty option; the route reads an empty string as "clear".
+    await select.selectOption('')
+    const clearRequest = page.waitForRequest(
+      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
+    )
+    await main.locator('button:has-text("Save")').click()
+    const clearBody = JSON.parse((await clearRequest).postData() ?? '{}') as ConfigPutBody
+    expect(clearBody.defaultPriceSource).toBe('')
+  })
+
   test('picking a site theme persists site.theme, and picking default unsets it', async ({
     page,
   }) => {
@@ -464,8 +540,7 @@ test.describe('Settings Page — site key prefill', () => {
     await mockTotpApi(page)
     await mockStatusApi(page, true)
     await gotoAdminDashboard(page)
-    await page.locator('.admin-sidebar .admin-nav-item:has-text("Settings")').click()
-    await expect(page.locator('.section-heading')).toContainText('Settings')
+    await openAdminPage(page, 'Settings')
   })
 
   test('prefills stored banned printings with the set code uppercased', async ({ page }) => {
@@ -498,5 +573,254 @@ test.describe('Settings Page — site key prefill', () => {
 
   test('the update check checkbox reflects a stored updateCheck: false', async ({ page }) => {
     await expect(page.locator('main input[name="updateCheck"]')).not.toBeChecked()
+  })
+})
+
+test.describe('Settings Page — failed reads', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockConfigApi(page)
+    await mockTotpApi(page)
+    await mockStatusApi(page)
+    await gotoAdminDashboard(page)
+  })
+
+  test('a settings load that fails offers Try again under the heading', async ({ page }) => {
+    // Every read fails while the flag is up: the shell re-asks the same URL on
+    // navigation, so failing only the first request would race the page's own.
+    let failing = true
+    await page.route('**/api/config', async (route) => {
+      if (failing && route.request().method() === 'GET') {
+        await fulfillJsonRoute(route, { success: false }, 500)
+      } else await route.fallback()
+    })
+    await openAdminPage(page, 'Settings')
+
+    const failed = page.locator('main .section-heading + .load-failed')
+    const retry = failed.locator('button', { hasText: 'Try again' })
+    await expect(failed).toContainText('Failed to load config')
+    await expect(page.locator('main input[name="decksDir"]')).toHaveCount(0)
+
+    // A retry that fails again shows the failure again, with its button.
+    const reread = page.waitForResponse(
+      (res) => res.url().includes('/api/config') && res.request().method() === 'GET',
+    )
+    await retry.click()
+    await reread
+    await expect(failed).toContainText('Failed to load config')
+    await expect(retry).toBeVisible()
+    await expect(page.locator('main input[name="decksDir"]')).toHaveCount(0)
+
+    failing = false
+    await retry.click()
+    await expect(page.locator('main input[name="decksDir"]')).toHaveValue(MOCK_CONFIG.decksDir)
+    await expect(page.locator('main .load-failed')).toHaveCount(0)
+  })
+
+  test('a two-factor status that cannot be read is shown, not read as off', async ({ page }) => {
+    await failFirst(page, '**/api/totp/status')
+    await openAdminPage(page, 'Settings')
+
+    const main = page.locator('main')
+    await expect(main.locator('input[name="decksDir"]')).toHaveValue(MOCK_CONFIG.decksDir)
+    const failed = main.locator('h3:has-text("Two-Factor Authentication") + .load-failed')
+    await expect(failed).toContainText('Could not read the two-factor status')
+    await expect(main.locator('button', { hasText: 'Set Up TOTP' })).toHaveCount(0)
+
+    await failed.locator('button', { hasText: 'Try again' }).click()
+    await expect(main.locator('button', { hasText: 'Set Up TOTP' })).toBeEnabled()
+    await expect(main.locator('.load-failed')).toHaveCount(0)
+  })
+})
+
+test.describe('Settings Page — interface language', () => {
+  test('the select shows the stored locale when it is not the first offered', async ({ page }) => {
+    await offerLocales(page, ['en', PSEUDO_LOCALE])
+    // The interface stays English: the pin outranks the stored setting, which
+    // is what this select edits.
+    await setLocale(page, localeTag('en'))
+    await mockConfigApi(page, { uiLocale: PSEUDO_LOCALE })
+    await mockTotpApi(page)
+    await mockStatusApi(page)
+    await gotoAdminDashboard(page)
+    await openAdminPage(page, 'Settings')
+
+    const select = page.locator('main select[name="uiLocale"]')
+    await expect(select.locator('option')).toHaveCount(2)
+    await expect(select).toHaveValue(PSEUDO_LOCALE)
+  })
+})
+
+test.describe('Settings Page — a status re-read that fails', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockConfigApi(page)
+    await mockTotpApi(page)
+    // A server offering sell mode, so the sell surfaces have something to lose.
+    await mockStatusApi(page, true)
+    await gotoAdminDashboard(page)
+  })
+
+  test('a save whose status re-read fails keeps the app and its sell surfaces', async ({
+    page,
+  }) => {
+    // Registered after boot, so it fails the save's re-read, not the boot read.
+    const reads = await failFirst(page, '**/api/status')
+    await openAdminPage(page, 'Settings')
+    await page.locator('main button:has-text("Save")').click()
+
+    await expect(page.locator('main .alert-success')).toHaveText('Settings saved')
+    expect(reads.reads()).toBe(1)
+    await expect(page.locator('.admin-sidebar')).toBeVisible()
+
+    // The last status the server gave still stands: sell mode is still offered.
+    await openDeckWithCards(page, 'emberwild-aggro')
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveCount(1)
+  })
+})
+
+/** Handles on the two-factor routes {@link mockTotpServer} stands up. */
+type TotpServer = {
+  /** Whether the server has two-factor sign-in on. */
+  enabled: () => boolean
+}
+
+const TOTP_SECRET = 'JBSWY3DPEHPK3PXP'
+
+/**
+ * Stand in for the four two-factor routes, wired as the server has them:
+ * verifying a code turns two-factor on, disabling turns it off, and the status
+ * route reports the current state.
+ */
+async function mockTotpServer(page: Page, initiallyEnabled: boolean): Promise<TotpServer> {
+  let enabled = initiallyEnabled
+  await fulfillJson(page, '**/api/totp/status', () => ({ enabled }))
+  await fulfillJson(
+    page,
+    '**/api/totp/setup',
+    { success: true, secret: TOTP_SECRET, uri: `otpauth://totp/ritual?secret=${TOTP_SECRET}` },
+    { method: 'POST' },
+  )
+  await fulfillJson(
+    page,
+    '**/api/totp/verify-setup',
+    () => {
+      enabled = true
+      return { success: true, ...apiMessage('admin.api.totp.enabled') }
+    },
+    { method: 'POST' },
+  )
+  await fulfillJson(
+    page,
+    '**/api/totp/disable',
+    () => {
+      enabled = false
+      return { success: true, ...apiMessage('admin.api.totp.disabled') }
+    },
+    { method: 'POST' },
+  )
+  return { enabled: () => enabled }
+}
+
+test.describe('Settings Page — two-factor sign-in', () => {
+  const block = (page: Page) => ({
+    error: page.locator('main h3:has-text("Two-Factor Authentication") + .alert-error'),
+    success: page.locator('main h3:has-text("Two-Factor Authentication") + .alert-success'),
+    on: page.locator('main .totp-status'),
+    setUp: page.locator('main button', { hasText: 'Set Up TOTP' }),
+    code: page.locator('main .totp-verify-row input'),
+    verify: page.locator('main .totp-verify-row button'),
+    disable: page.locator('main button.btn-danger'),
+  })
+
+  const open = async (page: Page, enabled: boolean): Promise<TotpServer> => {
+    await mockConfigApi(page)
+    await mockStatusApi(page)
+    const server = await mockTotpServer(page, enabled)
+    await gotoAdminDashboard(page)
+    await openAdminPage(page, 'Settings')
+    return server
+  }
+
+  test('setting up shows the secret; a held verify locks the code and lands enabled', async ({
+    page,
+  }) => {
+    const server = await open(page, false)
+    const totp = block(page)
+
+    await totp.setUp.click()
+    await expect(page.locator('main .code-display')).toHaveText(TOTP_SECRET)
+
+    await totp.code.fill('123456')
+    const verify = await holdRoute(page, '**/api/totp/verify-setup')
+    await totp.verify.click()
+    await verify.arrived
+    await expect(totp.code).toBeDisabled()
+    await expect(totp.verify).toBeDisabled()
+    await expect(totp.verify).toHaveText('Verifying...')
+
+    verify.release()
+    await expect(totp.success).toHaveText(
+      'TOTP enabled successfully. You will need to enter a code on next login.',
+    )
+    // The enabled state lands with the success line, not after it.
+    expect(await totp.on.count()).toBe(1)
+    await expect(totp.on).toHaveText('✓ TOTP is enabled')
+    expect(server.enabled()).toBe(true)
+  })
+
+  test('a refused code shows the server’s words and keeps the setup and the code', async ({
+    page,
+  }) => {
+    await open(page, false)
+    const totp = block(page)
+    await failFirst(page, '**/api/totp/verify-setup', {
+      method: 'POST',
+      status: 400,
+      body: { success: false, ...apiMessage('admin.api.totp.codeInvalid') },
+    })
+
+    await totp.setUp.click()
+    await totp.code.fill('654321')
+    await totp.verify.click()
+
+    await expect(totp.error).toHaveText(
+      'Invalid TOTP code. Check your authenticator app and try again.',
+    )
+    await expect(page.locator('main .totp-setup')).toBeVisible()
+    await expect(totp.code).toHaveValue('654321')
+    await expect(totp.code).toBeEnabled()
+    await expect(totp.on).toHaveCount(0)
+  })
+
+  test('a held disable shows Disabling…, then lands off', async ({ page }) => {
+    const server = await open(page, true)
+    const totp = block(page)
+    await expect(totp.on).toBeVisible()
+
+    const disable = await holdRoute(page, '**/api/totp/disable')
+    await totp.disable.click()
+    await disable.arrived
+    await expect(totp.disable).toHaveText('Disabling...')
+    await expect(totp.disable).toBeDisabled()
+
+    disable.release()
+    await expect(totp.success).toHaveText('TOTP disabled')
+    await expect(totp.setUp).toBeEnabled()
+    expect(server.enabled()).toBe(false)
+  })
+
+  test('a refused disable keeps two-factor on', async ({ page }) => {
+    await open(page, true)
+    const totp = block(page)
+    await failFirst(page, '**/api/totp/disable', {
+      method: 'POST',
+      status: 400,
+      body: { success: false, ...apiMessage('admin.api.totp.notEnabled') },
+    })
+
+    await totp.disable.click()
+    await expect(totp.error).toHaveText('TOTP is not enabled')
+    await expect(totp.on).toBeVisible()
+    await expect(totp.disable).toBeEnabled()
+    await expect(totp.setUp).toHaveCount(0)
   })
 })

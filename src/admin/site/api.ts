@@ -169,6 +169,11 @@ function isTotpSetupData(body: unknown): body is TotpSetupData {
   )
 }
 
+/** The body of `GET /api/totp/status`, with a boolean `enabled`. */
+function isTotpStatusResponse(body: unknown): body is TotpStatusResponse {
+  return isRecord(body) && typeof body.enabled === 'boolean'
+}
+
 /** The refusal key `GET /api/buylist/status` answers with when no feed was downloaded yet. */
 const NO_FEED_KEY = 'domain.cache.cardKingdom.missingApiAdvice'
 
@@ -193,7 +198,7 @@ const STATUS_FIELDS = {
  * an error envelope (or a server ahead of or behind this bundle) masquerade as a
  * status, with `sellMode` reading as `undefined`.
  */
-export function isStatusResponse(value: unknown): value is StatusResponse {
+function isStatusResponse(value: unknown): value is StatusResponse {
   if (!isRecord(value)) return false
   return Object.entries(STATUS_FIELDS).every(([field, check]) => check(value[field]))
 }
@@ -328,10 +333,13 @@ export async function saveCardArt(
 
 // ── TOTP ─────────────────────────────────────────────────────────────
 
-/** `GET /api/totp/status`: whether sign-in asks for a second factor. */
+/** `GET /api/totp/status`: whether sign-in asks for a second factor. Throws when the body has no boolean `enabled`. */
 export async function totpStatus(): Promise<boolean> {
-  const body = await adminGet<TotpStatusResponse>('/api/totp/status')
-  return body.enabled === true
+  const body = await adminGet('/api/totp/status', {
+    fallback: apiMessage('admin.totp.statusFailed'),
+    accept: isTotpStatusResponse,
+  })
+  return body.enabled
 }
 
 /** `POST /api/totp/setup`: a new secret to confirm. Throws when the body lacks the secret or its URI. */

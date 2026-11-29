@@ -212,6 +212,8 @@ release changes a file format or a generated file, it ships the change as a
   configuration cannot be read, the page says so and offers Try again.
 - Site: a combined view's title and toolbar now appear with its cards, instead of above a spinner
   while the lists load.
+- Admin, Settings: the form is locked while its save is in flight, so nothing can be edited until
+  the save has answered.
 
 ### Fixed
 
@@ -265,6 +267,12 @@ release changes a file format or a generated file, it ships the change as a
 - Admin, Change History: picking another list while one is loading can no longer show the first
   list's history under the second; the edit controls lock while a save is in flight and the page
   shows what was stored.
+- Admin, Settings: a settings load that fails offers Try again instead of waiting forever; a
+  two-factor status that cannot be read is reported instead of reading as off.
+- Admin, Settings: typing into the list fields (trusted proxies, the IP and user-agent lists, the
+  public-site lists, banned printings), the API base URL and the number fields no longer erases a
+  newline or space as it is typed or snaps a cleared number back to its default; each field
+  stores its value when you leave it.
 - Admin, Move Cards: saving no longer flashes a loading message; a list that fails to load offers
   Try again; the queue is locked while a save is in flight, so a move changed during the save can
   no longer be left behind. A collection card with no finish token is priced at its printing's

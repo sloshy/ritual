@@ -147,14 +147,21 @@ describe('listsOfType', () => {
 })
 
 describe('totp', () => {
-  test.each<[unknown, boolean]>([
-    [true, true],
-    [false, false],
-    ['true', false],
-    [undefined, false],
-  ])('totpStatus reads enabled %p as %p', async (enabled, expected) => {
+  test.each<[boolean]>([[true], [false]])('totpStatus reads enabled %p', async (enabled) => {
     serveJson({ enabled })
-    expect(await api.totpStatus()).toBe(expected)
+    expect(await api.totpStatus()).toBe(enabled)
+  })
+
+  // A body that does not say whether TOTP is on is not "off": reading it as
+  // off would offer setup on a server that already asks for a code.
+  test.each<[string, Record<string, unknown>]>([
+    ['no enabled', {}],
+    ['a string enabled', { enabled: 'true' }],
+  ])('totpStatus throws for a body with %s', async (_label, body) => {
+    serveJson(body)
+    const error = await apiRejection(api.totpStatus())
+    expect(error.syncMessage.messageKey).toBe('admin.totp.statusFailed')
+    expect(error.status).toBe(200)
   })
 
   test('totpSetup returns the secret and its URI', async () => {

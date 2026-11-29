@@ -7,13 +7,13 @@
  * root, so threading it as a prop would touch every page in between to serve
  * two leaves.
  *
- * Primed at app boot and re-asked whenever the Settings page saves
- * `site.sellMode`, so the toggle takes effect with no reload: the server gates
- * its sell routes on a per-request config read, so a saved change is live on
- * the very next request and the UI has to follow it. The refresh asks the
- * server rather than reading the config the page just saved because only the
- * server can compute the *effective* value — a run started with `--sell-mode`
- * stays enabled whatever the stored key says.
+ * Fed by the app root from the session's `GET /api/status`, which the Settings
+ * page re-reads after every save, so the toggle takes effect with no reload: the
+ * server gates its sell routes on a per-request config read, so a saved change
+ * is live on the very next request and the UI has to follow it. The value comes
+ * from the server rather than from the config the page just saved because only
+ * the server can compute the *effective* value — a run started with
+ * `--sell-mode` stays enabled whatever the stored key says.
  *
  * Defaults to `false`, which is also the safe pre-boot answer: the sell and
  * buylist routes 404 when the server has sell mode off, so a surface rendered
@@ -23,7 +23,6 @@
 import { createSignal, type Accessor } from 'solid-js'
 import { resetBuylistQuotes } from '../../list-view/buylist-quotes'
 import { setSellModeActive } from '../../list-view/sell-mode'
-import { fetchStatus } from './status-api'
 
 // Named apart from the setter's parameter below so neither shadows the other.
 const [offered, setOffered] = createSignal(false)
@@ -49,16 +48,4 @@ export function setSellModeEnabled(enabled: boolean): void {
     setSellModeActive(false)
     resetBuylistQuotes()
   }
-}
-
-/**
- * Re-ask `GET /api/status` and apply the effective sell mode it reports.
- *
- * A failed request leaves the flag exactly as it was: every sell surface is
- * already consistent with the last answer the server gave, and flipping them on
- * a transient network failure would be a worse guess than the one on screen.
- */
-export async function refreshSellModeEnabled(): Promise<void> {
-  const status = await fetchStatus()
-  if (status) setSellModeEnabled(status.sellMode)
 }

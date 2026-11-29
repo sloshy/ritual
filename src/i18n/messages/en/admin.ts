@@ -93,6 +93,7 @@ export const adminMessages = {
 
   // ── TOTP enrollment (Settings) ────────────────────────────────────────
   'admin.totp.setupFailed': 'Setup failed',
+  'admin.totp.statusFailed': 'Could not read the two-factor status',
   'admin.totp.startFailed': 'Failed to start TOTP setup',
   'admin.totp.enabled': 'TOTP enabled successfully. You will need to enter a code on next login.',
   'admin.totp.verifyFailed': 'Verification failed',

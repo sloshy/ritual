@@ -12,10 +12,16 @@ import {
   type SourceAccessor,
 } from 'solid-js'
 import type { StatusResponse } from '../api/status'
+import { keepingLast } from '../../ui/keeping-last'
 import * as api from './api'
 
 export type AdminSession = {
-  /** The server's pre-session status. Async; settled below the boot boundary. `reloaded(session.status)` after a change that can move it. */
+  /**
+   * The server's pre-session status. Async; settled below the boot boundary.
+   * `reloaded(session.status)` after a change that can move it. Only the first
+   * load can fail (into the boot boundary): a failed re-ask keeps the last
+   * status, so the signed-in shell stays up.
+   */
   status: SourceAccessor<StatusResponse>
   /** Whether there is a session. Pends until the probe answers, unless a sign-in or sign-out has decided it. */
   signedIn: Accessor<boolean>
@@ -31,7 +37,7 @@ export type AdminSession = {
  * must not undo it.
  */
 export function createAdminSession(): AdminSession {
-  const status = createMemo(() => api.status())
+  const status = createMemo(keepingLast(() => api.status()))
   const probed = createMemo(() => api.hasSession())
   const [decided, setDecided] = createSignal<boolean | undefined>(undefined)
   return {
