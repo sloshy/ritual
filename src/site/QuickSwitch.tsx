@@ -1,35 +1,40 @@
-import type { Component, Accessor } from 'solid-js'
-import { createSignal, createMemo, createEffect, onSettled, For, Show, useContext } from 'solid-js'
-import type {
-  DeckSummary,
-  CollectionSummary,
-  WantedListSummary,
-  ListDetail,
-} from '../list/site-data'
-import type { PriceCurrency } from '../pricing/price-currency'
-import { activeStore, pricesEnabled } from '../list-view/price-view'
+import type { Component } from 'solid-js'
+import {
+  createDeferred,
+  createEffect,
+  createMemo,
+  createSignal,
+  isPending,
+  onSettled,
+  For,
+  Match,
+  Show,
+  Switch,
+  useContext,
+} from 'solid-js'
+import { activeCurrency, activeStore, pricesEnabled } from '../list-view/price-view'
 import { TotalPrice } from './TotalPrice'
 import { resolveCardThumbnailUrl } from '../card/image-sources'
 import { scoreMatch } from './quick-switch-search'
 import type { CardCandidate } from './quick-switch-candidates'
 import { buildCandidates, cardNameKey, totalQuantityByName } from './quick-switch-candidates'
-import { fetchJson } from '../list-view/fetch-json'
-import { detailUrl, type DataConnection } from '../list-view/api-base'
+import { fetchListDetails } from '../list-view/list-detail'
+import { SessionCacheContext } from '../list-view/session-cache'
 import { SiteBackendContext } from './site-backend'
+import { SiteDataContext } from './site-data'
 import {
   getSummaryEstimatedPriceCount,
   getSummaryMissingPriceCount,
   getSummaryTotalPrice,
 } from '../pricing/price-summary'
 import { getDeckCountLabel } from '../list/deck-format'
-import { listHref, listRefKey } from '../list-view/combined-list'
+import { listHref, type LoadedListDetail } from '../list-view/combined-list'
 import type { MessageKey } from '../i18n/messages/en'
 import { useI18n } from '../ui/i18n'
 import { KeyChips, type KeyHint } from '../ui/KeyHints'
 import type { TranslateFn } from '../i18n/t'
 import { printingLabel } from '../card/card-line-tail'
-
-type ListKind = 'deck' | 'collection' | 'wanted'
+import type { ListType } from '../list/list-type'
 
 /** The footer's keyboard affordances; key names stay English (owner decision). */
 const QUICK_SWITCH_KEYS: readonly KeyHint[] = [
@@ -40,7 +45,9 @@ const QUICK_SWITCH_KEYS: readonly KeyHint[] = [
 
 type ListEntry = {
   kind: 'list'
-  listKind: ListKind
+  /** The row's identity in the results, stable while the query changes. */
+  key: string
+  listKind: ListType
   href: string
   image: string
   name: string
@@ -55,6 +62,8 @@ type ListEntry = {
 
 type CommanderEntry = {
   kind: 'commander'
+  /** The row's identity in the results, stable while the query changes. */
+  key: string
   href: string
   image: string
   commanderName: string
@@ -63,10 +72,12 @@ type CommanderEntry = {
 
 type CardEntry = {
   kind: 'card'
+  /** The row's identity in the results, stable while the query changes. */
+  key: string
   href: string
   image: string
   cardName: string
-  parentKind: ListKind
+  parentKind: ListType
   parentName: string
   /** Total copies of this card in the parent list, across all its printings. */
   quantity: number
@@ -74,11 +85,13 @@ type CardEntry = {
 
 type PrintingEntry = {
   kind: 'printing'
+  /** The row's identity in the results, stable while the query changes. */
+  key: string
   href: string
   image: string
   setCollectorDisplay: string
   cardName?: string
-  parentKind: ListKind
+  parentKind: ListType
   parentName: string
   /** Copies of this exact printing in the parent list. */
   quantity: number
@@ -89,12 +102,29 @@ type QuickSwitchEntry = ListEntry | CommanderEntry | CardEntry | PrintingEntry
 type Scored<T> = { entry: T; score: number }
 
 type LoadedDetail = {
-  kind: ListKind
+  kind: ListType
   slug: string
   listName: string
   candidates: readonly CardCandidate[]
   /** Total copies per `cardNameKey` — fixed once the detail loads, so the keystroke path never rebuilds it. */
   totalsByName: ReadonlyMap<string, number>
+}
+
+/**
+ * No list details: before the dialog is first opened, while the first download
+ * is out, on a site with no lists, and when the download fails as a whole.
+ */
+const NO_DETAILS: readonly LoadedDetail[] = Object.freeze([])
+
+function toLoadedDetail(loaded: LoadedListDetail): LoadedDetail {
+  const candidates = buildCandidates(loaded.detail)
+  return {
+    kind: loaded.kind,
+    slug: loaded.ref.slug,
+    listName: loaded.name,
+    candidates,
+    totalsByName: totalQuantityByName(candidates),
+  }
 }
 
 function topScored<T>(items: Scored<T>[], limit: number): T[] {
@@ -105,11 +135,6 @@ function topScored<T>(items: Scored<T>[], limit: number): T[] {
 interface QuickSwitchProps {
   open: boolean
   onClose: () => void
-  decks: Accessor<DeckSummary[] | null>
-  collections: Accessor<CollectionSummary[] | null>
-  wantedLists: Accessor<WantedListSummary[] | null>
-  currency: Accessor<PriceCurrency>
-  useScryfallImgUrls: Accessor<boolean>
 }
 
 /**
@@ -117,10 +142,9 @@ interface QuickSwitchProps {
  * found in — both as message *keys*, since these tables are built once at
  * import and would otherwise pin the dialog to the boot-time language.
  *
- * The subtitle used to be `in ${noun} "${name}"` off a table of bare nouns.
- * Splicing a noun into a preposition phrase does not survive translation (the
- * preposition, the article and the noun's case all move together), so each list
- * kind now carries its whole sentence.
+ * Each list kind carries its whole sentence: a noun spliced into a preposition
+ * phrase does not survive translation (the preposition, the article and the
+ * noun's case all move together).
  */
 const KIND_LABEL = {
   deck: 'site.quickSwitch.kindDeck',
@@ -129,13 +153,13 @@ const KIND_LABEL = {
   commander: 'site.quickSwitch.kindCommander',
   card: 'site.quickSwitch.kindCard',
   printing: 'site.quickSwitch.kindPrinting',
-} as const satisfies Record<ListKind | 'commander' | 'card' | 'printing', MessageKey>
+} as const satisfies Record<ListType | 'commander' | 'card' | 'printing', MessageKey>
 
 const KIND_PARENT_MESSAGE = {
   deck: 'site.quickSwitch.inDeck',
   collection: 'site.quickSwitch.inCollection',
   wanted: 'site.quickSwitch.inWanted',
-} as const satisfies Record<ListKind, MessageKey>
+} as const satisfies Record<ListType, MessageKey>
 
 const MAX_LIST_RESULTS = 8
 const MAX_COMMANDER_RESULTS = 6
@@ -162,50 +186,132 @@ function entrySubtitle(entry: QuickSwitchEntry, t: TranslateFn): string | undefi
   return t(KIND_PARENT_MESSAGE[entry.parentKind], { name: entry.parentName })
 }
 
+type QuickSwitchRowProps = {
+  entry: QuickSwitchEntry
+  /** Whether the row is the highlighted one. */
+  active: boolean
+  onHover: () => void
+  onPick: () => void
+}
+
+function asListEntry(entry: QuickSwitchEntry): ListEntry | undefined {
+  return entry.kind === 'list' ? entry : undefined
+}
+
+function asCountedEntry(entry: QuickSwitchEntry): CardEntry | PrintingEntry | undefined {
+  return entry.kind === 'card' || entry.kind === 'printing' ? entry : undefined
+}
+
+/** The card name beside a printing row's set and number, when it has one. */
+function printingCardName(entry: QuickSwitchEntry): string | undefined {
+  return entry.kind === 'printing' ? entry.cardName : undefined
+}
+
+/** One result row. */
+const QuickSwitchRow: Component<QuickSwitchRowProps> = (props) => {
+  const { t } = useI18n()
+  return (
+    <button
+      type="button"
+      class={['quick-switch-row', { 'quick-switch-row-active': props.active }]}
+      onMouseEnter={() => props.onHover()}
+      onClick={() => props.onPick()}
+    >
+      <div class="quick-switch-thumb">
+        <Show when={props.entry.image} fallback={<div class="quick-switch-thumb-empty" />}>
+          {(image) => <img src={image()} alt="" loading="lazy" />}
+        </Show>
+      </div>
+      <div class="quick-switch-row-main">
+        <div class="quick-switch-row-title">
+          <span class="quick-switch-row-kind">{entryKindLabel(props.entry, t)}</span>
+          <span class="quick-switch-row-name">{entryPrimary(props.entry)}</span>
+          <Show when={printingCardName(props.entry)}>
+            {(cardName) => <span class="quick-switch-row-name-aux">{cardName()}</span>}
+          </Show>
+        </div>
+        {/* Called inside JSX (not hoisted to a const) so the locale read inside
+            stays inside a render effect and the row relabels on a language switch. */}
+        <Show when={entrySubtitle(props.entry, t)}>
+          {(subtitle) => <div class="quick-switch-row-subtitle">{subtitle()}</div>}
+        </Show>
+      </div>
+      <Switch>
+        <Match when={asListEntry(props.entry)}>
+          {(list) => (
+            <div class="quick-switch-row-meta">
+              <span class="quick-switch-row-count">
+                <span>{list().label}</span>
+                <Show when={list().labelSuffix}>
+                  {(suffix) => <span class="quick-switch-row-count-suffix">{suffix()}</span>}
+                </Show>
+              </span>
+              <Show when={pricesEnabled()}>
+                <span class="quick-switch-row-price">
+                  <TotalPrice
+                    amount={list().total}
+                    currency={activeCurrency()}
+                    missing={list().missing}
+                    estimated={list().estimated}
+                  />
+                </span>
+              </Show>
+            </div>
+          )}
+        </Match>
+        <Match when={asCountedEntry(props.entry)}>
+          {(counted) => (
+            <div class="quick-switch-row-meta">
+              <span class="quick-switch-row-qty">
+                {t('site.quickSwitch.quantity', { count: counted().quantity })}
+              </span>
+            </div>
+          )}
+        </Match>
+      </Switch>
+    </button>
+  )
+}
+
 export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   const { t, locale } = useI18n()
+  const site = useContext(SiteDataContext)
   const backend = useContext(SiteBackendContext)
+  const sessionCache = useContext(SessionCacheContext)
+  const opened = createMemo(() => props.open)
   // Opening the dialog starts a fresh query.
-  const [query, setQuery] = createSignal<string>((prev) => (props.open ? '' : (prev ?? '')))
-  const [details, setDetails] = createSignal<LoadedDetail[]>([])
+  const [query, setQuery] = createSignal<string>((prev) => (opened() ? '' : (prev ?? '')))
   let inputEl: HTMLInputElement | undefined
   let listEl: HTMLDivElement | undefined
-  let detailFetchStarted = false
 
-  const fetchDetailFor = async (
-    connection: DataConnection,
-    kind: ListKind,
-    slug: string,
-    listName: string,
-  ): Promise<LoadedDetail | null> => {
-    try {
-      const data = await fetchJson<ListDetail>(detailUrl(connection.base, kind, slug))
-      const candidates = buildCandidates(data)
-      return { kind, slug, listName, candidates, totalsByName: totalQuantityByName(candidates) }
-    } catch (e) {
-      console.error(
-        t('site.quickSwitch.loadFailedLog', { list: listRefKey({ type: kind, slug }) }),
-        e,
+  // The lists' details download the first time the dialog opens, and again
+  // when the site's lists or the connection change. Deferred, so opening the
+  // dialog is never held: list and commander rows are searchable at once, card
+  // and printing rows join when the details land. The loader cannot reject (a
+  // deferred source must not): `fetchListDetails` without an abort signal logs
+  // and skips a list that fails, and the chain ends in a catch that answers none.
+  // The component is constructed closed, so the source answers its construction
+  // pass synchronously (`NO_DETAILS`): that is what makes `isPending` report the
+  // first download.
+  const everOpened = createMemo((prev: boolean = false) => prev || opened())
+  const details = createDeferred(
+    (): readonly LoadedDetail[] | Promise<readonly LoadedDetail[]> => {
+      const connection = backend.connection()
+      const lists = site.lists()
+      if (!everOpened() || lists.length === 0) return NO_DETAILS
+      return (
+        fetchListDetails(connection, sessionCache, lists)
+          .then((load) => load.lists.map(toLoadedDetail))
+          // Anything the shared loader or the indexing throws; the loader itself
+          // skips a list that fails.
+          .catch((error: unknown) => {
+            console.error(error)
+            return NO_DETAILS
+          })
       )
-      return null
-    }
-  }
-
-  const loadAllDetails = async (
-    connection: DataConnection,
-    decks: DeckSummary[],
-    collections: CollectionSummary[],
-    wantedLists: WantedListSummary[],
-  ): Promise<void> => {
-    const tasks: Promise<LoadedDetail | null>[] = []
-    for (const d of decks) tasks.push(fetchDetailFor(connection, 'deck', d.slug, d.name))
-    for (const c of collections) {
-      tasks.push(fetchDetailFor(connection, 'collection', c.slug, c.name))
-    }
-    for (const w of wantedLists) tasks.push(fetchDetailFor(connection, 'wanted', w.slug, w.name))
-    const results = await Promise.all(tasks)
-    setDetails(results.filter((r): r is LoadedDetail => r !== null))
-  }
+    },
+    { loadingValue: NO_DETAILS },
+  )
 
   const listEntries = createMemo<ListEntry[]>(() => {
     const source = activeStore()
@@ -213,12 +319,14 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
     // so this memo tracks the locale and re-derives every row on a switch.
     locale()
     const out: ListEntry[] = []
-    for (const d of props.decks() ?? []) {
+    for (const d of site.decks()) {
       const countLabel = getDeckCountLabel(d.format, d.cardCount)
+      const href = listHref('deck', d.slug)
       out.push({
         kind: 'list',
+        key: `list:${href}`,
         listKind: 'deck',
-        href: listHref('deck', d.slug),
+        href,
         image: d.featuredCardImage || '',
         name: d.name,
         subtitle: d.commander ? t('site.index.commander', { name: d.commander }) : undefined,
@@ -229,11 +337,13 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
         estimated: getSummaryEstimatedPriceCount(d, source) > 0,
       })
     }
-    for (const c of props.collections() ?? []) {
+    for (const c of site.collections()) {
+      const href = listHref('collection', c.slug)
       out.push({
         kind: 'list',
+        key: `list:${href}`,
         listKind: 'collection',
-        href: listHref('collection', c.slug),
+        href,
         image: c.featuredCardImage || '',
         name: c.name,
         label: t('domain.count.cards', { count: c.cardCount }),
@@ -242,11 +352,13 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
         estimated: false,
       })
     }
-    for (const w of props.wantedLists() ?? []) {
+    for (const w of site.wantedLists()) {
+      const href = listHref('wanted', w.slug)
       out.push({
         kind: 'list',
+        key: `list:${href}`,
         listKind: 'wanted',
-        href: listHref('wanted', w.slug),
+        href,
         image: w.featuredCardImage || '',
         name: w.name,
         label: t('domain.count.cards', { count: w.cardCount }),
@@ -260,14 +372,16 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
 
   const findCommanderMatches = (q: string): CommanderEntry[] => {
     const scored: Scored<CommanderEntry>[] = []
-    for (const d of props.decks() ?? []) {
+    for (const d of site.decks()) {
       if (!d.commander) continue
       const score = scoreMatch(d.commander, q)
       if (score < 0) continue
+      const href = listHref('deck', d.slug)
       scored.push({
         entry: {
           kind: 'commander',
-          href: listHref('deck', d.slug),
+          key: `commander:${href}`,
+          href,
           image: d.featuredCardImage || '',
           commanderName: d.commander,
           deckName: d.name,
@@ -280,7 +394,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
 
   const findCardMatches = (q: string): CardEntry[] => {
     const scored: Scored<CardEntry>[] = []
-    const useScryfall = props.useScryfallImgUrls()
+    const useScryfall = site.useScryfallImgUrls()
     for (const detail of details()) {
       // A card belongs in the "Card" results once per list, regardless of how
       // many printings of it the list's card map holds. Distinct printings are
@@ -294,10 +408,12 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
         const score = scoreMatch(cand.cardName, q)
         if (score < 0) continue
         const image = resolveCardThumbnailUrl(cand.card, useScryfall) ?? ''
+        const href = listHref(detail.kind, detail.slug)
         scored.push({
           entry: {
             kind: 'card',
-            href: listHref(detail.kind, detail.slug),
+            key: `card:${href}:${nameKey}`,
+            href,
             image,
             cardName: cand.cardName,
             parentKind: detail.kind,
@@ -315,17 +431,19 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
 
   const findPrintingMatches = (q: string): PrintingEntry[] => {
     const scored: Scored<PrintingEntry>[] = []
-    const useScryfall = props.useScryfallImgUrls()
+    const useScryfall = site.useScryfallImgUrls()
     for (const detail of details()) {
       for (const cand of detail.candidates) {
         if (!cand.setCollectorKey || !cand.printing) continue
         const score = scoreMatch(cand.setCollectorKey, q)
         if (score < 0) continue
         const image = resolveCardThumbnailUrl(cand.card, useScryfall) ?? ''
+        const href = listHref(detail.kind, detail.slug)
         scored.push({
           entry: {
             kind: 'printing',
-            href: listHref(detail.kind, detail.slug),
+            key: `printing:${href}:${cand.setCollectorKey}`,
+            href,
             image,
             // Display re-cases only the set half; the folded key is for matching.
             setCollectorDisplay: printingLabel(cand.printing.set, cand.printing.collectorNumber),
@@ -365,27 +483,14 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   // Opening the dialog highlights the top row, and a result list that shrinks
   // past the highlighted row moves it back there.
   const [activeIndex, setActiveIndex] = createSignal<number>((prev) => {
-    if (!props.open) return 0
+    if (!opened()) return 0
     const index = prev ?? 0
     return index >= filtered().length ? 0 : index
   })
 
-  createEffect(
-    () => props.open,
-    (isOpen) => {
-      if (!isOpen) return
-      inputEl?.focus()
-      if (!detailFetchStarted) {
-        const decks = props.decks()
-        const collections = props.collections()
-        const wantedLists = props.wantedLists()
-        if (decks !== null && collections !== null && wantedLists !== null) {
-          detailFetchStarted = true
-          void loadAllDetails(backend.connection(), decks, collections, wantedLists)
-        }
-      }
-    },
-  )
+  createEffect(opened, (isOpen) => {
+    if (isOpen) inputEl?.focus()
+  })
 
   createEffect(activeIndex, (idx) => {
     if (!listEl) return
@@ -424,7 +529,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   }
 
   return (
-    <Show when={props.open}>
+    <Show when={opened()}>
       <div
         class="quick-switch-backdrop"
         role="dialog"
@@ -450,76 +555,33 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
             autocapitalize="off"
             spellcheck="false"
           />
-          <div class="quick-switch-results" ref={listEl}>
+          <div
+            class="quick-switch-results"
+            ref={listEl}
+            aria-busy={isPending(() => details()) ? 'true' : 'false'}
+          >
             <Show
               when={filtered().length > 0}
-              fallback={<div class="quick-switch-empty">{t('site.quickSwitch.noMatches')}</div>}
+              fallback={
+                <Show
+                  when={isPending(() => details())}
+                  fallback={<div class="quick-switch-empty">{t('site.quickSwitch.noMatches')}</div>}
+                >
+                  <div class="quick-switch-empty" role="status">
+                    {t('site.quickSwitch.loadingCards')}
+                  </div>
+                </Show>
+              }
             >
-              <For each={filtered()}>
-                {(entry, i) => {
-                  return (
-                    <button
-                      type="button"
-                      class={[
-                        'quick-switch-row',
-                        { 'quick-switch-row-active': activeIndex() === i() },
-                      ]}
-                      onMouseEnter={() => setActiveIndex(i())}
-                      onClick={() => navigateToEntry(entry)}
-                    >
-                      <div class="quick-switch-thumb">
-                        <Show
-                          when={entry.image}
-                          fallback={<div class="quick-switch-thumb-empty" />}
-                        >
-                          <img src={entry.image} alt="" loading="lazy" />
-                        </Show>
-                      </div>
-                      <div class="quick-switch-row-main">
-                        <div class="quick-switch-row-title">
-                          <span class="quick-switch-row-kind">{entryKindLabel(entry, t)}</span>
-                          <span class="quick-switch-row-name">{entryPrimary(entry)}</span>
-                          {entry.kind === 'printing' && entry.cardName ? (
-                            <span class="quick-switch-row-name-aux">{entry.cardName}</span>
-                          ) : null}
-                        </div>
-                        {/* Called inside JSX (not hoisted to a const) so the locale
-                            read inside stays inside a render effect and the row
-                            relabels on a language switch. */}
-                        <Show when={entrySubtitle(entry, t)}>
-                          {(subtitle) => <div class="quick-switch-row-subtitle">{subtitle()}</div>}
-                        </Show>
-                      </div>
-                      {entry.kind === 'list' ? (
-                        <div class="quick-switch-row-meta">
-                          <span class="quick-switch-row-count">
-                            <span>{entry.label}</span>
-                            <Show when={entry.labelSuffix}>
-                              <span class="quick-switch-row-count-suffix">{entry.labelSuffix}</span>
-                            </Show>
-                          </span>
-                          <Show when={pricesEnabled()}>
-                            <span class="quick-switch-row-price">
-                              <TotalPrice
-                                amount={entry.total}
-                                currency={props.currency()}
-                                missing={entry.missing}
-                                estimated={entry.estimated}
-                              />
-                            </span>
-                          </Show>
-                        </div>
-                      ) : null}
-                      {entry.kind === 'card' || entry.kind === 'printing' ? (
-                        <div class="quick-switch-row-meta">
-                          <span class="quick-switch-row-qty">
-                            {t('site.quickSwitch.quantity', { count: entry.quantity })}
-                          </span>
-                        </div>
-                      ) : null}
-                    </button>
-                  )
-                }}
+              <For each={filtered()} keyed={(entry) => entry.key}>
+                {(entry, i) => (
+                  <QuickSwitchRow
+                    entry={entry()}
+                    active={activeIndex() === i()}
+                    onHover={() => setActiveIndex(i())}
+                    onPick={() => navigateToEntry(entry())}
+                  />
+                )}
               </For>
             </Show>
           </div>

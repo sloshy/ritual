@@ -711,15 +711,7 @@ function App() {
         <MobileTabBar active={navActive()} />
       </Show>
 
-      <QuickSwitch
-        open={quickSwitchOpen()}
-        onClose={() => setQuickSwitchOpen(false)}
-        decks={site.decks}
-        collections={site.collections}
-        wantedLists={site.wantedLists}
-        currency={activeCurrency}
-        useScryfallImgUrls={site.useScryfallImgUrls}
-      />
+      <QuickSwitch open={quickSwitchOpen()} onClose={() => setQuickSwitchOpen(false)} />
 
       <Show when={tradeToast()}>
         {(toast) => (

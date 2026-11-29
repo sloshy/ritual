@@ -192,6 +192,7 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Changed
 
+- Quick Switch says it is loading cards while the lists download, instead of "No matches".
 - Price reports at Card Kingdom (`source=cardkingdom`) report `lastRefreshedAt` as the age of the
   Card Kingdom feed they were priced from, not the card cache's last refresh: in
   `GET /api/price/:type/:slug`, MCP `get_list_prices`, the new summary surfaces, and the header
@@ -212,6 +213,9 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- On a live site, Quick Switch finds the cards of a list added after the page was opened (once
+  the site has picked up the new list), instead of only the cards of the lists there when it was
+  first opened.
 - Site: when the site's index cannot be loaded the page says so and offers Try again instead of
   rendering as an empty site; a list that fails to load offers Try again.
 - On the admin Refresh Cache page, a Card Kingdom buylist status that cannot be read now offers

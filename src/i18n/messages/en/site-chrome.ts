@@ -269,7 +269,7 @@ export const siteChromeMessages = {
   'site.quickSwitch.inCollection': 'in collection "{name}"',
   'site.quickSwitch.inWanted': 'in wanted list "{name}"',
   'site.quickSwitch.quantity': '×{count}',
-  'site.quickSwitch.loadFailedLog': 'Quick switch: failed to load {list}:',
+  'site.quickSwitch.loadingCards': 'Loading cards…',
 
   // ── Theme picker and editor ───────────────────────────────────────────
   'site.theme.pickerTitle': 'Choose theme',

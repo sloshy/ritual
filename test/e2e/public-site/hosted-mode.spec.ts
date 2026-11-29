@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import type { DeckDetail } from '../../../src/list/site-data'
+import type { ScryfallCard } from '../../../src/scryfall/types'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
@@ -27,7 +28,11 @@ const CREATURE = withImage(
   }),
 )
 
-/** A card no mocked list holds — reachable only through the backend's card cache. */
+/**
+ * A card the shared mocks' lists do not hold: the trade tests reach it only
+ * through the backend's card cache, and the Quick Switch test puts it in a list
+ * the live index gains.
+ */
 const MANA_VAULT = withImage(
   makeMockScryfallCard({
     id: 'mana-vault-id',
@@ -52,17 +57,22 @@ const TRENCHES = withImage(
   }),
 )
 
-function hostedDeckDetail(): DeckDetail {
+/** A deck named `name` holding one copy of `card`. */
+function deckDetail(name: string, card: ScryfallCard): DeckDetail {
   return {
     deck: {
-      name: 'Hosted Deck',
-      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Test Creature' }] }],
+      name,
+      sections: [{ name: 'Main', cards: [{ quantity: 1, name: card.name }] }],
     },
-    cards: { 'Test Creature': CREATURE },
-    printings: { 'Test Creature': [CREATURE] },
+    cards: { [card.name]: card },
+    printings: { [card.name]: [card] },
     symbolMap: {},
     useScryfallImgUrls: false,
   }
+}
+
+function hostedDeckDetail(): DeckDetail {
+  return deckDetail('Hosted Deck', CREATURE)
 }
 
 const HOSTED_INDEX = makeSiteIndex({
@@ -288,6 +298,90 @@ test.describe('Hosted public site', () => {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await (await reask).finished()
     expect(reads).toBe(before + 1)
+  })
+
+  test('Quick Switch searches the cards of a list the live index gained', async ({ page }) => {
+    let gained = false
+    await fulfillJson(page, '**/index.json', () =>
+      gained
+        ? makeSiteIndex({
+            decks: [
+              ...HOSTED_INDEX.decks,
+              makeDeckSummary({ slug: 'vault-deck', name: 'Vault Deck' }),
+            ],
+            apiBaseUrl: '',
+          })
+        : HOSTED_INDEX,
+    )
+    let hostedReads = 0
+    await fulfillJson(page, '**/decks/hosted-deck.json', () => {
+      hostedReads += 1
+      return hostedDeckDetail()
+    })
+    await fulfillJson(page, '**/decks/vault-deck.json', deckDetail('Vault Deck', MANA_VAULT))
+    await page.goto('#/')
+    await expect(page.locator('.deck-cover')).toContainText('Hosted Deck')
+
+    const input = page.locator('.quick-switch-input')
+    const results = page.locator('.quick-switch-results')
+    const cardRows = results.locator('.quick-switch-row', {
+      has: page.locator('.quick-switch-row-kind', { hasText: /^Card$/ }),
+    })
+
+    // The first opening downloads the details of the lists the index names.
+    await page.locator('.quick-switch-trigger').click()
+    await input.fill('test creature')
+    await expect(cardRows).toHaveCount(1)
+    await expect(cardRows).toContainText('Test Creature')
+    await input.press('Escape')
+
+    // Reopening with the same lists downloads nothing again.
+    await page.locator('.quick-switch-trigger').click()
+    await input.fill('test creature')
+    await expect(cardRows).toHaveCount(1)
+    await expect(results).toHaveAttribute('aria-busy', 'false')
+    expect(hostedReads).toBe(1)
+    await input.press('Escape')
+
+    // The index gains a list: the details download again, held here.
+    const held = await holdRoute(page, '**/decks/*.json')
+    gained = true
+    const reask = page.waitForResponse((response) => response.url().endsWith('/index.json'))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await reask).finished()
+    await expect(page.locator('.deck-cover', { hasText: 'Vault Deck' })).toBeVisible()
+    await held.arrived
+
+    // While the new download is out, the previous card rows are still found.
+    await page.locator('.quick-switch-trigger').click()
+    await input.fill('test creature')
+    await expect(cardRows).toHaveCount(1)
+    await expect(cardRows).toContainText('Test Creature')
+    await expect(results).toHaveAttribute('aria-busy', 'true')
+
+    held.release()
+    await input.fill('mana vault')
+    await expect(cardRows).toHaveCount(1)
+    await expect(cardRows).toContainText('Mana Vault')
+    await expect(cardRows).toContainText('Vault Deck')
+    await expect(results).toHaveAttribute('aria-busy', 'false')
+  })
+
+  test('Quick Switch finds the baked cards once a remote backend degrades', async ({ page }) => {
+    await mockRemoteSite(page)
+    // Registered last: the remote copies of the lists are unreachable.
+    await page.route('https://api.test/decks/**', (route) => route.abort())
+    await page.goto('#/')
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+
+    await page.locator('.quick-switch-trigger').click()
+    await page.locator('.quick-switch-input').fill('test creature')
+    const cardRow = page.locator('.quick-switch-row', {
+      has: page.locator('.quick-switch-row-kind', { hasText: /^Card$/ }),
+    })
+    await expect(cardRow).toHaveCount(1)
+    await expect(cardRow).toContainText('Test Creature')
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
   })
 
   test('a remote list detail that fails answers from the baked copy in the same flight', async ({

@@ -720,9 +720,9 @@ export const siteChromeMeta = {
     description:
       'Copy-count badge on a Quick Switch card or printing result row; {count} is how many copies the list holds. The English "×" is the multiplication sign used as a count marker.',
   },
-  'site.quickSwitch.loadFailedLog': {
+  'site.quickSwitch.loadingCards': {
     description:
-      'Browser-console line when Quick Switch could not load one list it searches cards in; the error follows on the same line. {list} is the list as a type:slug token (an identifier, never translated).',
+      'Shown in Quick Switch in place of "no matches" while the lists\' cards are still downloading, so a card search may still find something.',
   },
 
   // ── Theme picker and editor ───────────────────────────────────────────

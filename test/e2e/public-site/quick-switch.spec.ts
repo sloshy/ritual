@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { holdRoute } from '../helpers/hold'
 import { mockPublicSiteForQuickSwitch } from '../helpers/mock-public-site'
 
 test.describe('Quick Switch', () => {
@@ -57,6 +58,61 @@ test.describe('Quick Switch', () => {
     await expect(page.locator('h1')).toContainText('My Decks')
     await page.keyboard.press('Control+k')
     await expect(page.locator('.quick-switch-dialog')).toBeVisible()
+  })
+
+  test('opening is never held by the list details download', async ({ page }) => {
+    const held = await holdRoute(page, /\/(decks|collections|wanted)\/[^/]+\.json$/)
+    await page.locator('.quick-switch-trigger').click()
+    const input = page.locator('.quick-switch-input')
+    await input.fill('binder')
+    await held.arrived
+    const results = page.locator('.quick-switch-results')
+    await expect(results.locator('.quick-switch-row')).toHaveCount(1)
+    await expect(results.locator('.quick-switch-row')).toContainText('Main Binder')
+    await expect(results).toHaveAttribute('aria-busy', 'true')
+
+    // A card search while the details are out says they are loading.
+    await input.fill('lightning')
+    const cardRows = results.locator('.quick-switch-row', {
+      has: page.locator('.quick-switch-row-kind', { hasText: /^Card$/ }),
+    })
+    await expect(cardRows).toHaveCount(0)
+    await expect(results.locator('.quick-switch-empty')).toHaveText('Loading cards…')
+
+    // The same query finds the cards once they land.
+    held.release()
+    await expect(cardRows).toHaveCount(2)
+    await expect(results).toHaveAttribute('aria-busy', 'false')
+  })
+
+  test('a list whose details fail leaves the other lists searchable', async ({ page }) => {
+    await page.route('**/collections/main-binder.json', (route) =>
+      route.fulfill({ status: 500, body: 'down' }),
+    )
+    await page.locator('.quick-switch-trigger').click()
+    await page.locator('.quick-switch-input').fill('lightning')
+    const cardRows = page.locator('.quick-switch-row', {
+      has: page.locator('.quick-switch-row-kind', { hasText: /^Card$/ }),
+    })
+    await expect(cardRows).toHaveCount(1)
+    await expect(cardRows).toContainText('Mono Red Aggro')
+  })
+
+  test('a result row keeps its element while the query narrows', async ({ page }) => {
+    await page.locator('.quick-switch-trigger').click()
+    const input = page.locator('.quick-switch-input')
+    await input.fill('lightning bol')
+    const row = page.locator('.quick-switch-row', { hasText: 'Mono Red Aggro' })
+    await expect(row).toContainText('Lightning Bolt')
+    // A property lives on the element itself, so it survives only if the row is not rebuilt.
+    await row.evaluate((el) => Object.assign(el, { testMark: 'kept' }))
+
+    await input.press('t')
+    await expect(input).toHaveValue('lightning bolt')
+    await expect(row).toContainText('Lightning Bolt')
+    expect(await row.evaluate((el) => (el as HTMLElement & { testMark?: string }).testMark)).toBe(
+      'kept',
+    )
   })
 
   test('typing a commander name surfaces a commander entry pointing at its deck', async ({
