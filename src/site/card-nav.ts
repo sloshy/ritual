@@ -1,18 +1,21 @@
 /**
  * Cross-list "navigate to a card" support. A caller (e.g. the Find Other
- * Printings modal) records a pending target with {@link requestCardNav} and then
- * navigates to the target's list (or is already on it); the list page consumes
- * the target once its cards are rendered via {@link useCardNavScroll}, scrolling
- * the matching tile into view and flashing a highlight on it.
+ * Printings modal) records a pending target with the site session's
+ * `cardNav.request` and then navigates to the target's list (or is already on
+ * it); the list page claims the target once its cards are rendered via
+ * {@link useCardNavScroll}, scrolling the matching tile into view and flashing
+ * a highlight on it. A claimed target stays pending but is not claimed again,
+ * so remounting its list does not scroll a second time.
  *
  * Targets are matched by the entry's persistent card ID (`data-card-id` on the
  * tile) when available, falling back to the card name (`data-name`). A target
  * that never finds its tile (filtered out, ID-less entry renamed, …) is simply
- * dropped when consumed — navigation to the list still happened.
+ * claimed with nothing to scroll to — navigation to the list still happened.
  */
 
-import { createEffect, createSignal, type Accessor } from 'solid-js'
+import { createEffect, useContext, type Accessor } from 'solid-js'
 import type { ListType } from '../list/list-type'
+import { SiteSessionContext } from './site-session'
 
 export interface CardNavTarget {
   type: ListType
@@ -27,13 +30,6 @@ export interface CardNavTarget {
 export interface CardNavListId {
   type: ListType
   slug: string
-}
-
-const [pending, setPending] = createSignal<CardNavTarget | null>(null)
-
-/** Record a card to scroll to once its list's page has rendered. */
-export function requestCardNav(target: CardNavTarget): void {
-  setPending(target)
 }
 
 /** Whether a pending target refers to the given list. Pure; exported for tests. */
@@ -57,7 +53,7 @@ function findCardTile(target: CardNavTarget): Element | null {
 }
 
 /**
- * Consume a pending {@link CardNavTarget} aimed at this page's list: once
+ * Claim a pending {@link CardNavTarget} aimed at this page's list: once
  * `ready` reports the cards are rendered, scroll the matching tile into view
  * and flash the `card-nav-highlight` animation on it. Call from a list page
  * (read or edit mode) with the list it is displaying.
@@ -66,14 +62,14 @@ export function useCardNavScroll(
   list: Accessor<CardNavListId | null>,
   ready: Accessor<boolean>,
 ): void {
+  const { cardNav } = useContext(SiteSessionContext)
   createEffect(
     () => {
-      const target = pending()
+      const target = cardNav.pending()
       return cardNavMatchesList(target, list()) && ready() ? target : null
     },
     (target) => {
-      if (!target) return
-      setPending(null)
+      if (!target || !cardNav.take(target)) return
       // The effect runs after render, but wait a frame so freshly-mounted tiles
       // (e.g. right after the list's detail JSON resolves) are laid out first.
       requestAnimationFrame(() => {

@@ -83,8 +83,12 @@ export type BulkEditBundle = {
   promptNewSection: (cards: SelectedCard[]) => void
   /** Current section names, for the move submenu. */
   sections: () => string[]
-  /** Move every selected card out of this list into another list. */
-  moveToList: (cards: SelectedCard[], dest: ListRef) => void
+  /**
+   * Move every selected card out of this list into another list. Resolves
+   * with the cards of which at least one copy moved: a card whose printing
+   * prompt was skipped, or for which the editor moved nothing, is not in it.
+   */
+  moveToList: (cards: readonly SelectedCard[], dest: ListRef) => Promise<readonly SelectedCard[]>
   /** The other lists cards can be moved to, for the move-to-list submenu. */
   moveTargets: () => ListRef[]
 }
@@ -193,7 +197,8 @@ export function buildSelectionEditActions(
     promptNewSection: apply(bulk.promptNewSection),
     sections: bulk.sections,
     moveToList: (dest) => {
-      bulk.moveToList(selection.selected(), dest)
+      // The editor's menu clears after every action, whatever the move applied.
+      void bulk.moveToList(selection.selected(), dest)
       selection.clear()
     },
     moveTargets: bulk.moveTargets,

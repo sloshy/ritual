@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onSettled, useContext } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
 import { ConfirmDialog } from '../../ui/ConfirmDialog'
 import { useT } from '../../ui/i18n'
@@ -9,17 +9,16 @@ import {
   bundleFromChangeGroups,
   serializeChangeBundle,
 } from '../../changes/change-bundle'
-import { resolveKnownListSlug } from './list-slug-resolver'
 import type { ListType } from '../../list/list-type'
 import type { ImportResult } from '../../editor/editor-config'
 import { ImportChangesDialog } from '../../editor/components/ImportChangesDialog'
 import type { BulkEditBundle } from '../../list-view/selection-edit-actions'
 import { type EditView, useEditChrome } from './edit-chrome'
-import { setActiveEditSession } from './active-edit-session'
+import { SiteSessionContext } from '../site-session'
 import {
   ExportPanel,
   type ExportListGroup,
-  type ExportScope,
+  type ExportSnapshot,
   type ListFileExport,
 } from './ExportPanel'
 import {
@@ -104,7 +103,8 @@ type MirroredEdits = {
 
 export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   const [view, setView] = createSignal<EditView>('edited')
-  const [exportOpen, setExportOpen] = createSignal(false)
+  // The export panel's view of the edits, taken by the click that opens it.
+  const [exportSnapshot, setExportSnapshot] = createSignal<ExportSnapshot | null>(null)
   const [importOpen, setImportOpen] = createSignal(false)
   const [savedExists, setSavedExists] = createSignal(false)
   const [exitConfirmOpen, setExitConfirmOpen] = createSignal(false)
@@ -113,6 +113,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   const [pendingImport, setPendingImport] = createSignal<ChangeEvent[] | null>(null)
 
   const editChrome = useEditChrome()
+  const session = useContext(SiteSessionContext)
   const t = useT()
 
   /**
@@ -146,7 +147,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
       view,
       setView,
       onDiscard: () => props.onDiscard(),
-      onExport: () => setExportOpen(true),
+      onExport: openExport,
       onLoadChanges: () => setImportOpen(true),
       // Presence decided at mount like kind/slug/bulkEdit below: whether a
       // host offers the swap is a property of the list type, fixed per mount.
@@ -155,7 +156,11 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
     })
     // kind/slug/bulkEdit are stable per mount (one editor per list); remount the
     // frame to change them. The cross-list navbar reads this to apply removals live.
-    setActiveEditSession({ kind: props.kind, slug: props.slug, bulkEdit: props.bulkEdit })
+    const releaseEditSession = session.editSession.register({
+      kind: props.kind,
+      slug: props.slug,
+      bulkEdit: props.bulkEdit,
+    })
 
     setSavedExists(hasEditSession(props.kind, props.slug))
     const remembered = recallEditSession(props.kind, props.slug)
@@ -173,7 +178,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
 
     return () => {
       editChrome.setCurrent(null)
-      setActiveEditSession(null)
+      releaseEditSession()
     }
   })
 
@@ -218,28 +223,32 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
   })
 
   /**
-   * Every list with pending edits this session, with the open list's live changes
-   * substituted for its (possibly not-yet-mirrored) remembered session.
+   * Every list with pending edits this session, with `current` (the open list's
+   * live changes) substituted for its (possibly not-yet-mirrored) remembered session.
    */
-  const allEditedGroups = (): ExportListGroup[] => {
-    const current = currentGroup()
+  const allEditedGroups = (current: ExportListGroup): ExportListGroup[] => {
     const others = listEditSessions().filter(
       (s) => !(s.kind === current.kind && s.slug === current.slug),
     )
     return current.changes.length > 0 ? [current, ...others] : others
   }
 
-  const buildJson = (scope: ExportScope): string => {
-    const lists = scope === 'current' ? [currentGroup()] : allEditedGroups()
-    return serializeChangeBundle(
-      bundleFromChangeGroups(lists, new Date().toISOString(), resolveKnownListSlug),
-    )
+  /** Open the export panel on the edits as they stand at the click. */
+  function openExport(): void {
+    const current = currentGroup()
+    setExportSnapshot({ current, all: allEditedGroups(current), combined: null })
   }
+
+  const buildJson = (lists: readonly ExportListGroup[]): string =>
+    serializeChangeBundle(
+      bundleFromChangeGroups(lists, new Date().toISOString(), session.resolveListSlug),
+    )
 
   const handleSaveToBrowser = (): void => {
     saveEditSession(
       { ...currentGroup(), changes: [...props.sessionChanges()] },
       new Date().toISOString(),
+      session.resolveListSlug,
     )
     setSavedExists(true)
   }
@@ -278,10 +287,8 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
       </Show>
 
       <ExportPanel
-        open={exportOpen()}
-        onClose={() => setExportOpen(false)}
-        current={currentGroup()}
-        allGroups={allEditedGroups}
+        snapshot={exportSnapshot()}
+        onClose={() => setExportSnapshot(null)}
         jsonFilename={props.jsonFilename}
         bundleFilename={CHANGE_BUNDLE_FILENAME}
         buildJson={buildJson}

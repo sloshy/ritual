@@ -12,7 +12,7 @@ import { SiteBackendContext } from './site-backend'
 import { fetchListDetails } from '../list-view/list-detail'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
-import { requestCardNav } from './card-nav'
+import { SiteSessionContext } from './site-session'
 import {
   type FindPrintingsCopy,
   type FindPrintingsGroup,
@@ -31,10 +31,6 @@ import {
 
 /** How the found copies are displayed: card-art grid or compact text rows. */
 type FindPrintingsViewMode = 'binder' | 'list'
-
-// Module-level so the chosen view survives closing and reopening the modal
-// within a session (matching how the toolbar remembers its view per page).
-const [viewMode, setViewMode] = createSignal<FindPrintingsViewMode>('binder')
 
 export interface FindPrintingsModalProps {
   /** Every list known to the site index, in display order. */
@@ -55,6 +51,10 @@ export interface FindPrintingsModalProps {
 export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
+  const session = useContext(SiteSessionContext)
+  // The dialog is mounted once at the app root, so its own signal keeps the
+  // chosen view across closing and reopening it.
+  const [viewMode, setViewMode] = createSignal<FindPrintingsViewMode>('binder')
   const t = useT()
   const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
@@ -113,7 +113,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
 
   const handlePick = (group: FindPrintingsGroup, copy: FindPrintingsCopy): void => {
     const tile = copy.tile
-    requestCardNav({
+    session.cardNav.request({
       type: group.kind,
       slug: group.slug,
       cardId: tile.selectedTile.cardIds[0],

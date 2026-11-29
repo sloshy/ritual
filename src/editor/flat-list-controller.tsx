@@ -44,6 +44,7 @@ import {
   steppedCopyId,
   type FlatTileRef,
 } from './flat-gestures'
+import { moveStepOf } from './move-printing'
 
 /**
  * Bulk edit operations over a multi-select of flat-list cards (collections/wanted).
@@ -267,14 +268,13 @@ export function useFlatListEditController<E extends FlatEntry>(
     ...sharedBulkEdit(editor),
     moveToList: (cards, dest) => {
       const transact = editor.boundTransact()
-      bulkMoveToList(
+      return bulkMoveToList(
         prompts,
         cards,
         dest,
         (c) => livePrintingOf(c, c),
         (c, to, printing) =>
-          transact((tx) => moveFlatCopiesToList(tx, c.name, c.cardIds, to, printing)).kind ===
-          'ran',
+          moveStepOf(transact((tx) => moveFlatCopiesToList(tx, c.name, c.cardIds, to, printing))),
       )
     },
   }

@@ -80,6 +80,14 @@ test.describe('Find Other Printings modal', () => {
     await expect(modal).not.toBeVisible()
     await openFromCardModal(page)
     await expect(modal.locator('.find-printings-results')).toHaveClass(/view-list/)
+
+    // … and when the dialog opens for another card.
+    await page.keyboard.press('Escape')
+    await expect(modal).not.toBeVisible()
+    await page.locator('.card-item[data-name="lightning bolt"] .card-binder').click()
+    await page.locator('.card-modal').getByRole('button', { name: 'Find in Lists' }).click()
+    await expect(modal.locator('.find-printings-card-name')).toHaveText('Lightning Bolt')
+    await expect(modal.locator('.find-printings-results')).toHaveClass(/view-list/)
   })
 
   test('the current list is pinned to the top of the results', async ({ page }) => {

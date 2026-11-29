@@ -14,6 +14,7 @@ import { AdminConfigContext, createAdminConfig } from './admin-config'
 import { SiteBackendContext, STATIC_BACKEND } from '../../site/site-backend'
 import { createListShareCache, ListShareContext } from '../../site/list-shares'
 import { adminListShareSource } from './share-source'
+import { createSiteSession, SiteSessionContext } from '../../site/site-session'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -50,6 +51,8 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
   const shares = createListShareCache(adminListShareSource)
+  // The shared list pages read the public site's session; the admin never fills it.
+  const siteSession = createSiteSession({ lists: () => [] })
   return (
     <AdminSessionContext value={session}>
       <AdminConfigContext value={admin}>
@@ -59,7 +62,9 @@ export function AdminProviders(props: ParentProps): JSX.Element {
               <SessionCacheContext value={sessionCache}>
                 {/* The admin's shared list pages have no public backend: they read it static. */}
                 <SiteBackendContext value={STATIC_BACKEND}>
-                  <ListShareContext value={shares}>{props.children}</ListShareContext>
+                  <ListShareContext value={shares}>
+                    <SiteSessionContext value={siteSession}>{props.children}</SiteSessionContext>
+                  </ListShareContext>
                 </SiteBackendContext>
               </SessionCacheContext>
             </CardSelectionContext>

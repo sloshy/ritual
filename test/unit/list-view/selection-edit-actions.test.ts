@@ -8,7 +8,7 @@ import type { CardSelectionControl, SelectedCard } from '../../../src/list-view/
 import type { Finish } from '../../../src/card/finish-condition'
 import { makeSelectedCard } from '../../test-utils'
 
-type Call = { name: string; cards: SelectedCard[]; arg?: unknown }
+type Call = { name: string; cards: readonly SelectedCard[]; arg?: unknown }
 
 /** What a harness may vary; every field defaults to the richest bundle (a deck's). */
 type HarnessOptions = {
@@ -56,7 +56,11 @@ function harness(options: HarnessOptions = {}): Harness {
     moveToSection: (cards, section) => calls.push({ name: 'moveToSection', cards, arg: section }),
     promptNewSection: record('promptNewSection'),
     sections: () => ['Main', 'Sideboard'],
-    moveToList: (cards, dest) => calls.push({ name: 'moveToList', cards, arg: dest }),
+    moveToList: (cards, dest) => {
+      calls.push({ name: 'moveToList', cards, arg: dest })
+      // The menu clears whatever the move applied.
+      return Promise.resolve([])
+    },
     moveTargets: () => [{ type: 'collection', name: 'Binder' }],
   }
 

@@ -4,7 +4,8 @@
  */
 
 import type { PrintingTuple } from '../changes/change-event'
-import type { MovePrinting } from '../list-view/printing-prompt'
+import type { BulkMoveStep, MovePrinting } from '../list-view/printing-prompt'
+import type { TransactResult } from './editor-config'
 
 /** A move that takes the line's own printing. */
 export const OWN_PRINTING: MovePrinting = Object.freeze({ kind: 'own' })
@@ -29,4 +30,17 @@ export function movePrintingOf(line: PrintingTuple, printing: MovePrinting): Pri
   }
   const { tuple } = printing
   return { ...tuple, condition: line.condition, language: tuple.language ?? line.language }
+}
+
+/**
+ * What one card's move to another list came to, from the transaction that ran
+ * it (its result is the number of copies moved): not run means the list
+ * changed since the move began (`stale`, the run stops); no copy moved means
+ * the line is gone, renamed, has no id or was refused (`skipped`, the run goes
+ * on); any copy moved is `moved`, so a flat tile of which only some copies
+ * moved counts as moved.
+ */
+export function moveStepOf(result: TransactResult<number>): BulkMoveStep {
+  if (result.kind === 'not-run') return 'stale'
+  return result.result > 0 ? 'moved' : 'skipped'
 }

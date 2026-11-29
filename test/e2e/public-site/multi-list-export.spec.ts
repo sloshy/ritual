@@ -150,6 +150,66 @@ test.describe('Public editor multi-list export', () => {
     )
   })
 
+  test('a reopened export panel starts again on its default scope', async ({ page }) => {
+    await page.locator('.btn-edit').click()
+    await removeFirstCard(page)
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/ms-b'
+    })
+    await expect(page.locator('.page-title')).toHaveText('MS Deck B')
+    await removeFirstCard(page)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    const panel = page.locator('.export-panel')
+    const thisList = panel.locator('.export-panel-scope-option', { hasText: 'This list' })
+    const allLists = panel.locator('.export-panel-scope-option', { hasText: 'All lists' })
+    await page.locator('.edit-banner .btn-export').click()
+    await allLists.click()
+    await expect(allLists).toHaveAttribute('data-active', 'true')
+
+    // Closed and reopened with no edit between: the pick does not carry over.
+    await page.locator('.export-panel-close').click()
+    await page.locator('.edit-banner .btn-export').click()
+    await expect(thisList).toHaveAttribute('data-active', 'true')
+  })
+
+  test('the export panel does not reshuffle when an edit lands while it is open', async ({
+    page,
+  }) => {
+    await page.locator('.btn-edit').click()
+    await removeFirstCard(page)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.edit-banner .btn-export').click()
+    const panel = page.locator('.export-panel')
+    await expect(panel.locator('.export-panel-count')).toHaveText(
+      /^Exporting 1 change\b(?! across)/,
+    )
+
+    // The backdrop covers the editor, but focus is not held by the panel: the
+    // keyboard still reaches the editor's buttons behind it.
+    await page.locator('.card-item').first().locator('.edit-btn-decrement').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+
+    // The panel keeps the edits it was opened with, and so does its download;
+    // reopening takes the new ones.
+    await expect(panel.locator('.export-panel-count')).toHaveText(
+      /^Exporting 1 change\b(?! across)/,
+    )
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      panel.locator('button', { hasText: 'Download change list' }).click(),
+    ])
+    const file = JSON.parse(readFileSync(await download.path(), 'utf-8')) as ExportedBundle
+    expect(file.lists.map((l) => l.changes.length)).toEqual([1])
+    await page.locator('.export-panel-close').click()
+    await page.locator('.edit-banner .btn-export').click()
+    await expect(panel.locator('.export-panel-count')).toHaveText(
+      /^Exporting 2 changes\b(?! across)/,
+    )
+  })
+
   test('exports off a list page: combined views offer a Current-lists scope, All is default', async ({
     page,
   }) => {

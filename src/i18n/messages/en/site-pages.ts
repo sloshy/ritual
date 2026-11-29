@@ -135,6 +135,7 @@ export const sitePagesMessages = {
   'site.app.scryfallLink': 'Scryfall',
   'site.app.tradeToastAdded': '{name} added to Trade',
   'site.app.removeSelectedConfirm': 'Remove',
+  'site.app.moveSelectedFailedLog': 'Moving the selected cards failed:',
   'site.app.keepTradeTitle': '{name} is marked "To keep"',
   'site.app.keepTradeMessage':
     'This card is labeled "To keep". Add it to the trade anyway? You will not be asked again.',

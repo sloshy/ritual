@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import type { ParentProps } from 'solid-js'
+import { useContext, type ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../list-view/useCardSelection'
 import { inertNavigationGuard, NavigationGuardContext } from '../editor/navigation-guard'
 import { createSessionCache, SessionCacheContext } from '../list-view/session-cache'
@@ -16,6 +16,7 @@ import { createThemeStore, ThemeContext } from './useTheme'
 import { createSiteData, SiteDataContext } from './site-data'
 import { SiteBackendContext } from './site-backend'
 import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
+import { createSiteSession, SiteSessionContext } from './site-session'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -71,9 +72,11 @@ export function SiteProviders(props: ParentProps): JSX.Element {
 }
 
 /**
- * An empty slot inside the boot gate for the stores that need the site's
- * index: one created here reads it settled at setup. No store is created here yet.
+ * The stores that need the site's index, created inside the boot gate, where
+ * it reads settled at setup. The site session names the index's lists.
  */
 export function SiteConfigProviders(props: ParentProps): JSX.Element {
-  return <>{props.children}</>
+  const site = useContext(SiteDataContext)
+  const session = createSiteSession({ lists: site.lists })
+  return <SiteSessionContext value={session}>{props.children}</SiteSessionContext>
 }

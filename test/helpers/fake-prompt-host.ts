@@ -45,3 +45,12 @@ export function fakePromptHost(offered: readonly AnyPromptKey[]): FakePromptHost
     },
   }
 }
+
+/**
+ * Let a prompt-driven async loop reach its next prompt (or its end): each
+ * awaited prompt or card is one microtask hop, so a bounded drain settles it
+ * without a macrotask timer.
+ */
+export async function settlePrompts(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}

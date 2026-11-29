@@ -127,4 +127,32 @@ test.describe('Bulk move of printing-less cards into a collection (public editor
     await expect(items.filter({ hasText: 'Mana Crypt' })).toContainText('BBB')
     await expect(items.filter({ hasText: 'Sol Ring' })).toContainText('DDD')
   })
+
+  test('a navbar move keeps a card selected when its printing prompt is skipped', async ({
+    page,
+  }) => {
+    await selectCard(page, 0)
+    await selectCard(page, 1)
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Move all to list…' })
+      .click()
+    await page.locator('.move-picker-modal .move-picker-item', { hasText: 'BM Binder' }).click()
+
+    // Skip the first card's printing, pick one for the second.
+    const picker = page.locator('.trade-picker-modal')
+    await expect(picker.locator('.trade-picker-title')).toContainText('Mana Crypt')
+    await picker.locator('.trade-picker-close').click()
+    await expect(picker.locator('.trade-picker-title')).toContainText('Sol Ring')
+    await picker.locator('.trade-picker-item', { hasText: 'DDD' }).click()
+    await picker.locator('.trade-picker-actions .btn-success').click()
+    await expect(picker).toHaveCount(0)
+
+    // Only the moved card leaves the selection; the skipped one stays selected.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(page.locator('.card-item')).toContainText('Mana Crypt')
+    await expect(page.locator('.card-item.is-selected')).toContainText('Mana Crypt')
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+  })
 })

@@ -107,26 +107,35 @@ export async function printingForMove(
 }
 
 /**
+ * What `emit` made of one card in {@link bulkMoveToList}: applied (`moved`),
+ * nothing to apply so the run goes on (`skipped`), or the list changed since
+ * the move began so the run stops (`stale`).
+ */
+export type BulkMoveStep = 'moved' | 'skipped' | 'stale'
+
+/**
  * Move a multi-select out to `dest` one card at a time, prompting for a
  * printing wherever {@link printingForMove} needs one and handing each
  * resolved card to `emit`. Each card's printing is decided from `currentOf`,
  * read when that card's turn comes (the line as the list holds it then, not
- * the selection's snapshot). A skipped prompt drops that card and moves on;
- * `emit` answering false (the list changed since the move began) stops the
- * run, so no further printing is asked for. Fire-and-forget: the prompts
- * serialize themselves.
+ * the selection's snapshot). A skipped prompt or a `skipped` step drops that
+ * card and moves on; a `stale` step stops the run, so no further printing is
+ * asked for. Resolves with the cards `emit` moved, in order.
  */
-export function bulkMoveToList(
+export async function bulkMoveToList(
   prompts: PromptHost,
-  cards: SelectedCard[],
+  cards: readonly SelectedCard[],
   dest: ListRef,
   currentOf: (card: SelectedCard) => PrintingTuple,
-  emit: (card: SelectedCard, dest: ListRef, printing: MovePrinting) => boolean,
-): void {
-  void (async () => {
-    for (const c of cards) {
-      const printing = await printingForMove(prompts, c.name, dest, currentOf(c), c.printings ?? [])
-      if (printing && !emit(c, dest, printing)) return
-    }
-  })()
+  emit: (card: SelectedCard, dest: ListRef, printing: MovePrinting) => BulkMoveStep,
+): Promise<readonly SelectedCard[]> {
+  const moved: SelectedCard[] = []
+  for (const c of cards) {
+    const printing = await printingForMove(prompts, c.name, dest, currentOf(c), c.printings ?? [])
+    if (!printing) continue
+    const step = emit(c, dest, printing)
+    if (step === 'stale') break
+    if (step === 'moved') moved.push(c)
+  }
+  return moved
 }

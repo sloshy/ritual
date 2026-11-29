@@ -30,8 +30,8 @@ export type EditSessionSnapshot = {
  * reload, this is plain module state that lives only as long as the page. It backs
  * persistent edit mode: a visitor's edits to one list survive navigating to another
  * list and back while edit mode stays on. The open editor mirrors its live changes
- * here and restores them on remount; the cross-list "Remove all selected" appends to
- * lists that are not currently open in an editor. Turning edit mode off clears every
+ * here and restores them on remount; the cross-list "Remove all selected" and "Move
+ * all to list" append to lists that are not currently open in an editor. Turning edit mode off clears every
  * session, and a reload drops them all (edit mode itself does not survive a reload).
  */
 const sessions = new Map<string, EditSession>()
@@ -64,8 +64,9 @@ export function recallEditSession(kind: ListType, slug: string): ChangeEvent[] |
 
 /**
  * Append changes onto a list's remembered session, creating one if none exists.
- * Used by the cross-list "Remove all selected" for lists that are not the one
- * currently open in an editor, so the removals apply when that list is next opened.
+ * Used by the cross-list "Remove all selected" and "Move all to list" for lists that
+ * are not the one currently open in an editor, so the removals and moves apply when
+ * that list is next opened.
  */
 export function appendEditSession(
   kind: ListType,

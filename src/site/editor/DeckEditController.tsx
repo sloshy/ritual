@@ -46,6 +46,7 @@ import {
   setDeckCommander,
   setDeckLabel,
 } from '../../editor/deck-gestures'
+import { moveStepOf } from '../../editor/move-printing'
 import { moveCardsToSection, setLanguageOn } from '../../editor/edit-gestures'
 import { sectionOrderOf } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
@@ -312,14 +313,13 @@ export function useDeckEditController(
       }),
     moveToList: (cards, dest) => {
       const transact = editor.boundTransact()
-      bulkMoveToList(
+      return bulkMoveToList(
         prompts,
         cards,
         dest,
         (c) => livePrintingOf(c.name, c.cardIds[0], c),
         (c, to, printing) =>
-          transact((tx) => moveDeckLineToList(tx, c.name, c.cardIds[0], to, printing)).kind ===
-          'ran',
+          moveStepOf(transact((tx) => moveDeckLineToList(tx, c.name, c.cardIds[0], to, printing))),
       )
     },
   }

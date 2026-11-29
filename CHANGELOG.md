@@ -406,6 +406,10 @@ release changes a file format or a generated file, it ships the change as a
   selected", the page now says how many, with the server's warnings.
 - Admin: the selection menu's "Move all to list" offers lists created, renamed or deleted since
   the page was opened, once you move to another page.
+- Site: "Move all to list" from the selection menu keeps a card selected when you skip its
+  printing or it could not be moved, instead of deselecting every card it was given.
+- Site: a card moved from the selection menu into a collection keeps its language when the
+  printing you pick has none of its own, instead of arriving as English.
 
 ## [1.0.0] - 2026-11-25
 

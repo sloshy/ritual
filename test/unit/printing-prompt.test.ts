@@ -4,23 +4,16 @@ import {
   PRINTING_PROMPT,
   printingForMove,
   promptForPrinting,
+  type BulkMoveStep,
   type MovePrinting,
 } from '../../src/list-view/printing-prompt'
 import { printingOf } from '../../src/list-view/printing-of'
 import type { ListRef, PrintingTuple } from '../../src/changes/change-event'
 import { makeScryfallCard, makeSelectedCard } from '../test-utils'
-import { fakePromptHost, type FakePromptHost } from '../helpers/fake-prompt-host'
+import { fakePromptHost, settlePrompts, type FakePromptHost } from '../helpers/fake-prompt-host'
 
 const DECK: ListRef = { type: 'deck', name: 'Goblins' }
 const BINDER: ListRef = { type: 'collection', name: 'Binder' }
-
-/**
- * Let the queued microtasks of a fire-and-forget loop run: each awaited card
- * is one hop, so a bounded drain settles the loop without a macrotask timer.
- */
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 10; i++) await Promise.resolve()
-}
 
 let prompts: FakePromptHost
 beforeEach(() => {
@@ -106,11 +99,11 @@ describe('bulkMoveToList', () => {
     const emitted: [string, ListRef, MovePrinting][] = []
     const a = makeSelectedCard({ name: 'Sol Ring', set: 'lea', collectorNumber: '161' })
     const b = makeSelectedCard({ name: 'Counterspell' })
-    bulkMoveToList(prompts, [a, b], DECK, printingOf, (c, dest, printing) => {
+    const moved = bulkMoveToList(prompts, [a, b], DECK, printingOf, (c, dest, printing) => {
       emitted.push([c.name, dest, printing])
-      return true
+      return 'moved'
     })
-    await settle()
+    expect(await moved).toEqual([a, b])
     expect(emitted).toEqual([
       ['Sol Ring', DECK, { kind: 'own' }],
       ['Counterspell', DECK, { kind: 'own' }],
@@ -119,14 +112,15 @@ describe('bulkMoveToList', () => {
 
   test('a card the snapshot shows pinned but `currentOf` reads name-only is asked for a printing', async () => {
     const stale = makeSelectedCard({ name: 'Counterspell', set: 'ice', collectorNumber: '64' })
-    bulkMoveToList(
+    // Left pending on purpose: the prompt is never answered, only observed.
+    void bulkMoveToList(
       prompts,
       [stale],
       BINDER,
       () => ({ set: undefined, collectorNumber: undefined }),
-      () => true,
+      () => 'moved',
     )
-    await settle()
+    await settlePrompts()
     expect(prompts.pending(PRINTING_PROMPT)?.cardName).toBe('Counterspell')
   })
 
@@ -134,29 +128,44 @@ describe('bulkMoveToList', () => {
     const emitted: string[] = []
     const nameOnly = makeSelectedCard({ name: 'Counterspell', printings: [] })
     const pinned = makeSelectedCard({ name: 'Sol Ring', set: 'lea', collectorNumber: '161' })
-    bulkMoveToList(prompts, [nameOnly, pinned], BINDER, printingOf, (c) => {
+    const moved = bulkMoveToList(prompts, [nameOnly, pinned], BINDER, printingOf, (c) => {
       emitted.push(c.name)
-      return true
+      return 'moved'
     })
-    await settle()
+    await settlePrompts()
     expect(prompts.pending(PRINTING_PROMPT)?.cardName).toBe('Counterspell')
     expect(emitted).toEqual([])
     prompts.pending(PRINTING_PROMPT)?.onSkip()
-    await settle()
+    await settlePrompts()
     expect(prompts.pending(PRINTING_PROMPT)).toBeNull()
     expect(emitted).toEqual(['Sol Ring'])
+    expect(await moved).toEqual([pinned])
   })
 
-  test('an emit that answers false stops the run: no further card is asked for or emitted', async () => {
+  test('a moved step keeps the card, a skipped step goes on, a stale step stops the run', async () => {
     const emitted: string[] = []
-    const pinned = makeSelectedCard({ name: 'Sol Ring', set: 'lea', collectorNumber: '161' })
+    const pinnedA = makeSelectedCard({ name: 'Sol Ring', set: 'lea', collectorNumber: '161' })
+    const pinnedB = makeSelectedCard({ name: 'Brainstorm', set: 'ice', collectorNumber: '61' })
+    const pinnedC = makeSelectedCard({ name: 'Opt', set: 'xln', collectorNumber: '65' })
     const nameOnly = makeSelectedCard({ name: 'Counterspell', printings: [] })
-    bulkMoveToList(prompts, [pinned, nameOnly], BINDER, printingOf, (c) => {
-      emitted.push(c.name)
-      return false
-    })
-    await settle()
-    expect(emitted).toEqual(['Sol Ring'])
+    const steps: Record<string, BulkMoveStep> = {
+      'Sol Ring': 'moved',
+      Brainstorm: 'skipped',
+      Opt: 'stale',
+    }
+    const moved = bulkMoveToList(
+      prompts,
+      [pinnedA, pinnedB, pinnedC, nameOnly],
+      BINDER,
+      printingOf,
+      (c) => {
+        emitted.push(c.name)
+        return steps[c.name] ?? 'moved'
+      },
+    )
+    expect(await moved).toEqual([pinnedA])
+    expect(emitted).toEqual(['Sol Ring', 'Brainstorm', 'Opt'])
     expect(prompts.pending(PRINTING_PROMPT)).toBeNull()
+    expect(prompts.calls).toEqual([])
   })
 })

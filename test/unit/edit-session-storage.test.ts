@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test'
-import type { ChangeBundleList } from '../../src/changes/change-bundle'
+import { type ChangeBundleList, parseChangeBundle } from '../../src/changes/change-bundle'
 import type { ChangeEvent, MoveFromChange } from '../../src/changes/change-event'
 import {
   saveEditSession,
@@ -16,6 +16,9 @@ const CHANGES: ChangeEvent[] = [
 
 const EXPORTED_AT = '2026-06-04T00:00:00.000Z'
 
+/** No other list is known: a move's far end carries no slug hint. */
+const noSlug = (): undefined => undefined
+
 function deckList(slug = 'my-deck'): ChangeBundleList {
   return { kind: 'deck', slug, name: 'My Deck', changes: CHANGES }
 }
@@ -25,7 +28,7 @@ describe('edit-session-storage', () => {
 
   it('round-trips a saved session through load', () => {
     expect(hasEditSession('deck', 'my-deck')).toBe(false)
-    saveEditSession(deckList(), EXPORTED_AT)
+    saveEditSession(deckList(), EXPORTED_AT, noSlug)
     expect(hasEditSession('deck', 'my-deck')).toBe(true)
 
     const loaded = loadEditSession('deck', 'my-deck')
@@ -43,18 +46,38 @@ describe('edit-session-storage', () => {
       cardId: 5,
       to: { type: 'collection', name: 'Binder' },
     }
-    saveEditSession({ ...deckList(), changes: [...CHANGES, moveOut] }, EXPORTED_AT)
+    saveEditSession({ ...deckList(), changes: [...CHANGES, moveOut] }, EXPORTED_AT, noSlug)
     expect(loadEditSession('deck', 'my-deck')?.changes).toEqual([...CHANGES, moveOut])
   })
 
+  it('stamps the slug the resolver names onto the far end of a move', () => {
+    const moveOut: MoveFromChange = {
+      id: 'm1',
+      timestamp: 2,
+      action: 'move-from',
+      cardName: 'Sol Ring',
+      cardId: 5,
+      to: { type: 'collection', name: 'Binder' },
+    }
+    saveEditSession({ ...deckList(), changes: [moveOut] }, EXPORTED_AT, (ref) =>
+      ref.type === 'collection' && ref.name === 'Binder' ? 'binder-1' : undefined,
+    )
+    const stored = parseChangeBundle(
+      globalThis.localStorage.getItem(editSessionKey('deck', 'my-deck')) ?? '',
+    )
+    expect(stored.ok && stored.value.moves?.map((m) => m.to)).toEqual([
+      { kind: 'collection', slug: 'binder-1', name: 'Binder' },
+    ])
+  })
+
   it('keys sessions by kind and slug independently', () => {
-    saveEditSession(deckList('deck-a'), EXPORTED_AT)
+    saveEditSession(deckList('deck-a'), EXPORTED_AT, noSlug)
     expect(loadEditSession('deck', 'deck-b')).toBeNull()
     expect(loadEditSession('collection', 'deck-a')).toBeNull()
   })
 
   it('clears a saved session', () => {
-    saveEditSession(deckList(), EXPORTED_AT)
+    saveEditSession(deckList(), EXPORTED_AT, noSlug)
     clearEditSession('deck', 'my-deck')
     expect(hasEditSession('deck', 'my-deck')).toBe(false)
     expect(loadEditSession('deck', 'my-deck')).toBeNull()
@@ -77,7 +100,7 @@ describe('edit-session-storage', () => {
 
   it('returns null when localStorage is unavailable', () => {
     Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true })
-    expect(() => saveEditSession(deckList(), EXPORTED_AT)).not.toThrow()
+    expect(() => saveEditSession(deckList(), EXPORTED_AT, noSlug)).not.toThrow()
     expect(hasEditSession('deck', 'my-deck')).toBe(false)
     expect(loadEditSession('deck', 'my-deck')).toBeNull()
   })

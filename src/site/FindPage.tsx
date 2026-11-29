@@ -42,7 +42,7 @@ import { fetchListDetails } from '../list-view/list-detail'
 import { cardMatchKey, findMatchKey, parseSearchLines, partitionSearch } from '../card/find-search'
 import { enabledScopeRefs } from '../list-view/find-scope'
 import { ListScopePicker } from '../list-view/ListScopePicker'
-import { setSearchResultsData } from './search-results-state'
+import { SiteSessionContext } from './site-session'
 import { isAbortError } from '../util/errors'
 
 /** Whether a search replaces the current results or merges into them. */
@@ -68,6 +68,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const backend = useContext(SiteBackendContext)
   const t = useT()
   const prompts = useContext(PromptHostContext)
+  const session = useContext(SiteSessionContext)
   const [text, setText] = createSignal('')
   const [loaded, setLoaded] = createSignal<LoadedListDetail[]>([])
   const [searching, setSearching] = createSignal(false)
@@ -260,7 +261,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
       selectedCards().map((c) => listRefKey({ type: c.sourceKind, slug: c.sourceSlug })),
     )
     const subset = loaded().filter((l) => usedLists.has(listRefKey(l.ref)))
-    setSearchResultsData({ loaded: subset, matchedKeys: new Set(keys) })
+    session.showSearchResults({ loaded: subset, matchedKeys: new Set(keys) })
     window.location.hash = '#/search-results'
   }
 

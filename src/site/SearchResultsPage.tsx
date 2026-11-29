@@ -12,7 +12,7 @@ import {
   listHref,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
-import { searchResults } from './search-results-state'
+import { SiteSessionContext } from './site-session'
 import { useI18n } from '../ui/i18n'
 
 interface SearchResultsPageProps {
@@ -35,11 +35,12 @@ interface SourceLink {
 /**
  * "View As List" target for the Find page: renders the matched cards through the
  * shared combined-cards view as a synthetic list named "Search Results". Reads
- * the matched subset from the module-level hand-off; a direct visit with no
+ * the matched subset from the site session's hand-off; a direct visit with no
  * pending search shows an empty state pointing back to Find.
  */
 export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const { searchResults } = useContext(SiteSessionContext)
   const { t, tSegments } = useI18n()
   const symbolMap = createMemo(() => mergeSymbolMaps(searchResults()?.loaded ?? []))
 

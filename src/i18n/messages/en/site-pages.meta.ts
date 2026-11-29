@@ -403,6 +403,10 @@ export const sitePagesMeta = {
     description:
       'Confirm button in the dialog that removes every selected card from its list. Destructive.',
   },
+  'site.app.moveSelectedFailedLog': {
+    description:
+      'Browser console line logged when moving the selected cards to another list failed unexpectedly; the error follows it.',
+  },
   'site.app.keepTradeTitle': {
     description:
       'Title of the dialog shown when adding a card labeled "To keep" to a trade. {name} is the card name; the quoted phrase is the label\'s own name (domain.label.keep).',

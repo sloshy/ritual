@@ -1,11 +1,11 @@
 import {
   type ChangeBundleList,
+  type ResolveListSlug,
   bundleFromChangeGroups,
   listChangesFromBundle,
   parseChangeBundle,
   serializeChangeBundle,
 } from '../../changes/change-bundle'
-import { resolveKnownListSlug } from './list-slug-resolver'
 import type { ListType } from '../../list/list-type'
 
 /**
@@ -35,14 +35,22 @@ function storage(): Storage | null {
   }
 }
 
-/** Persist a list's pending edits under its slug. A no-op if storage fails. */
-export function saveEditSession(list: ChangeBundleList, exportedAt: string): void {
+/**
+ * Persist a list's pending edits under its slug. `resolveSlug` names the slug
+ * of each other list a move reaches (see `SiteSession.resolveListSlug`). A
+ * no-op if storage fails.
+ */
+export function saveEditSession(
+  list: ChangeBundleList,
+  exportedAt: string,
+  resolveSlug: ResolveListSlug,
+): void {
   const store = storage()
   if (!store) return
   try {
     store.setItem(
       editSessionKey(list.kind, list.slug),
-      serializeChangeBundle(bundleFromChangeGroups([list], exportedAt, resolveKnownListSlug)),
+      serializeChangeBundle(bundleFromChangeGroups([list], exportedAt, resolveSlug)),
     )
   } catch {
     // Quota or serialization failure — nothing more we can do; stay ephemeral.

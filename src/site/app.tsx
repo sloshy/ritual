@@ -27,14 +27,14 @@ import { FindPage } from './FindPage'
 import { SearchResultsPage } from './SearchResultsPage'
 import { useEditChrome } from './editor/edit-chrome'
 import { EditControlsRow } from './editor/EditControlsRow'
-import { ExportPanel, type ExportListGroup, type ExportScope } from './editor/ExportPanel'
+import { ExportPanel, type ExportListGroup, type ExportSnapshot } from './editor/ExportPanel'
 import {
   CHANGE_BUNDLE_FILENAME,
   COMBINED_BUNDLE_FILENAME,
   bundleFromChangeGroups,
   serializeChangeBundle,
 } from '../changes/change-bundle'
-import { resolveKnownListSlug, setKnownLists } from './editor/list-slug-resolver'
+import { SiteSessionContext } from './site-session'
 import { QuickSwitch, useQuickSwitchShortcut } from './QuickSwitch'
 import { routeIdentity, useRouting } from './useRouting'
 import { SiteDataContext, useSiteRevalidation } from './site-data'
@@ -80,6 +80,8 @@ import { LanguageSwitcher } from './LanguageSwitcher'
 import { SiteFooter } from './SiteFooter'
 import { NAV_DESTINATIONS, type NavActiveState } from './nav-destinations'
 import { useI18n } from '../ui/i18n'
+import { tIn } from '../i18n/t'
+import { appliedLocaleTag } from '../i18n/runtime'
 import { SiteConfigProviders, SiteProviders } from './providers'
 import { registerSiteMessages } from '../i18n/register/site'
 import type { LocaleTag } from '../i18n/types'
@@ -149,9 +151,12 @@ function App() {
   const openCombine = () => setCombineOpen(true)
 
   // Off-list export panel: shown from the navbar edit row on combined views and
-  // directory pages, where no single-list editor is mounted. Reset on navigation
-  // alongside the other transient modals (see viewIdentity above).
-  const [offListExportOpen, setOffListExportOpen] = createSignal<boolean>(closedOnViewChange(false))
+  // directory pages, where no single-list editor is mounted. The click that
+  // opens it takes the snapshot; reset on navigation alongside the other
+  // transient modals (see viewIdentity above).
+  const [offListExport, setOffListExport] = createSignal<ExportSnapshot | null>(
+    closedOnViewChange(null),
+  )
 
   // The editor publishes its controls here while editing; the navbar renders them.
   const editChrome = useEditChrome()
@@ -160,6 +165,7 @@ function App() {
   // when nothing is selected) and acts on the whole selection across every list.
   const selection = useContext(CardSelectionContext)
   const allSelections = useAllSelections()
+  const session = useContext(SiteSessionContext)
 
   // Cross-list removal is destructive and irreversible from here, so it goes
   // through the in-app ConfirmDialog rather than `window.confirm` — a native
@@ -181,12 +187,18 @@ function App() {
     const target = removeAllTarget()
     setRemoveAllTarget(null)
     if (target === null) return
-    removeAllSelectedPublic(target.cards)
-    selection.deselect(target.cards)
+    // Only what was removed is deselected: a card that could not be targeted stays.
+    selection.deselect(removeAllSelectedPublic(session.editSession.current(), target.cards))
   }
 
+  // Only what was moved is deselected: a card whose printing prompt was
+  // skipped, or that could not be moved, stays selected.
   const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => {
-    void moveAllSelectedPublic(prompts, cards, dest).then(() => selection.deselect(cards))
+    void moveAllSelectedPublic(prompts, session.editSession.current, cards, dest).then(
+      (sent) => selection.deselect(sent),
+      (error: unknown) =>
+        console.error(tIn(appliedLocaleTag(), 'site.app.moveSelectedFailedLog'), error),
+    )
   }
 
   useQuickSwitchShortcut(() => setQuickSwitchOpen((v) => !v))
@@ -203,11 +215,6 @@ function App() {
       : r.page
   })
   useSiteRevalidation(site, routePageKey)
-
-  // Register the roster so change-bundle exports can stamp slugs onto moves.
-  createEffect(site.lists, (lists) => {
-    setKnownLists(lists)
-  })
 
   // Every list as a move destination (all are offered; per-card self-moves are skipped).
   const moveAllTargets = (): NamedListRef[] => site.lists()
@@ -261,7 +268,7 @@ function App() {
     window.location.hash = encodeCombinedHash(selection)
   }
 
-  // Off-list export (see the offListExportOpen signal above): while edit mode is
+  // Off-list export (see the offListExport signal above): while edit mode is
   // on but no single-list editor is mounted (a combined view or a directory page),
   // the navbar still offers Export. It draws its data from the in-memory edit
   // sessions rather than a live editor, defaults to the all-lists scope, and — on
@@ -278,12 +285,15 @@ function App() {
     )
   }
 
-  const buildOffListJson = (scope: ExportScope): string => {
-    const lists = scope === 'combined' ? (combinedEditedGroups() ?? []) : allEditedGroups()
-    return serializeChangeBundle(
-      bundleFromChangeGroups(lists, new Date().toISOString(), resolveKnownListSlug),
-    )
+  /** Open the off-list export panel on the edits as they stand at the click. */
+  const openOffListExport = (): void => {
+    setOffListExport({ current: null, all: allEditedGroups(), combined: combinedEditedGroups() })
   }
+
+  const buildOffListJson = (lists: readonly ExportListGroup[]): string =>
+    serializeChangeBundle(
+      bundleFromChangeGroups(lists, new Date().toISOString(), session.resolveListSlug),
+    )
 
   const activeTab = createMemo(() => {
     const r = route()
@@ -444,11 +454,7 @@ function App() {
                 <span class="edit-mode-hint">{t('site.app.editModeHint')}</span>
               </div>
               <div class="edit-banner-controls">
-                <button
-                  type="button"
-                  class="btn btn-export"
-                  onClick={() => setOffListExportOpen(true)}
-                >
+                <button type="button" class="btn btn-export" onClick={openOffListExport}>
                   {t('site.app.export')}
                 </button>
               </div>
@@ -739,11 +745,8 @@ function App() {
       {/* Off-list export: available in edit mode on combined views and directory
           pages, where no single-list editor is mounted. */}
       <ExportPanel
-        open={offListExportOpen()}
-        onClose={() => setOffListExportOpen(false)}
-        current={null}
-        allGroups={allEditedGroups}
-        combinedGroups={combinedEditedGroups}
+        snapshot={offListExport()}
+        onClose={() => setOffListExport(null)}
         bundleFilename={CHANGE_BUNDLE_FILENAME}
         combinedFilename={COMBINED_BUNDLE_FILENAME}
         buildJson={buildOffListJson}

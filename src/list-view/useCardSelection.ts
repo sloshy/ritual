@@ -193,7 +193,7 @@ export interface SelectionSourceGroup {
 }
 
 /** Group selected cards by their source list, preserving first-seen source order. */
-export function groupSelectionsBySource(cards: SelectedCard[]): SelectionSourceGroup[] {
+export function groupSelectionsBySource(cards: readonly SelectedCard[]): SelectionSourceGroup[] {
   const groups: SelectionSourceGroup[] = []
   const index = new Map<string, SelectionSourceGroup>()
   for (const card of cards) {

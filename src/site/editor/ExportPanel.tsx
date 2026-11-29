@@ -45,27 +45,31 @@ export type ExportListGroup = {
  */
 export type ExportScope = 'current' | 'combined' | 'all'
 
-type ExportPanelProps = {
-  open: boolean
-  onClose: () => void
+/**
+ * The edits the panel shows, taken by the opener in the click that opens it:
+ * the panel must not reshuffle if a change count moves while it is up.
+ */
+export type ExportSnapshot = {
   /**
-   * The list currently open in the editor, with its live pending changes, or
-   * `null` when exporting off a list page (a combined view or a directory). When
-   * null, the "This list" scope is shown disabled and the default scope is "all".
+   * The list currently open in the editor, with its pending changes, or `null`
+   * when exporting off a list page (a combined view or a directory). When null,
+   * the "This list" scope is shown disabled and the default scope is "all".
    */
-  current: ExportListGroup | null
-  /**
-   * Every list with pending edits this session (including the current one).
-   * Read when the panel opens; edits cannot change while the modal is up.
-   */
-  allGroups: () => ExportListGroup[]
+  readonly current: ExportListGroup | null
+  /** Every list with pending edits this session (including the current one). */
+  readonly all: ExportListGroup[]
   /**
    * When browsing a combined view, the edited member lists that make it up (the
-   * intersection of the combined selection with the lists edited this session).
-   * Returning `null`/`undefined` — i.e. not on a combined view — hides the
-   * "Current lists" scope. Read when the panel opens.
+   * intersection of the combined selection with the lists edited this session);
+   * `null` off a combined view, which hides the "Current lists" scope.
    */
-  combinedGroups?: () => ExportListGroup[] | null
+  readonly combined: ExportListGroup[] | null
+}
+
+type ExportPanelProps = {
+  /** The edits to export; the panel is open while it is non-null. */
+  snapshot: ExportSnapshot | null
+  onClose: () => void
   /**
    * Filename for the downloaded change-list JSON (current-list scope). Optional
    * because the "This list" scope is unreachable off a list page (no `current`);
@@ -76,11 +80,22 @@ type ExportPanelProps = {
   bundleFilename: string
   /** Filename for the downloaded combined-view bundle JSON (current-lists scope). */
   combinedFilename?: string
-  /** Built lazily so it reflects the latest edits when clicked. */
-  buildJson: (scope: ExportScope) => string
-  /** Optional "download updated file" actions specific to the list type. */
+  /**
+   * Serialize the change list of `lists`: the snapshot's groups for the active
+   * scope, so the file holds what the panel shows.
+   */
+  buildJson: (lists: readonly ExportListGroup[]) => string
+  /**
+   * Optional "download updated file" actions specific to the list type. Each
+   * builds from the editor as it is when clicked: an updated file needs the
+   * list's data, which the snapshot does not hold.
+   */
   fileExports?: ListFileExport[]
-  /** Persist the current edits to this browser (opt-in localStorage). */
+  /**
+   * Persist the current edits to this browser (opt-in localStorage), read from
+   * the editor when clicked: a saved session holds the whole pending list,
+   * dormant category events included, which the snapshot does not.
+   */
   onSaveToBrowser?: () => void
   /** Remove any saved session for this list. */
   onClearSaved?: () => void
@@ -88,17 +103,29 @@ type ExportPanelProps = {
   hasSavedSession?: boolean
 }
 
-/** The panel's point-in-time view of the session's edits, captured when it opens. */
-type ExportSnapshot = {
-  current: ExportListGroup | null
-  all: ExportListGroup[]
-  combined: ExportListGroup[] | null
-}
-
 /** Whether a list other than the open one has edits in `snapshot`. */
 function hasOtherLists(snapshot: ExportSnapshot): boolean {
   const c = snapshot.current
   return snapshot.all.some((g) => !(c && g.kind === c.kind && g.slug === c.slug))
+}
+
+/**
+ * The scope a snapshot opens on. Off a list page there is no "this list" to
+ * export, so the broadest scope; on a list, that list unless it has no edits
+ * of its own while other lists do (exporting them is then the only useful
+ * action, so the visitor isn't staring at "0 changes").
+ */
+function initialScope(snapshot: ExportSnapshot | null): ExportScope {
+  if (!snapshot?.current) return 'all'
+  return snapshot.current.changes.length === 0 && hasOtherLists(snapshot) ? 'all' : 'current'
+}
+
+/** The groups of `snapshot` that `scope` covers: what an export of that scope writes. */
+function groupsInScope(snapshot: ExportSnapshot | null, scope: ExportScope): ExportListGroup[] {
+  if (!snapshot) return []
+  if (scope === 'current') return snapshot.current ? [snapshot.current] : []
+  if (scope === 'combined') return snapshot.combined ?? []
+  return snapshot.all
 }
 
 /**
@@ -112,26 +139,30 @@ function hasOtherLists(snapshot: ExportSnapshot): boolean {
 export const ExportPanel: Component<ExportPanelProps> = (props) => {
   const t = useT()
   const tSegments = useTSegments()
-  // The transient feedback and the review toggle reset on each open transition.
-  const [copied, setCopied] = createSignal<'copied' | 'failed' | null>((prev) =>
-    props.open ? null : (prev ?? null),
-  )
+  const open = createMemo(() => props.snapshot !== null)
+  const snapshot = (): ExportSnapshot | null => props.snapshot
+  // The per-open values start again with each snapshot the opener installs:
+  // the transient feedback, the review toggle and the snapshot's own scope.
+  const [copied, setCopied] = createSignal<'copied' | 'failed' | null>(() => {
+    void props.snapshot
+    return null
+  })
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
     if (copiedTimer !== null) clearTimeout(copiedTimer)
   })
-  const [saved, setSaved] = createSignal<boolean>((prev) => (props.open ? false : (prev ?? false)))
-  const [scope, setScope] = createSignal<ExportScope>('current')
-  const [reviewOpen, setReviewOpen] = createSignal<boolean>((prev) =>
-    props.open ? false : (prev ?? false),
-  )
-  // The edits shown by the panel are a snapshot taken when it opens: the modal
-  // backdrop blocks further editing while it is up, and a point-in-time view keeps
-  // the counts, review list, and scope default from shifting under the visitor.
-  const [snapshot, setSnapshot] = createSignal<ExportSnapshot | null>(null)
+  const [saved, setSaved] = createSignal<boolean>(() => {
+    void props.snapshot
+    return false
+  })
+  const [scope, setScope] = createSignal<ExportScope>(() => initialScope(props.snapshot))
+  const [reviewOpen, setReviewOpen] = createSignal<boolean>(() => {
+    void props.snapshot
+    return false
+  })
 
-  // Plain accessors projecting off the snapshot signal (which only changes on an
-  // open transition) — no createMemo needed for these trivial reads.
+  // Plain accessors projecting off the snapshot (which only changes when the
+  // panel opens) — no createMemo needed for these trivial reads.
   const currentGroup = (): ExportListGroup | null => snapshot()?.current ?? null
   const snapshotAllGroups = (): ExportListGroup[] => snapshot()?.all ?? []
   const snapshotCombinedGroups = (): ExportListGroup[] | null => snapshot()?.combined ?? null
@@ -182,42 +213,15 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
     return groups.filter((g) => g.changes.length > 0)
   })
 
-  // Snapshot the edits on each open transition (and only then — the panel must
-  // not reshuffle if a change count moves while it is up). When the open list has
-  // no edits but other lists do, exporting them is the only useful action — start
-  // on the all-lists scope so the visitor isn't staring at "0 changes".
-  createEffect(
-    () => props.open,
-    (open) => {
-      if (!open) return
-      const taken: ExportSnapshot = {
-        current: props.current,
-        all: props.allGroups(),
-        combined: props.combinedGroups?.() ?? null,
-      }
-      setSnapshot(taken)
-      // Off a list page there is no "this list" to export, so default to the
-      // broadest scope; on a list, default to it unless it has no edits of its own.
-      // Decided from `taken`: the snapshot signal shows it only after the flush.
-      const current = taken.current
-      setScope(
-        !current ? 'all' : current.changes.length === 0 && hasOtherLists(taken) ? 'all' : 'current',
-      )
-    },
-  )
-
   // Close on Escape, matching the site's other dialogs.
-  createEffect(
-    () => props.open,
-    (open) => {
-      if (!open) return
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') props.onClose()
-      }
-      document.addEventListener('keydown', onKey)
-      return () => document.removeEventListener('keydown', onKey)
-    },
-  )
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') props.onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   const downloadJson = () => {
     const filename =
@@ -226,12 +230,16 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
         : activeScope() === 'combined'
           ? (props.combinedFilename ?? props.bundleFilename)
           : props.bundleFilename
-    downloadTextFile(filename, props.buildJson(activeScope()), 'application/json')
+    downloadTextFile(
+      filename,
+      props.buildJson(groupsInScope(snapshot(), activeScope())),
+      'application/json',
+    )
   }
 
   const copyJson = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(props.buildJson(activeScope()))
+      await navigator.clipboard.writeText(props.buildJson(groupsInScope(snapshot(), activeScope())))
       setCopied('copied')
     } catch {
       setCopied('failed')
@@ -244,7 +252,7 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
   }
 
   return (
-    <Show when={props.open}>
+    <Show when={open()}>
       <div
         class="export-panel-backdrop"
         onClick={(e) => {
