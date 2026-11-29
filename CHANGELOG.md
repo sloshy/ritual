@@ -217,6 +217,7 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- List pages: when a price update fetches nothing, the page says "Could not update prices."
 - On a live site, Quick Switch finds the cards of a list added after the page was opened (once
   the site has picked up the new list), instead of only the cards of the lists there when it was
   first opened.

@@ -258,7 +258,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
       if (props.cardsCardKingdom) sessionCache.seedCards(props.cardsCardKingdom)
     },
     currency: () => props.currency,
-    pricesDate: props.pricesDate,
+    pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: props.bakedBuylist,
     enableUrlState: () => props.enableUrlState,

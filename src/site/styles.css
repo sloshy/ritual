@@ -580,6 +580,18 @@ body {
   font-size: 0.875rem;
 }
 
+/* Beside the header's Update prices button: the status region, empty and taking
+   no space until a refresh fetches nothing. */
+.price-refresh-failed {
+  align-self: center;
+  color: var(--error);
+  font-size: 0.875rem;
+}
+
+.price-refresh-failed:empty {
+  display: none;
+}
+
 /* LoadFailed's look when the caller passes no class of its own: the page's
    error message, centred like the loading spinner it replaces. */
 .load-failed--default {

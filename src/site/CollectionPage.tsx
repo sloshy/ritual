@@ -270,7 +270,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       sessionCache.seedPrintings(props.printings)
     },
     currency: () => props.currency,
-    pricesDate: props.pricesDate,
+    pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: props.bakedBuylist,
     enableUrlState: () => props.enableUrlState,

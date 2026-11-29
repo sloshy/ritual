@@ -188,12 +188,8 @@ export type ListPageConfig<G extends GroupBy, C extends CardData> = {
   /** The on-settled seed of the session card cache from this page's baked data. */
   seed?: () => void
   currency: Accessor<PriceCurrency>
-  /**
-   * The build's price date. A plain value, not an accessor:
-   * {@link usePublicPriceControls} takes it once at setup and always has, so an
-   * accessor would promise a re-read that never happens.
-   */
-  pricesDate?: string
+  /** The build's price date (ISO), anchoring the price-staleness notice; the combined view has none. */
+  pricesDate?: Accessor<string | undefined>
   /** Whether the site was built with sell mode on. */
   enableSellMode: Accessor<boolean>
   /** Quotes baked into the list detail; absent means quote live. */

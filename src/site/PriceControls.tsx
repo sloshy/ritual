@@ -9,7 +9,7 @@ type PublicPriceControlsInput = {
   /** The page's resolved cards, reactive — usually the page's `allCards` memo. */
   cards: Accessor<CardData[]>
   /** Build-time price date (ISO), used to anchor the staleness calculation. */
-  pricesDate?: string
+  pricesDate?: Accessor<string | undefined>
 }
 
 /**
@@ -25,7 +25,7 @@ export function usePublicPriceControls(input: PublicPriceControlsInput): PriceRe
       .filter((c) => c.card)
       .map((c) => ({ id: c.card!.id, name: c.name })),
   )
-  return usePriceRefresh({ cards: priceCardRefs, pricesDate: () => input.pricesDate })
+  return usePriceRefresh({ cards: priceCardRefs, pricesDate: input.pricesDate })
 }
 
 type UpdatePricesButtonProps = {
@@ -33,8 +33,9 @@ type UpdatePricesButtonProps = {
 }
 
 /**
- * The header "Update Prices" button shared by the public list pages. Hides
- * itself with the rest of the price UI when `priceSources` is empty.
+ * The header "Update Prices" button shared by the public list pages, and the
+ * message beside it when the last refresh fetched nothing. Hides itself with
+ * the rest of the price UI when `priceSources` is empty.
  */
 export function UpdatePricesButton(props: UpdatePricesButtonProps): JSX.Element {
   const t = useT()
@@ -50,6 +51,9 @@ export function UpdatePricesButton(props: UpdatePricesButtonProps): JSX.Element 
       >
         {props.prices.refreshing() ? t('site.prices.updating') : t('site.prices.update')}
       </button>
+      <span class="price-refresh-failed" role="status">
+        {props.prices.failed() ? t('site.prices.updateFailed') : ''}
+      </span>
     </Show>
   )
 }

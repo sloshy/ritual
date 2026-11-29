@@ -2,6 +2,7 @@ import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import type { DeckDetail } from '../../../src/list/site-data'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
@@ -596,13 +597,17 @@ test.describe('Hosted public site', () => {
   test('Update Prices goes through the batch API endpoint, not Scryfall', async ({ page }) => {
     await mockHostedDeck(page)
     const scryfallRequests = collectScryfallRequests(page)
+    const priceRequests: unknown[] = []
 
     await fulfillJson(
       page,
       '**/api/card-prices',
-      {
-        success: true,
-        cards: [{ ...CREATURE, prices: { ...CREATURE.prices, usd: '10.00' } }],
+      (route) => {
+        priceRequests.push(route.request().postDataJSON())
+        return {
+          success: true,
+          cards: [{ ...CREATURE, prices: { ...CREATURE.prices, usd: '10.00' } }],
+        }
       },
       { method: 'POST' },
     )
@@ -614,6 +619,20 @@ test.describe('Hosted public site', () => {
     await page.locator('.btn-update-prices').click()
     await expect(page.locator('.page-stats')).toContainText('10.00')
 
+    expect(priceRequests).toEqual([{ names: ['Test Creature'] }])
     expect(scryfallRequests).toEqual([])
+  })
+
+  test('a failing price endpoint says so and does not degrade the site', async ({ page }) => {
+    await mockRemoteSite(page)
+    await failFirst(page, '**/api/card-prices', { method: 'POST' })
+
+    await page.goto('#/deck/hosted-deck')
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+
+    await page.locator('.btn-update-prices').click()
+    await expect(page.locator('.price-refresh-failed')).toHaveText('Could not update prices.')
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
   })
 })

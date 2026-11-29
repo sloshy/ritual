@@ -445,7 +445,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         sessionCache.seedCards(props.lowestPriceCardsCardKingdom)
     },
     currency: () => props.currency,
-    pricesDate: props.pricesDate,
+    pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: props.bakedBuylist,
     enableUrlState: () => props.enableUrlState,

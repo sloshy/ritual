@@ -12,10 +12,15 @@ const PRICES_BATCH_SIZE = 400
  * merged; a failed batch contributes nothing rather than throwing — partial
  * updates are preferable to losing everything on one network error. (Mirrors
  * `batchFetchScryfall`, the static site's id-based equivalent.)
+ *
+ * A failure is not reported to the site backend: a failing price endpoint must
+ * not degrade the whole site to its baked data. A refresh that fetched nothing
+ * is the caller's to say (the list page's `site.prices.updateFailed`, the trade
+ * page's `site.trade.priceUpdateFailed` toast).
  */
 export async function batchFetchApiPrices(
   connection: DataConnection,
-  names: string[],
+  names: readonly string[],
 ): Promise<ScryfallCard[]> {
   const { base } = connection
   const cards: ScryfallCard[] = []

@@ -11,7 +11,9 @@ type ScryfallCollectionResponse = { data: ScryfallCard[]; not_found?: unknown[] 
  * batches and merged. A failed batch contributes nothing to the result rather than throwing —
  * partial updates are preferable to losing all fetched cards on a single network error.
  */
-export async function batchFetchScryfall(ids: string[]): Promise<Map<string, ScryfallCard>> {
+export async function batchFetchScryfall(
+  ids: readonly string[],
+): Promise<Map<string, ScryfallCard>> {
   const map = new Map<string, ScryfallCard>()
   if (ids.length === 0) return map
   for (let i = 0; i < ids.length; i += COLLECTION_BATCH_SIZE) {

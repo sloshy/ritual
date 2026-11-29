@@ -251,6 +251,7 @@ export const siteChromeMessages = {
   // ── Price refresh ─────────────────────────────────────────────────────
   'site.prices.update': 'Update prices',
   'site.prices.updating': 'Updating…',
+  'site.prices.updateFailed': 'Could not update prices.',
 
   // ── Quick switch (Ctrl-K) ─────────────────────────────────────────────
   'site.quickSwitch.title': 'Quick switch',

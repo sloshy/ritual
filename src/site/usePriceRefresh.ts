@@ -1,9 +1,18 @@
-import { createMemo, createSignal, useContext, type Accessor } from 'solid-js'
+import {
+  action,
+  createMemo,
+  createOptimistic,
+  createSignal,
+  useContext,
+  type Accessor,
+} from 'solid-js'
+import type { ScryfallCard } from '../scryfall/types'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
-import { isApiActive } from '../list-view/api-base'
+import { isApiActive, type DataConnection } from '../list-view/api-base'
 import { SiteBackendContext } from './site-backend'
 import { SessionCacheContext } from '../list-view/session-cache'
+import { call } from '../ui/action'
 import { sameItems } from '../ui/equals'
 
 /** A card in a list, reduced to what price-refresh needs: its Scryfall id and display name. */
@@ -13,9 +22,15 @@ export type PriceCardRef = {
 }
 
 export type PriceRefresh = {
-  /** Fetch fresh prices for the list's cards from Scryfall into the session cache. */
+  /** Fetch fresh prices for the list's cards into the session cache. */
   refresh: () => void
   refreshing: Accessor<boolean>
+  /**
+   * The last refresh fetched nothing at all; false while a refresh is running.
+   * A partial refresh is not a failure: the cards it left behind are
+   * {@link PriceRefresh.outdatedNames}.
+   */
+  failed: Accessor<boolean>
   /** Names of cards whose prices are older than the freshest in the list (mixed dates). */
   outdatedNames: Accessor<string[]>
 }
@@ -25,6 +40,34 @@ type PriceRefreshInput = {
   cards: Accessor<PriceCardRef[]>
   /** Baked price date (ISO) shipped with the list, if any. */
   pricesDate?: Accessor<string | undefined>
+}
+
+/**
+ * What one refresh asks for, decided in the click handler: a live backend is
+ * asked by the list's distinct card names, Scryfall by its distinct ids.
+ */
+type PriceRefreshRequest =
+  | { readonly by: 'name'; readonly connection: DataConnection; readonly keys: readonly string[] }
+  | { readonly by: 'id'; readonly keys: readonly string[] }
+
+/** Distinct non-empty values, in first-seen order. */
+function distinctNonEmpty(values: readonly string[]): string[] {
+  return [...new Set(values.filter((value) => value !== ''))]
+}
+
+/**
+ * Fetch fresh prices for a request. A live backend is asked by name (its cache
+ * is name-keyed and refreshes stale prices from Scryfall server-side; the
+ * printings it answers include the displayed ids); a static site asks Scryfall
+ * by id. Neither rejects: a failed batch contributes nothing.
+ */
+function fetchFreshPrices(request: PriceRefreshRequest): Promise<ScryfallCard[]> {
+  switch (request.by) {
+    case 'name':
+      return batchFetchApiPrices(request.connection, request.keys)
+    case 'id':
+      return batchFetchScryfall(request.keys).then((fetched) => [...fetched.values()])
+  }
 }
 
 /**
@@ -59,60 +102,57 @@ export function outdatedCardNames(
 
 /**
  * Drives the "Update Prices" button and the price-staleness disclaimer on a public
- * list page. Refreshing batch-fetches the list's cards from Scryfall into the app's
- * session cache (which bumps its `version`, so overlaid prices re-render);
- * it is a no-op until the user presses the button. Cards left at the older build-time
- * price after a partial refresh are reported via {@link PriceRefresh.outdatedNames}.
+ * list page. A refresh is an action: it batch-fetches the list's cards (from the
+ * live backend by name, else from Scryfall by id) and writes them to the app's
+ * session cache once the fetch answers (which bumps its `version`, so overlaid
+ * prices re-render). A refresh that fetched nothing is reported by
+ * {@link PriceRefresh.failed}. Cards left at the older build-time price after a
+ * partial refresh are reported via {@link PriceRefresh.outdatedNames}.
  */
 export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
-  const [refreshing, setRefreshing] = createSignal(false)
+  const [refreshing, setRefreshing] = createOptimistic(false)
+  const [lastFailed, setLastFailed] = createSignal(false)
+  // Up from the click that starts a refresh until its action settles. A plain
+  // flag: the optimistic one reads its old value for the rest of the frame
+  // that wrote it, so a second click in that frame would start a second fetch.
+  let inFlight = false
+
+  const run = action(function* (request: PriceRefreshRequest) {
+    setRefreshing(true)
+    const cards = yield* call(fetchFreshPrices(request))
+    setLastFailed(cards.length === 0)
+    if (cards.length > 0) sessionCache.putFetchedCards(cards, Date.now())
+  })
 
   const refresh = (): void => {
-    if (refreshing()) return
+    if (inFlight) return
+    const cards = input.cards()
     const connection = backend.connection()
-
-    // Live backend: ask its batch price endpoint by name (the server's cache is
-    // name-keyed and refreshes stale prices from Scryfall server-side). The
-    // returned printings include the displayed ids, so overlays and the
-    // staleness accounting work unchanged.
-    if (isApiActive(connection.base)) {
-      const names = [
-        ...new Set(
-          input
-            .cards()
-            .map((c) => c.name)
-            .filter((name) => name !== ''),
-        ),
-      ]
-      if (names.length === 0) return
-      setRefreshing(true)
-      void batchFetchApiPrices(connection, names)
-        .then((cards) => sessionCache.putFetchedCards(cards, Date.now()))
-        .finally(() => setRefreshing(false))
-      return
-    }
-
-    const ids = [
-      ...new Set(
-        input
-          .cards()
-          .map((c) => c.id)
-          .filter((id) => id !== ''),
-      ),
-    ]
-    if (ids.length === 0) return
-    setRefreshing(true)
-    void batchFetchScryfall(ids)
-      .then((fetched) => sessionCache.putFetchedCards(fetched.values(), Date.now()))
-      .finally(() => setRefreshing(false))
+    const request: PriceRefreshRequest = isApiActive(connection.base)
+      ? { by: 'name', connection, keys: distinctNonEmpty(cards.map((card) => card.name)) }
+      : { by: 'id', keys: distinctNonEmpty(cards.map((card) => card.id)) }
+    if (request.keys.length === 0) return
+    inFlight = true
+    void run(request)
+      .catch((error: unknown) => {
+        console.error(error)
+        setLastFailed(true)
+      })
+      .finally(() => {
+        inFlight = false
+      })
   }
+
+  // A plain write cannot clear the message when a refresh starts (the action
+  // holds it until it settles); the optimistic flag masks it meanwhile.
+  const failed = (): boolean => lastFailed() && !refreshing()
 
   const outdatedNames = createMemo<string[]>(
     () => outdatedCardNames(input.cards(), sessionCache.updatedAtOf(), input.pricesDate?.()),
     { equals: sameItems },
   )
 
-  return { refresh, refreshing, outdatedNames }
+  return { refresh, refreshing, failed, outdatedNames }
 }

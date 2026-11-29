@@ -1,6 +1,8 @@
 import { test, expect } from '../helpers/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
 
@@ -75,5 +77,42 @@ test.describe('Public price refresh', () => {
     includeArtifact = true
     await page.locator('.btn-update-prices').click()
     await expect(page.locator('.price-staleness')).toHaveCount(0)
+  })
+
+  test('two clicks in one frame start one refresh', async ({ page }) => {
+    const held = await holdRoute(page, '**/cards/collection', { method: 'POST' })
+    const button = page.locator('.btn-update-prices')
+    await button.evaluate((element: HTMLButtonElement) => {
+      element.click()
+      element.click()
+    })
+    await held.arrived
+    await expect(button).toBeDisabled()
+    held.release()
+    await expect(page.locator('.page-stats')).toContainText('13.25')
+    await expect(button).toBeEnabled()
+    expect(held.requests()).toBe(1)
+  })
+
+  test('says so when a refresh fetches nothing, until one succeeds', async ({ page }) => {
+    await failFirst(page, '**/cards/collection', { method: 'POST', abort: true })
+    const button = page.locator('.btn-update-prices')
+    const failure = page.locator('.price-refresh-failed')
+
+    await button.click()
+    await expect(failure).toHaveText('Could not update prices.')
+    await expect(button).toBeEnabled()
+
+    // While the next refresh is out, the message is masked.
+    const held = await holdRoute(page, '**/cards/collection', { method: 'POST' })
+    await button.click()
+    await held.arrived
+    await expect(failure).toBeHidden()
+    await expect(button).toBeDisabled()
+    held.release()
+
+    await expect(page.locator('.page-stats')).toContainText('13.25')
+    await expect(button).toBeEnabled()
+    await expect(failure).toBeHidden()
   })
 })

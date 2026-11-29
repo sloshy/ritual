@@ -690,6 +690,9 @@ export const siteChromeMeta = {
   'site.prices.updating': {
     description: 'The same button while the fetch is in flight; it is disabled meanwhile.',
   },
+  'site.prices.updateFailed': {
+    description: 'Shown beside the Update prices button when a refresh fetched nothing.',
+  },
 
   // ── Quick switch (Ctrl-K) ─────────────────────────────────────────────
   'site.quickSwitch.title': {
