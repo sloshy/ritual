@@ -212,6 +212,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Site: when the site's index cannot be loaded the page says so and offers Try again instead of
+  rendering as an empty site; a list that fails to load offers Try again.
 - On the admin Refresh Cache page, a Card Kingdom buylist status that cannot be read now offers
   Try again inside the buylist card, instead of leaving the error up until the page is reopened.
 - In the list editors, picking a different printing for a card you had already pinned and set

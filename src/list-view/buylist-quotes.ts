@@ -3,17 +3,18 @@
  * quote, read reactively by the card tiles, filters, grouping, sorting, and
  * totals.
  *
- * Module-level (like `api-base`) rather than per-page: the same printing is
- * quoted the same everywhere, a combined view spans several lists, and quotes
- * survive in-SPA navigation so switching lists does not reload them.
+ * Module-level rather than per-page: the same printing is quoted the same
+ * everywhere, a combined view spans several lists, and quotes survive in-SPA
+ * navigation so switching lists does not reload them.
  *
- * Two sources fill it, and a given app uses exactly one:
- * - {@link seedBuylistQuotes} — the public site, whose list details carry the
- *   quotes baked in by `build-site` (or by the live server per request), so
- *   sell mode works on a static host with no quote round trip at all.
- * - {@link requestBuylistQuotes} — the admin site, which quotes on demand
- *   against its own credentialed API and therefore never needs a rebuild to
- *   see a fresher feed.
+ * Two sources fill it:
+ * - {@link seedBuylistQuotes} — the public site's lists, whose details carry
+ *   the quotes baked in by `build-site` (or by the live server per request),
+ *   so sell mode works on a static host with no quote round trip at all.
+ * - {@link requestBuylistQuotes} — the admin site's lists, quoted on demand
+ *   against its own credentialed API so they never need a rebuild to see a
+ *   fresher feed, and on both sites the printings no list displays (the
+ *   other-printings grid, the printing pickers) while a live backend answers.
  */
 
 import { createSignal, untrack, type Accessor } from 'solid-js'
@@ -34,7 +35,7 @@ import {
   roundCents,
 } from '../buylist'
 import type { BakedBuylist } from '../list/site-data'
-import { apiUrl, dataConnection } from './api-base'
+import { apiUrl } from './api-base'
 import { displayFinish, type Finish } from '../card/finish-condition'
 import { isPricelessCard, type PricelessCard } from './priceless'
 import { scryfallCardLanguage, type CardLanguage } from '../card/card-language'
@@ -89,19 +90,17 @@ export function createBuylistFetcher(options: BuylistFetcherOptions): BuylistFet
   }
 }
 
-// Resolved per call, since the URL depends on the API base discovered at boot.
-const defaultFetcher: BuylistFetcher = (buyer, printings) =>
-  createBuylistFetcher({ url: apiUrl(dataConnection().base, 'api/buylist/quotes') })(
-    buyer,
-    printings,
-  )
+// The same-origin endpoint: an app that has a backend elsewhere installs its own.
+const defaultFetcher: BuylistFetcher = createBuylistFetcher({
+  url: apiUrl(null, 'api/buylist/quotes'),
+})
 
 let fetcher: BuylistFetcher = defaultFetcher
 
 /**
- * Install the transport used for quote requests. The admin site calls this at
- * boot with a same-origin credentialed fetch; the public site keeps the
- * default. Mirrors `setApiBase`'s one-time install.
+ * Install the transport used for quote requests, once at boot: the admin site
+ * installs a same-origin credentialed fetch, the public site one that builds
+ * its URL from the backend's base in force when each request starts.
  */
 export function setBuylistFetcher(next: BuylistFetcher): void {
   fetcher = next
@@ -124,8 +123,8 @@ export function resetBuylistFetcher(): void {
  * A *deployment* fact, not a data one, so it survives {@link
  * resetBuylistQuotes} (a buyer switch must not convince the app it went
  * offline) and is cleared only with the transport itself. The admin app sets it
- * beside its credentialed fetcher; the public site sets it from `apiBase` —
- * `null` there means a fully static build, whose only quotes are the ones its
+ * beside its credentialed fetcher; the public site relays whether its backend
+ * is live — a fully static build (or a degraded one) has only the quotes its
  * details carry baked.
  *
  * What it gates is on-demand quoting of printings *no list displays* — the
@@ -428,8 +427,8 @@ function seed(baked: BakedBuylist, buyer: BuyerId): boolean {
  * already answered for or in flight. Switching buyers clears the store first,
  * since keys are not buyer-qualified.
  *
- * The admin site's path — the public site seeds from baked data instead and
- * never reaches the quote API.
+ * The admin site's path for its lists, and both sites' path for printings no
+ * list displays; the public site's lists seed from baked data instead.
  *
  * Failures are recorded in {@link buylistError} rather than thrown: a card
  * without a quote renders as an ordinary card, so a failed request degrades the

@@ -21,7 +21,7 @@ import { cardCategoriesOf } from '../../list/card-categories-record'
 import { DeckPage } from '../DeckPage'
 import { SessionCacheContext } from '../../list-view/session-cache'
 import { createSiteSearch } from './site-search'
-import { dataConnection } from '../../list-view/api-base'
+import { SiteBackendContext } from '../site-backend'
 import { createPublicSwapSourceProvider } from './swap-sources'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
@@ -50,7 +50,8 @@ type DeckEditViewProps = {
  */
 export const DeckEditView: Component<DeckEditViewProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
-  const search = createSiteSearch(dataConnection, sessionCache)
+  const backend = useContext(SiteBackendContext)
+  const search = createSiteSearch(backend.connection, sessionCache)
   const defaults = useEditorDefaults('deck')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
@@ -69,7 +70,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
     listType: 'deck',
     moveTargets: () => props.moveTargets?.() ?? [],
     swapSources: createPublicSwapSourceProvider(
-      dataConnection,
+      backend.connection,
       sessionCache,
       () => props.shareLists ?? [],
     ),

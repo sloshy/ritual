@@ -321,25 +321,13 @@ export const sitePagesMeta = {
     maxLen: 10,
   },
   'site.app.liveTitle': { description: 'Tooltip explaining the "Live" header badge.' },
-  'site.app.loadFailed': {
-    description:
-      'Error shown in place of a deck, collection or wanted list page when its data could not be fetched.',
-  },
-  'site.app.loadFailedLog': {
-    description:
-      "Browser console line logged when a page's data could not be fetched; the error follows it. {url} is the address that failed.",
-  },
   'site.app.httpStatus': {
     description:
       'Message of the error raised when a data request answers with an HTTP error status, as it appears in the browser console. {status} is the numeric status code (404, 500, …).',
   },
-  'site.app.indexLoadFailedLog': {
+  'site.app.indexLoadFailed': {
     description:
-      'Browser console line logged when the site could not load its index (the list of decks, collections and wanted lists it shows) at startup; the error follows it.',
-  },
-  'site.app.indexRefreshFailedLog': {
-    description:
-      'Browser console line logged when a live site could not re-fetch its index (the list of decks, collections and wanted lists) on navigation or tab focus, and keeps showing what it already has; the error follows it.',
+      'Shown instead of the site when its index file (the list of decks, collections and wanted lists it shows) could not be loaded; a Try again button follows.',
   },
   'site.app.offlineTitle': { description: 'Tooltip explaining the "Offline" header badge.' },
   'site.app.quickSwitch': {

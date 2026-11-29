@@ -53,6 +53,8 @@ test.describe('Quick Switch', () => {
   })
 
   test('Ctrl+K opens the dialog from the homepage', async ({ page }) => {
+    // The shortcut belongs to the app, which mounts once the site's index is in.
+    await expect(page.locator('h1')).toContainText('My Decks')
     await page.keyboard.press('Control+k')
     await expect(page.locator('.quick-switch-dialog')).toBeVisible()
   })

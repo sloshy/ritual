@@ -2,6 +2,7 @@ import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import type { DeckDetail } from '../../../src/list/site-data'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { makeSiteIndex, makeDeckSummary, mockPublicSiteForTrade } from '../helpers/mock-public-site'
 import { disableSearchDebounce } from '../helpers/search-modal'
@@ -72,6 +73,28 @@ const HOSTED_INDEX = makeSiteIndex({
 
 async function mockHostedDeck(page: Page): Promise<void> {
   await fulfillJson(page, '**/index.json', HOSTED_INDEX)
+  await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
+}
+
+/** A split deployment: the baked index names `https://api.test`, which serves a live one. */
+const REMOTE_INDEX = makeSiteIndex({
+  decks: [makeDeckSummary({ slug: 'hosted-deck', name: 'Baked Deck' })],
+  apiBaseUrl: 'https://api.test',
+})
+
+const LIVE_REMOTE_INDEX = makeSiteIndex({
+  decks: [makeDeckSummary({ slug: 'hosted-deck', name: 'Live Deck' })],
+  apiBaseUrl: 'https://api.test',
+  // A store the baked index does not offer.
+  priceSources: ['tcgplayer', 'cardmarket'],
+})
+
+/** {@link REMOTE_INDEX} baked, {@link LIVE_REMOTE_INDEX} live, the deck served by both. */
+async function mockRemoteSite(page: Page): Promise<void> {
+  // Both the baked (relative) and live (https://api.test) index.json match.
+  await fulfillJson(page, '**/index.json', (route) =>
+    route.request().url().startsWith('https://api.test') ? LIVE_REMOTE_INDEX : REMOTE_INDEX,
+  )
   await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
 }
 
@@ -156,6 +179,185 @@ test.describe('Hosted public site', () => {
 
     await expect(page.locator('.card-item')).toHaveCount(2, { timeout: 15_000 })
     await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toBeVisible()
+  })
+
+  test('an index that stops answering after boot keeps the site on screen', async ({ page }) => {
+    await mockHostedDeck(page)
+    await page.goto('#/')
+    await expect(page.locator('.deck-cover')).toContainText('Hosted Deck')
+
+    // Registered after the mock, so it takes precedence: every later re-ask fails.
+    let failed = 0
+    await page.route('**/index.json', async (route) => {
+      failed += 1
+      await route.fulfill({ status: 500, body: 'down' })
+    })
+    const failedReask = () =>
+      page.waitForResponse(
+        (response) => response.url().endsWith('/index.json') && response.status() === 500,
+      )
+
+    let reask = failedReask()
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+    await (await reask).finished()
+    await expect(page.locator('.card-item')).toHaveCount(1)
+
+    reask = failedReask()
+    await page.evaluate(() => {
+      window.location.hash = '#/'
+    })
+    await (await reask).finished()
+    // Make the page act after the second failed re-ask before asserting nothing broke.
+    await page.locator('.quick-switch-trigger').click()
+    await expect(page.locator('.quick-switch-row', { hasText: 'Hosted Deck' })).toBeVisible()
+    await page.locator('.quick-switch-input').press('Escape')
+
+    await expect(page.locator('.deck-cover')).toContainText('Hosted Deck')
+    await expect(page.locator('.load-failed')).toHaveCount(0)
+    // A same-origin failure does not degrade.
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    expect(failed).toBe(2)
+  })
+
+  for (const mode of ['same-origin', 'remote'] as const) {
+    test(`a list opened while the live index re-ask is held renders (${mode})`, async ({
+      page,
+    }) => {
+      if (mode === 'same-origin') await mockHostedDeck(page)
+      else await mockRemoteSite(page)
+      await page.goto('#/')
+      await expect(page.locator('.deck-cover')).toBeVisible()
+      await expect(page.locator('.site-live-badge')).toHaveText('Live')
+
+      // The re-ask the navigation starts: the origin's index, or the remote one.
+      const held = await holdRoute(
+        page,
+        mode === 'same-origin' ? '**/index.json' : 'https://api.test/index.json',
+      )
+      await page.evaluate(() => {
+        window.location.hash = '#/deck/hosted-deck'
+      })
+      await held.arrived
+      await expect(page.locator('.card-item')).toHaveCount(1, { timeout: 5_000 })
+      await expect(page.locator('.load-failed')).toHaveCount(0)
+
+      const landed = page.waitForResponse((response) => response.url().endsWith('/index.json'))
+      held.release()
+      await (await landed).finished()
+      await expect(page.locator('.card-item')).toHaveCount(1)
+      await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    })
+  }
+
+  test('overlapping index re-asks make one request', async ({ page }) => {
+    await mockHostedDeck(page)
+    await page.goto('#/')
+    await expect(page.locator('.deck-cover')).toBeVisible()
+
+    const held = await holdRoute(page, '**/index.json')
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+    await held.arrived
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await page.evaluate(() => {
+      window.location.hash = '#/'
+    })
+    await expect(page.locator('.deck-cover')).toBeVisible()
+    expect(held.requests()).toBe(1)
+
+    const landed = page.waitForResponse((response) => response.url().endsWith('/index.json'))
+    held.release()
+    await (await landed).finished()
+    expect(held.requests()).toBe(1)
+  })
+
+  test('tab focus re-asks the live index', async ({ page }) => {
+    let reads = 0
+    await fulfillJson(page, '**/index.json', () => {
+      reads += 1
+      return HOSTED_INDEX
+    })
+    await page.goto('#/')
+    await expect(page.locator('.deck-cover')).toContainText('Hosted Deck')
+    const before = reads
+
+    const reask = page.waitForResponse((response) => response.url().endsWith('/index.json'))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await reask).finished()
+    expect(reads).toBe(before + 1)
+  })
+
+  test('a remote list detail that fails answers from the baked copy in the same flight', async ({
+    page,
+  }) => {
+    await fulfillJson(page, '**/index.json', REMOTE_INDEX)
+    const baked = hostedDeckDetail()
+    baked.deck.name = 'Baked Hosted Deck'
+    await fulfillJson(page, '**/decks/hosted-deck.json', baked)
+    // Registered last: the remote copy of the deck is unreachable.
+    await page.route('https://api.test/decks/**', (route) => route.abort())
+
+    await page.goto('#/deck/hosted-deck')
+    await expect(page.locator('h1.page-title')).toHaveText('Baked Hosted Deck')
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    await expect(page.locator('main .load-failed')).toHaveCount(0)
+  })
+
+  test('a failed index re-ask on a remote base degrades to the baked index', async ({ page }) => {
+    await mockRemoteSite(page)
+    await page.goto('#/')
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    await expect(page.locator('.deck-cover')).toContainText('Live Deck')
+
+    await page.route('https://api.test/index.json', (route) => route.abort())
+    const reask = page.waitForEvent('requestfailed', (request) =>
+      request.url().startsWith('https://api.test/index.json'),
+    )
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+    await reask
+    await page.evaluate(() => {
+      window.location.hash = '#/'
+    })
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    await expect(page.locator('.deck-cover')).toContainText('Baked Deck')
+  })
+
+  test('a degrade takes the baked index config with it: the price stores follow', async ({
+    page,
+  }) => {
+    await mockRemoteSite(page)
+    await page.goto('#/')
+    // The live index offers two stores, so the picker shows.
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    await expect(page.locator('#price-store')).toBeVisible()
+
+    // The backend dies; the next list fetch trips the degrade.
+    await page.route('https://api.test/**', (route) => route.abort())
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    // The baked index offers one store, so the picker hides.
+    await expect(page.locator('#price-store')).toHaveCount(0)
+  })
+
+  test('a degrade while a list is on screen keeps the page and shows Offline', async ({ page }) => {
+    await mockRemoteSite(page)
+    await page.goto('#/deck/hosted-deck')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+
+    // The backend dies; returning to the tab re-asks its index, which degrades.
+    await page.route('https://api.test/**', (route) => route.abort())
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(page.locator('main .load-failed')).toHaveCount(0)
   })
 
   test('a remote backend serves live data and shows the Live badge', async ({ page }) => {

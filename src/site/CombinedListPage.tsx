@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
 import { SessionCacheContext } from '../list-view/session-cache'
-import { dataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { fetchListDetails } from '../list-view/list-detail'
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListType } from '../list/list-type'
@@ -46,6 +46,7 @@ interface CombinedListPageProps {
 
 export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const backend = useContext(SiteBackendContext)
   const { t, locale } = useI18n()
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
   const [error, setError] = createSignal(false)
@@ -56,7 +57,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
   // live backend reloads from the right source.
   const listsKey = createMemo(() => props.lists.map(listRefKey).join(','))
   createEffect(
-    () => [listsKey(), dataConnection()] as const,
+    () => [listsKey(), backend.connection()] as const,
     ([, connection]) => {
       const refs = props.lists
       setLoaded(null)

@@ -11,24 +11,17 @@ import {
   Match,
   useContext,
 } from 'solid-js'
-import type { DeckDetail, CollectionDetail, WantedListDetail } from '../list/site-data'
 import { formatDateTime } from '../ui/format'
 import { IndexPage } from './IndexPage'
-import { DeckPage } from './DeckPage'
-import { DeckEditView } from './editor/DeckEditView'
-import { CollectionEditView } from './editor/CollectionEditView'
-import { WantedEditView } from './editor/WantedEditView'
-import { CollectionPage } from './CollectionPage'
-import { WantedListPage } from './WantedListPage'
 import { CombinedListPage } from './CombinedListPage'
 import { CombineListModal } from './CombineListModal'
 import {
   type CombinedSelection,
   type NamedListRef,
   encodeCombinedHash,
+  sameListRefs,
 } from '../list-view/combined-list'
 import type { ListType } from '../list/list-type'
-import type { ListRef } from '../changes/change-event'
 import { TradePage } from './TradePage'
 import { FindPage } from './FindPage'
 import { SearchResultsPage } from './SearchResultsPage'
@@ -44,9 +37,12 @@ import {
 import { resolveKnownListSlug, setKnownLists } from './editor/list-slug-resolver'
 import { QuickSwitch, useQuickSwitchShortcut } from './QuickSwitch'
 import { routeIdentity, useRouting } from './useRouting'
-import { useSiteData } from './useSiteData'
-import { apiActive, apiDegraded, dataConnection, detailUrl } from '../list-view/api-base'
-import { useFetchJson } from '../list-view/useFetchJson'
+import { SiteDataContext, useSiteRevalidation } from './site-data'
+import { SiteBackendContext } from './site-backend'
+import { SiteBoot } from './SiteBoot'
+import { useSiteLocale } from './site-locale'
+import { CollectionRoute, DeckRoute, WantedRoute } from './list-routes'
+import { LoadBoundary } from '../ui/LoadBoundary'
 import { tradeToast } from './useTradeState'
 import { SelectionMenu } from './SelectionMenu'
 import { SelectionModal } from './SelectionModal'
@@ -84,12 +80,12 @@ import { LanguageSwitcher } from './LanguageSwitcher'
 import { SiteFooter } from './SiteFooter'
 import { NAV_DESTINATIONS, type NavActiveState } from './nav-destinations'
 import { useI18n } from '../ui/i18n'
-import { SiteProviders } from './providers'
+import { SiteConfigProviders, SiteProviders } from './providers'
 import { registerSiteMessages } from '../i18n/register/site'
 import type { LocaleTag } from '../i18n/types'
 import { useMobileLayout } from '../ui/useMediaQuery'
 import { useHeaderFit } from './useHeaderFit'
-import { offeredPriceSources } from '../list-view/price-view'
+import { activeCurrency, offeredPriceSources } from '../list-view/price-view'
 import { useHideOnScroll } from './useHideOnScroll'
 
 // The English catalog is registered per surface, not imported by the runtime:
@@ -98,23 +94,12 @@ import { useHideOnScroll } from './useHideOnScroll'
 registerSiteMessages()
 
 function App() {
-  const { t, setLocale: publishLocale } = useI18n()
+  const { t } = useI18n()
   const prompts = useContext(PromptHostContext)
   const { route, visible } = useRouting()
-  const {
-    deckList,
-    collectionList,
-    wantedListList,
-    useScryfallImgUrls,
-    currency,
-    pricesDate,
-    sellMode: sellModeAvailable,
-    about,
-    uiLocale,
-    availableLocales,
-    switchLocale,
-    refetch: refetchSiteData,
-  } = useSiteData()
+  const site = useContext(SiteDataContext)
+  const backend = useContext(SiteBackendContext)
+  const { uiLocale, switchLocale } = useSiteLocale()
 
   // The transient dialogs below reset whenever the *view* changes.
   //
@@ -151,15 +136,6 @@ function App() {
   const changeLocale = (tag: LocaleTag) => {
     void switchLocale(tag)
   }
-
-  // `useSiteData` owns locale resolution — boot precedence and the dictionary
-  // fetch both live there — but it writes plain module state, which Solid
-  // cannot observe. Mirroring what it applied into the i18n store is what makes
-  // every `t()` in the tree re-render, for the boot resolution and for a
-  // runtime switch alike.
-  createEffect(uiLocale, (locale) => {
-    publishLocale(locale)
-  })
 
   // Site-wide edit mode: a single toggle that persists across navigation. While
   // on, the list in view (if any) is shown in its editor, and moving to another
@@ -218,40 +194,23 @@ function App() {
   // The find-printings dialog is a prompt-host request, so the view change closes it here.
   createEffect(viewIdentity, () => prompts.close(FIND_PRINTINGS_PROMPT), { defer: true })
 
-  // With a live backend, moving to a different page refreshes the index
-  // summaries. Keyed on page identity — not the whole route object — so
-  // intra-page hash changes (e.g. primer TOC anchors) don't refetch.
+  // Page identity, not the whole route object: intra-page hash changes (a
+  // primer TOC anchor) are not a new page.
   const routePageKey = createMemo(() => {
     const r = route()
     return r.page === 'deck' || r.page === 'collection' || r.page === 'wanted'
       ? `${r.page}:${r.slug}`
       : r.page
   })
-  createEffect(
-    routePageKey,
-    () => {
-      refetchSiteData()
-    },
-    { defer: true },
-  )
+  useSiteRevalidation(site, routePageKey)
 
-  // Every list known to the site index, as named refs — backs the combine modal
-  // and the combined-view resolution of `all` / individual refs.
-  const allNamedLists = createMemo<NamedListRef[]>(() => {
-    const out: NamedListRef[] = []
-    for (const d of deckList() ?? []) out.push({ type: 'deck', slug: d.slug, name: d.name })
-    for (const c of collectionList() ?? [])
-      out.push({ type: 'collection', slug: c.slug, name: c.name })
-    for (const w of wantedListList() ?? []) out.push({ type: 'wanted', slug: w.slug, name: w.name })
-    return out
-  })
   // Register the roster so change-bundle exports can stamp slugs onto moves.
-  createEffect(allNamedLists, (lists) => {
+  createEffect(site.lists, (lists) => {
     setKnownLists(lists)
   })
 
   // Every list as a move destination (all are offered; per-card self-moves are skipped).
-  const moveAllTargets = (): NamedListRef[] => allNamedLists()
+  const moveAllTargets = (): NamedListRef[] => site.lists()
 
   // The navbar menu's and the dialog's destructive bulk actions, offered only
   // while editing.
@@ -261,12 +220,6 @@ function App() {
     moveTargets: moveAllTargets,
   }
 
-  // The other lists a single editor's cards can move to (excludes the current list).
-  const moveTargetsFor = (type: ListRef['type'], slug: () => string | null) => (): ListRef[] =>
-    allNamedLists()
-      .filter((l) => !(l.type === type && l.slug === slug()))
-      .map((l) => ({ type: l.type, name: l.name }))
-
   // The list currently in view (deck/collection/wanted), passed to the combine
   // modal as the list always included in the combination.
   const currentListRef = createMemo<NamedListRef | undefined>(() => {
@@ -275,7 +228,7 @@ function App() {
     const type: ListType = r.page
     const slug = r.slug
     return (
-      allNamedLists().find((l) => l.type === type && l.slug === slug) ?? { type, slug, name: slug }
+      site.lists().find((l) => l.type === type && l.slug === slug) ?? { type, slug, name: slug }
     )
   })
 
@@ -290,17 +243,18 @@ function App() {
     const r = route()
     return r.page === 'combined' && r.all ? r.allType : undefined
   })
-  const combinedLists = createMemo<NamedListRef[]>(() => {
-    const r = route()
-    if (r.page !== 'combined') return []
-    if (r.all) {
-      const all = allNamedLists()
-      return r.allType ? all.filter((l) => l.type === r.allType) : all
-    }
-    return r.refs
-      .map((ref) => allNamedLists().find((l) => l.type === ref.type && l.slug === ref.slug))
-      .filter((l): l is NamedListRef => l !== undefined)
-  })
+  const combinedLists = createMemo<NamedListRef[]>(
+    () => {
+      const r = route()
+      if (r.page !== 'combined') return []
+      const all = site.lists()
+      if (r.all) return r.allType ? all.filter((l) => l.type === r.allType) : all
+      return r.refs
+        .map((ref) => all.find((l) => l.type === ref.type && l.slug === ref.slug))
+        .filter((l): l is NamedListRef => l !== undefined)
+    },
+    { equals: sameListRefs },
+  )
 
   const handleCombineView = (selection: CombinedSelection) => {
     setCombineOpen(false)
@@ -338,27 +292,30 @@ function App() {
 
   // Which navbar link is highlighted. A per-type combined-`all` view ("all decks")
   // keeps its own type's tab lit; a plain `all` view lights the dedicated "All" link.
-  const navActive = createMemo<NavActiveState>(() => {
-    const r = route()
-    const tab = activeTab()
-    const allType = combinedAllType()
-    const isAll = r.page === 'combined' && r.all
-    return {
-      decks:
-        (r.page === 'index' && (!tab || tab === 'decks')) ||
-        r.page === 'deck' ||
-        allType === 'deck',
-      collections:
-        (r.page === 'index' && tab === 'collections') ||
-        r.page === 'collection' ||
-        allType === 'collection',
-      wanted:
-        (r.page === 'index' && tab === 'wanted') || r.page === 'wanted' || allType === 'wanted',
-      all: isAll && !allType,
-      trade: r.page === 'trade',
-      find: r.page === 'find' || r.page === 'search-results',
-    }
-  })
+  const navActive = createMemo<NavActiveState>(
+    () => {
+      const r = route()
+      const tab = activeTab()
+      const allType = combinedAllType()
+      const isAll = r.page === 'combined' && r.all
+      return {
+        decks:
+          (r.page === 'index' && (!tab || tab === 'decks')) ||
+          r.page === 'deck' ||
+          allType === 'deck',
+        collections:
+          (r.page === 'index' && tab === 'collections') ||
+          r.page === 'collection' ||
+          allType === 'collection',
+        wanted:
+          (r.page === 'index' && tab === 'wanted') || r.page === 'wanted' || allType === 'wanted',
+        all: isAll && !allType,
+        trade: r.page === 'trade',
+        find: r.page === 'find' || r.page === 'search-results',
+      }
+    },
+    { equals: sameNavActive },
+  )
 
   const deckSlug = createMemo(() => {
     const r = route()
@@ -380,31 +337,6 @@ function App() {
     const r = route()
     return r.page === 'wanted' ? r.slug : null
   })
-
-  // Fetch deck/collection data (auto-cleared when navigating away). The URL
-  // accessors read the connection reactively, so resolving or degrading the
-  // live backend refetches from the right source.
-  const {
-    data: deckDetail,
-    loading: deckLoading,
-    failed: deckFailed,
-  } = useFetchJson<DeckDetail>(() =>
-    deckSlug() ? detailUrl(dataConnection().base, 'deck', deckSlug()!) : null,
-  )
-  const {
-    data: collectionDetail,
-    loading: collectionLoading,
-    failed: collectionFailed,
-  } = useFetchJson<CollectionDetail>(() =>
-    collectionSlug() ? detailUrl(dataConnection().base, 'collection', collectionSlug()!) : null,
-  )
-  const {
-    data: wantedListDetail,
-    loading: wantedListLoading,
-    failed: wantedListFailed,
-  } = useFetchJson<WantedListDetail>(() =>
-    wantedListSlug() ? detailUrl(dataConnection().base, 'wanted', wantedListSlug()!) : null,
-  )
 
   // Whether an editable list (deck/collection/wanted) is currently in view. Edit
   // mode is site-wide and can be toggled from any page; on a non-list page it is
@@ -478,7 +410,7 @@ function App() {
       uiLocale(),
       editMode(),
       offeredPriceSources().length,
-      availableLocales().length,
+      site.availableLocales().length,
       theme.editorOpen(),
       theme.theme(),
       theme.customVars(),
@@ -546,12 +478,12 @@ function App() {
             {/* i18n-exempt: the program's own name, never translated. */}
             <span class="site-logo-text">Ritual</span>
           </a>
-          <Show when={apiActive() || apiDegraded()}>
+          <Show when={backend.active() || backend.degraded()}>
             <span
-              class={['site-live-badge', { 'site-live-badge--offline': apiDegraded() }]}
-              title={apiDegraded() ? t('site.app.offlineTitle') : t('site.app.liveTitle')}
+              class={['site-live-badge', { 'site-live-badge--offline': backend.degraded() }]}
+              title={backend.degraded() ? t('site.app.offlineTitle') : t('site.app.liveTitle')}
             >
-              {apiDegraded() ? t('site.app.offline') : t('site.app.live')}
+              {backend.degraded() ? t('site.app.offline') : t('site.app.live')}
             </span>
           </Show>
           <span class="site-nav-sep">|</span>
@@ -590,7 +522,7 @@ function App() {
             <PriceStoreSelect />
             <LanguageSwitcher
               locale={uiLocale()}
-              available={availableLocales()}
+              available={site.availableLocales()}
               onChange={changeLocale}
             />
             <EditModeButton
@@ -601,9 +533,9 @@ function App() {
           </Show>
           <SelectionMenu
             selection={allSelections}
-            currency={currency()}
+            currency={activeCurrency()}
             enableTrade
-            useScryfallImgUrls={useScryfallImgUrls()}
+            useScryfallImgUrls={site.useScryfallImgUrls()}
             label={t('site.app.allSelected')}
             clearLabel={t('site.app.clearAllSelections')}
             buttonClass="selection-menu-btn--navbar"
@@ -645,7 +577,7 @@ function App() {
             <PriceStoreSelect />
             <LanguageSwitcher
               locale={uiLocale()}
-              available={availableLocales()}
+              available={site.availableLocales()}
               onChange={changeLocale}
             />
             <EditModeButton
@@ -661,269 +593,119 @@ function App() {
       </header>
       <Show when={mobileLayout()}>{editRow()}</Show>
 
-      <Show when={pricesDate()}>
-        <div class="prices-date">
-          {t('site.app.pricesDate', {
-            date: formatDateTime(pricesDate()!, {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            }),
-          })}
-        </div>
+      <Show when={site.pricesDate()}>
+        {(date) => (
+          <div class="prices-date">
+            {t('site.app.pricesDate', {
+              date: formatDateTime(date(), {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              }),
+            })}
+          </div>
+        )}
       </Show>
 
       <main class="site-main">
         <div class={['page-transition', { 'page-visible': visible(), 'page-hidden': !visible() }]}>
-          <Switch>
-            <Match when={route().page === 'index'}>
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
+          {/* A safety net: each list route has its own boundary. Keyed on the
+              page, so a route that reads something pending shows the spinner
+              rather than holding the previous page. */}
+          <LoadBoundary on={routePageKey()}>
+            <Switch>
+              <Match when={route().page === 'index'}>
                 <IndexPage
-                  decks={deckList()!}
-                  collections={collectionList() || []}
-                  wantedLists={wantedListList() || []}
-                  useScryfallImgUrls={useScryfallImgUrls()}
+                  decks={site.decks()}
+                  collections={site.collections()}
+                  wantedLists={site.wantedLists()}
+                  useScryfallImgUrls={site.useScryfallImgUrls()}
                   activeTab={activeTab() ?? 'decks'}
-                  currency={currency()}
+                  currency={activeCurrency()}
                 />
-              </Show>
-            </Match>
-            <Match when={route().page === 'wanted'}>
-              {/* Gated on the index having loaded, not just this list's detail:
-                  `sellModeAvailable` resolves from index.json, and
-                  `useListViewUrlSync` reads the page's sell support once at
-                  construction. Mounting before the index landed would drop a
-                  shared `?sell=1` link's parameters and then strip them from
-                  the URL for the life of the page. */}
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
-                <Show
-                  when={!wantedListFailed()}
-                  fallback={<ErrorMessage message={t('site.app.loadFailed')} />}
-                >
-                  <Show
-                    when={!wantedListLoading() && wantedListDetail()}
-                    fallback={<LoadingSpinner />}
-                  >
-                    <Show
-                      when={editMode()}
-                      fallback={
-                        <WantedListPage
-                          name={wantedListDetail()!.name}
-                          slug={wantedListSlug() ?? undefined}
-                          entries={wantedListDetail()!.entries}
-                          sectionOrder={wantedListDetail()!.sectionOrder}
-                          categories={wantedListDetail()!.categories}
-                          description={wantedListDetail()!.description}
-                          listImage={wantedListDetail()!.listImage}
-                          cards={wantedListDetail()!.cards}
-                          cardsCardKingdom={wantedListDetail()!.cardsCardKingdom}
-                          printings={wantedListDetail()!.printings ?? {}}
-                          symbolMap={wantedListDetail()!.symbolMap}
-                          useScryfallImgUrls={wantedListDetail()!.useScryfallImgUrls}
-                          totalPrice={wantedListDetail()!.totalPrice}
-                          enableExport={true}
-                          pricesDate={wantedListDetail()!.pricesDate}
-                          modalCardKey={modalCard()}
-                          onOpenModal={openModal}
-                          onCloseModal={closeModal}
-                          currency={currency()}
-                          changelog={wantedListDetail()!.changelog}
-                          enablePriceRefresh={true}
-                          enableTrade={true}
-                          enableUrlState={true}
-                          enableSellMode={sellModeAvailable()}
-                          bakedBuylist={() => wantedListDetail()?.buylist}
-                          onCombine={openCombine}
-                          shareLists={allNamedLists()}
-                        />
-                      }
-                    >
-                      <WantedEditView
-                        enableSellMode={sellModeAvailable()}
-                        detail={wantedListDetail()!}
-                        slug={wantedListSlug() ?? ''}
-                        currency={currency()}
-                        onExit={exitEditMode}
-                        moveTargets={moveTargetsFor('wanted', wantedListSlug)}
-                        shareLists={allNamedLists()}
-                      />
-                    </Show>
-                  </Show>
-                </Show>
-              </Show>
-            </Match>
-            <Match when={route().page === 'collection'}>
-              {/* Gated on the index having loaded, not just this list's detail:
-                  `sellModeAvailable` resolves from index.json, and
-                  `useListViewUrlSync` reads the page's sell support once at
-                  construction. Mounting before the index landed would drop a
-                  shared `?sell=1` link's parameters and then strip them from
-                  the URL for the life of the page. */}
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
-                <Show
-                  when={!collectionFailed()}
-                  fallback={<ErrorMessage message={t('site.app.loadFailed')} />}
-                >
-                  <Show
-                    when={!collectionLoading() && collectionDetail()}
-                    fallback={<LoadingSpinner />}
-                  >
-                    <Show
-                      when={editMode()}
-                      fallback={
-                        <CollectionPage
-                          name={collectionDetail()!.name}
-                          slug={collectionSlug() ?? undefined}
-                          entries={collectionDetail()!.entries}
-                          sectionOrder={collectionDetail()!.sectionOrder}
-                          categories={collectionDetail()!.categories}
-                          description={collectionDetail()!.description}
-                          listLabels={collectionDetail()!.labels}
-                          listImage={collectionDetail()!.listImage}
-                          cards={collectionDetail()!.cards}
-                          printings={collectionDetail()!.printings ?? {}}
-                          symbolMap={collectionDetail()!.symbolMap}
-                          useScryfallImgUrls={collectionDetail()!.useScryfallImgUrls}
-                          totalPrice={collectionDetail()!.totalPrice}
-                          enableExport={true}
-                          pricesDate={collectionDetail()!.pricesDate}
-                          modalCardKey={modalCard()}
-                          onOpenModal={openModal}
-                          onCloseModal={closeModal}
-                          currency={currency()}
-                          changelog={collectionDetail()!.changelog}
-                          enablePriceRefresh={true}
-                          enableTrade={true}
-                          enableUrlState={true}
-                          enableSellMode={sellModeAvailable()}
-                          bakedBuylist={() => collectionDetail()?.buylist}
-                          onCombine={openCombine}
-                          shareLists={allNamedLists()}
-                        />
-                      }
-                    >
-                      <CollectionEditView
-                        enableSellMode={sellModeAvailable()}
-                        detail={collectionDetail()!}
-                        slug={collectionSlug() ?? ''}
-                        currency={currency()}
-                        onExit={exitEditMode}
-                        moveTargets={moveTargetsFor('collection', collectionSlug)}
-                        shareLists={allNamedLists()}
-                      />
-                    </Show>
-                  </Show>
-                </Show>
-              </Show>
-            </Match>
-            <Match when={route().page === 'deck'}>
-              {/* Gated on the index having loaded, not just this list's detail:
-                  `sellModeAvailable` resolves from index.json, and
-                  `useListViewUrlSync` reads the page's sell support once at
-                  construction. Mounting before the index landed would drop a
-                  shared `?sell=1` link's parameters and then strip them from
-                  the URL for the life of the page. */}
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
-                <Show
-                  when={!deckFailed()}
-                  fallback={<ErrorMessage message={t('site.app.loadFailed')} />}
-                >
-                  <Show when={!deckLoading() && deckDetail()} fallback={<LoadingSpinner />}>
-                    <Show
-                      when={editMode()}
-                      fallback={
-                        <DeckPage
-                          deck={deckDetail()!.deck}
-                          categories={deckDetail()!.categories}
-                          listLabels={deckDetail()!.labels}
-                          cards={deckDetail()!.cards}
-                          printings={deckDetail()!.printings ?? {}}
-                          lowestPriceCards={deckDetail()!.lowestPriceCards}
-                          lowestPriceCardsEur={deckDetail()!.lowestPriceCardsEur}
-                          lowestPriceCardsTix={deckDetail()!.lowestPriceCardsTix}
-                          cardsCardKingdom={deckDetail()!.cardsCardKingdom}
-                          lowestPriceCardsCardKingdom={deckDetail()!.lowestPriceCardsCardKingdom}
-                          symbolMap={deckDetail()!.symbolMap}
-                          enableExport={true}
-                          useScryfallImgUrls={deckDetail()!.useScryfallImgUrls}
-                          modalCardName={modalCard()}
-                          onOpenModal={openModal}
-                          onCloseModal={closeModal}
-                          currency={currency()}
-                          missingCards={deckDetail()!.missingCards}
-                          pricesDate={deckDetail()!.pricesDate}
-                          slug={deckSlug() ?? ''}
-                          primerOpen={deckPrimerOpen()}
-                          sectionId={deckSectionId()}
-                          changelog={deckDetail()!.changelog}
-                          enablePriceRefresh={true}
-                          enableTrade={true}
-                          enableUrlState={true}
-                          enableSellMode={sellModeAvailable()}
-                          bakedBuylist={() => deckDetail()?.buylist}
-                          onCombine={openCombine}
-                          shareLists={allNamedLists()}
-                        />
-                      }
-                    >
-                      <DeckEditView
-                        enableSellMode={sellModeAvailable()}
-                        detail={deckDetail()!}
-                        slug={deckSlug() ?? ''}
-                        currency={currency()}
-                        onExit={exitEditMode}
-                        moveTargets={moveTargetsFor('deck', deckSlug)}
-                        shareLists={allNamedLists()}
-                      />
-                    </Show>
-                  </Show>
-                </Show>
-              </Show>
-            </Match>
-            <Match when={route().page === 'combined'}>
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
+              </Match>
+              <Match when={wantedListSlug()} keyed>
+                {(slug) => (
+                  <WantedRoute
+                    slug={slug}
+                    editMode={editMode()}
+                    onExitEdit={exitEditMode}
+                    modalCard={modalCard()}
+                    onOpenModal={openModal}
+                    onCloseModal={closeModal}
+                    onCombine={openCombine}
+                  />
+                )}
+              </Match>
+              <Match when={collectionSlug()} keyed>
+                {(slug) => (
+                  <CollectionRoute
+                    slug={slug}
+                    editMode={editMode()}
+                    onExitEdit={exitEditMode}
+                    modalCard={modalCard()}
+                    onOpenModal={openModal}
+                    onCloseModal={closeModal}
+                    onCombine={openCombine}
+                  />
+                )}
+              </Match>
+              <Match when={deckSlug()} keyed>
+                {(slug) => (
+                  <DeckRoute
+                    slug={slug}
+                    primerOpen={deckPrimerOpen()}
+                    sectionId={deckSectionId()}
+                    editMode={editMode()}
+                    onExitEdit={exitEditMode}
+                    modalCard={modalCard()}
+                    onOpenModal={openModal}
+                    onCloseModal={closeModal}
+                    onCombine={openCombine}
+                  />
+                )}
+              </Match>
+              <Match when={route().page === 'combined'}>
                 <CombinedListPage
                   all={combinedAll()}
                   allType={combinedAllType()}
                   lists={combinedLists()}
-                  currency={currency()}
-                  useScryfallImgUrls={useScryfallImgUrls()}
+                  currency={activeCurrency()}
+                  useScryfallImgUrls={site.useScryfallImgUrls()}
                   enableTrade
-                  enableSellMode={sellModeAvailable()}
-                  allLists={allNamedLists()}
+                  enableSellMode={site.sellMode()}
+                  allLists={site.lists()}
                 />
-              </Show>
-            </Match>
-            <Match when={route().page === 'trade'}>
-              <TradePage
-                useScryfallImgUrls={useScryfallImgUrls()}
-                currency={currency()}
-                collections={collectionList}
-                decks={deckList}
-                wantedLists={wantedListList}
-              />
-            </Match>
-            <Match when={route().page === 'find'}>
-              <Show when={deckList()} fallback={<LoadingSpinner />}>
+              </Match>
+              <Match when={route().page === 'trade'}>
+                <TradePage
+                  useScryfallImgUrls={site.useScryfallImgUrls()}
+                  currency={activeCurrency()}
+                  collections={site.collections}
+                  decks={site.decks}
+                  wantedLists={site.wantedLists}
+                />
+              </Match>
+              <Match when={route().page === 'find'}>
                 <FindPage
-                  lists={allNamedLists}
-                  currency={currency()}
-                  useScryfallImgUrls={useScryfallImgUrls()}
+                  lists={site.lists}
+                  currency={activeCurrency()}
+                  useScryfallImgUrls={site.useScryfallImgUrls()}
                 />
-              </Show>
-            </Match>
-            <Match when={route().page === 'search-results'}>
-              <SearchResultsPage
-                currency={currency()}
-                useScryfallImgUrls={useScryfallImgUrls()}
-                shareLists={allNamedLists()}
-              />
-            </Match>
-          </Switch>
+              </Match>
+              <Match when={route().page === 'search-results'}>
+                <SearchResultsPage
+                  currency={activeCurrency()}
+                  useScryfallImgUrls={site.useScryfallImgUrls()}
+                  shareLists={site.lists()}
+                />
+              </Match>
+            </Switch>
+          </LoadBoundary>
         </div>
       </main>
 
-      <SiteFooter about={about()} />
+      <SiteFooter about={site.about()} />
 
       <Show when={showTabBar()}>
         <MobileTabBar active={navActive()} />
@@ -932,11 +714,11 @@ function App() {
       <QuickSwitch
         open={quickSwitchOpen()}
         onClose={() => setQuickSwitchOpen(false)}
-        decks={deckList}
-        collections={collectionList}
-        wantedLists={wantedListList}
-        currency={currency}
-        useScryfallImgUrls={useScryfallImgUrls}
+        decks={site.decks}
+        collections={site.collections}
+        wantedLists={site.wantedLists}
+        currency={activeCurrency}
+        useScryfallImgUrls={site.useScryfallImgUrls}
       />
 
       <Show when={tradeToast()}>
@@ -955,10 +737,10 @@ function App() {
         open={combineOpen()}
         onClose={() => setCombineOpen(false)}
         current={currentListRef()}
-        decks={deckList() ?? []}
-        collections={collectionList() ?? []}
-        wantedLists={wantedListList() ?? []}
-        currency={currency()}
+        decks={site.decks()}
+        collections={site.collections()}
+        wantedLists={site.wantedLists()}
+        currency={activeCurrency()}
         onView={handleCombineView}
       />
 
@@ -978,17 +760,17 @@ function App() {
       {/* Cross-list "view all selections" modal. */}
       <SelectionModal
         selection={allSelections}
-        currency={currency()}
+        currency={activeCurrency()}
         bulk={editMode() ? bulkActions : undefined}
       />
 
       {/* Cross-list "Find Other Printings" lookup, opened from the card modal or
           the editor context menu. */}
       <FindPrintingsModal
-        lists={allNamedLists}
+        lists={site.lists}
         current={currentListRef}
-        currency={currency()}
-        useScryfallImgUrls={useScryfallImgUrls()}
+        currency={activeCurrency()}
+        useScryfallImgUrls={site.useScryfallImgUrls()}
       />
 
       {/* Shared picker for choosing a move destination (section or list). */}
@@ -1003,8 +785,8 @@ function App() {
             cardName={prompt.cardName}
             printings={prompt.printings}
             loading={false}
-            useScryfallImgUrls={useScryfallImgUrls()}
-            currency={currency()}
+            useScryfallImgUrls={site.useScryfallImgUrls()}
+            currency={activeCurrency()}
             onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
             onClose={() => prompt.onSkip()}
           />
@@ -1065,20 +847,13 @@ function NavLink(props: NavLinkProps) {
   )
 }
 
-function LoadingSpinner() {
-  return (
-    <div class="loading-container">
-      <div class="loading-spinner" />
-    </div>
-  )
-}
+/** Field-wise equality for the nav highlight, so an equal state does not re-run its readers. */
+const NAV_ACTIVE_KEYS = NAV_DESTINATIONS.map(
+  (d) => d.key,
+) satisfies readonly (keyof NavActiveState)[]
 
-interface ErrorMessageProps {
-  message: string
-}
-
-function ErrorMessage(props: ErrorMessageProps) {
-  return <div class="error-container">{props.message}</div>
+function sameNavActive(a: NavActiveState, b: NavActiveState): boolean {
+  return NAV_ACTIVE_KEYS.every((key) => a[key] === b[key])
 }
 
 /** The theme editor, while the theme store has it open. */
@@ -1094,8 +869,12 @@ function ThemeEditorMount(): JSX.Element {
 function Root() {
   return (
     <SiteProviders>
-      <ThemeEditorMount />
-      <App />
+      <SiteBoot>
+        <SiteConfigProviders>
+          <ThemeEditorMount />
+          <App />
+        </SiteConfigProviders>
+      </SiteBoot>
     </SiteProviders>
   )
 }

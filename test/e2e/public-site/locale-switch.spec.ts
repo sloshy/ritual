@@ -387,6 +387,26 @@ test.describe('public site language switch', () => {
     await expectPseudo(page.locator('.site-nav-link').first(), true)
   })
 
+  test('a remembered locale whose dictionary cannot be fetched boots in English', async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      ([key, tag]) => {
+        localStorage.setItem(key, tag)
+      },
+      [LOCALE_STORAGE_KEY, PSEUDO_LOCALE] as const,
+    )
+    // Registered last, so it answers before the bilingual mock's dictionary.
+    await page.route(`**/locales/${PSEUDO_LOCALE}.json`, (route) =>
+      route.fulfill({ status: 404, body: 'missing' }),
+    )
+
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    await expect(chromeTexts(page).nav).toHaveText('Decks')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  })
+
   test('?locale= in the hash query outranks the remembered choice', async ({ page }) => {
     await page.addInitScript((key) => {
       localStorage.setItem(key, 'en')
@@ -400,25 +420,26 @@ test.describe('public site language switch', () => {
     await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
   })
 
-  test('the __ritualLocale__ seam relabels chrome painted before its dictionary arrived', async ({
+  test('the __ritualLocale__ seam holds the app until its dictionary arrives, then boots it translated', async ({
     page,
   }) => {
-    // The seam names the locale at once, so the first paint is rendered for
-    // `en-XA` from the English fallback; the dictionary is held back until that
-    // paint is on screen, then has to re-render it without the tag changing.
+    // The seam names the locale at once; the boot gate waits for its
+    // dictionary, so only the boot frame is on screen while it is held.
     await setLocale(page, PSEUDO_LOCALE)
     const release = await holdPseudoDictionary(page)
     await page.goto(DECK_HASH)
-    await page.waitForSelector('[data-view]', { timeout: 15_000 })
 
     const chrome = chromeTexts(page)
     await expect(chrome.nav).toHaveText('Decks')
     await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
-    // Evidence the relabel below is a re-render of this page, not a reload.
+    await expect(page.locator('[data-view]')).toHaveCount(0)
+    await expect(page.locator('.quick-switch-trigger')).toHaveCount(0)
+    // Evidence the app below boots into this page, not a reload.
     await markPage(page)
 
     release()
 
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
     await expectPseudo(chrome.nav, true)
     await expectPseudo(chrome.toolbarLabel, true)
     await expectPseudo(chrome.scryfallLink, true)

@@ -1,29 +1,30 @@
-import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
+import { describe, test, expect } from 'bun:test'
 import {
-  apiActive,
-  apiBase,
-  apiDegraded,
   apiUrl,
-  dataConnection,
   dataUrl,
   detailPath,
   detailUrl,
   isApiActive,
+  isRemoteBase,
   normalizeApiBase,
-  reportDataFetchError,
-  resetApiBase,
-  setApiBase,
   shouldDegrade,
 } from '../../../src/list-view/api-base'
 
 const abort = (): DOMException => new DOMException('aborted', 'AbortError')
 
 describe('api-base URL builders', () => {
-  test('normalizeApiBase trims trailing slashes and reads null and undefined as static', () => {
+  test('normalizeApiBase trims trailing slashes and reads an absent base as static', () => {
     expect(normalizeApiBase('https://api.example.com//')).toBe('https://api.example.com')
     expect(normalizeApiBase('')).toBe('')
-    expect(normalizeApiBase(null)).toBeNull()
+    // A bare slash is the same-origin API.
+    expect(normalizeApiBase('/')).toBe('')
     expect(normalizeApiBase(undefined)).toBeNull()
+  })
+
+  test('isRemoteBase is true only for a separately hosted API', () => {
+    expect(isRemoteBase(null)).toBeFalse()
+    expect(isRemoteBase('')).toBeFalse()
+    expect(isRemoteBase('https://api.example.com')).toBeTrue()
   })
 
   test('isApiActive is true for same-origin and remote, false for static', () => {
@@ -40,7 +41,8 @@ describe('api-base URL builders', () => {
     )
   })
 
-  test('apiUrl is root-relative same-origin and absolute for a remote base', () => {
+  test('apiUrl is root-relative for static and same-origin, absolute for a remote base', () => {
+    expect(apiUrl(null, 'api/buylist/quotes')).toBe('/api/buylist/quotes')
     expect(apiUrl('', 'api/autocomplete?q=x')).toBe('/api/autocomplete?q=x')
     expect(apiUrl('http://localhost:3000', 'api/autocomplete?q=x')).toBe(
       'http://localhost:3000/api/autocomplete?q=x',
@@ -52,6 +54,7 @@ describe('api-base URL builders', () => {
     expect(detailPath('collection', 'binder')).toBe('collections/binder.json')
     expect(detailPath('wanted', 'wants')).toBe('wanted/wants.json')
     expect(detailUrl(null, 'deck', 'my-deck')).toBe('decks/my-deck.json')
+    expect(detailUrl('', 'deck', 'my-deck')).toBe('decks/my-deck.json')
     expect(detailUrl('https://api.example.com', 'deck', 'my-deck')).toBe(
       'https://api.example.com/decks/my-deck.json',
     )
@@ -62,60 +65,9 @@ describe('api-base URL builders', () => {
     expect(shouldDegrade('', new Error('same-origin'))).toBeFalse()
     expect(shouldDegrade('https://api.example.com', new Error('down'))).toBeTrue()
     expect(shouldDegrade('https://api.example.com', abort())).toBeFalse()
-  })
-})
-
-describe('api-base module state', () => {
-  beforeEach(() => {
-    resetApiBase()
-  })
-
-  // Module-level signals survive across test files in one process; leave the
-  // static default behind for whoever runs next.
-  afterEach(() => {
-    resetApiBase()
-  })
-
-  test('setApiBase normalizes trailing slashes off the base', () => {
-    setApiBase('https://api.example.com//')
-    expect(apiBase()).toBe('https://api.example.com')
-  })
-
-  test('dataConnection carries the base in force and reports through the module', () => {
-    setApiBase('https://api.example.com')
-    const connection = dataConnection()
-    expect(connection.base).toBe('https://api.example.com')
-
-    connection.reportFailure(new Error('network down'))
-    expect(apiDegraded()).toBeTrue()
-    // A connection read earlier keeps the base it was read with; a new read sees the degrade.
-    expect(connection.base).toBe('https://api.example.com')
-    expect(dataConnection().base).toBeNull()
-  })
-
-  test('reportDataFetchError degrades only for a remote base, one-way', () => {
-    reportDataFetchError(new Error('static mode'))
-    expect(apiDegraded()).toBeFalse()
-
-    setApiBase('')
-    reportDataFetchError(new Error('same-origin'))
-    expect(apiDegraded()).toBeFalse()
-    expect(apiActive()).toBeTrue()
-
-    setApiBase('https://api.example.com')
-    reportDataFetchError(new Error('network down'))
-    expect(apiDegraded()).toBeTrue()
-    expect(apiBase()).toBeNull()
-
-    // One-way: later errors keep the degraded static state.
-    reportDataFetchError(new Error('again'))
-    expect(apiBase()).toBeNull()
-  })
-
-  test('aborts never degrade', () => {
-    setApiBase('https://api.example.com')
-    reportDataFetchError(abort())
-    expect(apiDegraded()).toBeFalse()
-    expect(apiBase()).toBe('https://api.example.com')
+    // A timed-out request is a real failure, not an abort the app asked for.
+    expect(
+      shouldDegrade('https://api.example.com', new DOMException('timed out', 'TimeoutError')),
+    ).toBeTrue()
   })
 })

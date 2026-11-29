@@ -1,5 +1,5 @@
 import type { Component, Accessor } from 'solid-js'
-import { createSignal, createMemo, createEffect, onSettled, For, Show } from 'solid-js'
+import { createSignal, createMemo, createEffect, onSettled, For, Show, useContext } from 'solid-js'
 import type {
   DeckSummary,
   CollectionSummary,
@@ -14,7 +14,8 @@ import { scoreMatch } from './quick-switch-search'
 import type { CardCandidate } from './quick-switch-candidates'
 import { buildCandidates, cardNameKey, totalQuantityByName } from './quick-switch-candidates'
 import { fetchJson } from '../list-view/fetch-json'
-import { dataConnection, detailUrl, type DataConnection } from '../list-view/api-base'
+import { detailUrl, type DataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import {
   getSummaryEstimatedPriceCount,
   getSummaryMissingPriceCount,
@@ -163,6 +164,7 @@ function entrySubtitle(entry: QuickSwitchEntry, t: TranslateFn): string | undefi
 
 export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   const { t, locale } = useI18n()
+  const backend = useContext(SiteBackendContext)
   // Opening the dialog starts a fresh query.
   const [query, setQuery] = createSignal<string>((prev) => (props.open ? '' : (prev ?? '')))
   const [details, setDetails] = createSignal<LoadedDetail[]>([])
@@ -379,7 +381,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
         const wantedLists = props.wantedLists()
         if (decks !== null && collections !== null && wantedLists !== null) {
           detailFetchStarted = true
-          void loadAllDetails(dataConnection(), decks, collections, wantedLists)
+          void loadAllDetails(backend.connection(), decks, collections, wantedLists)
         }
       }
     },

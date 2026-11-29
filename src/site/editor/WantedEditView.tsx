@@ -17,7 +17,7 @@ import { frontMatterFor, wantedToMarkdown } from '../../list/list-export'
 import { WantedListPage } from '../WantedListPage'
 import { SessionCacheContext } from '../../list-view/session-cache'
 import { createSiteSearch } from './site-search'
-import { dataConnection } from '../../list-view/api-base'
+import { SiteBackendContext } from '../site-backend'
 import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
 import { safeFilename } from './safe-filename'
@@ -39,7 +39,8 @@ type WantedEditViewProps = {
 /** Public-site wanted-list editor — mirrors {@link DeckEditView} for the flat wanted list. */
 export const WantedEditView: Component<WantedEditViewProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
-  const search = createSiteSearch(dataConnection, sessionCache)
+  const backend = useContext(SiteBackendContext)
+  const search = createSiteSearch(backend.connection, sessionCache)
   const defaults = useEditorDefaults('wanted')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()

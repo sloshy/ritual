@@ -11,6 +11,7 @@ import { EDITOR_SHELL_PROMPTS } from '../../editor/shell-prompts'
 import { CARD_ART_PROMPT } from './card-art-prompt'
 import { AdminSessionContext, createAdminSession } from './admin-session'
 import { AdminConfigContext, createAdminConfig } from './admin-config'
+import { SiteBackendContext, STATIC_BACKEND } from '../../site/site-backend'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -52,7 +53,10 @@ export function AdminProviders(props: ParentProps): JSX.Element {
         <I18nProvider store={i18nStore}>
           <PromptHostContext value={prompts}>
             <CardSelectionContext value={selection}>
-              <SessionCacheContext value={sessionCache}>{props.children}</SessionCacheContext>
+              <SessionCacheContext value={sessionCache}>
+                {/* The admin's shared list pages have no public backend: they read it static. */}
+                <SiteBackendContext value={STATIC_BACKEND}>{props.children}</SiteBackendContext>
+              </SessionCacheContext>
             </CardSelectionContext>
           </PromptHostContext>
         </I18nProvider>

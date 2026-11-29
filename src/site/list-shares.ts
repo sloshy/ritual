@@ -25,7 +25,7 @@ import {
   type ShareLoad,
 } from './card-filters'
 import type { CardFiltersControl } from './useCardFilters'
-import { dataConnection, type DataConnection } from '../list-view/api-base'
+import { STATIC_CONNECTION, type DataConnection } from '../list-view/api-base'
 import { fetchListDetail } from '../list-view/list-detail'
 import { t } from '../i18n/t'
 
@@ -193,11 +193,12 @@ export function createPublicListShareSource(connection: Accessor<DataConnection>
 
 // ----- Session singleton -----
 
-let activeSource: ListShareSource = createPublicListShareSource(dataConnection)
+// The static site's source, until the app installs its own.
+let activeSource: ListShareSource = createPublicListShareSource(() => STATIC_CONNECTION)
 
 /**
- * Replace the session source (admin boot registration). Must run before any
- * list page mounts; already-cached keys are not reloaded.
+ * Replace the session source (each app installs its own at boot). Must run
+ * before any list page mounts; already-cached keys are not reloaded.
  */
 export function setListShareSource(source: ListShareSource): void {
   activeSource = source
@@ -217,7 +218,7 @@ export function ensureListShares(keys: readonly ListRefKey[]): Promise<void> {
 
 /** Test-only: drop the session cache and restore the public source. */
 export function resetListShares(): void {
-  activeSource = createPublicListShareSource(dataConnection)
+  activeSource = createPublicListShareSource(() => STATIC_CONNECTION)
   sessionStore.clear()
 }
 

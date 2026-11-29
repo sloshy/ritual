@@ -3,7 +3,7 @@ import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { autocompleteCardNames, fetchCardPrintings } from './card-search'
-import { dataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { isAbortError } from '../util/errors'
 import { t } from '../i18n/t'
 
@@ -30,6 +30,7 @@ export type UseCardSearchResult = {
  */
 export function useCardSearch(): UseCardSearchResult {
   const sessionCache = useContext(SessionCacheContext)
+  const backend = useContext(SiteBackendContext)
   const [autocompleteResults, setAutocompleteResults] = createSignal<string[]>([])
   const [autocompleteLoading, setAutocompleteLoading] = createSignal(false)
   const [printings, setPrintings] = createSignal<ScryfallCard[]>([])
@@ -61,7 +62,7 @@ export function useCardSearch(): UseCardSearchResult {
         setAutocompleteLoading(true)
 
         try {
-          const names = await autocompleteCardNames(dataConnection(), query, controller.signal)
+          const names = await autocompleteCardNames(backend.connection(), query, controller.signal)
           if (autocompleteController === controller) setAutocompleteResults(names)
         } catch (e) {
           if (isAbortError(e)) return
@@ -84,7 +85,7 @@ export function useCardSearch(): UseCardSearchResult {
     setPrintingsLoading(true)
     try {
       const results = await fetchCardPrintings(
-        dataConnection(),
+        backend.connection(),
         sessionCache,
         cardName,
         controller.signal,

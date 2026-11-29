@@ -13,18 +13,23 @@ import { KEEP_TRADE_PROMPT } from './keep-trade-prompt'
 import { EditChromeProvider } from './editor/edit-chrome'
 import { syncFaviconToTheme } from './useFavicon'
 import { createThemeStore, ThemeContext } from './useTheme'
+import { createSiteData, SiteDataContext } from './site-data'
+import { SiteBackendContext } from './site-backend'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
- * and the favicon effect that follows the theme.
+ * and the favicon effect that follows the theme. None of their factories reads
+ * the site's index at setup: the site data loads it, and the app that reads it
+ * is constructed below `SiteBoot`.
  *
  * The prompt host offers the dialogs this app renders: `App` mounts the move,
  * printing, keep-trade and Find Other Printings dialogs, and each editor shell
  * the tags and categories dialogs.
  *
- * The i18n store wraps everything, the theme store included: `useT()` reads its
- * locale signal on every call, so a language switch re-renders the whole tree
- * rather than only the components that happen to remount.
+ * The i18n store wraps everything that renders, the theme store included:
+ * `useT()` reads its locale signal on every call, so a language switch
+ * re-renders the whole tree rather than only the components that happen to
+ * remount.
  */
 export function SiteProviders(props: ParentProps): JSX.Element {
   const theme = createThemeStore()
@@ -39,19 +44,32 @@ export function SiteProviders(props: ParentProps): JSX.Element {
   ])
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
+  const site = createSiteData({ publishLocale: i18nStore.setLocale })
   return (
-    <I18nProvider store={i18nStore}>
-      <ThemeContext value={theme}>
-        <PromptHostContext value={prompts}>
-          <NavigationGuardContext value={inertNavigationGuard}>
-            <CardSelectionContext value={selection}>
-              <SessionCacheContext value={sessionCache}>
-                <EditChromeProvider>{props.children}</EditChromeProvider>
-              </SessionCacheContext>
-            </CardSelectionContext>
-          </NavigationGuardContext>
-        </PromptHostContext>
-      </ThemeContext>
-    </I18nProvider>
+    <SiteDataContext value={site}>
+      <SiteBackendContext value={site.backend}>
+        <I18nProvider store={i18nStore}>
+          <ThemeContext value={theme}>
+            <PromptHostContext value={prompts}>
+              <NavigationGuardContext value={inertNavigationGuard}>
+                <CardSelectionContext value={selection}>
+                  <SessionCacheContext value={sessionCache}>
+                    <EditChromeProvider>{props.children}</EditChromeProvider>
+                  </SessionCacheContext>
+                </CardSelectionContext>
+              </NavigationGuardContext>
+            </PromptHostContext>
+          </ThemeContext>
+        </I18nProvider>
+      </SiteBackendContext>
+    </SiteDataContext>
   )
+}
+
+/**
+ * An empty slot inside the boot gate for the stores that need the site's
+ * index: one created here reads it settled at setup. No store is created here yet.
+ */
+export function SiteConfigProviders(props: ParentProps): JSX.Element {
+  return <>{props.children}</>
 }

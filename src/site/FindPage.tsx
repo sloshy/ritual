@@ -36,7 +36,8 @@ import {
   mergeBakedBuylists,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
-import { dataConnection, type DataConnection } from '../list-view/api-base'
+import type { DataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { fetchListDetails } from '../list-view/list-detail'
 import { cardMatchKey, findMatchKey, parseSearchLines, partitionSearch } from '../card/find-search'
 import { enabledScopeRefs } from '../list-view/find-scope'
@@ -64,6 +65,7 @@ interface FindResultGroup {
 
 export const FindPage: Component<FindPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const backend = useContext(SiteBackendContext)
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const [text, setText] = createSignal('')
@@ -166,7 +168,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
     // One scope snapshot for the whole run: a checkbox flipped while the lists
     // download must not widen the search past what was actually loaded.
     const refs = enabledRefs()
-    const connection = dataConnection()
+    const connection = backend.connection()
     setSearching(true)
     try {
       await ensureLoaded(connection, refs)

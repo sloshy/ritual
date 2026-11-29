@@ -3,7 +3,7 @@ import { appliedLocaleTag } from '../i18n/runtime'
 import { tIn } from '../i18n/t'
 import { asLoadError } from '../ui/load-error'
 import { isAbortError } from '../util/errors'
-import { dataUrl, detailPath, type DataConnection } from './api-base'
+import { dataUrl, detailPath, isRemoteBase, type DataConnection } from './api-base'
 import {
   listRefKey,
   seedFromDetails,
@@ -40,7 +40,7 @@ export async function fetchData<T>(
     return await fetchJson<T>(dataUrl(base, path), signal)
   } catch (error) {
     if (isAbortError(error)) throw error
-    if (base === null || base === '') throw error
+    if (!isRemoteBase(base)) throw error
     reportFailure(error)
     return fetchJson<T>(path, signal)
   }

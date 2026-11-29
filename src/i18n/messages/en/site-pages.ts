@@ -107,11 +107,8 @@ export const sitePagesMessages = {
 
   // ── App shell (header, footer, global dialogs) ────────────────────────
   'site.app.live': 'Live',
-  'site.app.loadFailed': 'Failed to load data.',
-  'site.app.loadFailedLog': 'Failed to load {url}:',
   'site.app.httpStatus': 'HTTP {status}',
-  'site.app.indexLoadFailedLog': 'Failed to load the site index:',
-  'site.app.indexRefreshFailedLog': 'Failed to refresh the site index:',
+  'site.app.indexLoadFailed': 'Failed to load the site.',
   'site.app.offline': 'Offline',
   'site.app.liveTitle': 'Backed by a live API — list data and card search are served fresh',
   'site.app.offlineTitle': 'The live backend is unreachable — showing the built-in site data',

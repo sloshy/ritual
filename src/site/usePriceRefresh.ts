@@ -1,7 +1,8 @@
 import { createMemo, createSignal, useContext, type Accessor } from 'solid-js'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
-import { dataConnection, isApiActive } from '../list-view/api-base'
+import { isApiActive } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { sameItems } from '../ui/equals'
 
@@ -65,11 +66,12 @@ export function outdatedCardNames(
  */
 export function usePriceRefresh(input: PriceRefreshInput): PriceRefresh {
   const sessionCache = useContext(SessionCacheContext)
+  const backend = useContext(SiteBackendContext)
   const [refreshing, setRefreshing] = createSignal(false)
 
   const refresh = (): void => {
     if (refreshing()) return
-    const connection = dataConnection()
+    const connection = backend.connection()
 
     // Live backend: ask its batch price endpoint by name (the server's cache is
     // name-keyed and refreshes stale prices from Scryfall server-side). The

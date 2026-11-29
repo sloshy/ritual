@@ -4,7 +4,6 @@ import {
   cardLookupSourceLabelKey,
   fetchCardsByIds,
 } from '../../../src/site/card-lookup'
-import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
 import { HttpStatusError } from '../../../src/list-view/fetch-json'
 import { recordingConnection } from '../../helpers/data-connection'
 import { makeScryfallCard } from '../../test-utils'
@@ -34,15 +33,6 @@ function stubCardsApi(respond: (ids: string[]) => Response): string[][] {
 }
 
 describe('cardLookupSource', () => {
-  test('reads the connection, not the module state', () => {
-    setApiBase('https://api.test')
-    try {
-      expect(cardLookupSource(recordingConnection(null))).toBe('scryfall')
-    } finally {
-      resetApiBase()
-    }
-  })
-
   test('names the backend that answers the lookup, as a code', () => {
     expect(cardLookupSource(recordingConnection(null))).toBe('scryfall')
     expect(cardLookupSource(recordingConnection(''))).toBe('cache')
@@ -67,22 +57,17 @@ describe('fetchCardsByIds — static', () => {
     stubbed = undefined
   })
 
-  test('asks Scryfall for a static connection, whatever the module state says', async () => {
+  test('asks Scryfall for a static connection', async () => {
     const bolt = makeScryfallCard({ id: 'bolt', name: 'Lightning Bolt' })
     stubbed = stubFetch({
       'https://api.scryfall.com/cards/collection': () =>
         Response.json({ data: [bolt], not_found: [] }),
     })
-    setApiBase('https://api.test')
-    try {
-      const cards = await fetchCardsByIds(recordingConnection(null), ['bolt'])
-      expect([...cards.keys()]).toEqual(['bolt'])
-      expect(stubbed.sent.map((request) => request.url)).toEqual([
-        'https://api.scryfall.com/cards/collection',
-      ])
-    } finally {
-      resetApiBase()
-    }
+    const cards = await fetchCardsByIds(recordingConnection(null), ['bolt'])
+    expect([...cards.keys()]).toEqual(['bolt'])
+    expect(stubbed.sent.map((request) => request.url)).toEqual([
+      'https://api.scryfall.com/cards/collection',
+    ])
   })
 })
 

@@ -8,7 +8,7 @@ import { CardItem } from './CardItem'
 import { cardPricelessReason } from '../list-view/priceless'
 import { CARD_SIZE_WIDTHS } from '../list-view/card-sorting'
 import { SessionCacheContext } from '../list-view/session-cache'
-import { dataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { fetchListDetails } from '../list-view/list-detail'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
@@ -54,6 +54,7 @@ export interface FindPrintingsModalProps {
  */
 export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const backend = useContext(SiteBackendContext)
   const t = useT()
   const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
   const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
@@ -73,7 +74,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       if (refs.length === 0 || loading()) return
       setLoading(true)
       loadController = new AbortController()
-      fetchListDetails(dataConnection(), sessionCache, refs, loadController.signal)
+      fetchListDetails(backend.connection(), sessionCache, refs, loadController.signal)
         .then((result) => {
           loadController = null
           setLoaded(result.lists)

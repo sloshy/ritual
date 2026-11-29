@@ -39,7 +39,8 @@ import { resolveTradeFinish } from './trade-finish'
 import { hasSpecificPrinting } from '../card/card-printing'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
-import { apiActive, dataConnection, isApiActive, type DataConnection } from '../list-view/api-base'
+import { isApiActive, type DataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { cardLookupSource } from './card-lookup'
 import { printingKey } from '../card/printing-key'
 import type { TradeSortBy, TradeSortState } from './trade-sort'
@@ -115,6 +116,7 @@ interface TradePageProps {
 export const TradePage: Component<TradePageProps> = (props) => {
   const t = useT()
   const prompts = useContext(PromptHostContext)
+  const backend = useContext(SiteBackendContext)
   const tradeData = useTradeData({
     collections: () => props.collections(),
     decks: () => props.decks(),
@@ -136,11 +138,11 @@ export const TradePage: Component<TradePageProps> = (props) => {
    * your lists mention — so the column searches the wanted lists and that cache
    * together and drops the Scryfall toggle, whose only purpose was reaching
    * cards no list holds. Without a backend the toggle stays and switches between
-   * the wanted lists and Scryfall. Reactive on `apiActive`, so a remote backend
+   * the wanted lists and Scryfall. Reactive on `backend.active`, so a remote backend
    * that degrades mid-session hands the toggle back.
    */
   const rightMode = createMemo((): TradeColumnMode => {
-    if (apiActive()) return 'wanted-cache'
+    if (backend.active()) return 'wanted-cache'
     return scryfallMode() ? 'scryfall' : 'wanted'
   })
 
@@ -325,7 +327,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
         cardName: item.name,
         side: 'right',
         source: 'scryfall',
-        sourceName: cardLookupSource(dataConnection()),
+        sourceName: cardLookupSource(backend.connection()),
       })
       void cardSearch.fetchPrintings(item.name)
     }
@@ -539,7 +541,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
 
   const handleUpdatePrices = async () => {
     if (updatingPrices()) return
-    const connection = dataConnection()
+    const connection = backend.connection()
     const entries = [...leftCards(), ...rightCards()]
     if (!entries.some((c) => c.scryfallCard)) {
       showToast(t('site.trade.noCardsToUpdate'), updatePricesButtonRef)
@@ -579,7 +581,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
       const params = getHashParams()
       setDecodeStatus('applied')
       void decodeTradeFromParams(
-        dataConnection(),
+        backend.connection(),
         params,
         {
           collectionEntries: tradeData.collectionEntries(),

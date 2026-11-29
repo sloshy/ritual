@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, Errored, Loading } from 'solid-js'
+import { createSignal, Errored, Loading, type Accessor } from 'solid-js'
 import { LoadFailed, type LoadFailedProps } from './LoadFailed'
 import { LoadingSpinner } from './LoadingSpinner'
 
@@ -16,10 +16,17 @@ export type LoadBoundaryProps = {
   on?: LoadKey
   /** Loading fallback. `<LoadingSpinner />` when omitted; pass `null` for none. */
   fallback?: JSX.Element
-  /** `LoadFailed`'s `messageKey`. */
+  /** `LoadFailed`'s `messageKey`, for the default failure. */
   failedKey?: LoadFailedProps['messageKey']
-  /** `LoadFailed`'s `class`. */
+  /** `LoadFailed`'s `class`, for the default failure. */
   failedClass?: LoadFailedProps['class']
+  /**
+   * Renders the failure in place of the default `LoadFailed` (which
+   * `failedKey` and `failedClass` style; they do not apply to this one), for a
+   * failure that needs its own frame. `retry` re-arms the boundary, so the
+   * loading fallback shows while the retry is out.
+   */
+  failed?: (error: Accessor<unknown>, retry: () => void) => JSX.Element
   children: JSX.Element
 }
 
@@ -38,17 +45,23 @@ export function LoadBoundary(props: LoadBoundaryProps): JSX.Element {
   return (
     <Loading on={[props.on, attempt()]} fallback={fallback()}>
       <Errored
-        fallback={(error, reset) => (
-          <LoadFailed
-            error={error()}
-            messageKey={props.failedKey}
-            class={props.failedClass}
-            onRetry={() => {
-              setAttempt((n) => n + 1)
-              reset()
-            }}
-          />
-        )}
+        fallback={(error, reset) => {
+          const retry = (): void => {
+            setAttempt((n) => n + 1)
+            reset()
+          }
+          const custom = props.failed
+          return custom ? (
+            custom(error, retry)
+          ) : (
+            <LoadFailed
+              error={error()}
+              messageKey={props.failedKey}
+              class={props.failedClass}
+              onRetry={retry}
+            />
+          )
+        }}
       >
         {props.children}
       </Errored>

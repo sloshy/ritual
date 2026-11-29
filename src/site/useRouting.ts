@@ -1,4 +1,4 @@
-import { createSignal, onSettled } from 'solid-js'
+import { createSignal, onFlush, onSettled } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import type { ListType } from '../list/list-type'
 import type { CombinedListRef } from '../list-view/combined-list'
@@ -121,7 +121,8 @@ export function useRouting(): UseRoutingResult {
     timer = setTimeout(() => {
       setRoute(newRoute)
       window.scrollTo(0, 0)
-      setVisible(true)
+      // On its own: a route change that holds must not keep the page faded out.
+      onFlush(() => setVisible(true))
       transitioning = false
     }, 200)
   }

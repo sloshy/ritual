@@ -1,5 +1,4 @@
 import { describe, expect, test, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
-import { resetApiBase, setApiBase } from '../../../src/list-view/api-base'
 import { recordingConnection } from '../../helpers/data-connection'
 import { defaultFinishForCard, resolveTradeFinish } from '../../../src/site/trade-finish'
 import { encodeTradeToParams, hasTradeParams } from '../../../src/site/trade-url-encode'
@@ -275,23 +274,8 @@ describe('decodeTradeFromParams — where a bare Scryfall ID is looked up', () =
     const decoded = await decodeTradeFromParams(recordingConnection(null), params, noEntries, 'usd')
 
     expect(decoded.right[0]).toMatchObject({ source: 'scryfall', sourceName: 'scryfall', qty: 1 })
-    expect(requested().some((url) => url.includes('api.scryfall.com'))).toBeTrue()
-  })
-
-  test('a static connection asks Scryfall whatever the module state says', async () => {
-    setApiBase('https://api.test')
-    try {
-      const decoded = await decodeTradeFromParams(
-        recordingConnection(null),
-        params,
-        noEntries,
-        'usd',
-      )
-      expect(decoded.right[0]).toMatchObject({ sourceName: 'scryfall' })
-      expect(requested().every((url) => url.includes('api.scryfall.com'))).toBeTrue()
-    } finally {
-      resetApiBase()
-    }
+    expect(requested().length).toBeGreaterThan(0)
+    expect(requested().every((url) => url.includes('api.scryfall.com'))).toBeTrue()
   })
 
   test("hosted site asks the backend's cache, and the row says so", async () => {

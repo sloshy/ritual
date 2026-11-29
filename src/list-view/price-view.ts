@@ -79,7 +79,7 @@ function sameSources(a: readonly PriceSource[], b: readonly PriceSource[]): bool
  */
 function setEnabledPriceSources(sources: readonly PriceSource[] | undefined): void {
   const next = sources ? [...sources] : [...DEFAULT_PRICE_SOURCES]
-  if (!sameSources(next, enabled())) setEnabled(next)
+  setEnabled((prev) => (sameSources(next, prev) ? prev : next))
 }
 
 /** What a deployment offers: its stores and the one it opens on. */

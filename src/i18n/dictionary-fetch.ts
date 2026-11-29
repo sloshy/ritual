@@ -12,7 +12,7 @@
 import { isAbortError } from '../util/errors'
 import { coerceCatalog } from './catalog'
 import {
-  currentLocale,
+  appliedLocaleTag,
   DEFAULT_LOCALE,
   getDictionary,
   loadDictionary,
@@ -44,7 +44,9 @@ export type DictionaryFetchOptions = {
  *
  * The failure is a console warning in the UI language in force — still the
  * previous one, or English at boot — with the HTTP status or the underlying
- * error after it.
+ * error after it. The language is read as plain state (`appliedLocaleTag`):
+ * this runs as an async computation's flight, which reads nothing reactive
+ * after its `await`.
  *
  * Returns the locale that is actually renderable, which callers should apply
  * rather than the one they asked for.
@@ -58,7 +60,7 @@ export async function ensureLocaleLoaded(
   const base = options.basePath ?? ''
   const url = `${base}${LOCALES_DIR}/${encodeURIComponent(localeFileName(tag))}`
   const warn = (cause: unknown): LocaleTag => {
-    const uiLocale = currentLocale()
+    const uiLocale = appliedLocaleTag()
     console.warn(
       tDiagnosticIn(uiLocale, 'errors.i18n.dictionary.loadFailed', { locale: tag, url }),
       cause,
@@ -70,7 +72,7 @@ export async function ensureLocaleLoaded(
     const response = await fetch(url, options.signal ? { signal: options.signal } : undefined)
     if (!response.ok) {
       return warn(
-        tDiagnosticIn(currentLocale(), 'errors.i18n.dictionary.httpStatus', {
+        tDiagnosticIn(appliedLocaleTag(), 'errors.i18n.dictionary.httpStatus', {
           status: response.status,
         }),
       )

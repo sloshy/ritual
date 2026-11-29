@@ -1,8 +1,5 @@
-import { createSignal } from 'solid-js'
-import type { Accessor } from 'solid-js'
 import type { ListType } from '../list/list-type'
 import { isAbortError } from '../util/errors'
-import { createLatestSignal } from '../ui/latest-signal'
 
 /**
  * The public site's backend: where its data, search and price requests go.
@@ -24,10 +21,21 @@ export type DataConnection = {
   reportFailure: (error: unknown) => void
 }
 
-/** A configured base with its trailing slashes removed; `null` and `undefined` mean static. */
-export function normalizeApiBase(url: string | null | undefined): ApiBase {
-  if (url === null || url === undefined) return null
+/** The static site's connection: no backend, and nothing to report a failure to. */
+export const STATIC_CONNECTION: DataConnection = Object.freeze({
+  base: null,
+  reportFailure: () => {},
+})
+
+/** A configured base (an index's `apiBaseUrl`) with its trailing slashes removed; absent means static. */
+export function normalizeApiBase(url: string | undefined): ApiBase {
+  if (url === undefined) return null
   return url.replace(/\/+$/, '')
+}
+
+/** True for a separately hosted API: a base that is neither static (`null`) nor same-origin (`''`). */
+export function isRemoteBase(base: ApiBase): base is string {
+  return base !== null && base !== ''
 }
 
 /** True when a live backend (same-origin or remote) answers requests. */
@@ -40,14 +48,16 @@ export function isApiActive(base: ApiBase): boolean {
  * with a remote base, relative (the baked file, or the same-origin API) otherwise.
  */
 export function dataUrl(base: ApiBase, path: string): string {
-  if (base === null || base === '') return path
-  return `${base}/${path}`
+  return isRemoteBase(base) ? `${base}/${path}` : path
 }
 
-/** URL for an `api/...` endpoint path. Only meaningful while the base is active. */
+/**
+ * URL for an `api/...` endpoint path: absolute for a remote base, the
+ * root-relative path for both `null` and `''`. Only answered while a live
+ * backend is in use.
+ */
 export function apiUrl(base: ApiBase, path: string): string {
-  if (base === null || base === '') return `/${path}`
-  return `${base}/${path}`
+  return isRemoteBase(base) ? `${base}/${path}` : `/${path}`
 }
 
 /** The app-relative detail JSON path for a list. */
@@ -68,57 +78,5 @@ export function detailUrl(base: ApiBase, kind: ListType, slug: string): string {
  * to switch to), and only for a real failure rather than an abort.
  */
 export function shouldDegrade(base: ApiBase, error: unknown): boolean {
-  if (base === null || base === '') return false
-  return !isAbortError(error)
-}
-
-/*
- * The app's base, as module state. `useSiteData` resolves it from
- * `index.json`'s `apiBaseUrl` field on boot. Degradation is one-way and
- * whole-app: when a configured remote base stops answering,
- * {@link reportDataFetchError} drops the base back to `null` so every consumer
- * (data URLs, search provider, prices, the live badge) falls back to static
- * behavior together. Refreshing the page retries the live backend.
- *
- * Latest-valued: boot resolves the base and fetches through it in the same
- * task, before the write would otherwise be visible.
- */
-const [apiBaseValue, writeApiBase] = createLatestSignal<ApiBase>(null)
-const [apiDegradedSignal, setApiDegradedSignal] = createSignal(false)
-
-export const apiBase: Accessor<ApiBase> = apiBaseValue
-
-/** True once a configured live backend proved unreachable and the fallback engaged. */
-export const apiDegraded: Accessor<boolean> = apiDegradedSignal
-
-/** Set the resolved API base (normalizing away trailing slashes); `null` = static. */
-export function setApiBase(url: string | null): void {
-  writeApiBase(normalizeApiBase(url))
-}
-
-/** True while a live backend (same-origin or remote) is in use. */
-export function apiActive(): boolean {
-  return isApiActive(apiBase())
-}
-
-/** Reset to the static state. Intended for tests. */
-export function resetApiBase(): void {
-  writeApiBase(null)
-  setApiDegradedSignal(false)
-}
-
-/**
- * Report a failed data fetch. No-op unless {@link shouldDegrade} says so for
- * the base in force. One-way for the session: flips the app back to static
- * mode and raises {@link apiDegraded}.
- */
-export function reportDataFetchError(error: unknown): void {
-  if (!shouldDegrade(apiBase(), error)) return
-  writeApiBase(null)
-  setApiDegradedSignal(true)
-}
-
-/** The connection in force. Tracks the API base when called in a tracking scope. */
-export function dataConnection(): DataConnection {
-  return { base: apiBase(), reportFailure: reportDataFetchError }
+  return isRemoteBase(base) && !isAbortError(error)
 }

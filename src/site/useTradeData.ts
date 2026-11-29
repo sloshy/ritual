@@ -1,10 +1,11 @@
-import { createSignal, createMemo, createEffect, onCleanup } from 'solid-js'
+import { createSignal, createMemo, createEffect, onCleanup, useContext } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish, Condition } from '../card/finish-condition'
 import type { CollectionSummary, DeckSummary, WantedListSummary } from '../list/site-data'
 import { fetchJson } from '../list-view/fetch-json'
-import { dataConnection, detailUrl, type DataConnection } from '../list-view/api-base'
+import { detailUrl, type DataConnection } from '../list-view/api-base'
+import { SiteBackendContext } from './site-backend'
 import { isAbortError } from '../util/errors'
 import type { ListType } from '../list/list-type'
 import type { ListDetailByType } from '../list-view/list-detail'
@@ -156,6 +157,7 @@ export type UseTradeDataParams = {
 type DeckStatus = 'idle' | 'requested' | 'loading' | 'ready'
 
 export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
+  const backend = useContext(SiteBackendContext)
   const [collectionEntries, setCollectionEntries] = createSignal<TradeSearchEntry[]>([])
   const [deckEntries, setDeckEntries] = createSignal<TradeSearchEntry[]>([])
   const [wantedEntries, setWantedEntries] = createSignal<TradeSearchEntry[]>([])
@@ -175,7 +177,7 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
   onCleanup(() => controller.abort())
 
   const loadCollectionsAndWanted = async () => {
-    const connection = dataConnection()
+    const connection = backend.connection()
     const collections = params.collections() ?? []
     const wantedLists = params.wantedLists() ?? []
     const decks = params.decks() ?? []
@@ -301,7 +303,7 @@ export function useTradeData(params: UseTradeDataParams): UseTradeDataResult {
   }
 
   const loadDeckData = async () => {
-    const connection = dataConnection()
+    const connection = backend.connection()
     const status = deckStatus()
     if (status === 'loading' || status === 'ready') return
     setDeckStatus('loading')
