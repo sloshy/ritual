@@ -214,6 +214,8 @@ release changes a file format or a generated file, it ships the change as a
   while the lists load.
 - Admin, Settings: the form is locked while its save is in flight, so nothing can be edited until
   the save has answered.
+- Share filters: when several of the selected lists are still loading, the view filters once all
+  of them have loaded.
 
 ### Fixed
 

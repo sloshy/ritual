@@ -3,6 +3,7 @@ import { type Locator, type Page } from '@playwright/test'
 import { SHARE_FILTER_DECK_CARDS, mockPublicSiteForShareFilters } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
 import { expectVisibleCards, switchToListView } from '../helpers/list-ui'
+import { holdRoute } from '../helpers/hold'
 
 /**
  * State transitions of the cross-list share filters ("Shares Cards With" /
@@ -37,6 +38,16 @@ async function pickShareList(
   // row), leaving the suggestion list open — and it can cover the row below.
   // Blur to close it before the caller reaches for anything else.
   await page.locator(`#${inputId}`).blur()
+}
+
+/** Count the requests for `url`, passing each on to the mocks. */
+async function countRequests(page: Page, url: string): Promise<() => number> {
+  let count = 0
+  await page.route(url, (route) => {
+    count++
+    return route.fallback()
+  })
+  return () => count
 }
 
 /** The chip container of one share filter row. */
@@ -134,6 +145,95 @@ test.describe('Cross-list share filters', () => {
         .getByRole('group', { name: 'Shared list combination' })
         .getByRole('button', { name: 'All' }),
     ).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('a shared URL renders the page unfiltered until the named list lands', async ({ page }) => {
+    const beta = await holdRoute(page, '**/decks/share-b.json')
+    await gotoAlphaDeck(page, '?shared=deck:share-b')
+    await beta.arrived
+    // The share filter never holds the page: an unloaded list counts as absent.
+    await expectVisibleCards(page, SHARE_FILTER_DECK_CARDS)
+
+    beta.release()
+    await expectVisibleCards(page, ['Shared Card'])
+  })
+
+  test('a list loaded on one page answers from the session cache on the next', async ({ page }) => {
+    const betaRequests = await countRequests(page, '**/decks/share-b.json')
+    await gotoAlphaDeck(page)
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    await expectVisibleCards(page, ['Shared Card'])
+    expect(betaRequests()).toBe(1)
+
+    // In-app navigation keeps the session; Gamma holds "Shared Card" too.
+    await page.evaluate(() => (location.hash = '#/collection/share-c'))
+    await expect(page.getByRole('heading', { name: 'Gamma' })).toBeVisible()
+    await switchToListView(page)
+    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    await expectVisibleCards(page, ['Shared Card'])
+    expect(betaRequests()).toBe(1)
+  })
+
+  test('a list already loaded filters at once while another chip is still loading', async ({
+    page,
+  }) => {
+    await gotoAlphaDeck(page)
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    await expectVisibleCards(page, ['Shared Card'])
+    await shareRowTags(page, 'filter-shared-with')
+      .getByRole('button', { name: 'Remove Beta' })
+      .click()
+    await expectVisibleCards(page, SHARE_FILTER_DECK_CARDS)
+
+    const gamma = await holdRoute(page, '**/collections/share-c.json')
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Gamma')
+    await gamma.arrived
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    // Beta is cached: it filters while Gamma is still out.
+    await expectVisibleCards(page, ['Shared Card'])
+
+    gamma.release()
+    // Any mode: the union of Beta's and Gamma's shared cards.
+    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
+  })
+
+  test('a second chip picked while the first loads does not request the first again', async ({
+    page,
+  }) => {
+    const beta = await holdRoute(page, '**/decks/share-b.json')
+    await gotoAlphaDeck(page)
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    await beta.arrived
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Gamma')
+    // Lists still loading filter together once all have landed.
+    await expect(shareRowTags(page, 'filter-shared-with').locator('.filter-tag')).toHaveCount(2)
+    await expectVisibleCards(page, SHARE_FILTER_DECK_CARDS)
+
+    beta.release()
+    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
+    expect(beta.requests()).toBe(1)
+  })
+
+  test('a chip picked while a linked list loads shows at once', async ({ page }) => {
+    const beta = await holdRoute(page, '**/decks/share-b.json')
+    await gotoAlphaDeck(page, '?shared=deck:share-b')
+    await beta.arrived
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Gamma')
+    // The pick is never held behind the linked list's load.
+    await expect(shareRowTags(page, 'filter-shared-with').locator('.filter-tag')).toHaveText([
+      /Beta/,
+      /Gamma/,
+    ])
+    expect(beta.requests()).toBe(1)
+
+    beta.release()
+    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
   })
 
   test('the Printing identity mode re-admits a name shared at a different printing', async ({

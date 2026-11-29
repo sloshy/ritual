@@ -1,4 +1,4 @@
-import { createEffect, createSignal, untrack, type Accessor } from 'solid-js'
+import { createContext, createDeferred, createMemo, useContext, type Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import {
   cardPrintingKey,
@@ -25,9 +25,11 @@ import {
   type ShareLoad,
 } from './card-filters'
 import type { CardFiltersControl } from './useCardFilters'
-import { STATIC_CONNECTION, type DataConnection } from '../list-view/api-base'
+import type { DataConnection } from '../list-view/api-base'
 import { fetchListDetail } from '../list-view/list-detail'
-import { t } from '../i18n/t'
+import { appliedLocaleTag } from '../i18n/runtime'
+import { tIn } from '../i18n/t'
+import { sameItems } from '../ui/equals'
 
 /**
  * Lazy, session-cached loading of other lists' contents for the toolbar's
@@ -79,87 +81,94 @@ export function buildListShareKeys(
   return { names, printings }
 }
 
-/** Loads one list's saved/baked contents as share keys; `null` reports a failed load. */
+/**
+ * Loads one list's saved/baked contents as share keys. The promise reports a
+ * failed load as `null` or as a rejection; only a pending reactive read (the
+ * connection, before the request starts) may throw synchronously.
+ */
 export interface ListShareSource {
   load(ref: CombinedListRef): Promise<ListShareKeys | null>
 }
 
-/** A session cache of loaded share key sets over one {@link ListShareSource}. */
-export interface ListShareStore {
+/**
+ * The share keys loaded this session, over one {@link ListShareSource}. Plain:
+ * it writes no signal, so a page re-derives its index only when its own
+ * selection changes or its own loads land. Only {@link loadShare} writes its two
+ * maps. A failed load is cached as `'failed'`: it contributes nothing to the
+ * predicate (like a key absent here) but is not retried. Results stay cached
+ * for the session even after the list is deselected.
+ */
+export type ListShareCache = {
+  readonly source: ListShareSource
+  /** `ListRefKey` -> load outcome, for every load that has settled. */
+  readonly loaded: Map<ListRefKey, ShareLoad>
   /**
-   * `ListRefKey` -> load outcome. A failed load is cached as `'failed'` — it
-   * contributes nothing to the predicate (exactly like a key absent here,
-   * which is unrequested or still in flight) but is not retried.
+   * The loads still out. A promise started in a page's compute may be kept
+   * here because neither app hydrates; the map makes starting a load
+   * idempotent across re-runs and pages, so a key is requested once.
    */
-  index: Accessor<ShareIndex>
-  /**
-   * Kick off loads for any keys not yet cached or in flight; resolves when
-   * every requested load has settled — a load that fails or rejects settles as
-   * `'failed'`, never as a rejection of this promise. Malformed tokens are
-   * skipped. Results stay cached for the session even if the list is later
-   * deselected. The cache check reads the index untracked, so calling this
-   * inside an effect does not subscribe the effect to the index.
-   */
-  ensure(keys: readonly ListRefKey[]): Promise<void>
-  /**
-   * Drop every cached and pending entry; reactive subscribers see an empty
-   * index. Loads already in flight still land when they settle — acceptable
-   * for its purpose (resetting between tests).
-   */
-  clear(): void
+  readonly inFlight: Map<ListRefKey, Promise<void>>
 }
 
+export function createListShareCache(source: ListShareSource): ListShareCache {
+  return { source, loaded: new Map(), inFlight: new Map() }
+}
+
+/** The session's share cache, created by each app's providers over its own source. */
+export const ListShareContext = createContext<ListShareCache>()
+
 /**
- * Create a share store over `source`. The source is read lazily per load, so a
- * source swapped in at boot (the admin site) is honored without ordering
- * constraints against module initialization.
+ * Start loading `key` into `cache` unless it is cached or already out, and
+ * answer the load to wait for; `undefined` when there is nothing to wait for
+ * (cached, or a malformed token). A source that answers `null` or rejects
+ * caches `'failed'` (the rejection is logged), so the promise never rejects.
  */
-export function createListShareStore(source: () => ListShareSource): ListShareStore {
-  const [index, setIndex] = createSignal<ShareIndex>(new Map())
-  const pending = new Map<ListRefKey, Promise<void>>()
+export function loadShare(cache: ListShareCache, key: ListRefKey): Promise<void> | undefined {
+  if (cache.loaded.has(key)) return undefined
+  const out = cache.inFlight.get(key)
+  if (out) return out
+  const ref = parseListRefKeyToken(key)
+  if (!ref) return undefined
+  const task = cache.source
+    .load(ref)
+    .then(
+      (keys): ShareLoad => keys ?? 'failed',
+      (error: unknown): ShareLoad => {
+        console.error(
+          tIn(appliedLocaleTag(), 'site.filter.shareLoadRejectedLog', { list: key }),
+          error,
+        )
+        return 'failed'
+      },
+    )
+    .then((load) => {
+      cache.loaded.set(key, load)
+      cache.inFlight.delete(key)
+    })
+  cache.inFlight.set(key, task)
+  return task
+}
 
-  function ensure(keys: readonly ListRefKey[]): Promise<void> {
-    const waits: Promise<void>[] = []
-    // Untracked: `ensure` runs inside callers' effects, and reading the index
-    // reactively here would re-run them on every settled load anywhere.
-    const cached = untrack(index)
-    for (const key of keys) {
-      if (cached.has(key)) continue
-      const inFlight = pending.get(key)
-      if (inFlight) {
-        waits.push(inFlight)
-        continue
-      }
-      const ref = parseListRefKeyToken(key)
-      if (!ref) continue
-      const task = (async (): Promise<void> => {
-        let loaded: ShareLoad
-        try {
-          loaded = (await source().load(ref)) ?? 'failed'
-        } catch (e) {
-          // A source that rejects instead of returning null is still just a
-          // failed load: cache 'failed' so it is not retried, and never let
-          // the rejection escape into `ensure`'s callers.
-          console.error(t('site.filter.shareLoadRejectedLog', { list: key }), e)
-          loaded = 'failed'
-        } finally {
-          pending.delete(key)
-        }
-        // A new Map identity per write is what makes page memos re-run.
-        setIndex((prev) => new Map(prev).set(key, loaded))
-      })()
-      pending.set(key, task)
-      waits.push(task)
-    }
-    return Promise.all(waits).then(() => undefined)
+/** The empty share index: nothing selected, or nothing loaded yet. */
+const EMPTY_SHARES: ShareIndex = new Map()
+
+/**
+ * The cached loads for `keys`. Answers `prev` when it already holds exactly
+ * those loads, so the filtering memos downstream keep their input's identity.
+ */
+export function shareIndexFor(
+  cache: ListShareCache,
+  keys: readonly ListRefKey[],
+  prev: ShareIndex,
+): ShareIndex {
+  const next = new Map<ListRefKey, ShareLoad>()
+  for (const key of keys) {
+    const load = cache.loaded.get(key)
+    if (load !== undefined) next.set(key, load)
   }
-
-  function clear(): void {
-    setIndex(new Map())
-    pending.clear()
-  }
-
-  return { index, ensure, clear }
+  const unchanged =
+    next.size === prev.size && [...next].every(([key, load]) => prev.get(key) === load)
+  return unchanged ? prev : next
 }
 
 /**
@@ -173,72 +182,64 @@ export function createListShareStore(source: () => ListShareSource): ListShareSt
  */
 export function createPublicListShareSource(connection: Accessor<DataConnection>): ListShareSource {
   return {
-    async load(ref: CombinedListRef): Promise<ListShareKeys | null> {
-      const quiet: DataConnection = { base: connection().base, reportFailure: () => {} }
-      try {
-        const loaded = await fetchListDetail(quiet, ref)
-        return loaded.kind === 'deck'
-          ? buildListShareKeys(
-              loaded.detail.deck.sections.flatMap((section) => section.cards),
-              loaded.detail.cards,
-            )
-          : buildListShareKeys(loaded.detail.entries, loaded.detail.cards)
-      } catch (e) {
-        console.error(t('site.filter.shareLoadFailedLog', { list: listRefKey(ref) }), e)
-        return null
-      }
+    // Plain, so a pending connection read throws to the caller rather than
+    // being caught below as a failed load.
+    load(ref: CombinedListRef): Promise<ListShareKeys | null> {
+      return loadPublicShare({ base: connection().base, reportFailure: () => {} }, ref)
     },
   }
 }
 
-// ----- Session singleton -----
-
-// The static site's source, until the app installs its own.
-let activeSource: ListShareSource = createPublicListShareSource(() => STATIC_CONNECTION)
-
-/**
- * Replace the session source (each app installs its own at boot). Must run
- * before any list page mounts; already-cached keys are not reloaded.
- */
-export function setListShareSource(source: ListShareSource): void {
-  activeSource = source
-}
-
-// One store for the module's life: swapping the store itself would strand
-// reactive subscribers on the old signal, so resets clear it instead.
-const sessionStore: ListShareStore = createListShareStore(() => activeSource)
-
-/** The session-wide loaded share index. */
-export const listShareIndex: Accessor<ShareIndex> = () => sessionStore.index()
-
-/** Ensure the given refKeys are loading/loaded in the session store. */
-export function ensureListShares(keys: readonly ListRefKey[]): Promise<void> {
-  return sessionStore.ensure(keys)
-}
-
-/** Test-only: drop the session cache and restore the public source. */
-export function resetListShares(): void {
-  activeSource = createPublicListShareSource(() => STATIC_CONNECTION)
-  sessionStore.clear()
+async function loadPublicShare(
+  quiet: DataConnection,
+  ref: CombinedListRef,
+): Promise<ListShareKeys | null> {
+  try {
+    const loaded = await fetchListDetail(quiet, ref)
+    return loaded.kind === 'deck'
+      ? buildListShareKeys(
+          loaded.detail.deck.sections.flatMap((section) => section.cards),
+          loaded.detail.cards,
+        )
+      : buildListShareKeys(loaded.detail.entries, loaded.detail.cards)
+  } catch (e) {
+    console.error(
+      tIn(appliedLocaleTag(), 'site.filter.shareLoadFailedLog', { list: listRefKey(ref) }),
+      e,
+    )
+    return null
+  }
 }
 
 /**
- * Wire a page's filters to the session share store: whenever a list is
- * selected in either share filter, lazily load its keys; returns the context
- * accessor for `filterCards`. Reading the returned context inside the caller's
- * filtering memo is what makes the view update when a list's data arrives.
+ * A page's share index for the lists selected in its two share filters. The
+ * returned context overlays the session cache on the page's deferred index at
+ * read time, so a list the cache already holds filters at once, even while
+ * another selected list is still loading. The deferred loads what the cache
+ * lacks; it is the notification that a load landed (lists loading together
+ * apply once all of them have landed) and keeps the index's identity stable.
+ * The index never holds the page: an unloaded list counts as absent. Read the
+ * returned context inside the filtering memo.
  */
 export function useShareFilterContext(filters: CardFiltersControl): () => CardFilterContext {
-  createEffect(
-    // Track the selections alone. The loads this kicks off write the share
-    // index, and the untracked apply phase keeps those reads from re-running
-    // the effect on every settled load anywhere in the app.
-    () => [...filters.filters.sharedWith, ...filters.filters.notSharedWith],
-    (keys) => {
-      void ensureListShares(keys)
-    },
+  const cache = useContext(ListShareContext)
+  // Gated, so the index re-asks only when a chip changes, not on every filter
+  // write that rebuilds the selection arrays.
+  const keys = createMemo(
+    (): readonly ListRefKey[] => [...filters.filters.sharedWith, ...filters.filters.notSharedWith],
+    { equals: sameItems },
   )
-  return () => ({ shares: listShareIndex() })
+  const shares = createDeferred(
+    (prev: ShareIndex = EMPTY_SHARES): ShareIndex | Promise<ShareIndex> => {
+      const selected = keys()
+      const waits = selected.flatMap((key) => loadShare(cache, key) ?? [])
+      const index = (): ShareIndex => shareIndexFor(cache, selected, prev)
+      if (waits.length === 0) return index()
+      return Promise.all(waits).then(index)
+    },
+    { loadingValue: EMPTY_SHARES },
+  )
+  return () => ({ shares: shareIndexFor(cache, keys(), shares()) })
 }
 
 /** A page's share-filter offering: every other list, plus the page's own refKey. */

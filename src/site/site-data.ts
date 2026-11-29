@@ -36,7 +36,6 @@ import {
 import { sameListRefs, type NamedListRef } from '../list-view/combined-list'
 import { seedPriceView } from '../list-view/price-view'
 import { sameItems } from '../ui/equals'
-import { createPublicListShareSource, setListShareSource } from './list-shares'
 import { createSiteBackend, type SiteBackend } from './site-backend'
 import { bootLocaleRequest, fetchSiteIndex, namedLists } from './site-index'
 import { applyDocumentLocale } from './site-locale'
@@ -243,7 +242,6 @@ export function createSiteData(inputs: SiteDataInputs): SiteData {
     // A first index load that fails is the boot boundary's to show.
     error: () => {},
   })
-  setListShareSource(createPublicListShareSource(backend.connection))
 
   return {
     index,

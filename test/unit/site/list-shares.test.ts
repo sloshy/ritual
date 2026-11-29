@@ -1,15 +1,13 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import {
   buildListShareKeys,
-  createListShareStore,
-  ensureListShares,
-  listShareIndex,
+  createListShareCache,
+  loadShare,
   pruneOwnShareSelections,
-  resetListShares,
-  setListShareSource,
+  shareIndexFor,
   shareListsExcluding,
+  type ListShareCache,
   type ListShareSource,
-  type ListShareStore,
   type ShareEntryRef,
 } from '../../../src/site/list-shares'
 import {
@@ -146,167 +144,150 @@ function shareKeys(names: string[]): ListShareKeys {
   return { names: new Set(names), printings: new Set() }
 }
 
-/** A fresh store over a fresh fake source — the arrange step of every store test. */
-type StoreSetup = { fake: FakeSource; store: ListShareStore }
+/** A fresh cache over a fresh fake source — the arrange step of every cache test. */
+type CacheSetup = { fake: FakeSource; cache: ListShareCache }
 
-function newStore(): StoreSetup {
+function newCache(): CacheSetup {
   const fake = makeFakeSource()
-  return { fake, store: createListShareStore(() => fake.source) }
+  return { fake, cache: createListShareCache(fake.source) }
 }
 
 /** Read a loaded entry, failing the test if it is absent or 'failed'. */
-function loadedEntry(store: ListShareStore, key: ListRefKey): ListShareKeys {
-  const entry = store.index().get(key)
+function loadedEntry(cache: ListShareCache, key: ListRefKey): ListShareKeys {
+  const entry = cache.loaded.get(key)
   if (entry === undefined || entry === 'failed') {
     throw new Error(`expected loaded keys for ${key}, got ${String(entry)}`)
   }
   return entry
 }
 
-describe('createListShareStore', () => {
-  test('ensure loads exactly the requested keys and caches the results', async () => {
-    const { fake, store } = newStore()
-    const done = store.ensure(['deck:a'])
+describe('loadShare', () => {
+  test('loads the key once and caches the result', async () => {
+    const { fake, cache } = newCache()
+    const done = loadShare(cache, 'deck:a')
     expect(fake.calls.get('deck:a')).toBe(1)
+    expect(cache.loaded.has('deck:a')).toBe(false)
     fake.resolve('deck:a', shareKeys(['bolt']))
     await done
-    expect(loadedEntry(store, 'deck:a').names.has('bolt')).toBe(true)
-    expect(store.index().size).toBe(1)
-  })
-
-  test('a second ensure for a cached key does not call the source again', async () => {
-    const { fake, store } = newStore()
-    const first = store.ensure(['deck:a'])
-    fake.resolve('deck:a', shareKeys(['bolt']))
-    await first
-    await store.ensure(['deck:a'])
+    expect(loadedEntry(cache, 'deck:a').names.has('bolt')).toBe(true)
+    // Cached: nothing to wait for, and no second request.
+    expect(loadShare(cache, 'deck:a')).toBeUndefined()
     expect(fake.calls.get('deck:a')).toBe(1)
   })
 
-  test('a concurrent ensure for an in-flight key reuses the pending load', async () => {
-    const { fake, store } = newStore()
-    const first = store.ensure(['deck:a'])
-    const second = store.ensure(['deck:a'])
+  test('a key asked for again while it is out is requested once', async () => {
+    const { fake, cache } = newCache()
+    const first = loadShare(cache, 'deck:a')
+    const second = loadShare(cache, 'deck:a')
+    expect(second).toBe(first)
     expect(fake.calls.get('deck:a')).toBe(1)
     fake.resolve('deck:a', shareKeys(['bolt']))
     await Promise.all([first, second])
-    expect(fake.calls.get('deck:a')).toBe(1)
+    expect(cache.inFlight.size).toBe(0)
   })
 
-  test("a failed load caches 'failed' and is not retried", async () => {
-    const { fake, store } = newStore()
-    const done = store.ensure(['deck:broken'])
+  test("a null answer caches 'failed' and is not retried", async () => {
+    const { fake, cache } = newCache()
+    const done = loadShare(cache, 'deck:broken')
     fake.resolve('deck:broken', null)
     await done
-    expect(store.index().get('deck:broken')).toBe('failed')
-    await store.ensure(['deck:broken'])
+    expect(cache.loaded.get('deck:broken')).toBe('failed')
+    expect(cache.inFlight.size).toBe(0)
+    expect(loadShare(cache, 'deck:broken')).toBeUndefined()
     expect(fake.calls.get('deck:broken')).toBe(1)
   })
 
-  test("a rejecting source settles ensure, caches 'failed', and is not retried", async () => {
+  test("a rejecting source settles, caches 'failed', and is not retried", async () => {
     let calls = 0
-    const source: ListShareSource = {
+    const cache = createListShareCache({
       load(): Promise<ListShareKeys | null> {
         calls++
         return Promise.reject(new Error('boom'))
       },
+    })
+    const logged = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // Resolves rather than rejecting: the page's index waits on it.
+      await loadShare(cache, 'deck:a')
+      expect(cache.loaded.get('deck:a')).toBe('failed')
+      expect(cache.inFlight.size).toBe(0)
+      expect(loadShare(cache, 'deck:a')).toBeUndefined()
+      expect(calls).toBe(1)
+      expect(logged).toHaveBeenCalledTimes(1)
+    } finally {
+      logged.mockRestore()
     }
-    const store = createListShareStore(() => source)
-    // Resolves rather than rejecting — the rejection must not escape into
-    // callers, which fire-and-forget this promise.
-    await store.ensure(['deck:a'])
-    expect(store.index().get('deck:a')).toBe('failed')
-    await store.ensure(['deck:a'])
-    expect(calls).toBe(1)
   })
 
-  test('malformed tokens are skipped without calling the source', async () => {
-    const { fake, store } = newStore()
+  test('a malformed token is skipped without calling the source', () => {
+    const { fake, cache } = newCache()
     // Malformed tokens can only arrive as unvalidated strings (hand-edited
     // URLs), which is exactly what the cast reproduces.
-    await store.ensure(['nonsense', 'deck:', ':x', 'unknown:slug'] as ListRefKey[])
+    for (const key of ['nonsense', 'deck:', ':x', 'unknown:slug'] as ListRefKey[]) {
+      expect(loadShare(cache, key)).toBeUndefined()
+    }
     expect(fake.calls.size).toBe(0)
-    expect(store.index().size).toBe(0)
-  })
-
-  test('the source is read per load, so a swap between ensures is honored', async () => {
-    const first = makeFakeSource()
-    const second = makeFakeSource()
-    let active = first.source
-    const store = createListShareStore(() => active)
-    const a = store.ensure(['deck:a'])
-    active = second.source
-    const b = store.ensure(['deck:b'])
-    expect(first.calls.get('deck:a')).toBe(1)
-    expect(second.calls.get('deck:b')).toBe(1)
-    expect(first.calls.has('deck:b')).toBe(false)
-    first.resolve('deck:a', shareKeys(['x']))
-    second.resolve('deck:b', shareKeys(['y']))
-    await Promise.all([a, b])
-  })
-
-  test('each settled load produces a new index identity', async () => {
-    const { fake, store } = newStore()
-    const before = store.index()
-    const done = store.ensure(['deck:a', 'collection:b'])
-    fake.resolve('deck:a', shareKeys(['bolt']))
-    await new Promise((r) => setTimeout(r, 0))
-    const afterFirst = store.index()
-    fake.resolve('collection:b', shareKeys(['ring']))
-    await done
-    const afterSecond = store.index()
-    expect(afterFirst).not.toBe(before)
-    expect(afterSecond).not.toBe(afterFirst)
-    expect(afterSecond.size).toBe(2)
-  })
-
-  test('ensure resolves only after every requested load settles', async () => {
-    const { fake, store } = newStore()
-    let settled = false
-    const done = store.ensure(['deck:a', 'deck:b']).then(() => {
-      settled = true
-    })
-    fake.resolve('deck:a', shareKeys(['x']))
-    // A full macrotask, so any settled `.then` chain has definitely run.
-    await new Promise((r) => setTimeout(r, 0))
-    expect(settled).toBe(false)
-    fake.resolve('deck:b', shareKeys(['y']))
-    await done
-    expect(settled).toBe(true)
-    expect(store.index().size).toBe(2)
-  })
-
-  test('clear empties the index and forgets pending keys', async () => {
-    const { fake, store } = newStore()
-    const first = store.ensure(['deck:a'])
-    fake.resolve('deck:a', shareKeys(['bolt']))
-    await first
-    store.clear()
-    expect(store.index().size).toBe(0)
-    const again = store.ensure(['deck:a'])
-    expect(fake.calls.get('deck:a')).toBe(2)
-    fake.resolve('deck:a', shareKeys(['bolt']))
-    await again
+    expect(cache.loaded.size).toBe(0)
+    expect(cache.inFlight.size).toBe(0)
   })
 })
 
-describe('session singleton', () => {
-  test('setListShareSource routes ensureListShares; reset clears the cache', async () => {
-    resetListShares()
-    try {
-      const fake = makeFakeSource()
-      setListShareSource(fake.source)
-      const done = ensureListShares(['deck:a'])
-      expect(fake.calls.get('deck:a')).toBe(1)
-      fake.resolve('deck:a', shareKeys(['bolt']))
-      await done
-      const cached = listShareIndex().get('deck:a')
-      expect(cached !== undefined && cached !== 'failed' && cached.names.has('bolt')).toBe(true)
-      resetListShares()
-      expect(listShareIndex().size).toBe(0)
-    } finally {
-      resetListShares()
-    }
+describe('shareIndexFor', () => {
+  async function cacheHolding(entries: [ListRefKey, ListShareKeys | null][]): Promise<CacheSetup> {
+    const { fake, cache } = newCache()
+    const loads = entries.flatMap(([key]) => loadShare(cache, key) ?? [])
+    for (const [key, keys] of entries) fake.resolve(key, keys)
+    await Promise.all(loads)
+    return { fake, cache }
+  }
+
+  test("holds the selected keys' cached loads, failures included, and nothing unloaded", async () => {
+    const { cache } = await cacheHolding([
+      ['deck:a', shareKeys(['bolt'])],
+      ['deck:b', null],
+      ['deck:c', shareKeys(['ring'])],
+    ])
+    const index = shareIndexFor(cache, ['deck:a', 'deck:b', 'deck:unloaded'], new Map())
+    expect([...index.keys()]).toEqual(['deck:a', 'deck:b'])
+    expect(index.get('deck:a')).toBe(cache.loaded.get('deck:a'))
+    expect(index.get('deck:b')).toBe('failed')
+  })
+
+  test('answers prev while the same keys hold the same loads, a new index when one lands', async () => {
+    const { fake, cache } = await cacheHolding([['deck:a', shareKeys(['bolt'])]])
+    const prev = shareIndexFor(cache, ['deck:a'], new Map())
+    expect(shareIndexFor(cache, ['deck:a'], prev)).toBe(prev)
+    // `deck:x` is selected but unloaded: still exactly prev's loads.
+    expect(shareIndexFor(cache, ['deck:a', 'deck:x'], prev)).toBe(prev)
+
+    const landing = loadShare(cache, 'deck:x')
+    fake.resolve('deck:x', shareKeys(['ring']))
+    await landing
+    const landed = shareIndexFor(cache, ['deck:a', 'deck:x'], prev)
+    expect(landed).not.toBe(prev)
+    expect([...landed.keys()]).toEqual(['deck:a', 'deck:x'])
+  })
+
+  test('a new index when a key leaves', async () => {
+    const { cache } = await cacheHolding([
+      ['deck:a', shareKeys(['bolt'])],
+      ['deck:b', shareKeys(['ring'])],
+    ])
+    const both = shareIndexFor(cache, ['deck:a', 'deck:b'], new Map())
+    const shrunk = shareIndexFor(cache, ['deck:b'], both)
+    expect(shrunk).not.toBe(both)
+    expect([...shrunk.keys()]).toEqual(['deck:b'])
+  })
+
+  test('a same-size swap is a new index holding only the new key', async () => {
+    const { cache } = await cacheHolding([
+      ['deck:a', shareKeys(['bolt'])],
+      ['deck:b', shareKeys(['ring'])],
+    ])
+    const prev = shareIndexFor(cache, ['deck:a'], new Map())
+    const swapped = shareIndexFor(cache, ['deck:b'], prev)
+    expect(swapped).not.toBe(prev)
+    expect([...swapped.keys()]).toEqual(['deck:b'])
   })
 })
 

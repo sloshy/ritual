@@ -15,6 +15,7 @@ import { syncFaviconToTheme } from './useFavicon'
 import { createThemeStore, ThemeContext } from './useTheme'
 import { createSiteData, SiteDataContext } from './site-data'
 import { SiteBackendContext } from './site-backend'
+import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -45,6 +46,7 @@ export function SiteProviders(props: ParentProps): JSX.Element {
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
   const site = createSiteData({ publishLocale: i18nStore.setLocale })
+  const shares = createListShareCache(createPublicListShareSource(site.backend.connection))
   return (
     <SiteDataContext value={site}>
       <SiteBackendContext value={site.backend}>
@@ -54,7 +56,9 @@ export function SiteProviders(props: ParentProps): JSX.Element {
               <NavigationGuardContext value={inertNavigationGuard}>
                 <CardSelectionContext value={selection}>
                   <SessionCacheContext value={sessionCache}>
-                    <EditChromeProvider>{props.children}</EditChromeProvider>
+                    <ListShareContext value={shares}>
+                      <EditChromeProvider>{props.children}</EditChromeProvider>
+                    </ListShareContext>
                   </SessionCacheContext>
                 </CardSelectionContext>
               </NavigationGuardContext>

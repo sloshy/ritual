@@ -1,4 +1,5 @@
-import { t } from '../../i18n/t'
+import { appliedLocaleTag } from '../../i18n/runtime'
+import { tIn } from '../../i18n/t'
 import { fetchAdminJson } from './editor-backend'
 import {
   buildListShareKeys,
@@ -48,7 +49,10 @@ export function createAdminListShareSource(
         if (result.success !== true) return null
         return buildListShareKeys(result.entries, result.cards)
       } catch (e) {
-        console.error(t('site.filter.shareLoadFailedLog', { list: listRefKey(ref) }), e)
+        console.error(
+          tIn(appliedLocaleTag(), 'site.filter.shareLoadFailedLog', { list: listRefKey(ref) }),
+          e,
+        )
         return null
       }
     },
@@ -57,6 +61,6 @@ export function createAdminListShareSource(
 
 /**
  * The admin site's share source over the real credentialed transport.
- * Registered at admin boot via `setListShareSource` in `app.tsx`.
+ * The admin providers create the session share cache over it.
  */
 export const adminListShareSource: ListShareSource = createAdminListShareSource()
