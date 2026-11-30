@@ -23,6 +23,7 @@ import {
 import { listTypeEstimatesPrices } from '../pricing/price-summary'
 import { addSelectionToTrade } from './useSelectionTrade'
 import { PromptHostContext } from '../ui/prompt-host'
+import { TradeBoardContext } from './trade-store'
 import type { SelectionState } from '../list-view/useCardSelection'
 import type { MetaEntry } from '../list-view/meta-entry'
 import {
@@ -69,6 +70,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const session = useContext(SiteSessionContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const [text, setText] = createSignal('')
   const [loaded, setLoaded] = createSignal<LoadedListDetail[]>([])
   const [searching, setSearching] = createSignal(false)
@@ -249,8 +251,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const addSelectedToTrade = async (): Promise<void> => {
     const tiles = selectedCards().map((c) => c.selectedTile)
     setSelectedKeys(new Set<string>())
-    await addSelectionToTrade(prompts, tiles, {
-      currency: props.currency,
+    await addSelectionToTrade(tradeBoard, prompts, tiles, {
       useScryfallImgUrls: props.useScryfallImgUrls,
     })
   }

@@ -16,7 +16,7 @@ function buildSourceGroup(sourceName: string, tokens: string[]): string {
   return `${encodeURIComponent(sourceName)}:${tokens.join(',')}`
 }
 
-function encodeCollectionCards(cards: TradeCardEntry[]): string {
+function encodeCollectionCards(cards: readonly TradeCardEntry[]): string {
   const groups = new Map<string, string[]>()
   for (const card of cards) {
     if (card.source !== 'collection') continue
@@ -29,7 +29,7 @@ function encodeCollectionCards(cards: TradeCardEntry[]): string {
   return [...groups.entries()].map(([n, ids]) => buildSourceGroup(n, ids)).join('|')
 }
 
-function encodeDeckCards(cards: TradeCardEntry[]): string {
+function encodeDeckCards(cards: readonly TradeCardEntry[]): string {
   const groups = new Map<string, string[]>()
   for (const card of cards) {
     if (card.source !== 'deck') continue
@@ -49,7 +49,7 @@ function encodeDeckCards(cards: TradeCardEntry[]): string {
   return [...groups.entries()].map(([n, ts]) => buildSourceGroup(n, ts)).join('|')
 }
 
-function encodeWantedCards(cards: TradeCardEntry[]): string {
+function encodeWantedCards(cards: readonly TradeCardEntry[]): string {
   const groups = new Map<string, string[]>()
   for (const card of cards) {
     if (card.source !== 'wanted') continue
@@ -70,7 +70,7 @@ function encodeWantedCards(cards: TradeCardEntry[]): string {
   return [...groups.entries()].map(([n, ts]) => buildSourceGroup(n, ts)).join('|')
 }
 
-function encodeScryfallCards(cards: TradeCardEntry[]): string {
+function encodeScryfallCards(cards: readonly TradeCardEntry[]): string {
   return cards
     .filter((c) => c.source === 'scryfall' && c.scryfallCard)
     .map((c) => {
@@ -83,8 +83,8 @@ function encodeScryfallCards(cards: TradeCardEntry[]): string {
 }
 
 export function encodeTradeToParams(
-  leftCards: TradeCardEntry[],
-  rightCards: TradeCardEntry[],
+  leftCards: readonly TradeCardEntry[],
+  rightCards: readonly TradeCardEntry[],
 ): URLSearchParams {
   const params = new URLSearchParams()
   const leftCol = encodeCollectionCards(leftCards)

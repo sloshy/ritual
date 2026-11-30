@@ -639,6 +639,10 @@ export const sitePagesMeta = {
     description:
       'Browser console line logged when the Trade Editor could not fetch the printings (editions) of the card picked from its search; the error follows it.',
   },
+  'site.trade.sharedLinkFailedLog': {
+    description:
+      'Browser console line logged when a shared Trade Editor link could not be applied (its cards could not be looked up); the error follows it.',
+  },
   'site.trade.includeDecks': {
     description: "Toggle that widens the left column's search to include cards already in decks.",
   },

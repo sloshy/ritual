@@ -6,7 +6,13 @@ import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
-import { makeSiteIndex, makeDeckSummary, mockPublicSiteForTrade } from '../helpers/mock-public-site'
+import {
+  makeCollectionDetail,
+  makeCollectionSummary,
+  makeDeckSummary,
+  makeSiteIndex,
+  mockPublicSiteForTrade,
+} from '../helpers/mock-public-site'
 import { disableSearchDebounce } from '../helpers/search-modal'
 import { enterEditMode } from '../helpers/list-ui'
 
@@ -366,6 +372,72 @@ test.describe('Hosted public site', () => {
     await expect(cardRows).toContainText('Mana Vault')
     await expect(cardRows).toContainText('Vault Deck')
     await expect(results).toHaveAttribute('aria-busy', 'false')
+  })
+
+  test('the trade page follows the collections the live index gains and loses', async ({
+    page,
+  }) => {
+    let gained = false
+    await fulfillJson(page, '**/index.json', () =>
+      gained
+        ? makeSiteIndex({
+            decks: HOSTED_INDEX.decks,
+            collections: [makeCollectionSummary({ slug: 'vault-box', name: 'Vault Box' })],
+            apiBaseUrl: '',
+          })
+        : HOSTED_INDEX,
+    )
+    await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
+    let vaultReads = 0
+    await fulfillJson(page, '**/collections/vault-box.json', () => {
+      vaultReads += 1
+      return makeCollectionDetail({
+        name: 'Vault Box',
+        entries: [
+          {
+            name: 'Mana Vault',
+            set: 'vma',
+            collectorNumber: '292',
+            finish: 'nonfoil',
+            condition: 'NM',
+            price: 40,
+            fileOrder: 0,
+            section: 'Main',
+            cardId: 1,
+          },
+        ],
+        cards: { 'vma:292': MANA_VAULT },
+      })
+    })
+    const reask = async (): Promise<void> => {
+      const response = page.waitForResponse((r) => r.url().endsWith('/index.json'))
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await (await response).finished()
+    }
+    await page.goto('#/trade')
+    await expect(page.locator('h1')).toContainText('Trade Editor')
+
+    const left = page.locator('.trade-col[data-side="left"]')
+    await left.locator('.search-input').fill('mana vault')
+    const vault = left.locator('.search-suggest-row', { hasText: 'Mana Vault' })
+    await expect(left.locator('.search-suggest-empty')).toBeVisible()
+    await expect(vault).toHaveCount(0)
+
+    // The index gains the collection: its card is offered without retyping.
+    gained = true
+    await reask()
+    await expect(vault).toHaveCount(1)
+    await expect(vault).toContainText('Vault Box')
+
+    // An index that names the same lists downloads nothing again.
+    await reask()
+    await expect(vault).toHaveCount(1)
+    expect(vaultReads).toBe(1)
+
+    // The index loses it: its card is no longer offered.
+    gained = false
+    await reask()
+    await expect(vault).toHaveCount(0)
   })
 
   test('Quick Switch finds the baked cards once a remote backend degrades', async ({ page }) => {

@@ -15,6 +15,7 @@ import { SiteBackendContext, STATIC_BACKEND } from '../../site/site-backend'
 import { createListShareCache, ListShareContext } from '../../site/list-shares'
 import { adminListShareSource } from './share-source'
 import { createSiteSession, SiteSessionContext } from '../../site/site-session'
+import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -53,6 +54,7 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   const shares = createListShareCache(adminListShareSource)
   // The shared list pages read the public site's session; the admin never fills it.
   const siteSession = createSiteSession({ lists: () => [] })
+  const tradeBoard = createTradeBoard(prompts)
   return (
     <AdminSessionContext value={session}>
       <AdminConfigContext value={admin}>
@@ -63,7 +65,10 @@ export function AdminProviders(props: ParentProps): JSX.Element {
                 {/* The admin's shared list pages have no public backend: they read it static. */}
                 <SiteBackendContext value={STATIC_BACKEND}>
                   <ListShareContext value={shares}>
-                    <SiteSessionContext value={siteSession}>{props.children}</SiteSessionContext>
+                    <SiteSessionContext value={siteSession}>
+                      {/* The shared list pages read the trade board at setup; the admin never offers trade. */}
+                      <TradeBoardContext value={tradeBoard}>{props.children}</TradeBoardContext>
+                    </SiteSessionContext>
                   </ListShareContext>
                 </SiteBackendContext>
               </SessionCacheContext>

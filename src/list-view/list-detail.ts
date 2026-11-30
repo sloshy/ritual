@@ -135,13 +135,10 @@ function logFailedList(ref: NamedListRef, ...error: [unknown?]): void {
  * Many lists in parallel, selection order kept. A list that fails to load, or
  * whose body seeding cannot read ({@link canSeedDetail}), is logged and
  * returned in `failed` (a remote backend's failure was already reported by
- * {@link fetchData}). The loaded lists' baked cards and printings are then
- * seeded into the session cache together (which writes no signal) before it
- * resolves. The promise rejects only when aborted.
+ * {@link fetchData}). Touches no cache. The promise rejects only when aborted.
  */
-export async function fetchListDetails(
+export async function loadListDetails(
   connection: DataConnection,
-  cache: SessionCache,
   refs: readonly NamedListRef[],
   signal?: AbortSignal,
 ): Promise<ListDetailsLoad> {
@@ -169,6 +166,21 @@ export async function fetchListDetails(
       failed.push(ref)
     }
   }
-  seedFromDetails(cache, lists)
   return { lists, failed }
+}
+
+/**
+ * {@link loadListDetails}, then the loaded lists' baked cards and printings
+ * seeded into the session cache together (which writes no signal) before it
+ * resolves. The promise rejects only when aborted.
+ */
+export async function fetchListDetails(
+  connection: DataConnection,
+  cache: SessionCache,
+  refs: readonly NamedListRef[],
+  signal?: AbortSignal,
+): Promise<ListDetailsLoad> {
+  const load = await loadListDetails(connection, refs, signal)
+  seedFromDetails(cache, load.lists)
+  return load
 }

@@ -220,6 +220,15 @@ release changes a file format or a generated file, it ships the change as a
 ### Fixed
 
 - List pages: when a price update fetches nothing, the page says "Could not update prices."
+- Trade page: lists added to or removed from the site are picked up without a reload.
+- Trade page: a shared trade link is applied once. Coming back to it (Back from a list) keeps the
+  cards added since, instead of replacing the board with the link's trade again.
+- Trade page: a search suggestion's price follows the selected price store, like the rows do;
+  it showed the build's figure in the selected currency, and a deck card always read as unpriced.
+- Trade page: a shared trade link's collection rows are priced like rows added by hand (they
+  showed the build's figure until the next currency switch).
+- Trade page: the quantity stepper keeps its focus while it steps, so pressing Enter again on it
+  adds another copy.
 - On a live site, Quick Switch finds the cards of a list added after the page was opened (once
   the site has picked up the new list), instead of only the cards of the lists there when it was
   first opened.

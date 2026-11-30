@@ -43,7 +43,7 @@ import { SiteBoot } from './SiteBoot'
 import { useSiteLocale } from './site-locale'
 import { CollectionRoute, DeckRoute, WantedRoute } from './list-routes'
 import { LoadBoundary } from '../ui/LoadBoundary'
-import { tradeToast } from './useTradeState'
+import { TradeBoardContext } from './trade-store'
 import { SelectionMenu } from './SelectionMenu'
 import { SelectionModal } from './SelectionModal'
 import {
@@ -101,6 +101,7 @@ function App() {
   const { route, visible } = useRouting()
   const site = useContext(SiteDataContext)
   const backend = useContext(SiteBackendContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const { uiLocale, switchLocale } = useSiteLocale()
 
   // The transient dialogs below reset whenever the *view* changes.
@@ -539,7 +540,6 @@ function App() {
           </Show>
           <SelectionMenu
             selection={allSelections}
-            currency={activeCurrency()}
             enableTrade
             useScryfallImgUrls={site.useScryfallImgUrls()}
             label={t('site.app.allSelected')}
@@ -687,9 +687,6 @@ function App() {
                 <TradePage
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                   currency={activeCurrency()}
-                  collections={site.collections}
-                  decks={site.decks}
-                  wantedLists={site.wantedLists}
                 />
               </Match>
               <Match when={route().page === 'find'}>
@@ -719,7 +716,7 @@ function App() {
 
       <QuickSwitch open={quickSwitchOpen()} onClose={() => setQuickSwitchOpen(false)} />
 
-      <Show when={tradeToast()}>
+      <Show when={tradeBoard.toast()}>
         {(toast) => (
           <div class="trade-add-toast" aria-live="polite">
             <Show when={toast().imageUrl}>

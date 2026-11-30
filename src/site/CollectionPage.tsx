@@ -35,10 +35,9 @@ import { collectionGroupByOptions, type CollectionGroupBy } from './list-page-op
 import { deriveSectionOrder, sectionDefaultGroupBy } from '../list/section-format'
 import { buildEntryIndex, entryAtModalKey, findEntryIndex } from '../list-view/entry-index'
 import { buildGroupIdIndex, groupCardIds, groupDuplicateEntries } from './collection-page-logic'
-import { addEntryToLeftGuarded, canAddMoreToLeft } from './useTradeState'
-import { PromptHostContext } from '../ui/prompt-host'
+import { TradeBoardContext } from './trade-store'
 import { toastTradeAdd } from './useSelectionTrade'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
 import { resolveCardPreview } from '../card/image-sources'
 import {
   selectionMoveCarry,
@@ -82,7 +81,7 @@ type CollectionPageProps = FlatListPageProps<CollectionCardEntry, BulkEditBundle
 export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const t = useT()
-  const prompts = useContext(PromptHostContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const { locale } = useI18n()
 
   // Section order, including any empty sections from the build/save payload; falls back to the
@@ -169,13 +168,13 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     const searchEntry = buildCollectionSearchEntry(entry, scryfallCard)
     // Guarded: a keep-labeled card confirms once before its first trade add.
     // This one handler covers both the tile "+ Trade" button and the card modal.
-    if (await addEntryToLeftGuarded(prompts, searchEntry, props.currency))
-      toastTradeAdd(searchEntry, props.useScryfallImgUrls ?? false)
+    if (await tradeBoard.addToLeftGuarded(searchEntry))
+      toastTradeAdd(tradeBoard, searchEntry, props.useScryfallImgUrls ?? false)
   }
 
   const isCollectionCardAddDisabled = (entry: CollectionCardEntry): boolean => {
     const searchEntry = buildCollectionSearchEntry(entry, entryCard(entry))
-    return !canAddMoreToLeft(searchEntry)
+    return !tradeBoard.left.canAddMore(searchEntry)
   }
 
   const currencyEntries = createMemo((): CollectionCardEntry[] => {

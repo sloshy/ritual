@@ -1,125 +1,80 @@
-import { createSignal, onCleanup, useContext } from 'solid-js'
-import type { Accessor } from 'solid-js'
+import { createDeferred, createMemo, isPending, useContext, type Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { autocompleteCardNames, fetchCardPrintings } from './card-search'
 import { SiteBackendContext } from './site-backend'
-import { isAbortError } from '../util/errors'
-import { t } from '../i18n/t'
+import { appliedLocaleTag } from '../i18n/runtime'
+import { tIn } from '../i18n/t'
 
-const AUTOCOMPLETE_DEBOUNCE_MS = 300
-const MIN_AUTOCOMPLETE_LENGTH = 2
+/** A term shorter than this (trimmed) is not searched. */
+export const MIN_AUTOCOMPLETE_LENGTH = 2
 
-export type UseCardSearchResult = {
-  autocompleteResults: Accessor<string[]>
-  autocompleteLoading: Accessor<boolean>
+/** No suggestions: a term too short to search, or none found yet. */
+const NO_NAMES: readonly string[] = Object.freeze([])
+
+/**
+ * No printings: the picker is closed, or the lookup failed. Mutable-typed
+ * because `TradePrintingPicker` (and the shared collector-query filter it
+ * calls) take a mutable array; never mutated.
+ */
+const NO_PRINTINGS: ScryfallCard[] = []
+
+type UseCardSearchInput = {
+  /** The committed text to autocomplete, or '' when the column is not searching cards. */
+  query: Accessor<string>
+  /** The card whose printings the picker shows, or null when it is closed. */
+  printingsOf: Accessor<string | null>
+}
+
+type CardSearch = {
+  names: Accessor<readonly string[]>
+  namesBusy: Accessor<boolean>
   printings: Accessor<ScryfallCard[]>
-  printingsLoading: Accessor<boolean>
-  fetchAutocomplete: (query: string) => void
-  fetchPrintings: (cardName: string) => Promise<void>
-  clearAutocomplete: () => void
-  clearPrintings: () => void
+  printingsBusy: Accessor<boolean>
 }
 
 /**
  * Trade-page card search: the browser card-search client (see `./card-search`,
- * which serves from the live API's cache when one is configured, else Scryfall)
- * wrapped in the reactive state the search box needs — debounced autocomplete,
- * loading flags, and an abort of the in-flight request whenever a newer one
- * starts or the page goes away.
+ * which serves from the live API's cache when one is configured, else
+ * Scryfall) as two sources keyed by what they look up. Both are deferred with
+ * a synchronous first value, so typing and opening the picker are never held;
+ * a newer key supersedes the answer of an older one. Neither loader can
+ * reject: a failed suggestion request keeps the suggestions already on
+ * screen, a failed printings lookup answers none. Each reads the connection
+ * before its request.
  */
-export function useCardSearch(): UseCardSearchResult {
+export function useCardSearch(input: UseCardSearchInput): CardSearch {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
-  const [autocompleteResults, setAutocompleteResults] = createSignal<string[]>([])
-  const [autocompleteLoading, setAutocompleteLoading] = createSignal(false)
-  const [printings, setPrintings] = createSignal<ScryfallCard[]>([])
-  const [printingsLoading, setPrintingsLoading] = createSignal(false)
 
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null
-  let autocompleteController: AbortController | null = null
-  let printingsController: AbortController | null = null
+  const term = createMemo(() => input.query().trim())
+  const names = createDeferred(
+    (prev: readonly string[] = NO_NAMES): readonly string[] | Promise<readonly string[]> => {
+      const connection = backend.connection()
+      const text = term()
+      if (text.length < MIN_AUTOCOMPLETE_LENGTH) return NO_NAMES
+      return autocompleteCardNames(connection, text).catch((error: unknown) => {
+        console.warn(tIn(appliedLocaleTag(), 'site.trade.autocompleteFailedLog'), error)
+        return prev
+      })
+    },
+  )
 
-  onCleanup(() => {
-    if (debounceTimer) clearTimeout(debounceTimer)
-    autocompleteController?.abort()
-    printingsController?.abort()
+  const cardName = createMemo(() => input.printingsOf())
+  const printings = createDeferred((): ScryfallCard[] | Promise<ScryfallCard[]> => {
+    const connection = backend.connection()
+    const name = cardName()
+    if (name === null) return NO_PRINTINGS
+    return fetchCardPrintings(connection, sessionCache, name).catch((error: unknown) => {
+      console.warn(tIn(appliedLocaleTag(), 'site.trade.printingsFailedLog'), error)
+      return NO_PRINTINGS
+    })
   })
 
-  const fetchAutocomplete = (query: string): void => {
-    if (debounceTimer) clearTimeout(debounceTimer)
-    if (query.length < MIN_AUTOCOMPLETE_LENGTH) {
-      autocompleteController?.abort()
-      setAutocompleteResults([])
-      return
-    }
-
-    debounceTimer = setTimeout(() => {
-      void (async () => {
-        autocompleteController?.abort()
-        const controller = new AbortController()
-        autocompleteController = controller
-        setAutocompleteLoading(true)
-
-        try {
-          const names = await autocompleteCardNames(backend.connection(), query, controller.signal)
-          if (autocompleteController === controller) setAutocompleteResults(names)
-        } catch (e) {
-          if (isAbortError(e)) return
-          console.warn(t('site.trade.autocompleteFailedLog'), e)
-        } finally {
-          // A superseded request must not clear the loading flag out from under
-          // the newer one that replaced it.
-          if (autocompleteController === controller) setAutocompleteLoading(false)
-        }
-      })()
-    }, AUTOCOMPLETE_DEBOUNCE_MS)
-  }
-
-  const fetchPrintings = async (cardName: string): Promise<void> => {
-    printingsController?.abort()
-    const controller = new AbortController()
-    printingsController = controller
-
-    setPrintings([])
-    setPrintingsLoading(true)
-    try {
-      const results = await fetchCardPrintings(
-        backend.connection(),
-        sessionCache,
-        cardName,
-        controller.signal,
-      )
-      if (printingsController === controller) setPrintings(results)
-    } catch (e) {
-      if (isAbortError(e)) return
-      console.warn(t('site.trade.printingsFailedLog'), e)
-    } finally {
-      if (printingsController === controller) setPrintingsLoading(false)
-    }
-  }
-
-  const clearAutocomplete = (): void => {
-    if (debounceTimer) clearTimeout(debounceTimer)
-    autocompleteController?.abort()
-    setAutocompleteResults([])
-    setAutocompleteLoading(false)
-  }
-
-  const clearPrintings = (): void => {
-    printingsController?.abort()
-    setPrintings([])
-    setPrintingsLoading(false)
-  }
-
   return {
-    autocompleteResults,
-    autocompleteLoading,
+    names,
+    namesBusy: () => isPending(() => names()),
     printings,
-    printingsLoading,
-    fetchAutocomplete,
-    fetchPrintings,
-    clearAutocomplete,
-    clearPrintings,
+    printingsBusy: () => isPending(() => printings()),
   }
 }

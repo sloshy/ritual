@@ -169,7 +169,6 @@ export function ListPageShell(props: ListPageShellProps): JSX.Element {
         selectionMenu={
           <SelectionMenu
             selection={page().selection}
-            currency={props.currency}
             enableTrade={props.enableTrade}
             useScryfallImgUrls={props.useScryfallImgUrls}
             editActions={page().editActions()}

@@ -24,9 +24,9 @@ import { CardSection } from './CardSection'
 import { labelFiltersFor, type CardLabelSelection } from '../card/card-labels'
 import { deriveSectionOrder, sectionDefaultGroupBy } from '../list/section-format'
 import { TradePrintingPicker } from './TradePrintingPicker'
-import { canAddMoreToRight } from './useTradeState'
+import { TradeBoardContext } from './trade-store'
 import { addAndToast, addPickedPrintingToTrade } from './useSelectionTrade'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
 import { resolveCardPreview } from '../card/image-sources'
 import { hasSpecificPrinting } from '../card/card-printing'
 import { printingKey } from '../card/printing-key'
@@ -85,6 +85,7 @@ type WantedListPageProps = FlatListPageProps<WantedListCardEntry, WantedBulkEdit
 
 export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const t = useT()
   const { locale } = useI18n()
 
@@ -136,19 +137,18 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
       return
     }
     const searchEntry = buildWantedSearchEntry(entry, scryfallCard)
-    addAndToast(searchEntry, props.currency, props.useScryfallImgUrls ?? false)
+    addAndToast(tradeBoard, searchEntry, props.useScryfallImgUrls ?? false)
   }
 
   const handleWantedTradePickerSelect = (printing: ScryfallCard, finish: Finish) => {
     const picker = wantedTradePicker()
     if (!picker) return
     setWantedTradePicker(null)
-    addPickedPrintingToTrade(printing, finish, {
+    addPickedPrintingToTrade(tradeBoard, printing, finish, {
       sourceName: props.name,
       sourceKind: 'wanted',
       maxQty: 1,
       cardIds: picker.wantedEntry.cardId !== undefined ? [picker.wantedEntry.cardId] : [],
-      currency: props.currency,
       useScryfallImgUrls: props.useScryfallImgUrls ?? false,
     })
   }
@@ -159,7 +159,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   ): boolean => {
     if (!hasSpecificPrinting(entry)) return false
     const searchEntry = buildWantedSearchEntry(entry, scryfallCard)
-    return !canAddMoreToRight(searchEntry)
+    return !tradeBoard.right.canAddMore(searchEntry)
   }
 
   /**

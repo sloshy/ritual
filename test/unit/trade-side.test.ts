@@ -3,21 +3,14 @@ import type { CollectionCardEntry } from '../../src/list/site-data'
 import type { SelectedCard } from '../../src/list-view/useCardSelection'
 import { collectionTradeMaxQty, collectionTradeQtyMap } from '../../src/list-view/trade-qty'
 import { canAddSelectedCardToTrade, tradeEntryFor } from '../../src/site/useSelectionTrade'
-import {
-  addEntryToLeft,
-  addEntryToRight,
-  leftCards,
-  rightCards,
-  setLeftCards,
-  setRightCards,
-} from '../../src/site/useTradeState'
+import { createTradeBoard, type TradeBoard } from '../../src/site/trade-store'
+import { fakePromptHost } from '../helpers/fake-prompt-host'
 import { makeCollectionEntry, makeSelectedCard } from '../test-utils'
 
 /**
  * The trade-side rules behind the per-tile "Add to Trade" button: which column a
  * source kind lands on, and how many copies a tile may hand over. Pinned here
- * rather than through the UI — the board is module-level signals, so these are
- * plain functions over plain data.
+ * rather than through the UI, against a board store created per test.
  */
 
 const SOL_RING = { name: 'Sol Ring', set: 'c19', collectorNumber: '221' } as const
@@ -35,9 +28,9 @@ const selected = (over: Partial<SelectedCard> = {}): SelectedCard =>
     ...over,
   })
 
+let board: TradeBoard
 beforeEach(() => {
-  setLeftCards([])
-  setRightCards([])
+  board = createTradeBoard(fakePromptHost([]))
 })
 
 describe('collection trade quantities', () => {
@@ -95,13 +88,13 @@ describe('collection trade quantities', () => {
 describe('canAddSelectedCardToTrade', () => {
   test('stops at the tile cap and counts copies already on the board', () => {
     const card = selected({ maxQty: 2, cardIds: [1] })
-    expect(canAddSelectedCardToTrade(card)).toBe(true)
+    expect(canAddSelectedCardToTrade(board, card)).toBe(true)
 
-    addEntryToLeft(tradeEntryFor(card), 'usd')
-    expect(canAddSelectedCardToTrade(card)).toBe(true)
+    board.left.add(tradeEntryFor(card))
+    expect(canAddSelectedCardToTrade(board, card)).toBe(true)
 
-    addEntryToLeft(tradeEntryFor(card), 'usd')
-    expect(canAddSelectedCardToTrade(card)).toBe(false)
+    board.left.add(tradeEntryFor(card))
+    expect(canAddSelectedCardToTrade(board, card)).toBe(false)
   })
 
   test('two duplicate tiles share one group cap rather than capping each other at one', () => {
@@ -110,23 +103,23 @@ describe('canAddSelectedCardToTrade', () => {
     const first = selected({ key: 'a', maxQty: 2, cardIds: [1] })
     const second = selected({ key: 'b', maxQty: 2, cardIds: [2] })
 
-    addEntryToLeft(tradeEntryFor(first), 'usd')
-    expect(canAddSelectedCardToTrade(second)).toBe(true)
+    board.left.add(tradeEntryFor(first))
+    expect(canAddSelectedCardToTrade(board, second)).toBe(true)
 
-    addEntryToLeft(tradeEntryFor(second), 'usd')
-    expect(canAddSelectedCardToTrade(first)).toBe(false)
-    expect(leftCards()).toHaveLength(1)
-    expect(leftCards()[0]?.qty).toBe(2)
+    board.left.add(tradeEntryFor(second))
+    expect(canAddSelectedCardToTrade(board, first)).toBe(false)
+    expect(board.left.cards()).toHaveLength(1)
+    expect(board.left.cards()[0]?.qty).toBe(2)
   })
 
   test('a wanted card is asked about the receiving side, not the offering one', () => {
     const wanted = selected({ sourceKind: 'wanted', sourceName: 'Want', maxQty: 1, cardIds: [9] })
 
-    addEntryToRight(tradeEntryFor(wanted), 'usd')
-    expect(rightCards()).toHaveLength(1)
-    expect(leftCards()).toHaveLength(0)
+    board.right.add(tradeEntryFor(wanted))
+    expect(board.right.cards()).toHaveLength(1)
+    expect(board.left.cards()).toHaveLength(0)
     // The receiving side is uncapped — the point of the side split.
-    expect(canAddSelectedCardToTrade(wanted)).toBe(true)
+    expect(canAddSelectedCardToTrade(board, wanted)).toBe(true)
   })
 
   test('a deck copy of a card already offered from a collection is judged separately', () => {
@@ -139,9 +132,9 @@ describe('canAddSelectedCardToTrade', () => {
       cardIds: [1],
     })
 
-    addEntryToLeft(tradeEntryFor(fromCollection), 'usd')
-    expect(canAddSelectedCardToTrade(fromCollection)).toBe(false)
+    board.left.add(tradeEntryFor(fromCollection))
+    expect(canAddSelectedCardToTrade(board, fromCollection)).toBe(false)
     // Different source list: its own row, its own cap.
-    expect(canAddSelectedCardToTrade(fromDeck)).toBe(true)
+    expect(canAddSelectedCardToTrade(board, fromDeck)).toBe(true)
   })
 })

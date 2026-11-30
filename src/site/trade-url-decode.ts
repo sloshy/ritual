@@ -1,11 +1,8 @@
 import type { TradeCardEntry } from '../list/site-data'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
 import { isCardLanguage, storedLanguage, type CardLanguage } from '../card/card-language'
 import type { ScryfallCard } from '../scryfall/types'
-import { getCardPriceForFinish } from '../pricing/price-currency'
-import type { PriceCurrency } from '../pricing/price-currency'
 import { resolveTradeFinish } from './trade-finish'
-import { tradePrice } from './useTradeState'
 import { cardLookupSource, fetchCardsByIds } from './card-lookup'
 import type { DataConnection } from '../list-view/api-base'
 
@@ -36,13 +33,12 @@ type DecodeContext = {
   /** The backend the restore's by-id lookups asked, read before the first `await`. */
   connection: DataConnection
   scryfallMap: Map<string, ScryfallCard>
-  currency: PriceCurrency
   warnings: TradeDecodeWarning[]
 }
 
 /** Build a `sourceName → cardId → entry` lookup so decode loops avoid O(N·M·K) Array.find. */
 function indexEntriesBySourceAndCardId(
-  entries: TradeSearchEntry[],
+  entries: readonly TradeSearchEntry[],
 ): Map<string, Map<number, TradeSearchEntry>> {
   const index = new Map<string, Map<number, TradeSearchEntry>>()
   for (const entry of entries) {
@@ -70,7 +66,7 @@ type SourceGroup = {
 function* parseSourceGroups(
   paramValue: string,
   sourceKind: 'collection' | 'deck' | 'wanted',
-  entries: TradeSearchEntry[],
+  entries: readonly TradeSearchEntry[],
   warnings: TradeDecodeWarning[],
 ): Iterable<SourceGroup> {
   if (!paramValue) return
@@ -155,7 +151,7 @@ function extractSfIdFromToken(token: string): string | undefined {
 
 function decodeCollectionParam(
   paramValue: string,
-  entries: TradeSearchEntry[],
+  entries: readonly TradeSearchEntry[],
   ctx: DecodeContext,
 ): TradeCardEntry[] {
   const result: TradeCardEntry[] = []
@@ -191,16 +187,20 @@ function decodeCollectionParam(
         name: entry.name,
         set: entry.set,
         collectorNumber: entry.collectorNumber,
-        finish: entry.finish,
+        // Resolved against the printing, as every row's finish is: rows match
+        // on their stored finish, and the price is read at it.
+        finish: resolveTradeFinish(entry.scryfallCard, entry.finish),
         condition: entry.condition,
         // Re-resolved from the loaded entries (the URL carries only card ids),
         // so a decoded keep card gets its badge — but never the confirm dialog:
-        // decode writes the card signals directly, bypassing the guarded add.
+        // the decoded rows are written to the board as they are, bypassing the
+        // guarded add.
         labels: entry.labels,
         customArt: entry.customArt,
         hasCustomArt: entry.hasCustomArt,
         note: entry.note,
-        price: tradePrice(entry, () => entry.price ?? 0),
+        // Only a row with no printing carries a price; the board derives the rest.
+        price: entry.scryfallCard ? undefined : entry.price,
         scryfallCard: entry.scryfallCard,
         source: 'collection',
         sourceName: entry.sourceName,
@@ -215,7 +215,7 @@ function decodeCollectionParam(
 
 function decodeDeckParam(
   paramValue: string,
-  entries: TradeSearchEntry[],
+  entries: readonly TradeSearchEntry[],
   ctx: DecodeContext,
 ): TradeCardEntry[] {
   const result: TradeCardEntry[] = []
@@ -255,11 +255,7 @@ function decodeDeckParam(
         customArt: entry.customArt,
         hasCustomArt: entry.hasCustomArt,
         scryfallCard,
-        price: tradePrice(entry, () =>
-          scryfallCard
-            ? getCardPriceForFinish(scryfallCard, finish, ctx.currency)
-            : (entry.price ?? 0),
-        ),
+        price: scryfallCard ? undefined : entry.price,
         source: 'deck',
         sourceName: entry.sourceName,
         qty,
@@ -291,7 +287,7 @@ type WantedAccum = {
 
 function decodeWantedParam(
   paramValue: string,
-  entries: TradeSearchEntry[],
+  entries: readonly TradeSearchEntry[],
   ctx: DecodeContext,
 ): TradeCardEntry[] {
   const result: TradeCardEntry[] = []
@@ -354,11 +350,7 @@ function decodeWantedParam(
         note: entry.note,
         customArt: entry.customArt,
         hasCustomArt: entry.hasCustomArt,
-        price: tradePrice(entry, () =>
-          scryfallCard
-            ? getCardPriceForFinish(scryfallCard, finish, ctx.currency)
-            : (entry.price ?? 0),
-        ),
+        price: scryfallCard ? undefined : entry.price,
         scryfallCard,
         source: 'wanted',
         sourceName: entry.sourceName,
@@ -401,7 +393,6 @@ function decodeScryfallParam(paramValue: string, ctx: DecodeContext): TradeCardE
       finish,
       language: parseUrlLanguage(sf.urlLanguage, token, ctx.warnings),
       scryfallCard: card,
-      price: getCardPriceForFinish(card, finish, ctx.currency),
       source: 'scryfall',
       sourceName: cardLookupSource(ctx.connection),
       qty,
@@ -412,9 +403,9 @@ function decodeScryfallParam(paramValue: string, ctx: DecodeContext): TradeCardE
 }
 
 export type TradeParamEntries = {
-  collectionEntries: TradeSearchEntry[]
-  deckEntries: TradeSearchEntry[]
-  wantedEntries: TradeSearchEntry[]
+  collectionEntries: readonly TradeSearchEntry[]
+  deckEntries: readonly TradeSearchEntry[]
+  wantedEntries: readonly TradeSearchEntry[]
 }
 
 export type DecodedTrade = {
@@ -447,7 +438,6 @@ export async function decodeTradeFromParams(
   connection: DataConnection,
   params: URLSearchParams,
   entries: TradeParamEntries,
-  currency: PriceCurrency,
 ): Promise<DecodedTrade> {
   const warnings: TradeDecodeWarning[] = []
   const sfIdsToFetch = new Set<string>()
@@ -475,7 +465,7 @@ export async function decodeTradeFromParams(
     for (const [id, card] of fetched) scryfallMap.set(id, card)
   }
 
-  const ctx: DecodeContext = { connection, scryfallMap, currency, warnings }
+  const ctx: DecodeContext = { connection, scryfallMap, warnings }
 
   return {
     left: [

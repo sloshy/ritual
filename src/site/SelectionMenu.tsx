@@ -3,7 +3,6 @@ import { Show, createMemo, useContext } from 'solid-js'
 import { AdaptiveMenu } from '../ui/AdaptiveMenu'
 import { useAnchoredToggle } from '../ui/useAnchoredToggle'
 import { usePointerCoarse } from '../ui/useMediaQuery'
-import type { PriceCurrency } from '../pricing/price-currency'
 import {
   bulkBusy,
   CardSelectionContext,
@@ -19,6 +18,7 @@ import { promptListMove, promptSectionMove } from '../list-view/move-prompt'
 import { promptCardLabels } from '../list-view/label-prompt'
 import { promptCardLanguage } from '../list-view/language-prompt'
 import { PromptHostContext } from '../ui/prompt-host'
+import { TradeBoardContext } from './trade-store'
 import { supportsAnyLabels, type CardLabel, type CardLabelTarget } from '../card/card-labels'
 import type { ListType } from '../list/list-type'
 import { displayLanguage, type CardLanguage } from '../card/card-language'
@@ -52,7 +52,6 @@ function commonLabelListType(cards: SelectedCard[]): ListType | undefined {
 
 export interface SelectionMenuProps {
   selection: CardSelectionControl
-  currency: PriceCurrency
   /** Show the "Add to Trade" action. Off where the trade page is unreachable (admin site). */
   enableTrade?: boolean
   useScryfallImgUrls?: boolean
@@ -180,6 +179,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
   const t = useT()
   const store = useContext(CardSelectionContext)
   const prompts = useContext(PromptHostContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const copy = useSelectionCopy(() => props.selection.selected())
   // "Remove a copy" (decrement) is only meaningful when at least one selected tile
   // represents more than one copy; for single-copy tiles it duplicates "Remove from
@@ -229,8 +229,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
     // selection afterward doesn't race the in-flight prompts.
     const cards = props.selection.selected()
     props.onClose()
-    await addSelectionToTrade(prompts, cards, {
-      currency: props.currency,
+    await addSelectionToTrade(tradeBoard, prompts, cards, {
       useScryfallImgUrls: props.useScryfallImgUrls ?? false,
     })
     props.selection.clear()

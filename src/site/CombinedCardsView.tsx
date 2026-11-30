@@ -25,6 +25,7 @@ import {
 } from '../list-view/useCardSelection'
 import { addSelectedCardToTrade, canAddSelectedCardToTrade } from './useSelectionTrade'
 import { PromptHostContext } from '../ui/prompt-host'
+import { TradeBoardContext } from './trade-store'
 import type { MetaEntry } from '../list-view/meta-entry'
 import type { CombinedCardData, NamedListRef } from '../list-view/combined-list'
 import { combinedGroupByOptions, type GroupByOption } from './list-page-options'
@@ -117,6 +118,7 @@ interface CombinedCardsViewProps extends SellModeProps {
 export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
   const t = useT()
   const prompts = useContext(PromptHostContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const { locale } = useI18n()
   // The list set by content: Search Results rebuilds `selectionLists` with its
   // cards, and an equal list set must not close the modal.
@@ -213,8 +215,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
    * "+" on a tile neither requires nor disturbs one.
    */
   const addTileToTrade = (c: CombinedCardData): Promise<number> =>
-    addSelectedCardToTrade(prompts, c.selectedTile, {
-      currency: props.currency,
+    addSelectedCardToTrade(tradeBoard, prompts, c.selectedTile, {
       useScryfallImgUrls: props.useScryfallImgUrls,
     })
 
@@ -228,7 +229,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
     if (!card || !props.enableTrade) return undefined
     return {
       add: () => void addTileToTrade(card),
-      disabled: !canAddSelectedCardToTrade(card.selectedTile),
+      disabled: !canAddSelectedCardToTrade(tradeBoard, card.selectedTile),
     }
   })
 
@@ -281,7 +282,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
       onAddToTrade={props.enableTrade ? () => void addTileToTrade(c) : undefined}
       // Unconditional: CardItem reads this only inside the `onAddToTrade`
       // guard, so it is never evaluated while the button is hidden.
-      addToTradeDisabled={!canAddSelectedCardToTrade(c.selectedTile)}
+      addToTradeDisabled={!canAddSelectedCardToTrade(tradeBoard, c.selectedTile)}
     />
   )
 

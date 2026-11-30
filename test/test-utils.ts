@@ -21,6 +21,8 @@ import { quoteKey, type BuylistQuote } from '../src/buylist'
 import { setBuylistFetcher } from '../src/list-view/buylist-quotes'
 import { HttpStatusError } from '../src/list-view/fetch-json'
 import type { ScryfallCard } from '../src/scryfall/types'
+import type { TradeSearchEntry } from '../src/site/trade-entries'
+import { normalizeCardName } from '../src/card/term-match'
 import { makeBuylistQuote, makeScryfallCard } from './fixtures/cards'
 
 // The `bun:test`-free fixtures live under `test/fixtures/` so the Playwright
@@ -28,6 +30,27 @@ import { makeBuylistQuote, makeScryfallCard } from './fixtures/cards'
 // definitions. Re-exported here so a Bun suite keeps one import site.
 export * from './fixtures/cards'
 export * from './fixtures/lists'
+
+/**
+ * A trade search entry for the fixture printing (`tst:1` nonfoil, one copy
+ * with card ID 1, from the collection "My Collection"); spread overrides on top.
+ */
+export function makeTradeSearchEntry(overrides: Partial<TradeSearchEntry> = {}): TradeSearchEntry {
+  const card = makeScryfallCard()
+  return {
+    name: card.name,
+    nameKey: normalizeCardName(card.name),
+    set: card.set,
+    collectorNumber: card.collector_number,
+    finish: 'nonfoil',
+    scryfallCard: card,
+    sourceName: 'My Collection',
+    sourceKind: 'collection',
+    maxQty: 1,
+    cardIds: [1],
+    ...overrides,
+  }
+}
 
 /**
  * Seed the card cache with one neutral printing per name.

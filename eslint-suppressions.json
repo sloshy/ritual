@@ -39,11 +39,6 @@
       "count": 1
     }
   },
-  "src/site/TradePage.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/WantedListPage.tsx": {
     "solid/reactivity": {
       "count": 4

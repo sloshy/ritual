@@ -17,6 +17,7 @@ import { createSiteData, SiteDataContext } from './site-data'
 import { SiteBackendContext } from './site-backend'
 import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
 import { createSiteSession, SiteSessionContext } from './site-session'
+import { createTradeBoard, TradeBoardContext } from './trade-store'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -46,6 +47,7 @@ export function SiteProviders(props: ParentProps): JSX.Element {
   ])
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
+  const tradeBoard = createTradeBoard(prompts)
   const site = createSiteData({ publishLocale: i18nStore.setLocale })
   const shares = createListShareCache(createPublicListShareSource(site.backend.connection))
   return (
@@ -58,7 +60,9 @@ export function SiteProviders(props: ParentProps): JSX.Element {
                 <CardSelectionContext value={selection}>
                   <SessionCacheContext value={sessionCache}>
                     <ListShareContext value={shares}>
-                      <EditChromeProvider>{props.children}</EditChromeProvider>
+                      <TradeBoardContext value={tradeBoard}>
+                        <EditChromeProvider>{props.children}</EditChromeProvider>
+                      </TradeBoardContext>
                     </ListShareContext>
                   </SessionCacheContext>
                 </CardSelectionContext>

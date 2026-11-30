@@ -8,6 +8,8 @@ import {
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
 import { addToLeft } from '../helpers/trade-page'
+import { holdRoute } from '../helpers/hold'
+import { gotoList, selectTile } from '../helpers/list-ui'
 
 /**
  * Right-column (wanted-list mode) equivalent of {@link addToLeft}. A wanted card
@@ -147,6 +149,32 @@ test.describe('Trade Page', () => {
     await expect(leftTotal).toContainText('$2.50')
   })
 
+  test('switching the price store reprices the rows and the totals', async ({ page }) => {
+    // A second store, in another currency; registered last, so it answers.
+    await mockPublicSiteForTrade(page, { priceSources: ['tcgplayer', 'cardmarket'] })
+    await page.goto('#/trade')
+    await page.reload()
+    await addToLeft(page, 'Lightning')
+
+    const left = page.locator('.trade-col[data-side="left"]')
+    const row = left.locator('.trade-row').first()
+    const total = left.locator('.trade-col-foot-total')
+    // Mocked Lightning Bolt: $2.50 at TCGplayer, €2.00 at Cardmarket.
+    await expect(row.locator('.trade-row-price')).toContainText('$2.50')
+    await expect(total).toContainText('$2.50')
+
+    await page.locator('#price-store').selectOption('cardmarket')
+    await expect(row.locator('.trade-row-price')).toContainText('€2.00')
+    await expect(total).toContainText('€2.00')
+    await expect(page.locator('.primary-toolbar')).toContainText('€2.00')
+
+    // A suggestion is priced by the same rule: Sol Ring is €2.50 at Cardmarket
+    // (the build's figure for it is $3.00).
+    await left.locator('.search-input').fill('Sol Ring')
+    const suggestion = left.locator('.search-suggest-row', { hasText: 'Sol Ring' }).first()
+    await expect(suggestion.locator('.search-suggest-price')).toHaveText('€2.50')
+  })
+
   test('left column: priceless copies read as their marker and count as nothing', async ({
     page,
   }) => {
@@ -204,7 +232,13 @@ test.describe('Trade Page', () => {
     await page.goto('#/trade')
     const right = page.locator('.trade-col[data-side="right"]')
     await right.locator('.search-input').fill('Mana')
+    // The picker asks the network for the card's printings: the wanted list
+    // bakes Mana Crypt's, and the trade page does not answer from the bake.
+    const printingsAsked = page.waitForRequest((request) =>
+      request.url().includes('api.scryfall.com/cards/search'),
+    )
     await right.locator('.search-suggest-row').first().click({ force: true })
+    await printingsAsked
 
     // Wanting a printing doesn't pick it: the picker opens, with the wanted one
     // floated to the top and badged.
@@ -311,6 +345,81 @@ test.describe('Trade Page', () => {
     await expect(page.locator('.trade-picker-modal')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.locator('.trade-picker-modal')).not.toBeVisible()
+  })
+
+  test('clearing the card search drops its suggestions at once', async ({ page }) => {
+    // The debounce is left on: the old suggestions must not outlive the text.
+    await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', (route: Route) => {
+      const q = new URL(route.request().url()).searchParams.get('q') ?? ''
+      const data = q.toLowerCase().startsWith('man') ? ['Mana Crypt'] : []
+      return { object: 'catalog', total_values: data.length, data }
+    })
+    await page.goto('#/trade')
+    const right = page.locator('.trade-col[data-side="right"]')
+    await right.locator('.search-mode-toggle').click()
+    const input = right.locator('.search-input')
+    await input.fill('Mana')
+    const crypt = right.locator('.search-suggest-row', { hasText: 'Mana Crypt' })
+    await expect(crypt).toHaveCount(1)
+
+    await input.press('Escape')
+    await input.pressSequentially('Zx')
+    // Checked at once, not polled: a stale offer would be gone by the time a
+    // retried assertion looked again.
+    expect(await crypt.count()).toBe(0)
+    await page.waitForResponse(
+      (r) => r.url().includes('cards/autocomplete') && r.url().includes('Zx'),
+    )
+    expect(await crypt.count()).toBe(0)
+  })
+
+  test('the quantity stepper keeps its focus while it steps', async ({ page }) => {
+    await page.goto('#/trade')
+    await addToLeft(page, 'Lightning')
+    const row = page.locator('.trade-col[data-side="left"] .trade-row').first()
+    const plus = row.getByRole('button', { name: 'Increase quantity' })
+    await plus.focus()
+    await page.keyboard.press('Enter')
+    await expect(row.locator('.qty-val')).toHaveText('2')
+    await expect(plus).toBeFocused()
+    // The second press reaches the same button: three is the cap, so it then
+    // disables (and gives up its focus).
+    await page.keyboard.press('Enter')
+    await expect(row.locator('.qty-val')).toHaveText('3')
+  })
+
+  test('a shared link is applied once: cards added since survive Back', async ({ page }) => {
+    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
+    const leftNames = page.locator('.trade-col[data-side="left"] .trade-row-name-text')
+    await expect(leftNames).toHaveText(['Lightning Bolt'])
+
+    await page.goto('#/collection/trade-collection')
+    const ring = page.locator('.card-item', { hasText: 'Sol Ring' }).first()
+    await ring.locator('.card-binder').hover()
+    await ring.locator('.card-trade-btn').click()
+    await expect(page.locator('.trade-add-toast')).toContainText('Sol Ring')
+
+    await page.goBack()
+    await expect(page.locator('h1')).toContainText('Trade Editor')
+    await expect(leftNames).toHaveCount(2)
+    await expect(leftNames.filter({ hasText: 'Sol Ring' })).toHaveCount(1)
+  })
+
+  test('a selected tile of several copies goes to the trade as one row of that many', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/trade-deck')
+    // The mainboard's Sol Ring line holds two copies.
+    await selectTile(page.locator('.card-item', { hasText: 'Sol Ring' }).first())
+    await page.locator('.selection-menu-btn').click()
+    await page.locator('.selection-menu-item', { hasText: 'Add to Trade' }).click()
+    await expect(page.locator('.trade-add-toast')).toBeVisible()
+
+    await page.goto('#/trade')
+    const rows = page.locator('.trade-col[data-side="left"] .trade-row')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText('Sol Ring')
+    await expect(rows.first().locator('.qty-val')).toHaveText('2')
   })
 
   test('left column: stepper hidden for single-copy cards', async ({ page }) => {
@@ -540,11 +649,9 @@ test.describe('Trade Page', () => {
   test('cold-load: trade URL fetches collections before decoding (regression)', async ({
     browser,
   }) => {
-    // Regression: useSiteData populates `decks`/`collections`/`wantedLists` via three
-    // sequential setSignal calls. If the gating effect in useTradeData triggers off the
-    // first one, it reads the others while still null and silently skips the detail
-    // fetches — the URL decode then sees zero entries and surfaces an "unknown-source"
-    // warning even though the collection exists. The `beforeEach` in the rest of this
+    // Regression: a shared link opened cold must wait for the lists it names to
+    // load before it decodes; decoding against zero entries surfaces an
+    // "unknown-source" warning even though the collection exists. The `beforeEach` in the rest of this
     // suite hides the bug by warming up via `page.goto('/')` first; this test uses a
     // fresh page that goes *directly* to the trade URL, matching the production scenario
     // where a user opens a saved trade link in a new tab.
@@ -552,6 +659,11 @@ test.describe('Trade Page', () => {
     const page = await ctx.newPage()
     try {
       await mockPublicSiteForTrade(page)
+      // The link names no deck card, so no deck is downloaded.
+      const deckRequests: string[] = []
+      page.on('request', (request) => {
+        if (request.url().includes('/decks/')) deckRequests.push(request.url())
+      })
 
       const collectionFetched = page.waitForRequest(
         (req) => req.url().includes('/collections/trade-collection.json'),
@@ -561,10 +673,12 @@ test.describe('Trade Page', () => {
       await page.goto('/#/trade?leftSideColIds=Trade%20Collection%3A1')
 
       await collectionFetched
-      await expect(page.locator('.trade-decode-warnings')).not.toBeVisible()
       await expect(page.locator('.trade-col[data-side="left"] .trade-row-name-text')).toContainText(
         'Lightning Bolt',
       )
+      // The decode has run: it raised no warning, and asked for no deck.
+      await expect(page.locator('.trade-decode-warnings')).toHaveCount(0)
+      expect(deckRequests).toEqual([])
     } finally {
       await ctx.close()
     }
@@ -695,10 +809,68 @@ test.describe('Trade Page', () => {
     await page.locator('.primary-toolbar button', { hasText: 'Update prices' }).click()
 
     await expect(leftTotal).toContainText('$99.99')
+    await expect(page.locator('.trade-copy-toast')).toContainText('Updated prices for 1 card')
     expect(collectionRequests).toBe(1)
     // Only the cards loaded on the page should be requested — Sol Ring is in the
     // collection but not in the trade, so it must NOT be in the request.
     expect(requestedIds).toEqual(['trade-bolt-id'])
+  })
+
+  test('Update prices that finds no cards says so and keeps the prices', async ({ page }) => {
+    await page.goto('#/trade')
+    await addToLeft(page, 'Lightning')
+    const leftTotal = page.locator('.trade-col[data-side="left"] .trade-col-foot-total')
+    await expect(leftTotal).toContainText('$2.50')
+
+    await fulfillJson(page, '**/api.scryfall.com/cards/collection', {
+      data: [],
+      not_found: [],
+    })
+    await page.locator('.primary-toolbar button', { hasText: 'Update prices' }).click()
+
+    await expect(page.locator('.trade-copy-toast')).toContainText('Could not update prices')
+    await expect(leftTotal).toContainText('$2.50')
+  })
+
+  test('Update prices in flight: locked, one request, and edits made meanwhile stand', async ({
+    page,
+  }) => {
+    await page.goto('#/trade')
+    await addToLeft(page, 'Lightning')
+    await addToLeft(page, 'Sol')
+    const rows = page.locator('.trade-col[data-side="left"] .trade-row')
+    await expect(rows).toHaveCount(2)
+
+    await fulfillJson(page, '**/api.scryfall.com/cards/collection', {
+      data: [
+        {
+          ...MOCK_TRADE_COLLECTION_CARD_BOLT,
+          prices: { ...MOCK_TRADE_COLLECTION_CARD_BOLT.prices, usd: '99.99' },
+        },
+      ],
+      not_found: [],
+    })
+    const held = await holdRoute(page, '**/api.scryfall.com/cards/collection')
+    const button = page.locator('.primary-toolbar .btn-primary')
+    await button.click()
+    await held.arrived
+    await expect(button).toHaveText('↻ Updating…')
+    await expect(button).toBeDisabled()
+    // A second click while the request is out starts nothing.
+    await button.click({ force: true })
+
+    // A row removed during the request stays removed once it lands.
+    const ring = rows.filter({ hasText: 'Sol Ring' })
+    await ring.locator('.trade-row-remove').click()
+    await expect(rows).toHaveCount(1)
+
+    held.release()
+    await expect(page.locator('.trade-col[data-side="left"] .trade-col-foot-total')).toContainText(
+      '$99.99',
+    )
+    await expect(rows).toHaveCount(1)
+    await expect(button).toHaveText('↻ Update prices')
+    expect(held.requests()).toBe(1)
   })
 
   test('Update prices with no cards loaded does not call Scryfall', async ({ page }) => {

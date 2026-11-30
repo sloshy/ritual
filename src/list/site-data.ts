@@ -455,6 +455,11 @@ export interface TradeCardEntry {
    */
   hasCustomArt?: boolean
   note?: string
+  /**
+   * One copy's price, for a row with no printing (`scryfallCard` null).
+   * Ignored when the row has a card: the board derives that price from the
+   * card in the shown currency.
+   */
   price?: number
   scryfallCard: ScryfallCard | null
   source: TradeCardSource

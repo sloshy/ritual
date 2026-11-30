@@ -5,35 +5,19 @@ import {
   keepPromptAcknowledged,
   KEEP_TRADE_PROMPT,
 } from '../../../src/site/keep-trade-prompt'
-import { addEntryToLeftGuarded, leftCards, setLeftCards } from '../../../src/site/useTradeState'
-import type { TradeSearchEntry } from '../../../src/site/useTradeData'
-import { normalizeCardName } from '../../../src/card/term-match'
-import { denyLocalStorage, makeScryfallCard, stubLocalStorage } from '../../test-utils'
+import { createTradeBoard, type TradeBoard } from '../../../src/site/trade-store'
+import { denyLocalStorage, makeTradeSearchEntry, stubLocalStorage } from '../../test-utils'
 import { fakePromptHost, type FakePromptHost } from '../../helpers/fake-prompt-host'
 
 stubLocalStorage()
 let prompts: FakePromptHost
+let board: TradeBoard
 beforeEach(() => {
-  setLeftCards([])
   prompts = fakePromptHost([KEEP_TRADE_PROMPT])
+  board = createTradeBoard(prompts)
 })
 
-function makeEntry(overrides: Partial<TradeSearchEntry> = {}): TradeSearchEntry {
-  const card = makeScryfallCard()
-  return {
-    name: card.name,
-    nameKey: normalizeCardName(card.name),
-    set: card.set,
-    collectorNumber: card.collector_number,
-    finish: 'nonfoil',
-    scryfallCard: card,
-    sourceName: 'My Collection',
-    sourceKind: 'collection',
-    maxQty: 1,
-    cardIds: [1],
-    ...overrides,
-  }
-}
+const makeEntry = makeTradeSearchEntry
 
 describe('confirmKeepAdd', () => {
   test('resolves true immediately for unlabeled and non-keep entries', async () => {
@@ -97,24 +81,24 @@ describe('confirmKeepAdd', () => {
   })
 })
 
-describe('addEntryToLeftGuarded', () => {
+describe('addToLeftGuarded', () => {
   test('adds an unlabeled entry without prompting', async () => {
-    expect(await addEntryToLeftGuarded(prompts, makeEntry(), 'usd')).toBe(true)
-    expect(leftCards()).toHaveLength(1)
+    expect(await board.addToLeftGuarded(makeEntry())).toBe(true)
+    expect(board.left.cards()).toHaveLength(1)
   })
 
   test('a keep entry adds only after confirmation, and carries its labels onto the row', async () => {
-    const adding = addEntryToLeftGuarded(prompts, makeEntry({ labels: ['keep'] }), 'usd')
-    expect(leftCards()).toHaveLength(0)
+    const adding = board.addToLeftGuarded(makeEntry({ labels: ['keep'] }))
+    expect(board.left.cards()).toHaveLength(0)
     prompts.pending(KEEP_TRADE_PROMPT)!.onConfirm()
     expect(await adding).toBe(true)
-    expect(leftCards()[0]!.labels).toEqual(['keep'])
+    expect(board.left.cards()[0]!.labels).toEqual(['keep'])
   })
 
   test('declining leaves the trade untouched', async () => {
-    const adding = addEntryToLeftGuarded(prompts, makeEntry({ labels: ['keep'] }), 'usd')
+    const adding = board.addToLeftGuarded(makeEntry({ labels: ['keep'] }))
     prompts.pending(KEEP_TRADE_PROMPT)!.onCancel()
     expect(await adding).toBe(false)
-    expect(leftCards()).toHaveLength(0)
+    expect(board.left.cards()).toHaveLength(0)
   })
 })

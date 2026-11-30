@@ -2494,6 +2494,8 @@ export type MockTradeOptions = {
   apiBaseUrl?: string
   /** The UI locales the index advertises (English only when absent). */
   availableLocales?: LocaleTag[]
+  /** The price stores the index offers (TCGplayer alone when absent). */
+  priceSources?: SiteIndex['priceSources']
 }
 
 /**
@@ -2511,6 +2513,7 @@ export async function mockPublicSiteForTrade(
     ...(options.availableLocales === undefined
       ? {}
       : { availableLocales: options.availableLocales }),
+    ...(options.priceSources === undefined ? {} : { priceSources: options.priceSources }),
   }
   // The collection carries a custom-art entry, so its `art/…` image must resolve
   // the same way a built site's `dist/art/` would.

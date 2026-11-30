@@ -1,12 +1,15 @@
-import type { Accessor, Component } from 'solid-js'
+import type { Component } from 'solid-js'
 import {
-  createSignal,
-  createMemo,
-  For,
-  Show,
+  action,
   createEffect,
-  onSettled,
+  createMemo,
+  createOptimistic,
+  createSignal,
+  For,
   onCleanup,
+  onSettled,
+  Show,
+  until,
   useContext,
 } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
@@ -14,28 +17,21 @@ import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { normalizeCardName } from '../card/term-match'
 import { useT } from '../ui/i18n'
-import type { TranslateFn } from '../i18n/t'
+import { tIn, type TranslateFn } from '../i18n/t'
 import { formatUnitList } from '../i18n/format'
 import { listTypeNoun, listTypeSingularTitle } from '../list/list-type'
-import { currentLocale } from '../i18n/runtime'
-import { formatPrice, getCardPriceForFinish } from '../pricing/price-currency'
-import type {
-  TradeCardEntry,
-  TradeCardSource,
-  CollectionSummary,
-  DeckSummary,
-  WantedListSummary,
-} from '../list/site-data'
+import { appliedLocaleTag, currentLocale } from '../i18n/runtime'
+import { formatPrice } from '../pricing/price-currency'
+import type { TradeCardEntry, TradeCardSource } from '../list/site-data'
 import { TradeColumn } from './TradeColumn'
 import type { AutocompleteItem, TradeColumnMode, TradeColumnModeControl } from './TradeColumn'
 import { TradePrintingPicker } from './TradePrintingPicker'
 import { useTradeData } from './useTradeData'
-import type { TradeSearchEntry } from './useTradeData'
-import { useCardSearch } from './useCardSearch'
+import type { TradeSearchEntry } from './trade-entries'
+import { MIN_AUTOCOMPLETE_LENGTH, useCardSearch } from './useCardSearch'
 import { encodeTradeToParams, hasTradeParams } from './trade-url-encode'
-import { decodeTradeFromParams } from './trade-url-decode'
+import { decodeTradeFromParams, type DecodedTrade } from './trade-url-decode'
 import type { TradeDecodeWarning } from './trade-url-decode'
-import { resolveTradeFinish } from './trade-finish'
 import { hasSpecificPrinting } from '../card/card-printing'
 import { batchFetchScryfall } from './scryfall-collection'
 import { batchFetchApiPrices } from './api-prices'
@@ -47,20 +43,20 @@ import type { TradeSortBy, TradeSortState } from './trade-sort'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import type { UseTooltipResult } from '../ui/useTooltip'
-import {
-  leftCards,
-  setLeftCards,
-  rightCards,
-  setRightCards,
-  addEntryToLeft,
-  addEntryToLeftGuarded,
-  addEntryToRight,
-  isAlreadyInLeftList,
-  isAlreadyInRightList,
-  tradePrice,
-} from './useTradeState'
-import { PromptHostContext } from '../ui/prompt-host'
+import { tradeCount, tradeTotal, withUpdatedCards } from './trade-board'
+import { TradeBoardContext, type TradeSideName } from './trade-store'
 import { useStuck } from './useStuck'
+import { call } from '../ui/action'
+import { useDebounced } from '../ui/debounce'
+import { isAbortError } from '../util/errors'
+import { searchDebounceOverride } from '../config/search-debounce'
+
+/**
+ * The card-name search box's debounce. Its own, not the configured
+ * `searchDebounceMs` (that key is the add-card dialog's); only the e2e
+ * override applies to it too.
+ */
+const AUTOCOMPLETE_DEBOUNCE_MS = 300
 
 /**
  * Render one decode warning with the component's reactive translator. The
@@ -88,9 +84,43 @@ function formatDecodeWarning(t: TranslateFn, w: TradeDecodeWarning): string {
   }
 }
 
+/** The query part of the page's hash: the trade a shared link carries. */
+function readHashParams(): URLSearchParams {
+  const hash = window.location.hash
+  const qIdx = hash.indexOf('?')
+  return qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams()
+}
+
+/** The trade page's own link, without a trade. */
+function tradeBase(): string {
+  return `${window.location.origin}${window.location.pathname}#/trade`
+}
+
+/**
+ * Fresh copies of the rows' printings. Live backend: by name through the
+ * API's batch price endpoint, keyed back by id. Static: id-batched Scryfall.
+ */
+async function fetchUpdatedCards(
+  connection: DataConnection,
+  entries: readonly TradeCardEntry[],
+): Promise<Map<string, ScryfallCard>> {
+  if (isApiActive(connection.base)) {
+    const names = new Set<string>()
+    for (const c of entries) if (c.scryfallCard) names.add(c.scryfallCard.name)
+    const cards = await batchFetchApiPrices(connection, [...names])
+    return new Map(cards.map((card) => [card.id, card]))
+  }
+  const ids = new Set<string>()
+  for (const c of entries) if (c.scryfallCard) ids.add(c.scryfallCard.id)
+  return batchFetchScryfall([...ids])
+}
+
+/** What "Update prices" did: how many printings it refreshed, or that it got none. */
+type PriceUpdateOutcome = { kind: 'updated'; count: number } | { kind: 'failed' }
+
 interface PickerState {
   cardName: string
-  side: 'left' | 'right'
+  side: TradeSideName
   source: TradeCardSource
   sourceName: string
   /**
@@ -108,25 +138,21 @@ interface PickerState {
 interface TradePageProps {
   useScryfallImgUrls?: boolean
   currency: PriceCurrency
-  collections: Accessor<CollectionSummary[] | null>
-  decks: Accessor<DeckSummary[] | null>
-  wantedLists: Accessor<WantedListSummary[] | null>
 }
 
 export const TradePage: Component<TradePageProps> = (props) => {
   const t = useT()
-  const prompts = useContext(PromptHostContext)
   const backend = useContext(SiteBackendContext)
-  const tradeData = useTradeData({
-    collections: () => props.collections(),
-    decks: () => props.decks(),
-    wantedLists: () => props.wantedLists(),
-  })
-  const cardSearch = useCardSearch()
+  const board = useContext(TradeBoardContext)
+
+  // The trade a shared link carries, read once: the page applies it once.
+  const sharedTradeParams = readHashParams()
+  const linkNeedsDecks = sharedTradeParams.has('leftSideDeckIds')
 
   const [leftSort, setLeftSort] = createSignal<TradeSortState>({ by: 'name', reverse: false })
   const [leftQuery, setLeftQuery] = createSignal('')
   const [includeDecks, setIncludeDecks] = createSignal(false)
+  const tradeData = useTradeData({ includeDecks, linkNeedsDecks })
 
   const [rightSort, setRightSort] = createSignal<TradeSortState>({ by: 'name', reverse: false })
   const [rightQuery, setRightQuery] = createSignal('')
@@ -150,17 +176,24 @@ export const TradePage: Component<TradePageProps> = (props) => {
   const rightSearchesCards = createMemo(() => rightMode() !== 'wanted')
 
   const [picker, setPicker] = createSignal<PickerState | null>(null)
-  const [activePane, setActivePane] = createSignal<'left' | 'right'>('left')
+
+  // The committed card-search term: the right column's text, debounced.
+  const [cardQuery, setCardQuery] = createSignal('')
+  const commitCardQuery = useDebounced(
+    setCardQuery,
+    () => searchDebounceOverride() ?? AUTOCOMPLETE_DEBOUNCE_MS,
+  )
+  const clearCardQuery = (): void => {
+    commitCardQuery.cancel()
+    setCardQuery('')
+  }
+  const cardSearch = useCardSearch({
+    query: () => (rightSearchesCards() ? cardQuery() : ''),
+    printingsOf: () => picker()?.cardName ?? null,
+  })
+
+  const [activePane, setActivePane] = createSignal<TradeSideName>('left')
   const tooltip: UseTooltipResult = useTooltip()
-  /**
-   * URL-decode lifecycle.
-   * - `idle`: no trade params seen yet (or no params present at mount).
-   * - `pending`: params detected on mount; waiting for `initialReady` (and `decksReady`
-   *   if leftSideDeckIds is present) before invoking decode.
-   * - `applied`: decode has run; effect should not fire again.
-   */
-  type DecodeStatus = 'idle' | 'pending' | 'applied'
-  const [decodeStatus, setDecodeStatus] = createSignal<DecodeStatus>('idle')
   const [decodeWarnings, setDecodeWarnings] = createSignal<TradeDecodeWarning[]>([])
   type CopyToast = { message: string; x: number; y: number }
   const [copyToast, setCopyToast] = createSignal<CopyToast | null>(null)
@@ -168,45 +201,18 @@ export const TradePage: Component<TradePageProps> = (props) => {
   let copyButtonRef: HTMLButtonElement | undefined
   let updatePricesButtonRef: HTMLButtonElement | undefined
   const [resetConfirmOpen, setResetConfirmOpen] = createSignal(false)
-  const [updatingPrices, setUpdatingPrices] = createSignal(false)
   const { stuck: primaryToolbarStuck, sentinelRef: primaryToolbarSentinelRef } = useStuck()
-
-  const repriceForCurrency = (
-    cards: TradeCardEntry[],
-    currency: PriceCurrency,
-  ): TradeCardEntry[] => {
-    let changed = false
-    const next = cards.map((c) => {
-      if (!c.scryfallCard) return c
-      const finish = resolveTradeFinish(c.scryfallCard, c.finish)
-      const price = tradePrice(c, () => getCardPriceForFinish(c.scryfallCard!, finish, currency))
-      if (price === c.price && finish === c.finish) return c
-      changed = true
-      return { ...c, price, finish }
-    })
-    return changed ? next : cards
-  }
-
-  createEffect(
-    () => props.currency,
-    (currency) => {
-      setLeftCards((prev) => repriceForCurrency(prev, currency))
-      setRightCards((prev) => repriceForCurrency(prev, currency))
-    },
-  )
 
   onCleanup(() => {
     if (copyToastTimer !== null) clearTimeout(copyToastTimer)
   })
 
-  createEffect(includeDecks, (include) => {
-    if (include) tradeData.loadDecks()
-  })
-
-  const leftTotal = createMemo(() => leftCards().reduce((s, c) => s + (c.price ?? 0) * c.qty, 0))
-  const rightTotal = createMemo(() => rightCards().reduce((s, c) => s + (c.price ?? 0) * c.qty, 0))
-  const leftCount = createMemo(() => leftCards().reduce((s, c) => s + c.qty, 0))
-  const rightCount = createMemo(() => rightCards().reduce((s, c) => s + c.qty, 0))
+  // A row's price derives from its card in the shown currency, so a currency
+  // switch reprices the totals without rewriting the board.
+  const leftTotal = createMemo(() => tradeTotal(board.left.cards(), props.currency))
+  const rightTotal = createMemo(() => tradeTotal(board.right.cards(), props.currency))
+  const leftCount = createMemo(() => tradeCount(board.left.cards()))
+  const rightCount = createMemo(() => tradeCount(board.right.cards()))
   const balance = createMemo(() => rightTotal() - leftTotal())
   const balanceTone = createMemo((): 'positive' | 'negative' | 'neutral' => {
     const b = balance()
@@ -218,8 +224,8 @@ export const TradePage: Component<TradePageProps> = (props) => {
     const q = leftQuery()
     if (q.length < 2) return []
     return tradeData
-      .searchLeft(q, includeDecks())
-      .filter((entry) => !isAlreadyInLeftList(entry))
+      .searchLeft(q)
+      .filter((entry) => !board.left.has(entry))
       .map((entry): AutocompleteItem => ({ kind: 'local', entry }))
   })
 
@@ -234,22 +240,26 @@ export const TradePage: Component<TradePageProps> = (props) => {
         ? []
         : tradeData
             .searchWanted(rightQuery())
-            .filter((entry) => !isAlreadyInRightList(entry))
+            .filter((entry) => !board.right.has(entry))
             .map((entry): AutocompleteItem => ({ kind: 'local', entry }))
     const cards = rightSearchesCards()
-      ? cardSearch.autocompleteResults().map((name): AutocompleteItem => ({ kind: 'search', name }))
+      ? cardSearch.names().map((name): AutocompleteItem => ({ kind: 'search', name }))
       : []
     return [...wanted, ...cards]
   })
 
+  const leftAutocompleteLoading = createMemo(
+    () => tradeData.collectionsBusy() || (includeDecks() && tradeData.decksBusy()),
+  )
+
   const rightAutocompleteLoading = createMemo(() => {
-    const wanted = rightMode() !== 'scryfall' && tradeData.loadingWanted()
-    return wanted || (rightSearchesCards() && cardSearch.autocompleteLoading())
+    const wanted = rightMode() !== 'scryfall' && tradeData.wantedBusy()
+    return wanted || (rightSearchesCards() && cardSearch.namesBusy())
   })
 
   const handleScryfallModeChange = () => {
     setScryfallMode((prev) => !prev)
-    cardSearch.clearAutocomplete()
+    clearCardQuery()
     setRightQuery('')
   }
 
@@ -271,9 +281,11 @@ export const TradePage: Component<TradePageProps> = (props) => {
 
   const handleRightSearchInput = (q: string) => {
     setRightQuery(q)
-    if (rightSearchesCards()) {
-      cardSearch.fetchAutocomplete(q)
-    }
+    if (!rightSearchesCards()) return
+    // A text too short to search clears the suggestions at once, so the old
+    // term's names are never offered (nor taken by Enter) under a new text.
+    if (q.trim().length < MIN_AUTOCOMPLETE_LENGTH) clearCardQuery()
+    else commitCardQuery(q)
   }
 
   const handleLeftSelect = (item: AutocompleteItem) => {
@@ -287,18 +299,17 @@ export const TradePage: Component<TradePageProps> = (props) => {
         sourceName: entry.sourceName,
         entry,
       })
-      void cardSearch.fetchPrintings(entry.name)
       return
     }
     // Guarded: a keep-labeled collection entry confirms once before adding.
     // (Deck entries reach here too, but never carry labels, so they pass through.)
-    void addEntryToLeftGuarded(prompts, entry, props.currency)
+    void board.addToLeftGuarded(entry)
   }
 
   /** Every printing any wanted list asks for under this card name. */
   const desiredPrintingsFor = (nameKey: string): string[] => {
     const keys = new Set<string>()
-    for (const entry of tradeData.wantedEntries()) {
+    for (const entry of tradeData.wanted().entries) {
       if (entry.nameKey !== nameKey) continue
       if (hasSpecificPrinting(entry)) keys.add(printingKey(entry.set, entry.collectorNumber))
     }
@@ -319,7 +330,6 @@ export const TradePage: Component<TradePageProps> = (props) => {
         entry,
         desiredPrintings: desiredPrintingsFor(entry.nameKey),
       })
-      void cardSearch.fetchPrintings(entry.name)
     } else {
       // A bare card name belongs to no list of yours: it becomes a Scryfall-sourced
       // row (encoded by Scryfall ID in the trade URL) whichever backend found it.
@@ -329,36 +339,34 @@ export const TradePage: Component<TradePageProps> = (props) => {
         source: 'scryfall',
         sourceName: cardLookupSource(backend.connection()),
       })
-      void cardSearch.fetchPrintings(item.name)
     }
   }
 
   const handlePickerSelect = (printing: ScryfallCard, finish: Finish) => {
     const p = picker()
     if (!p) return
-    const price = getCardPriceForFinish(printing, finish, props.currency)
+    const side = board[p.side]
 
     if (p.editIndex !== undefined) {
-      const setter = p.side === 'left' ? setLeftCards : setRightCards
-      setter((prev) =>
+      side.setCards((prev) =>
         prev.map((c, i) =>
           i === p.editIndex
             ? {
                 ...c,
                 name: printing.name,
-                set: printing.set,
+                set: printing.set.toLowerCase(),
                 collectorNumber: printing.collector_number,
                 finish,
                 scryfallCard: printing,
                 // Re-picking the printing does not make a proxy real, nor undo a
-                // copy's custom art: the row keeps both, and with them its price.
-                price: tradePrice(c, () => price),
+                // copy's custom art: the row keeps both labels and art.
+                price: undefined,
               }
             : c,
         ),
       )
     } else if (p.entry) {
-      // Route through addEntry so the card-ID-based deduplication cap is
+      // Route through the side's add so the card-ID-based deduplication cap is
       // enforced, and so the entry's own condition/note reach the row — they
       // take part in the dedup, and a note is what keeps two otherwise
       // identical wanted entries apart.
@@ -375,20 +383,17 @@ export const TradePage: Component<TradePageProps> = (props) => {
       // Unguarded on purpose: the left picker only ever opens for name-only
       // *deck* entries, which never carry labels — the keep guard is a
       // collection concern handled in handleLeftSelect.
-      if (p.side === 'left') addEntryToLeft(searchEntry, props.currency)
-      else addEntryToRight(searchEntry, props.currency)
+      side.add(searchEntry)
     } else {
       // Belongs to no list — add directly, no source cap.
-      const setter = p.side === 'left' ? setLeftCards : setRightCards
-      setter((prev) => [
+      side.setCards((prev) => [
         ...prev,
         {
           name: printing.name,
-          set: printing.set,
+          set: printing.set.toLowerCase(),
           collectorNumber: printing.collector_number,
           finish,
           scryfallCard: printing,
-          price,
           source: p.source,
           sourceName: p.sourceName,
           qty: 1,
@@ -402,26 +407,23 @@ export const TradePage: Component<TradePageProps> = (props) => {
       else setRightQuery('')
     }
     setPicker(null)
-    cardSearch.clearPrintings()
-    cardSearch.clearAutocomplete()
+    clearCardQuery()
   }
 
-  type Side = 'left' | 'right'
-  const setterFor = (side: Side) => (side === 'left' ? setLeftCards : setRightCards)
-  const setSortFor = (side: Side) => (side === 'left' ? setLeftSort : setRightSort)
+  const setSortFor = (side: TradeSideName) => (side === 'left' ? setLeftSort : setRightSort)
 
-  const handleSort = (side: Side, by: TradeSortBy) => {
+  const handleSort = (side: TradeSideName, by: TradeSortBy) => {
     setSortFor(side)((prev) => ({ by, reverse: prev.by === by ? prev.reverse : false }))
   }
 
-  const handleRemove = (side: Side, card: TradeCardEntry) => {
-    setterFor(side)((prev) => prev.filter((c) => c !== card))
+  const handleRemove = (side: TradeSideName, card: TradeCardEntry) => {
+    board[side].setCards((prev) => prev.filter((c) => c !== card))
     handleTooltipLeave()
   }
 
-  const openEditPicker = (side: Side, card: TradeCardEntry) => {
+  const openEditPicker = (side: TradeSideName, card: TradeCardEntry) => {
     if (!card.editable) return
-    const cards = side === 'left' ? leftCards() : rightCards()
+    const cards = board[side].cards()
     const editIndex = cards.indexOf(card)
     if (editIndex < 0) return
     setPicker({
@@ -434,7 +436,6 @@ export const TradePage: Component<TradePageProps> = (props) => {
       desiredPrintings:
         card.source === 'wanted' ? desiredPrintingsFor(normalizeCardName(card.name)) : undefined,
     })
-    void cardSearch.fetchPrintings(card.name)
   }
 
   const clampQty = (card: TradeCardEntry, delta: number): number => {
@@ -442,8 +443,10 @@ export const TradePage: Component<TradePageProps> = (props) => {
     return Math.min(cap, Math.max(1, card.qty + delta))
   }
 
-  const handleUpdateQty = (side: Side, card: TradeCardEntry, delta: number) => {
-    setterFor(side)((prev) => prev.map((c) => (c === card ? { ...c, qty: clampQty(c, delta) } : c)))
+  const handleUpdateQty = (side: TradeSideName, card: TradeCardEntry, delta: number) => {
+    board[side].setCards((prev) =>
+      prev.map((c) => (c === card ? { ...c, qty: clampQty(c, delta) } : c)),
+    )
   }
 
   const handleTooltipEnter = (src: string, sideways: boolean) => {
@@ -454,22 +457,20 @@ export const TradePage: Component<TradePageProps> = (props) => {
     tooltip.setTooltip(null)
   }
 
-  const getHashParams = (): URLSearchParams => {
-    const hash = window.location.hash
-    const qIdx = hash.indexOf('?')
-    return qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams()
-  }
-
-  const tradeBase = () => `${window.location.origin}${window.location.pathname}#/trade`
+  // Ends the shared link's wait with the page, and on a Reset.
+  const linkWait = new AbortController()
+  onCleanup(() => linkWait.abort())
 
   const handleResetRequest = () => {
-    if (leftCards().length === 0 && rightCards().length === 0) return
+    if (board.left.cards().length === 0 && board.right.cards().length === 0) return
     setResetConfirmOpen(true)
   }
 
   const handleResetConfirm = () => {
-    setLeftCards([])
-    setRightCards([])
+    board.left.setCards([])
+    board.right.setCards([])
+    board.releaseLink()
+    linkWait.abort()
     window.history.replaceState({}, '', tradeBase())
     setResetConfirmOpen(false)
   }
@@ -496,106 +497,107 @@ export const TradePage: Component<TradePageProps> = (props) => {
   }
 
   const handleCopyLink = () => {
-    const params = encodeTradeToParams(leftCards(), rightCards())
+    const params = encodeTradeToParams(board.left.cards(), board.right.cards())
     const urlStr =
       params.toString().length > 0 ? `${tradeBase()}?${params.toString()}` : tradeBase()
     window.history.replaceState({}, '', urlStr)
+    // The board already holds this link's trade: coming back to it applies nothing.
+    board.claimLink(params.toString())
     void navigator.clipboard.writeText(urlStr).then(
       () => showToast(t('site.trade.linkCopied'), copyButtonRef),
       () => showToast(t('site.trade.linkCopyFailed'), copyButtonRef),
     )
   }
 
-  const repriceWithUpdatedCards = (
-    cards: TradeCardEntry[],
-    updated: Map<string, ScryfallCard>,
-  ): TradeCardEntry[] => {
-    let changed = false
-    const next = cards.map((c) => {
-      const fresh = c.scryfallCard ? updated.get(c.scryfallCard.id) : undefined
-      if (!fresh) return c
-      const finish = resolveTradeFinish(fresh, c.finish)
-      const price = tradePrice(c, () => getCardPriceForFinish(fresh, finish, props.currency))
-      changed = true
-      return { ...c, scryfallCard: fresh, finish, price }
-    })
-    return changed ? next : cards
-  }
-
-  // Live backend: fetch by name through the API's batch price endpoint, then
-  // key the result back by id for repricing. Static: id-batched Scryfall.
-  const fetchUpdatedCards = async (
+  // "Update prices": fresh copies of the rows' printings. The rows' prices
+  // derive from their cards, so swapping the cards in reprices them. The
+  // writes come after the request, in the updater form, so rows added or
+  // removed meanwhile are kept as they are.
+  const [updatingPrices, setUpdatingPrices] = createOptimistic(false)
+  const updatePrices = action(function* (
+    entries: readonly TradeCardEntry[],
     connection: DataConnection,
-    entries: TradeCardEntry[],
-  ): Promise<Map<string, ScryfallCard>> => {
-    if (isApiActive(connection.base)) {
-      const names = new Set<string>()
-      for (const c of entries) if (c.scryfallCard) names.add(c.scryfallCard.name)
-      const cards = await batchFetchApiPrices(connection, [...names])
-      return new Map(cards.map((card) => [card.id, card]))
-    }
-    const ids = new Set<string>()
-    for (const c of entries) if (c.scryfallCard) ids.add(c.scryfallCard.id)
-    return batchFetchScryfall([...ids])
-  }
-
-  const handleUpdatePrices = async () => {
-    if (updatingPrices()) return
-    const connection = backend.connection()
-    const entries = [...leftCards(), ...rightCards()]
+  ) {
+    setUpdatingPrices(true)
+    const updated = yield* call(fetchUpdatedCards(connection, entries))
+    if (updated.size === 0) return { kind: 'failed' } satisfies PriceUpdateOutcome
+    board.left.setCards((prev) => withUpdatedCards(prev, updated))
+    board.right.setCards((prev) => withUpdatedCards(prev, updated))
+    return { kind: 'updated', count: updated.size } satisfies PriceUpdateOutcome
+  })
+  // A second click while a request is out does nothing. A plain flag, set
+  // here and cleared when the request settles: a read of the optimistic flag
+  // lags its write by a frame.
+  let updateInFlight = false
+  const handleUpdatePrices = (): void => {
+    if (updateInFlight) return
+    const entries = [...board.left.cards(), ...board.right.cards()]
     if (!entries.some((c) => c.scryfallCard)) {
       showToast(t('site.trade.noCardsToUpdate'), updatePricesButtonRef)
       return
     }
-    setUpdatingPrices(true)
-    try {
-      const updated = await fetchUpdatedCards(connection, entries)
-      if (updated.size === 0) {
-        showToast(t('site.trade.priceUpdateFailed'), updatePricesButtonRef)
-        return
-      }
-      setLeftCards((prev) => repriceWithUpdatedCards(prev, updated))
-      setRightCards((prev) => repriceWithUpdatedCards(prev, updated))
-      showToast(t('site.trade.pricesUpdated', { count: updated.size }), updatePricesButtonRef)
-    } finally {
-      setUpdatingPrices(false)
-    }
+    updateInFlight = true
+    // The toast is shown once the action has settled: written inside it, it
+    // would be held with the action and its timer would start early.
+    void updatePrices(entries, backend.connection())
+      .then(
+        (outcome: PriceUpdateOutcome) =>
+          showToast(
+            outcome.kind === 'updated'
+              ? t('site.trade.pricesUpdated', { count: outcome.count })
+              : t('site.trade.priceUpdateFailed'),
+            updatePricesButtonRef,
+          ),
+        () => showToast(t('site.trade.priceUpdateFailed'), updatePricesButtonRef),
+      )
+      .finally(() => {
+        updateInFlight = false
+      })
   }
 
+  // A shared link's trade, applied once its lists' entries have loaded: a
+  // plain continuation (nothing is saved, nothing is optimistic). The wait
+  // starts a microtask after settle and ends with the page. The connection is
+  // read when the link decodes, so a backend that degraded meanwhile is not
+  // asked. The board applies a link once: a remount with the same link in the
+  // address bar (Back from a list) keeps what was added since, while a board
+  // with no rows takes the link again (its lists may have failed to load the
+  // first time). A decode that lands after the page went away, or after a
+  // Reset, applies nothing. The three writes land in one frame.
+  const linkKey = sharedTradeParams.toString()
+  const applySharedTrade = (decoded: DecodedTrade): void => {
+    if (linkWait.signal.aborted) return
+    const boardEmpty = board.left.cards().length === 0 && board.right.cards().length === 0
+    if (!board.claimLink(linkKey) && !boardEmpty) return
+    if (decoded.left.length > 0) board.left.setCards(decoded.left)
+    if (decoded.right.length > 0) board.right.setCards(decoded.right)
+    if (decoded.warnings.length > 0) setDecodeWarnings(decoded.warnings)
+  }
   onSettled(() => {
-    const params = getHashParams()
-    if (!hasTradeParams(params)) return
-    if (params.has('leftSideDeckIds')) {
-      tradeData.loadDecks()
-    }
-    setDecodeStatus('pending')
-  })
-
-  createEffect(
-    () =>
-      decodeStatus() === 'pending' &&
-      tradeData.initialReady() &&
-      (!getHashParams().has('leftSideDeckIds') || tradeData.decksReady()),
-    (ready) => {
-      if (!ready) return
-      const params = getHashParams()
-      setDecodeStatus('applied')
-      void decodeTradeFromParams(
-        backend.connection(),
-        params,
-        {
-          collectionEntries: tradeData.collectionEntries(),
-          deckEntries: tradeData.deckEntries(),
-          wantedEntries: tradeData.wantedEntries(),
-        },
-        props.currency,
-      ).then((decoded) => {
-        if (decoded.left.length > 0) setLeftCards(decoded.left)
-        if (decoded.right.length > 0) setRightCards(decoded.right)
-        if (decoded.warnings.length > 0) setDecodeWarnings(decoded.warnings)
+    if (!hasTradeParams(sharedTradeParams)) return
+    void Promise.resolve()
+      .then(() =>
+        until(
+          () =>
+            tradeData.collections().loaded &&
+            tradeData.wanted().loaded &&
+            (!linkNeedsDecks || tradeData.decks().loaded),
+          { signal: linkWait.signal },
+        ),
+      )
+      .then(() =>
+        decodeTradeFromParams(backend.connection(), sharedTradeParams, {
+          collectionEntries: tradeData.collections().entries,
+          deckEntries: linkNeedsDecks ? tradeData.decks().entries : [],
+          wantedEntries: tradeData.wanted().entries,
+        }),
+      )
+      .then(applySharedTrade)
+      .catch((error: unknown) => {
+        if (isAbortError(error)) return
+        console.error(tIn(appliedLocaleTag(), 'site.trade.sharedLinkFailedLog'), error)
       })
-    },
-  )
+  })
 
   return (
     <div class="trade-page">
@@ -609,7 +611,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
           <button
             ref={updatePricesButtonRef}
             class="btn btn-primary"
-            onClick={() => void handleUpdatePrices()}
+            onClick={handleUpdatePrices}
             disabled={updatingPrices()}
           >
             {updatingPrices() ? t('site.trade.updatingPrices') : t('site.trade.updatePrices')}
@@ -685,7 +687,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
       <div class="trade-columns">
         <TradeColumn
           side="left"
-          cards={leftCards()}
+          cards={board.left.cards()}
           sort={leftSort()}
           currency={props.currency}
           useScryfallImgUrls={props.useScryfallImgUrls}
@@ -697,7 +699,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
           searchQuery={leftQuery()}
           onSearchInput={handleLeftSearchInput}
           autocompleteItems={leftAutocompleteItems()}
-          autocompleteLoading={tradeData.loadingCollections()}
+          autocompleteLoading={leftAutocompleteLoading()}
           onAutocompleteSelect={handleLeftSelect}
           mode={includeDecks() ? 'collection-decks' : 'collection'}
           modeControl={{
@@ -712,7 +714,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
         />
         <TradeColumn
           side="right"
-          cards={rightCards()}
+          cards={board.right.cards()}
           sort={rightSort()}
           currency={props.currency}
           useScryfallImgUrls={props.useScryfallImgUrls}
@@ -765,14 +767,11 @@ export const TradePage: Component<TradePageProps> = (props) => {
             cardName={p().cardName}
             printings={cardSearch.printings()}
             desiredPrintings={p().desiredPrintings}
-            loading={cardSearch.printingsLoading()}
+            loading={cardSearch.printingsBusy()}
             useScryfallImgUrls={props.useScryfallImgUrls}
             currency={props.currency}
             onSelect={handlePickerSelect}
-            onClose={() => {
-              setPicker(null)
-              cardSearch.clearPrintings()
-            }}
+            onClose={() => setPicker(null)}
           />
         )}
       </Show>

@@ -56,9 +56,9 @@ import { ListPageShell, type ListPageChangelog, type ListPageExport } from './Li
 import type { ListPageCommonProps } from './list-page-props'
 import { useListPage, type ListPageList } from './useListPage'
 import { TradePrintingPicker } from './TradePrintingPicker'
-import { canAddMoreToLeft } from './useTradeState'
+import { TradeBoardContext } from './trade-store'
 import { addAndToast, addPickedPrintingToTrade } from './useSelectionTrade'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
 import { resolveCardPreview } from '../card/image-sources'
 import { CardSection } from './CardSection'
 import { printingKey } from '../card/printing-key'
@@ -134,6 +134,7 @@ export interface DeckPageProps extends SellModeProps, ListPageCommonProps {
 
 export const DeckPage: Component<DeckPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
+  const tradeBoard = useContext(TradeBoardContext)
   const t = useT()
   const tSegments = useTSegments()
   const { locale } = useI18n()
@@ -214,26 +215,25 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       return
     }
     const entry = buildDeckSearchEntry(c.name, deckEntry, c.card, c.quantity)
-    addAndToast(entry, props.currency, props.useScryfallImgUrls ?? false)
+    addAndToast(tradeBoard, entry, props.useScryfallImgUrls ?? false)
   }
 
   const handleDeckTradePickerSelect = (printing: ScryfallCard, finish: Finish) => {
     const picker = deckTradePicker()
     if (!picker) return
     setDeckTradePicker(null)
-    addPickedPrintingToTrade(printing, finish, {
+    addPickedPrintingToTrade(tradeBoard, printing, finish, {
       sourceName: props.deck.name,
       sourceKind: 'deck',
       maxQty: picker.deckEntry.quantity ?? 1,
       cardIds: picker.deckEntry.cardId !== undefined ? [picker.deckEntry.cardId] : [],
-      currency: props.currency,
       useScryfallImgUrls: props.useScryfallImgUrls ?? false,
     })
   }
 
   const isDeckCardAddDisabled = (c: CardData, deckEntry: Card): boolean => {
     const entry = buildDeckSearchEntry(c.name, deckEntry, c.card, c.quantity)
-    return !canAddMoreToLeft(entry)
+    return !tradeBoard.left.canAddMore(entry)
   }
 
   // The line whose tile opened the modal, so a deck holding two lines of one
@@ -317,7 +317,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     }
     // The printing the modal shows, which is the one the tile's own Add sends.
     const searchEntry = buildDeckSearchEntry(cardName, entry, modalCard(), entry.quantity)
-    addAndToast(searchEntry, props.currency, props.useScryfallImgUrls ?? false)
+    addAndToast(tradeBoard, searchEntry, props.useScryfallImgUrls ?? false)
   }
 
   const modalAddToTradeDisabled = createMemo(() => {
@@ -326,7 +326,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     if (!cardName || !entry) return true
     if (!hasSpecificPrinting(entry)) return false // picker will handle
     const searchEntry = buildDeckSearchEntry(cardName, entry, modalCard(), entry.quantity)
-    return !canAddMoreToLeft(searchEntry)
+    return !tradeBoard.left.canAddMore(searchEntry)
   })
 
   // Missing cards for current currency

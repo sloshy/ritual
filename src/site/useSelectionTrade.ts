@@ -1,17 +1,10 @@
 import type { ScryfallCard } from '../scryfall/types'
 import type { Finish } from '../card/finish-condition'
-import type { PriceCurrency } from '../pricing/price-currency'
 import type { SelectedCard, SelectionSourceKind } from '../list-view/useCardSelection'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
 import { normalizeCardName } from '../card/term-match'
 import { t } from '../i18n/t'
-import {
-  addEntryToLeft,
-  addEntryToRight,
-  canAddMoreToLeft,
-  canAddMoreToRight,
-  showTradeToast,
-} from './useTradeState'
+import type { TradeBoard, TradeSide, TradeSideName } from './trade-store'
 import { resolveCardThumbnailUrl } from '../card/image-sources'
 import { pickedPrintingLanguage, promptForPrinting } from '../list-view/printing-prompt'
 import { confirmKeepAdd } from './keep-trade-prompt'
@@ -25,12 +18,6 @@ import type { PromptHost } from '../ui/prompt-host'
  * like the single-card flow.
  */
 
-/** The board column a source kind trades on: how to add to it, and whether one more fits. */
-type TradeSide = {
-  add: (entry: TradeSearchEntry, currency: PriceCurrency) => boolean
-  canAdd: (entry: TradeSearchEntry) => boolean
-}
-
 /**
  * Which side of the board each source kind lands on: a wanted card is being
  * *received*, everything else is being offered. A table rather than a
@@ -39,10 +26,15 @@ type TradeSide = {
  * silently defaulting to the offering column.
  */
 const TRADE_SIDES = {
-  collection: { add: addEntryToLeft, canAdd: canAddMoreToLeft },
-  deck: { add: addEntryToLeft, canAdd: canAddMoreToLeft },
-  wanted: { add: addEntryToRight, canAdd: canAddMoreToRight },
-} as const satisfies Record<SelectionSourceKind, TradeSide>
+  collection: 'left',
+  deck: 'left',
+  wanted: 'right',
+} as const satisfies Record<SelectionSourceKind, TradeSideName>
+
+/** The side of `board` a source kind trades on. */
+function sideFor(board: TradeBoard, kind: SelectionSourceKind): TradeSide {
+  return board[TRADE_SIDES[kind]]
+}
 
 const cardHasPrinting = (card: SelectedCard): boolean => Boolean(card.set && card.collectorNumber)
 
@@ -81,23 +73,27 @@ export function tradeEntryFor(card: SelectedCard): TradeSearchEntry {
  * thumbnail always comes from the row's own printing rather than whichever card
  * object the call site happened to have in hand.
  */
-export function toastTradeAdd(entry: TradeSearchEntry, useScryfallImgUrls: boolean): void {
-  showTradeToast(entry.name, resolveCardThumbnailUrl(entry.scryfallCard, useScryfallImgUrls))
+export function toastTradeAdd(
+  board: TradeBoard,
+  entry: TradeSearchEntry,
+  useScryfallImgUrls: boolean,
+): void {
+  board.showToast(entry.name, resolveCardThumbnailUrl(entry.scryfallCard, useScryfallImgUrls))
 }
 
 /**
  * Add one copy of `entry` to its trade side and toast it when it fits. The side
  * comes from {@link TRADE_SIDES}, so a page cannot add a wanted row to the
- * offering column by reaching for the wrong `addEntryTo*`. Collection adds go
- * through the keep-guarded add and call {@link toastTradeAdd} directly.
+ * offering column by reaching for the wrong side. Collection adds go through
+ * the keep-guarded add and call {@link toastTradeAdd} directly.
  */
 export function addAndToast(
+  board: TradeBoard,
   entry: TradeSearchEntry,
-  currency: PriceCurrency,
   useScryfallImgUrls: boolean,
 ): boolean {
-  const added = TRADE_SIDES[entry.sourceKind].add(entry, currency)
-  if (added) toastTradeAdd(entry, useScryfallImgUrls)
+  const added = sideFor(board, entry.sourceKind).add(entry)
+  if (added) toastTradeAdd(board, entry, useScryfallImgUrls)
   return added
 }
 
@@ -108,7 +104,6 @@ export type PickedPrintingTradeSource = {
   /** Copies the source line makes available for this exact variant. */
   maxQty: number
   cardIds: number[]
-  currency: PriceCurrency
   useScryfallImgUrls: boolean
 }
 
@@ -144,23 +139,24 @@ export function pickedPrintingTradeEntry(
  * each other, or from `addSelectionToTrade`'s bulk path.
  */
 export function addPickedPrintingToTrade(
+  board: TradeBoard,
   printing: ScryfallCard,
   finish: Finish,
   source: PickedPrintingTradeSource,
 ): boolean {
   return addAndToast(
+    board,
     pickedPrintingTradeEntry(printing, finish, source),
-    source.currency,
     source.useScryfallImgUrls,
   )
 }
 
 /** Add up to `qty` copies of `entry` to its trade side, stopping when capped. Returns the count added. */
-function addCopies(entry: TradeSearchEntry, qty: number, currency: PriceCurrency): number {
-  const { add } = TRADE_SIDES[entry.sourceKind]
+function addCopies(board: TradeBoard, entry: TradeSearchEntry, qty: number): number {
+  const side = sideFor(board, entry.sourceKind)
   let added = 0
   for (let i = 0; i < qty; i++) {
-    if (!add(entry, currency)) break
+    if (!side.add(entry)) break
     added += 1
   }
   return added
@@ -168,7 +164,6 @@ function addCopies(entry: TradeSearchEntry, qty: number, currency: PriceCurrency
 
 /** Everything an add needs beyond the cards themselves. */
 export type TradeAddOptions = {
-  currency: PriceCurrency
   useScryfallImgUrls: boolean
   /** Toast this name instead of the copy count — the single-card add. */
   toastName?: string
@@ -181,9 +176,10 @@ export type TradeAddOptions = {
  * instead of the count.
  */
 export async function addSelectionToTrade(
+  board: TradeBoard,
   prompts: PromptHost,
   cards: SelectedCard[],
-  { currency, useScryfallImgUrls, toastName }: TradeAddOptions,
+  { useScryfallImgUrls, toastName }: TradeAddOptions,
 ): Promise<number> {
   let added = 0
   let firstAddedCard: ScryfallCard | null = null
@@ -201,7 +197,7 @@ export async function addSelectionToTrade(
     if (card.sourceKind !== 'wanted' && !(await confirmKeepAdd(prompts, card.name, card.labels)))
       continue
     if (cardHasPrinting(card)) {
-      noteAdd(addCopies(tradeEntryFor(card), card.quantity, currency), card.scryfallCard)
+      noteAdd(addCopies(board, tradeEntryFor(card), card.quantity), card.scryfallCard)
       continue
     }
     const picked = await promptForPrinting(prompts, card.name, card.printings ?? [])
@@ -215,11 +211,11 @@ export async function addSelectionToTrade(
       language: pickedPrintingLanguage(picked.printing),
       scryfallCard: picked.printing,
     }
-    noteAdd(addCopies(entry, card.quantity, currency), picked.printing)
+    noteAdd(addCopies(board, entry, card.quantity), picked.printing)
   }
 
   if (added > 0) {
-    showTradeToast(
+    board.showToast(
       toastName ?? t('site.trade.added', { count: added }),
       resolveCardThumbnailUrl(firstAddedCard, useScryfallImgUrls),
     )
@@ -233,9 +229,9 @@ export async function addSelectionToTrade(
  * same {@link TRADE_SIDES} row, so the disabled state and the add outcome
  * cannot disagree.
  */
-export function canAddSelectedCardToTrade(card: SelectedCard): boolean {
+export function canAddSelectedCardToTrade(board: TradeBoard, card: SelectedCard): boolean {
   const entry = tradeEntryFor(card)
-  return TRADE_SIDES[entry.sourceKind].canAdd(entry)
+  return sideFor(board, entry.sourceKind).canAddMore(entry)
 }
 
 /**
@@ -246,11 +242,12 @@ export function canAddSelectedCardToTrade(card: SelectedCard): boolean {
  * and toasts the card name like the single-list pages do.
  */
 export function addSelectedCardToTrade(
+  board: TradeBoard,
   prompts: PromptHost,
   card: SelectedCard,
   options: Omit<TradeAddOptions, 'toastName'>,
 ): Promise<number> {
-  return addSelectionToTrade(prompts, [{ ...card, quantity: 1 }], {
+  return addSelectionToTrade(board, prompts, [{ ...card, quantity: 1 }], {
     ...options,
     toastName: card.name,
   })

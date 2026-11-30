@@ -372,7 +372,6 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
           />
           <SelectionMenu
             selection={allSelections}
-            currency={priceView.currency()}
             label={t('admin.layout.allSelected')}
             clearLabel={t('admin.layout.clearSelections')}
             buttonClass="selection-menu-btn--navbar"

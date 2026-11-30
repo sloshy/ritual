@@ -10,7 +10,9 @@ import { TradeCardRow } from './TradeCardRow'
 import { isCardSideways, resolveCardImageSources } from '../card/image-sources'
 import { sortTradeCards } from './trade-sort'
 import type { TradeSortBy, TradeSortState } from './trade-sort'
-import type { TradeSearchEntry } from './useTradeData'
+import type { TradeSearchEntry } from './trade-entries'
+import { tradeCount, tradeEntryPrice, tradeTotal } from './trade-board'
+import type { TradeSideName } from './trade-store'
 
 export type AutocompleteItem =
   | { kind: 'local'; entry: TradeSearchEntry }
@@ -98,9 +100,22 @@ const MODE_COPY: Record<TradeColumnMode, TradeColumnModeCopy> = {
 // a quick refocus (a dialog the selection opened, then closed) a closing flicker.
 const SUGGEST_HIDE_DELAY_MS = 150
 
+/**
+ * A suggestion's identity across keystrokes: the list entry it offers (an
+ * entry object lives as long as its side's load), or the bare card name.
+ */
+function autocompleteKey(item: AutocompleteItem): TradeSearchEntry | string {
+  return item.kind === 'local' ? item.entry : item.name
+}
+
+/** The card name a suggestion shows. */
+function suggestionName(item: AutocompleteItem): string {
+  return item.kind === 'local' ? item.entry.name : item.name
+}
+
 export interface TradeColumnProps {
-  side: 'left' | 'right'
-  cards: TradeCardEntry[]
+  side: TradeSideName
+  cards: readonly TradeCardEntry[]
   sort: TradeSortState
   currency: PriceCurrency
   useScryfallImgUrls?: boolean
@@ -135,9 +150,9 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
   }
   onCleanup(cancelPendingHide)
 
-  const sortedCards = createMemo(() => sortTradeCards(props.cards, props.sort))
-  const totalPrice = createMemo(() => props.cards.reduce((s, c) => s + (c.price ?? 0) * c.qty, 0))
-  const totalCount = createMemo(() => props.cards.reduce((s, c) => s + c.qty, 0))
+  const sortedCards = createMemo(() => sortTradeCards(props.cards, props.sort, props.currency))
+  const totalPrice = createMemo(() => tradeTotal(props.cards, props.currency))
+  const totalCount = createMemo(() => tradeCount(props.cards))
 
   const title = () => (props.side === 'left' ? t('site.trade.offering') : t('site.trade.receiving'))
 
@@ -216,8 +231,8 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
     // reads as its marker rather than as the printing's price.
     const marker = cardPricelessMarkerText(t, item.entry)
     if (marker !== undefined) return marker
-    const price = item.entry.price
-    if (price === undefined || price <= 0) return t('site.tradeColumn.priceUnavailable')
+    const price = tradeEntryPrice(item.entry, props.currency)
+    if (price <= 0) return t('site.tradeColumn.priceUnavailable')
     return formatPrice(price, props.currency)
   }
 
@@ -304,20 +319,22 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
                 </Show>
               }
             >
-              <For each={props.autocompleteItems}>
+              {/* Keyed by what a suggestion offers: the items are rebuilt on every
+                  keystroke, but a suggestion still on offer keeps its row. */}
+              <For each={props.autocompleteItems} keyed={autocompleteKey}>
                 {(item) => {
-                  const thumb = (): string | null => suggestionThumb(item)
+                  const thumb = (): string | null => suggestionThumb(item())
                   return (
                     <div
                       class="search-suggest-row"
                       onMouseDown={(e) => {
                         e.preventDefault()
-                        handleSelect(item)
+                        handleSelect(item())
                       }}
                     >
                       <div
                         class="search-suggest-thumb"
-                        onMouseEnter={() => handleSuggestionThumbEnter(item)}
+                        onMouseEnter={() => handleSuggestionThumbEnter(item())}
                         onMouseLeave={() => props.onTooltipLeave()}
                       >
                         <Show when={thumb()} fallback={<span>—</span>}>
@@ -325,12 +342,12 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
                         </Show>
                       </div>
                       <div class="search-suggest-name">
-                        {item.kind === 'local' ? item.entry.name : item.name}
-                        <span class="small">{suggestionSubline(item)}</span>
+                        {suggestionName(item())}
+                        <span class="small">{suggestionSubline(item())}</span>
                       </div>
-                      <span class="search-suggest-set">{suggestionSet(item)}</span>
-                      <Show when={item.kind === 'local'}>
-                        <span class="search-suggest-price">{suggestionPrice(item)}</span>
+                      <span class="search-suggest-set">{suggestionSet(item())}</span>
+                      <Show when={item().kind === 'local'}>
+                        <span class="search-suggest-price">{suggestionPrice(item())}</span>
                       </Show>
                     </div>
                   )
@@ -370,15 +387,18 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
           when={sortedCards().length > 0}
           fallback={<div class="trade-list-empty">{t(copy().emptyMessage)}</div>}
         >
-          <For each={sortedCards()}>
+          {/* By position: an edit replaces its row with a fresh object, and a
+              keyed row would be rebuilt, dropping the focus of the stepper
+              being pressed. */}
+          <For each={sortedCards()} keyed={false}>
             {(card) => (
               <TradeCardRow
-                card={card}
+                card={card()}
                 useScryfallImgUrls={props.useScryfallImgUrls}
                 currency={props.currency}
-                onRemove={() => props.onRemove(card)}
-                onUpdateQty={(delta) => props.onUpdateQty(card, delta)}
-                onEdit={card.editable ? () => props.onEdit(card) : undefined}
+                onRemove={() => props.onRemove(card())}
+                onUpdateQty={(delta) => props.onUpdateQty(card(), delta)}
+                onEdit={card().editable ? () => props.onEdit(card()) : undefined}
                 onTooltipEnter={props.onTooltipEnter}
                 onTooltipLeave={props.onTooltipLeave}
               />

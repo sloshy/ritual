@@ -9,6 +9,7 @@ import { QuantityStepper } from '../ui/QuantityStepper'
 import { useT } from '../ui/i18n'
 import { cardLookupSourceLabelKey } from './card-lookup'
 import { cardPricelessMarkerText } from '../list-view/priceless'
+import { tradeRowPrice } from './trade-board'
 
 export interface TradeCardRowProps {
   card: TradeCardEntry
@@ -66,23 +67,25 @@ export const TradeCardRow: Component<TradeCardRowProps> = (props) => {
     }
   }
 
-  const totalPrice = () => (props.card.price ?? 0) * props.card.qty
+  /** One copy's price in the shown currency. */
+  const price = (): number => tradeRowPrice(props.card, props.currency)
+  const totalPrice = () => price() * props.card.qty
 
   /**
    * A copy that carries no price by rule shows its marker where the figure
-   * would be. Its price is already 0 (set when the row was built), so the
-   * column total and the balance need nothing from here.
+   * would be. Its price is 0 ({@link tradeRowPrice}), so the column total and
+   * the balance need nothing from here.
    */
   const pricelessMarker = () => cardPricelessMarkerText(t, props.card)
 
   /** The priced rendering: the row's total, with the per-copy figure under it. */
   const priceRun = () => (
-    <Show when={(props.card.price ?? 0) > 0} fallback="—">
+    <Show when={price() > 0} fallback="—">
       {formatPrice(totalPrice(), props.currency)}
       <Show when={props.card.qty > 1}>
         <span class="trade-row-price-each">
           {t('site.tradeRow.priceEach', {
-            amount: formatPrice(props.card.price!, props.currency),
+            amount: formatPrice(price(), props.currency),
           })}
         </span>
       </Show>

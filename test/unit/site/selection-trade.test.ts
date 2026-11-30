@@ -8,7 +8,6 @@ const deckSource: PickedPrintingTradeSource = {
   sourceKind: 'deck',
   maxQty: 3,
   cardIds: [7],
-  currency: 'usd',
   useScryfallImgUrls: false,
 }
 
