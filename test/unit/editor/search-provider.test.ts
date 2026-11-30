@@ -25,12 +25,14 @@ describe('createApiSearchProvider', () => {
     expect((error as HttpStatusError).status).toBe(500)
   })
 
-  test('an OK answer that did not succeed is an empty result', async () => {
-    stubbed = stubFetch({ '/api/': () => Response.json({ success: false }) })
-    const provider = createApiSearchProvider()
+  test('a printings refusal with an OK status still rejects, with that status', async () => {
+    stubbed = stubFetch({
+      '/api/': () => Response.json({ success: false, printings: [], message: 'Refused.' }),
+    })
 
-    expect(await provider.autocomplete('bolt')).toEqual([])
-    expect(await provider.printings('Lightning Bolt')).toEqual([])
+    const error = await rejectionOf(createApiSearchProvider().printings('Lightning Bolt'))
+    expect(error).toBeInstanceOf(HttpStatusError)
+    expect((error as HttpStatusError).status).toBe(200)
   })
 
   test('asks with the session cookie', async () => {

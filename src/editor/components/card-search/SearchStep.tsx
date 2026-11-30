@@ -4,7 +4,7 @@ import type { SearchSourceNote } from '../../search-provider'
 
 export type SearchStepProps = {
   query: string
-  results: string[]
+  results: readonly string[]
   highlightedIndex: number
   sourceNote: SearchSourceNote | undefined
   /** The search input, owned by the dialog (it focuses it on open). */

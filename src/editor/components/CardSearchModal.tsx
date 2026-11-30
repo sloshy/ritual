@@ -1,5 +1,15 @@
 import type { Component } from 'solid-js'
-import { createSignal, createEffect, createMemo, onCleanup, Show, For } from 'solid-js'
+import {
+  affects,
+  createDeferred,
+  createEffect,
+  createMemo,
+  createSignal,
+  isPending,
+  refresh,
+  Show,
+  For,
+} from 'solid-js'
 import { Modal } from '../../ui/Modal'
 import {
   type Finish,
@@ -31,6 +41,10 @@ import {
 } from '../printing-pagination'
 import { stepQuantity } from '../../ui/quantity'
 import { useT, useTKey } from '../../ui/i18n'
+import { appliedLocaleTag } from '../../i18n/runtime'
+import { tIn } from '../../i18n/t'
+import { settled } from '../../ui/action'
+import { useDebounced } from '../../ui/debounce'
 import { searchDebounceMs } from '../../config/search-debounce'
 import { displayLanguage, storedLanguage, type CardLanguage } from '../../card/card-language'
 import { defaultLanguage } from '../default-language'
@@ -41,16 +55,81 @@ import {
   applySetFilter,
   getCheapestPrinting,
   resolveAutoOptions,
+  type SetFilterResult,
 } from '../card-search/add-resolution'
 import type { CardSearchStep, LanguageNotice } from '../card-search/dialog-state'
 import { keyHintsFor } from '../card-search/key-hints'
 import { SearchStep } from './card-search/SearchStep'
-import { PrintingStep } from './card-search/PrintingStep'
+import { PrintingStep, type PrintingsFailure } from './card-search/PrintingStep'
 import { LanguageNoticeStep } from './card-search/LanguageNoticeStep'
 import { FinishConditionStep, QUANTITY_STEPPER_ID } from './card-search/FinishConditionStep'
 
 /** Shared so the gated-off accessor keeps one identity instead of a fresh array. */
 const NO_PRINTINGS: readonly ScryfallCard[] = []
+
+/** No suggestions: the dialog is closed, or the search is too short to ask. */
+const NO_NAMES: readonly string[] = []
+
+/** No card's printings: none is selected, or the dialog never opened. */
+type PrintingsNone = { readonly state: 'none' }
+
+/** One card's printings, as fetched. */
+type PrintingsLoaded = {
+  readonly state: 'loaded'
+  /** The card the printings were asked for. */
+  readonly name: string
+  /**
+   * Every fetched printing, one object per language under an `all_cards` cache.
+   * Mutable in type only: the shared printing helpers (`dedupePrintingsByKey`,
+   * `printingLanguages`, `resolvePrintingLanguage`) and the editor's
+   * `addCardData` take `ScryfallCard[]`. Nothing here writes to it.
+   */
+  readonly all: ScryfallCard[]
+}
+
+/** One card's printings lookup failed; the step shows the failure with Try again. */
+type PrintingsFailed = {
+  readonly state: 'failed'
+  readonly name: string
+  readonly error: unknown
+}
+
+/**
+ * The printings fetched for one card. A lookup that fails is a value, not a
+ * thrown load: the printing step's key handlers read it.
+ */
+type PrintingsLoad = PrintingsNone | PrintingsLoaded | PrintingsFailed
+
+const NO_LOAD: PrintingsNone = { state: 'none' }
+
+/**
+ * One grid row per physical printing, narrowed by the set-code default (which
+ * falls back to every printing when none matches).
+ */
+function narrowPrintings(all: ScryfallCard[], sets: readonly string[]): SetFilterResult {
+  // An `all_cards` cache returns one object per language for the same set:cn;
+  // the dedupe prefers the English (default) object.
+  return applySetFilter(dedupePrintingsByKey(all), sets)
+}
+
+/**
+ * Which opening the dialog is showing: the host's `subject`, or `true` for a
+ * host that only opens and closes it. Compared by identity.
+ */
+type OpeningKey = object | true
+
+/**
+ * What one opening of the dialog starts from, copied out of the props when it
+ * opens, so a defaults change while it is open does not reset a choice.
+ */
+type AddCardSeed = {
+  /** The opening this seed was read for (see {@link OpeningKey}). */
+  key: OpeningKey
+  /** The change-printing flow's card; null in the add flow. */
+  initialCardName: string | null
+  finish: Finish
+  condition: Condition
+}
 
 type CardSearchModalProps = {
   open: boolean
@@ -73,6 +152,15 @@ type CardSearchModalProps = {
    * return to).
    */
   initialCardName?: string
+  /**
+   * The identity of what this opening is about, for a host that re-aims the
+   * dialog without closing it (a bulk change-printing run moving to its next
+   * card): a new object is a new opening and re-seeds the dialog, so the host
+   * keeps the same object for the whole of one opening. A host that only opens
+   * and closes the dialog omits it; every opening without a subject shares one
+   * key, and only closing and reopening starts a new one.
+   */
+  subject?: object
   /**
    * Change-printing flow only: whether the targeted line already pins a printing.
    * When it does not, the dialog names itself "Set printing" — there is nothing
@@ -100,51 +188,18 @@ type PreviewCard = {
   imageUrl: string
 }
 
+/**
+ * Log a failed autocomplete request. It runs in a fetch continuation, so it
+ * words the line from the applied locale (plain state).
+ */
+function logAutocompleteFailed(error: unknown): void {
+  console.warn(tIn(appliedLocaleTag(), 'ui.addCard.autocompleteFailedLog'), error)
+}
+
 export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   const t = useT()
   // The footer hints are message keys held in a memo, resolved at render.
   const tKey = useTKey()
-  const [step, setStep] = createSignal<CardSearchStep>('search')
-
-  /** Whether this opening of the dialog is a change-printing flow. See {@link isAddFlow}. */
-  const [changePrintingMode, setChangePrintingMode] = createSignal(false)
-
-  // Step 1: Search
-  const [query, setQuery] = createSignal('')
-  const [results, setResults] = createSignal<string[]>([])
-  const [highlightedIndex, setHighlightedIndex] = createSignal(-1)
-  const [previewCard, setPreviewCard] = createSignal<PreviewCard | null>(null)
-
-  // Step 2: Printing selection. The grid shows one row per physical printing
-  // (`printings`, deduped by set:cn); `allLanguagePrintings` keeps the full
-  // fetched list — one object per language under an `all_cards` cache — for
-  // language resolution and for handing to the card-data stores.
-  const [selectedCardName, setSelectedCardName] = createSignal('')
-  const [printings, setPrintings] = createSignal<ScryfallCard[]>([])
-  const [allLanguagePrintings, setAllLanguagePrintings] = createSignal<ScryfallCard[]>([])
-  // Collector query narrowing the grid (`ds 12`, `mkm:123`) — the sites' twin
-  // of the CLI's collector mode. Typed from anywhere in the step; the visible
-  // input is never auto-focused so the arrow keys keep driving the grid.
-  const [printingFilter, setPrintingFilter] = createSignal('')
-  // A query edit reshapes the whole grid, so the highlight and page restart at
-  // the first remaining cell.
-  const [printingHighlightIndex, setPrintingHighlightIndex] = createSignal(() => {
-    printingFilter()
-    return 0
-  })
-  const [printingsPage, setPrintingsPage] = createSignal(() => {
-    printingFilter()
-    return 0
-  })
-  const [loadingPrintings, setLoadingPrintings] = createSignal(false)
-
-  // Step 2b: language notice — the picked printing does not exist in the
-  // configured default language, so the user confirms the stamped language.
-  const [languageNotice, setLanguageNotice] = createSignal<LanguageNotice | null>(null)
-
-  // Tracks whether the set filter was applied to the current `printings()` value,
-  // and whether it had to fall back because no printings matched.
-  const [setFilterFellBack, setSetFilterFellBack] = createSignal(false)
 
   // Derived: whether this list type tracks card condition. Wanted lists do not.
   const usesCondition = createMemo(() => props.defaults.kind !== 'wanted')
@@ -157,17 +212,207 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     return d.condition
   }
 
+  // Whether the dialog is open, gated on its value: the change-printing host's
+  // `open` expression re-evaluates on every write to its flow, and every
+  // reactive read of "open" goes through this one.
+  const isOpen = createMemo(() => props.open)
+  // The opening on screen, null while closed. Gated on identity, so a
+  // re-evaluated `subject` expression that gives the same answer resets nothing.
+  const opening = createMemo((): OpeningKey | null => (isOpen() ? (props.subject ?? true) : null))
+
+  const readSeed = (key: OpeningKey): AddCardSeed => {
+    const name = props.initialCardName
+    return {
+      key,
+      initialCardName: name !== undefined && name !== '' ? name : null,
+      finish: props.defaults.finish ?? 'nonfoil',
+      condition: defaultCondition() ?? 'NM',
+    }
+  }
+  /**
+   * The props this opening started from; null while closed. Read once per
+   * opening: kept while the opening is the same, read again for a new one.
+   */
+  const seed = createMemo<AddCardSeed | null>((prev) => {
+    const key = opening()
+    if (key === null) return null
+    return prev?.key === key ? prev : readSeed(key)
+  })
+
+  /**
+   * The function of a writable derivation that starts afresh on each opening:
+   * `fromSeed` while open; while closed, the last value, kept for the exit
+   * animation (`closed` before the first opening). A kept `null` or
+   * `undefined` reads as "never opened" and gives `closed`.
+   */
+  const perOpening =
+    <T,>(fromSeed: (start: AddCardSeed) => T, closed: T) =>
+    (prev?: T): T => {
+      const current = seed()
+      return current ? fromSeed(current) : (prev ?? closed)
+    }
+
+  const [step, setStep] = createSignal<CardSearchStep>(
+    perOpening<CardSearchStep>(
+      (start) => (start.initialCardName === null ? 'search' : 'printing'),
+      'search',
+    ),
+  )
+
+  /** Whether this opening of the dialog is a change-printing flow. See {@link isAddFlow}. */
+  const changePrintingMode = createMemo<boolean>(
+    perOpening<boolean>((start) => start.initialCardName !== null, false),
+  )
+
+  // Step 1: Search. `query` is what the input shows (a highlighted suggestion
+  // fills it in), `typedQuery` what was typed, and `searchTerm` the typed text
+  // the debounce has committed, which the suggestions are asked for.
+  const [query, setQuery] = createSignal<string>(perOpening<string>(() => '', ''))
+  const [typedQuery, setTypedQuery] = createSignal<string>(perOpening<string>(() => '', ''))
+  const [searchTerm, setSearchTerm] = createSignal<string>(perOpening<string>(() => '', ''))
+  const term = createMemo(() => searchTerm().trim())
+
+  // While closed it keeps what it showed, so the dialog keeps its content as it
+  // fades out. A failed request keeps the previous suggestions: the loader
+  // never rejects.
+  const results = createDeferred((prev: readonly string[] = NO_NAMES) => {
+    if (!isOpen()) return prev
+    const text = term()
+    if (text.length < 2) return NO_NAMES
+    return props.search.autocomplete(text).catch((error: unknown) => {
+      logAutocompleteFailed(error)
+      return prev
+    })
+  })
+
+  // The highlight follows the suggestions (the first one, or none) and starts
+  // afresh on each opening; the handlers move it.
+  const [highlightedIndex, setHighlightedIndex] = createSignal<number>((prev) =>
+    seed() ? (results().length > 0 ? 0 : -1) : (prev ?? -1),
+  )
+
+  // The debounced commit of what was typed. Committing the term already asked
+  // for (a character typed and deleted inside the window) changes no
+  // suggestion, so it brings back the highlight the typing cleared.
+  const commitSearch = useDebounced((value: string) => {
+    if (value.trim() === term()) {
+      setHighlightedIndex((current) => (current === -1 && results().length > 0 ? 0 : current))
+    }
+    setSearchTerm(value)
+  }, searchDebounceMs)
+  // A debounced search belongs to the opening it was typed in: it is dropped
+  // when the opening ends, so it cannot fire into the next one.
+  createEffect(opening, () => () => commitSearch.cancel())
+
+  const cardImageCache = new Map<string, string>()
+
+  // The image beside the highlighted suggestion. A lookup that fails shows no
+  // image and says nothing: the preview is decoration, and the printing step
+  // reports a failed lookup of its own. The loader never rejects.
+  const previewName = createMemo((): string | null =>
+    isOpen() && step() === 'search' ? (results()[highlightedIndex()] ?? null) : null,
+  )
+  const previewCard = createDeferred((): PreviewCard | null | Promise<PreviewCard | null> => {
+    const name = previewName()
+    if (name === null) return null
+    const cached = cardImageCache.get(name)
+    if (cached) return { name, imageUrl: cached }
+    return props.search.printings(name).then(
+      (printings): PreviewCard | null => {
+        const cheapest = printings.length > 0 ? getCheapestPrinting(printings) : undefined
+        const imageUrl = cheapest ? getCardImageUrl(cheapest) : undefined
+        if (!imageUrl) return null
+        cardImageCache.set(name, imageUrl)
+        return { name, imageUrl }
+      },
+      () => null,
+    )
+  })
+
+  // Step 2: Printing selection. The grid shows one row per physical printing
+  // (`printings`, deduped by set:cn); `allLanguagePrintings` keeps the full
+  // fetched list — one object per language under an `all_cards` cache — for
+  // language resolution and for handing to the card-data stores.
+  const [selectedCardName, setSelectedCardName] = createSignal<string>(
+    perOpening<string>((start) => start.initialCardName ?? '', ''),
+  )
+  // The fetch source, which the handlers act on: nothing while closed, so a
+  // reopen for the same card has nothing to act on until its own answer lands.
+  // A re-aim to a card of the same name asks nothing (neither `isOpen` nor the
+  // name changes).
+  const printingsLoad = createMemo((): PrintingsLoad | Promise<PrintingsLoad> => {
+    if (!isOpen()) return NO_LOAD
+    const name = selectedCardName()
+    if (name === '') return NO_LOAD
+    return props.search.printings(name).then(
+      (all): PrintingsLoad => ({ state: 'loaded', name, all }),
+      (error: unknown): PrintingsLoad => ({ state: 'failed', name, error }),
+    )
+  })
+  /**
+   * The load for the card now selected. While another card's load is still on
+   * screen (the new card's is out), it reads as nothing loaded, so no handler
+   * acts on the previous card's printings.
+   */
+  const currentLoad = (): PrintingsLoad => {
+    const load = printingsLoad()
+    return load.state !== 'none' && load.name === selectedCardName() ? load : NO_LOAD
+  }
+  /**
+   * What the step renders: the current load while open; while closed, the last
+   * one shown, so the dialog keeps its content as it fades out. Display only:
+   * handlers read {@link currentLoad}.
+   */
+  const shownLoad = createMemo<PrintingsLoad>((prev) =>
+    isOpen() ? currentLoad() : (prev ?? NO_LOAD),
+  )
+  const allLanguagePrintings = (): ScryfallCard[] => {
+    const load = currentLoad()
+    return load.state === 'loaded' ? load.all : []
+  }
+  const filtered = createMemo(() => {
+    const load = shownLoad()
+    return narrowPrintings(load.state === 'loaded' ? load.all : [], props.defaults.sets)
+  })
+  const printings = (): ScryfallCard[] => filtered().printings
+
+  // Collector query narrowing the grid (`ds 12`, `mkm:123`) — the sites' twin
+  // of the CLI's collector mode. Typed from anywhere in the step; the visible
+  // input is never auto-focused so the arrow keys keep driving the grid.
+  const [printingFilter, setPrintingFilter] = createSignal<string>(perOpening<string>(() => '', ''))
+  // A query edit reshapes the whole grid, so the highlight and page restart at
+  // the first remaining cell; so does each opening.
+  const [printingHighlightIndex, setPrintingHighlightIndex] = createSignal<number>(() => {
+    seed()
+    printingFilter()
+    return 0
+  })
+  const [printingsPage, setPrintingsPage] = createSignal<number>(() => {
+    seed()
+    printingFilter()
+    return 0
+  })
+
+  // Step 2b: language notice — the picked printing does not exist in the
+  // configured default language, so the user confirms the stamped language.
+  const [languageNotice, setLanguageNotice] = createSignal<LanguageNotice | null>(
+    perOpening<LanguageNotice | null>(() => null, null),
+  )
+
   /** The grid's rows: the fetched printings narrowed by the collector query. */
   const visiblePrintings = createMemo(() => filterPrintingsByQuery(printingFilter(), printings()))
 
   // Card Kingdom quotes for the printings on offer. These come from
   // `/api/card-printings` and can be any card at all, so — unlike a list page's
   // — they are never baked and are always requested on demand. Gated on the
-  // step: `printings()` outlives the dialog's close (only reopening clears it),
-  // so an ungated effect would quote the last card looked at whenever the price
-  // source changed somewhere else on the page.
-  const quotablePrintings = createMemo(() =>
-    props.open && step() === 'printing' ? printings() : NO_PRINTINGS,
+  // step and on the dialog being open: the printings stay through a close (so
+  // the dialog keeps its content while it fades out), and an ungated demand
+  // would quote the last card looked at whenever the price source changed
+  // somewhere else on the page. Deferred with a synchronous first value, so the
+  // quote effect waits on nothing: a newly picked card's printings still
+  // loading never hold the click that picked it.
+  const quotablePrintings = createDeferred((): readonly ScryfallCard[] =>
+    isOpen() && step() === 'printing' ? printings() : NO_PRINTINGS,
   )
   usePrintingQuotes(quotablePrintings)
 
@@ -201,22 +446,30 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   }
 
   // Step 3: Finish & condition
-  const [selectedPrinting, setSelectedPrinting] = createSignal<ScryfallCard | null>(null)
-  const [selectedFinish, setSelectedFinish] = createSignal<Finish>('nonfoil')
-  const [selectedCondition, setSelectedCondition] = createSignal<Condition>('NM')
+  const [selectedPrinting, setSelectedPrinting] = createSignal<ScryfallCard | null>(
+    perOpening<ScryfallCard | null>(() => null, null),
+  )
+  const [selectedFinish, setSelectedFinish] = createSignal<Finish>(
+    perOpening<Finish>((start) => start.finish, 'nonfoil'),
+  )
+  const [selectedCondition, setSelectedCondition] = createSignal<Condition>(
+    perOpening<Condition>((start) => start.condition, 'NM'),
+  )
   // The language the committed entry will be stamped with (undefined = English,
   // which writes a bare line). Resolved when the printing is picked; adding
   // never asks about language beyond the availability notice step.
   const [selectedAddLanguage, setSelectedAddLanguage] = createSignal<CardLanguage | undefined>(
-    undefined,
+    perOpening<CardLanguage | undefined>(() => undefined, undefined),
   )
-  const [quantity, setQuantity] = createSignal(1)
+  const [quantity, setQuantity] = createSignal<number>(perOpening<number>(() => 1, 1))
 
   // The per-card add options (see AddCardOptions). Held at dialog level, not per
   // step: the printing grid and the finish/condition step show the same row, and
   // a value typed on one must survive the walk to the other.
-  const [addLabels, setAddLabels] = createSignal<CardLabelTarget>('default')
-  const [addArt, setAddArt] = createSignal('')
+  const [addLabels, setAddLabels] = createSignal<CardLabelTarget>(
+    perOpening<CardLabelTarget>(() => 'default', 'default'),
+  )
+  const [addArt, setAddArt] = createSignal<string>(perOpening<string>(() => '', ''))
 
   /** The typed art, parsed. `invalid` blocks every commit path in the add flow. */
   const addArtInput = createMemo(() => readAddCardArt(addArt()))
@@ -252,33 +505,27 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   let modalRef: HTMLDivElement | undefined
   let printingGridRef: HTMLDivElement | undefined
   let finishConditionRef: HTMLDivElement | undefined
-  let searchTimeout: ReturnType<typeof setTimeout> | null = null
-  let typedQuery = ''
-  const cardImageCache = new Map<string, string>()
 
-  // Reset every step's state back to a fresh search. Runs when the modal opens
-  // and again after "Add Another Card", which restarts the flow in place. A
-  // debounce timer armed by the previous search must not survive the reset, or
-  // it would repopulate the results with the stale query after it fires.
-  const resetToSearch = () => {
-    if (searchTimeout) clearTimeout(searchTimeout)
-    searchTimeout = null
+  // Back to a fresh search, for "Add Another Card", which restarts the flow in
+  // place. It writes what each opening starts from. A debounced search armed by
+  // the previous search must not survive the reset, or it would fill the
+  // results back in with the stale query when it fires.
+  const resetToSearch = (): void => {
+    const start = seed()
+    commitSearch.cancel()
     setStep('search')
     setQuery('')
-    setResults([])
+    setTypedQuery('')
+    setSearchTerm('')
     setHighlightedIndex(-1)
-    setPreviewCard(null)
     setSelectedCardName('')
-    setPrintings([])
-    setAllLanguagePrintings([])
     setLanguageNotice(null)
     setPrintingHighlightIndex(0)
     setPrintingsPage(0)
     setPrintingFilter('')
-    setLoadingPrintings(false)
     setSelectedPrinting(null)
-    setSelectedFinish(props.defaults.finish ?? 'nonfoil')
-    setSelectedCondition(defaultCondition() ?? 'NM')
+    setSelectedFinish(start?.finish ?? 'nonfoil')
+    setSelectedCondition(start?.condition ?? 'NM')
     setSelectedAddLanguage(undefined)
     setQuantity(1)
     // Cleared for "Add Another Card" as well as for a fresh open: a label or an
@@ -286,32 +533,21 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     // next card silently would be a worse default than re-picking it.
     setAddLabels('default')
     setAddArt('')
-    setSetFilterFellBack(false)
-    typedQuery = ''
   }
 
-  // Reset all state when modal opens
-  // Keyed on `props.open` so reopening always resets, but a defaults change while
-  // the modal is open never re-runs this (which would wipe the user's in-progress
-  // search). Reads of props.defaults / props.initialCardName inside use their
-  // current values at open time.
-  createEffect(
-    () => props.open,
-    (open) => {
-      if (!open) return
-      resetToSearch()
-      // "Change printing" mode: jump straight to the printing step for the
-      // already-known card instead of showing the search step.
-      setChangePrintingMode(Boolean(props.initialCardName))
-      if (props.initialCardName) {
-        void selectCardName(props.initialCardName)
-      }
-    },
-  )
+  // "Change printing" mode opens on the printing step for the known card (the
+  // seeds above); this only starts the wait for its printings, which may pick
+  // the one printing the set default narrows to. Keyed on the opening (the
+  // seed changes exactly when it does), so each card of a bulk run, the same
+  // card twice included, gets its own.
+  createEffect(seed, (opened) => {
+    const name = opened?.initialCardName
+    if (name) void autoPickSinglePrinting(name, opened)
+  })
 
   // Auto-focus search input when modal opens or returns to search step
   createEffect(
-    () => props.open && step() === 'search',
+    () => isOpen() && step() === 'search',
     (searching) => {
       if (!searching) return
       const id = setTimeout(() => inputRef?.focus(), 50)
@@ -319,106 +555,70 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     },
   )
 
-  // The debounce timer starts in an input handler, so only its teardown is
-  // registered here.
-  onCleanup(() => {
-    if (searchTimeout) clearTimeout(searchTimeout)
-  })
-
-  const fetchCardImage = async (cardName: string) => {
-    const cached = cardImageCache.get(cardName)
-    if (cached) {
-      setPreviewCard({ name: cardName, imageUrl: cached })
-      return
-    }
-    try {
-      const printings = await props.search.printings(cardName)
-      if (printings.length > 0) {
-        const cheapest = getCheapestPrinting(printings)
-        if (cheapest) {
-          const imageUrl = getCardImageUrl(cheapest)
-          if (imageUrl) {
-            cardImageCache.set(cardName, imageUrl)
-            // The results may have moved on (newer typing, Esc) while this loaded.
-            if (results().includes(cardName)) setPreviewCard({ name: cardName, imageUrl })
-          }
-        }
-      }
-    } catch {
-      // Silently ignore
-    }
-  }
-
-  const performSearch = async (searchQuery: string) => {
-    if (searchQuery.length < 2) {
-      setResults([])
-      setHighlightedIndex(-1)
-      setPreviewCard(null)
-      return
-    }
-    try {
-      const names = await props.search.autocomplete(searchQuery)
-      // A late answer for text the user has since changed or cleared (Esc, a
-      // reset) must not fill the search back in.
-      if (searchQuery !== typedQuery) return
-      setResults(names)
-      setHighlightedIndex(names.length > 0 ? 0 : -1)
-      const firstName = names[0]
-      if (firstName) void fetchCardImage(firstName)
-    } catch {
-      // Silently ignore network errors
-    }
-  }
-
   const handleInputChange = (value: string) => {
     setQuery(value)
-    typedQuery = value
+    setTypedQuery(value)
     setHighlightedIndex(-1)
-    setPreviewCard(null)
-
-    if (searchTimeout) clearTimeout(searchTimeout)
-    searchTimeout = setTimeout(() => {
-      void performSearch(value)
-    }, searchDebounceMs())
+    commitSearch(value)
   }
 
   // Select card name → move to printing selection
-  const selectCardName = async (cardName: string) => {
+  const selectCardName = (cardName: string): void => {
     setSelectedCardName(cardName)
     setStep('printing')
-    setLoadingPrintings(true)
-    // A failed lookup must not leave the previous card's printings on screen.
-    setPrintings([])
-    setAllLanguagePrintings([])
     setPrintingHighlightIndex(0)
     setPrintingsPage(0)
     setPrintingFilter('')
-    try {
-      const allPrintings = await props.search.printings(cardName)
-      setAllLanguagePrintings(allPrintings)
-      // One grid row per physical printing: an `all_cards` cache returns one
-      // object per language for the same set:cn, deduped here preferring the
-      // English (default) object.
-      const { printings: filtered, fellBack } = applySetFilter(
-        dedupePrintingsByKey(allPrintings),
-        props.defaults.sets,
-      )
-      setSetFilterFellBack(fellBack)
-      setPrintings(filtered)
-      // When the set-code default narrows to a single matching printing AND no
-      // fallback was triggered, auto-advance with that printing — this is the
-      // batch-entry shortcut that mirrors the CLI's session filters.
-      if (filtered.length === 1 && !fellBack && props.defaults.sets.length > 0) {
-        const only = filtered[0]!
-        // Synchronous — SolidJS batches subsequent state changes (incl. setStep)
-        // before the next render, so the printing step never visibly mounts.
-        selectPrinting(only, allPrintings)
-      }
-    } catch {
-      // Silently ignore
-    } finally {
-      setLoadingPrintings(false)
+    void autoPickSinglePrinting(cardName, seed())
+  }
+
+  /**
+   * Wait for `cardName`'s printings and, when the set-code default narrows them
+   * to a single printing with no fallback, pick it: the batch-entry shortcut
+   * that mirrors the CLI's session filters. `start` is the opening the wait
+   * was started in; nothing happens if the dialog has closed or moved to
+   * another opening meanwhile (a bulk run's next card, even one of the same
+   * name), if another card was picked, or if the lookup failed (the step shows
+   * the failure).
+   */
+  const autoPickSinglePrinting = async (
+    cardName: string,
+    start: AddCardSeed | null,
+  ): Promise<void> => {
+    if (start === null) return
+    const load = await settled(printingsLoad).catch(() => null)
+    if (
+      seed() !== start ||
+      load?.state !== 'loaded' ||
+      load.name !== cardName ||
+      selectedCardName() !== cardName
+    ) {
+      return
     }
+    const { printings: matches, fellBack } = narrowPrintings(load.all, props.defaults.sets)
+    const [only] = matches
+    if (only && matches.length === 1 && !fellBack && props.defaults.sets.length > 0) {
+      selectPrinting(only, load.all)
+    }
+  }
+
+  // Set while a Try again is out, so a second click cannot start a second
+  // wait (a read of `isPending` lags the click that started the retry).
+  let retrying = false
+
+  /** Ask for the selected card's printings again after a failed lookup. */
+  const retryPrintings = (): void => {
+    if (retrying) return
+    retrying = true
+    const cardName = selectedCardName()
+    const start = seed()
+    // A bare `refresh` is quiet; the mark makes the lookup read as pending
+    // until its answer lands, which disables Try again meanwhile.
+    affects(printingsLoad)
+    void refresh(printingsLoad)
+    void autoPickSinglePrinting(cardName, start).finally(() => {
+      retrying = false
+    })
   }
 
   // Select a printing → add directly or move to finish/condition step, via the
@@ -429,7 +629,8 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   const selectPrinting = (printing: ScryfallCard | null, unfilteredPrintings?: ScryfallCard[]) => {
     // An unreadable art reference stops the commit where it was typed — the row
     // is showing why — rather than adding the card without the image asked for.
-    if (addOptionsBlocked()) return
+    // Nothing commits from a dialog that is closing (a click during the fade).
+    if (!isOpen() || addOptionsBlocked()) return
     const allPrintings = unfilteredPrintings ?? allLanguagePrintings()
     if (!printing) {
       // No language is ever stamped here: without a set:cn there is no printing
@@ -539,63 +740,49 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
       const next = Math.min(currentIndex + 1, currentResults.length - 1)
       setHighlightedIndex(next)
       const name = currentResults[next]
-      if (name) {
-        setQuery(name)
-        void fetchCardImage(name)
-      }
+      if (name) setQuery(name)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       if (currentIndex <= 0) {
-        setQuery(typedQuery)
+        setQuery(typedQuery())
         setHighlightedIndex(-1)
-        setPreviewCard(null)
       } else {
         const next = currentIndex - 1
         setHighlightedIndex(next)
         const name = currentResults[next]
-        if (name) {
-          setQuery(name)
-          void fetchCardImage(name)
-        }
+        if (name) setQuery(name)
       }
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const index = currentIndex >= 0 ? currentIndex : 0
       const name = currentResults[index]
-      if (name) void selectCardName(name)
+      if (name) selectCardName(name)
     } else if (e.key === 'Escape') {
       // Esc clears what was typed first; only an empty search lets it through
       // to the dialog, which closes. The printing step's filter works the same.
       if (query() === '') return
       e.preventDefault()
       e.stopPropagation()
-      if (searchTimeout) clearTimeout(searchTimeout)
-      searchTimeout = null
-      typedQuery = ''
+      commitSearch.cancel()
+      setTypedQuery('')
       setQuery('')
-      setResults([])
+      setSearchTerm('')
       setHighlightedIndex(-1)
-      setPreviewCard(null)
     } else if (e.key === 'Backspace') {
-      if (currentIndex >= 0 && query() !== typedQuery) {
+      if (currentIndex >= 0 && query() !== typedQuery()) {
         e.preventDefault()
-        setQuery(typedQuery)
+        setQuery(typedQuery())
         setHighlightedIndex(-1)
-        setPreviewCard(null)
       }
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // Printable character during navigation — restore original query and append
       if (currentIndex >= 0) {
         e.preventDefault()
-        const newQuery = typedQuery + e.key
-        typedQuery = newQuery
+        const newQuery = typedQuery() + e.key
+        setTypedQuery(newQuery)
         setQuery(newQuery)
         setHighlightedIndex(-1)
-        setPreviewCard(null)
-        if (searchTimeout) clearTimeout(searchTimeout)
-        searchTimeout = setTimeout(() => {
-          void performSearch(newQuery)
-        }, searchDebounceMs())
+        commitSearch(newQuery)
       }
     }
   }
@@ -616,10 +803,13 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   }
 
   /** Whether the dialog is showing step `s` — the document-keydown gates. */
-  const onStep = (s: CardSearchStep) => () => props.open && step() === s
+  const onStep = (s: CardSearchStep) => () => isOpen() && step() === s
 
   // Keyboard navigation for printing grid
   useDocumentKeydown((e) => {
+    // No grid while the card's printings load or after the lookup failed, so
+    // there is no cell (not even "No specific printing") for a key to act on.
+    if (currentLoad().state !== 'loaded') return
     // The "No specific printing" tile, when offered, occupies highlight index 0
     // and shifts every printing one place along.
     const offset = cellOffset()
@@ -628,10 +818,13 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     if (totalItems === 0) return
     // ←/→ step one card; ↑/↓ step one grid row. Both clamp to the ends of the
     // full printing list and pull the containing page into view.
+    // The updater form, so keys pressed faster than the flush each step from
+    // the last one rather than from the value the screen last showed.
     const moveHighlight = (delta: number) => {
-      const newIdx = Math.min(Math.max(printingHighlightIndex() + delta, 0), totalItems - 1)
-      const printingIdx = newIdx - offset
-      setPrintingHighlightIndex(newIdx)
+      const next = setPrintingHighlightIndex((current) =>
+        Math.min(Math.max(current + delta, 0), totalItems - 1),
+      )
+      const printingIdx = next - offset
       setPrintingsPage(printingIdx >= 0 ? pageOfPrinting(printingIdx, offset) : 0)
     }
     if (e.key === 'ArrowRight') {
@@ -679,6 +872,8 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // Add card with selected finish and condition. With `addAnother`, the modal
   // returns to a fresh search step instead of closing.
   const handleAddWithOptions = (addAnother = false) => {
+    // Nothing commits from a dialog that is closing (a click during the fade).
+    if (!isOpen()) return
     const printing = selectedPrinting()
     if (!printing || addOptionsBlocked()) return
     props.onAddCard(
@@ -705,7 +900,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // Focus the finish/condition step's first group on entry, so the arrow keys
   // drive the radios immediately (native radio-group behavior) without a Tab.
   createEffect(
-    () => props.open && step() === 'finish-condition',
+    () => isOpen() && step() === 'finish-condition',
     (choosing) => {
       if (!choosing) return
       const id = setTimeout(() => finishConditionGroups()[0]?.entry.focus(), 50)
@@ -799,16 +994,14 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
         props.onClose()
         return
       }
-      // Same stale-timer guard as resetToSearch: the search step being returned
-      // to must not have a leftover debounce fire over it.
-      if (searchTimeout) clearTimeout(searchTimeout)
-      searchTimeout = null
+      // The search step being returned to must not have a debounced search
+      // left over from before the pick fire over it.
+      commitSearch.cancel()
       setStep('search')
-      setQuery(typedQuery)
+      setQuery(typedQuery())
       setHighlightedIndex(-1)
       setQuantity(1)
       setSelectedCardName('')
-      setPrintings([])
       setPrintingsPage(0)
     }
   }
@@ -840,20 +1033,26 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     }),
   )
 
-  // Compute card preview position relative to modal.
-  // Both signals are read before the `modalRef` check on purpose: `modalRef` is
-  // only assigned once the modal's panel renders, which is after this memo's
-  // first (dependency-collecting) run — short-circuiting on it would leave the
-  // memo tracking nothing at all, frozen at its initial value forever.
-  const previewPositionStyle = createMemo(() => {
-    const card = previewCard()
-    const onSearchStep = step() === 'search'
-    if (!modalRef || !card || !onSearchStep) return 'display: none;'
-    const rect = modalRef.getBoundingClientRect()
-    const rightSpace = window.innerWidth - rect.right
-    const left = rightSpace >= 260 ? rect.right + 16 : Math.max(0, rect.left - 256 - 16)
-    return `left: ${left}px; top: ${rect.top}px;`
-  })
+  // The card preview's position beside the panel, read when the preview
+  // mounts (its one reader is the `style` binding under the preview's `Show`).
+  // From the panel's layout box (`offset*`, relative to the full-viewport
+  // dialog shell, which does not scroll), not its bounding rect: the preview
+  // can mount while the panel's entrance transform is still easing in.
+  const previewPositionStyle = (): string => {
+    if (!modalRef) return 'display: none;'
+    const panelLeft = modalRef.offsetLeft
+    const panelRight = panelLeft + modalRef.offsetWidth
+    const rightSpace = window.innerWidth - panelRight
+    const left = rightSpace >= 260 ? panelRight + 16 : Math.max(0, panelLeft - 256 - 16)
+    return `left: ${left}px; top: ${modalRef.offsetTop}px;`
+  }
+
+  /** The failed lookup on screen, for the printing step; undefined otherwise. */
+  const printingsFailure = (): PrintingsFailure | undefined => {
+    const load = shownLoad()
+    if (load.state !== 'failed') return undefined
+    return { error: load.error, retrying: isPending(printingsLoad), onRetry: retryPrintings }
+  }
 
   return (
     <Modal
@@ -889,16 +1088,14 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
           inputRef={(el) => (inputRef = el)}
           onInput={handleInputChange}
           onKeyDown={handleSearchKeyDown}
-          onPick={(name) => void selectCardName(name)}
+          onPick={selectCardName}
           onHover={(name, index) => {
             setHighlightedIndex(index)
             setQuery(name)
-            void fetchCardImage(name)
           }}
           onLeave={() => {
             setHighlightedIndex(-1)
-            setQuery(typedQuery)
-            setPreviewCard(null)
+            setQuery(typedQuery())
           }}
         />
       </Show>
@@ -906,9 +1103,8 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
       <Show when={step() === 'printing'}>
         <PrintingStep
           cardName={selectedCardName()}
-          loading={loadingPrintings()}
-          hasPrintings={printings().length > 0}
-          visibleCount={visiblePrintings().length}
+          failure={printingsFailure()}
+          noMatches={visiblePrintings().length === 0 && printings().length > 0}
           paginatedPrintings={paginatedPrintings()}
           pageStart={pageStart()}
           page={printingsPage()}
@@ -916,9 +1112,8 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
           highlightIndex={printingHighlightIndex()}
           cellOffset={cellOffset()}
           filter={printingFilter()}
-          active={props.open && step() === 'printing'}
-          setFilterFellBack={setFilterFellBack()}
-          filterSets={props.defaults.sets}
+          active={isOpen() && step() === 'printing'}
+          fellBackFrom={filtered().fellBack ? props.defaults.sets : undefined}
           blocked={addOptionsBlocked()}
           gridRef={(el) => (printingGridRef = el)}
           onFilter={setPrintingFilter}

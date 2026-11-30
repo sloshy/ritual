@@ -1,5 +1,8 @@
+import type { Page, Route } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
+import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { enterEditMode, gotoList } from '../helpers/list-ui'
 import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
 
@@ -364,5 +367,162 @@ test.describe('Public deck editor', () => {
 
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     await expect(page.locator('.edit-banner')).not.toContainText('change')
+  })
+
+  test.describe('add-card printings', () => {
+    const ALPHA = makeMockScryfallCard({ id: 'alpha-1', name: 'Alpha Card', set: 'aaa' })
+    const BETA = makeMockScryfallCard({ id: 'beta-1', name: 'Beta Card', set: 'bbb' })
+    const heading = (page: Page) => page.locator('.search-modal .modal-heading-flex')
+    const tiles = (page: Page) => page.locator('.search-modal .printing-select-card')
+    const failure = (page: Page) => page.locator('.search-modal .load-failed')
+
+    test.beforeEach(async ({ page }) => {
+      await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+        object: 'catalog',
+        total_values: 2,
+        data: [ALPHA.name, BETA.name],
+      })
+      // Each card's exact-name search answers its own printing.
+      await fulfillJson(page, '**/api.scryfall.com/cards/search**', (route: Route) => {
+        const query = new URL(route.request().url()).searchParams.get('q') ?? ''
+        const data = query.includes(ALPHA.name) ? [ALPHA] : [BETA]
+        return { object: 'list', total_cards: 1, has_more: false, data }
+      })
+    })
+
+    /**
+     * Enter edit mode (with `sets` as the editor's set-code default, when given),
+     * open the dialog and search. The suggestions' preview asks for printings too.
+     */
+    async function searchCards(page: Page, sets?: string[]): Promise<void> {
+      if (sets !== undefined) {
+        await page.evaluate(
+          (value) => localStorage.setItem('ritual:site:defaults:deck', value),
+          JSON.stringify({ sets }),
+        )
+      }
+      await enterEditMode(page)
+      await page.locator('.btn-add').click()
+      await page.locator('.search-modal input[type="text"]').fill('Card')
+      await expect(page.locator('.search-result-item')).toHaveCount(2)
+    }
+
+    /** Fail every printings lookup while `failing()` is true. */
+    async function failPrintingsWhile(page: Page, failing: () => boolean): Promise<void> {
+      await page.route('**/api.scryfall.com/cards/search**', (route) =>
+        failing() ? route.abort() : route.fallback(),
+      )
+    }
+
+    test("a card picked while another card's printings load shows only its own", async ({
+      page,
+    }) => {
+      // Every Alpha lookup (the preview's and the pick's) waits for the release.
+      const alphaSearch = /api\.scryfall\.com\/cards\/search\?q=!%22Alpha%20Card%22&/
+      const alpha = await holdRoute(page, alphaSearch)
+      let alphaAnswers = 0
+      page.on('response', (response) => {
+        if (alphaSearch.test(response.url())) alphaAnswers += 1
+      })
+      await searchCards(page)
+
+      await page.locator('.search-result-item', { hasText: ALPHA.name }).click()
+      await expect(heading(page)).toContainText(ALPHA.name)
+      await expect(page.getByText('Loading printings…')).toBeVisible()
+      await page.getByRole('button', { name: '← Back' }).click()
+      await page.locator('.search-result-item', { hasText: BETA.name }).click()
+      await expect(heading(page)).toContainText(BETA.name)
+      await expect(tiles(page)).toHaveText([/^BBB #1/])
+
+      // Alpha's printings land late, over Beta's grid: wait for every held
+      // answer, and a frame for the page to take them in.
+      const held = alpha.requests()
+      alpha.release()
+      await expect.poll(() => alphaAnswers).toBeGreaterThanOrEqual(held)
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+      // The grid still acts on Beta: → highlights its one printing.
+      await page.keyboard.press('ArrowRight')
+      await expect(page.locator('.printing-select-card--highlighted')).toContainText('BBB')
+      await expect(heading(page)).toContainText(BETA.name)
+      await expect(tiles(page)).toHaveText([/^BBB #1/])
+
+      // Alpha's answer was not lost: picking Alpha shows its printings without
+      // asking again.
+      await page.getByRole('button', { name: '← Back' }).click()
+      await page.locator('.search-result-item', { hasText: ALPHA.name }).click()
+      await expect(heading(page)).toContainText(ALPHA.name)
+      await expect(tiles(page)).toHaveText([/^AAA #1/])
+      expect(alpha.requests()).toBe(held)
+    })
+
+    test('a printings lookup that fails says so, and Try again loads the grid', async ({
+      page,
+    }) => {
+      let failing = true
+      await failPrintingsWhile(page, () => failing)
+      await searchCards(page)
+
+      await page.locator('.search-result-item', { hasText: BETA.name }).click()
+      await expect(failure(page)).toContainText('Could not load the printings for this card.')
+      await expect(tiles(page)).toHaveCount(0)
+      // Enter has no printing to commit: nothing is added, and the failure
+      // stays up for Try again.
+      await page.keyboard.press('Enter')
+      await expect(failure(page)).toBeVisible()
+      await expect(page.locator('.changes-badge')).toHaveCount(0)
+
+      // The retried lookup is held: Try again is disabled meanwhile, and the
+      // failure stays on screen until the answer lands.
+      failing = false
+      const retried = await holdRoute(page, '**/api.scryfall.com/cards/search**')
+      const retry = failure(page).getByRole('button', { name: 'Try again' })
+      await retry.click()
+      await retried.arrived
+      await expect(retry).toBeDisabled()
+      await expect(failure(page)).toContainText('Could not load the printings for this card.')
+      retried.release()
+      await expect(tiles(page)).toHaveText([/^BBB #1/])
+      await expect(failure(page)).toHaveCount(0)
+    })
+
+    test('two quick clicks on Try again add the card once', async ({ page }) => {
+      let failing = true
+      await failPrintingsWhile(page, () => failing)
+      // The set default narrows Beta to its one printing, so a landed lookup
+      // adds it straight away.
+      await searchCards(page, ['bbb'])
+
+      await page.locator('.search-result-item', { hasText: BETA.name }).click()
+      await expect(failure(page)).toBeVisible()
+      failing = false
+      // Both clicks land before the page can disable the button.
+      await page.evaluate(() => {
+        const button = document.querySelector<HTMLButtonElement>(
+          '.search-modal .load-failed button',
+        )
+        button?.click()
+        button?.click()
+      })
+      await expect(heading(page)).toHaveCount(0)
+      await expect(page.locator('.changes-badge')).toHaveText('1')
+    })
+
+    test('a closing dialog keeps its printings while it fades out', async ({ page }) => {
+      await searchCards(page)
+      await page.locator('.search-result-item', { hasText: BETA.name }).click()
+      await expect(tiles(page)).toHaveText([/^BBB #1/])
+
+      // Dismiss through the backdrop and look two frames on, inside the exit.
+      const closing = await page.evaluate(async () => {
+        const shell = document.querySelector('.search-modal .modal-heading-flex')?.closest('dialog')
+        shell?.click()
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return {
+          closing: shell?.classList.contains('is-closing') ?? false,
+          tiles: shell?.querySelectorAll('.printing-select-card').length ?? 0,
+        }
+      })
+      expect(closing).toEqual({ closing: true, tiles: 1 })
+    })
   })
 })

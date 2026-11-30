@@ -229,6 +229,13 @@ release changes a file format or a generated file, it ships the change as a
   showed the build's figure until the next currency switch).
 - Trade page: the quantity stepper keeps its focus while it steps, so pressing Enter again on it
   adds another copy.
+- Add card: picking a second card before the first card's printings arrive can no longer show
+  the first card's printings; a printings lookup that fails says so and offers Try again.
+- Add card: pressing Enter on the printing step while the printings are still loading, or after
+  the lookup failed, no longer adds the card with no printing.
+- Change printing on several cards: skipping a card while its printings were still loading could
+  apply that card's only matching printing to a later card in the run. Each card's automatic pick
+  now belongs to its own step.
 - On a live site, Quick Switch finds the cards of a list added after the page was opened (once
   the site has picked up the new list), instead of only the cards of the lists there when it was
   first opened.

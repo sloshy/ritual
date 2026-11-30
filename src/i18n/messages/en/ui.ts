@@ -278,6 +278,8 @@ export const uiMessages = {
   'ui.addCard.back': '← Back',
   'ui.addCard.selectPrinting': 'Select a printing for {name}',
   'ui.addCard.loadingPrintings': 'Loading printings…',
+  'ui.addCard.printingsFailed': 'Could not load the printings for this card.',
+  'ui.addCard.autocompleteFailedLog': 'Could not load card name suggestions:',
   'ui.printingFilter.placeholder': 'Filter by set or collector number (e.g. mkm 123)…',
   'ui.printingFilter.noMatches': 'No printings match your filter.',
   'ui.addCard.setFilterFellBack':

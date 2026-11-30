@@ -202,6 +202,7 @@ export function EditorShell<TData, TCardEntry>(
       <CardSearchModal
         open={editor.changePrinting()?.step === 'printing'}
         initialCardName={editor.changePrinting()?.target.cardName}
+        subject={editor.changePrinting()?.target}
         targetHasPrinting={changePrintingTargetPinned()}
         onClose={editor.cancelChangePrinting}
         onAddCard={(_cardName, options, scryfallCard, allPrintings) =>

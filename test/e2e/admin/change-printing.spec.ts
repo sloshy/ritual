@@ -4,6 +4,7 @@ import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openDeckWithCards } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { selectCard } from '../helpers/list-ui'
 import { disableSearchDebounce } from '../helpers/search-modal'
@@ -230,6 +231,32 @@ test.describe('Deck Editor — change printing', () => {
     )
   })
 
+  test("a reopen for the same card does not act on the previous opening's printings", async ({
+    page,
+  }) => {
+    const heading = page.locator('.modal-heading-flex')
+    const tiles = page.locator('.printing-select-card')
+    await openChangePrinting(page)
+    await page.locator('.modal-panel button', { hasText: 'Continue' }).click()
+    await expect(tiles).toHaveCount(3)
+    await page.keyboard.press('Escape')
+    await expect(heading).toHaveCount(0)
+
+    // The same card again, with its printings held: until they land the step
+    // has nothing to commit, though the last opening's printings were the same.
+    const printings = await holdRoute(page, '**/api/card-printings*')
+    await openChangePrinting(page)
+    await page.locator('.modal-panel button', { hasText: 'Continue' }).click()
+    await expect(page.getByText('Loading printings…')).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(heading).toContainText('Select a printing')
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+
+    printings.release()
+    await expect(tiles).toHaveCount(3)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+
   test('cancelling the quantity prompt aborts without opening the printing picker', async ({
     page,
   }) => {
@@ -362,6 +389,227 @@ test.describe('Deck Editor — bulk change printing', () => {
     for (const [i, name] of BULK_CARDS.entries()) {
       await expect(changes).toContainText(`Set ${name} printing to PLN:${i + 1}`)
     }
+  })
+})
+
+/** One card in two sections, offered in three printings that each have two finishes. */
+const TWIN_NAME = 'Twin Bolt'
+const TWIN_PRINTINGS: ScryfallCard[] = [
+  ['tst', '1.00'],
+  ['pln', '9.00'],
+  ['alt', '5.00'],
+].map(([set, usd]) =>
+  makeMockScryfallCard({
+    id: `twin-${set}`,
+    name: TWIN_NAME,
+    cmc: 1,
+    type_line: 'Instant',
+    color_identity: ['R'],
+    prices: { usd, usd_foil: '20.00' },
+    set,
+    set_name: `${set} set`,
+    collector_number: '1',
+    // Two finishes, so each pick goes through the finish step.
+    finishes: ['nonfoil', 'foil'],
+  }),
+)
+
+test.describe('Deck Editor — bulk change printing of one card twice', () => {
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+
+    await fulfillJson(
+      page,
+      '**/api/decks',
+      { decks: [{ slug: 'test-twin-printing', name: 'Twin Printing Deck' }] },
+      { method: 'GET' },
+    )
+    const line = (cardId: number) => ({
+      quantity: 1,
+      name: TWIN_NAME,
+      set: 'tst',
+      collectorNumber: '1',
+      cardId,
+    })
+    await fulfillJson(page, '**/api/deck/test-twin-printing', {
+      success: true,
+      slug: 'test-twin-printing',
+      contentHash: 'hash-1',
+      deck: {
+        name: 'Twin Printing Deck',
+        sections: [
+          { name: 'Main', cards: [line(1)] },
+          { name: 'Sideboard', cards: [line(2)] },
+        ],
+      },
+      cards: { [TWIN_NAME]: TWIN_PRINTINGS[0] },
+      printings: { [TWIN_NAME]: TWIN_PRINTINGS },
+      lowestPriceCards: {},
+      lowestPriceCardsEur: {},
+      lowestPriceCardsTix: {},
+      symbolMap: {},
+      frontMatter: {},
+    })
+    await fulfillJson(page, '**/api/card-printings*', {
+      success: true,
+      printings: TWIN_PRINTINGS,
+    })
+
+    await openDeckWithCards(page, 'test-twin-printing')
+  })
+
+  test('each copy of the card gets a fresh printing step and keeps its own choice', async ({
+    page,
+  }) => {
+    await selectCard(page, 0)
+    await selectCard(page, 1)
+    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(2\)/)
+    await page.locator('.selection-menu-btn').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Change Printing' })
+      .click()
+
+    const heading = page.locator('.modal-heading-flex')
+    const finish = (value: Finish) =>
+      page.locator(`.search-modal input[name="finish"][value="${value}"]`)
+    // Same name both times: the second card must not inherit the first card's
+    // finish step, its printing or its finish.
+    await expect(heading).toContainText(`Select a printing for ${TWIN_NAME}`)
+    await page.locator('.printing-select-card', { hasText: 'PLN' }).click()
+    await expect(heading).toContainText('Set finish & condition')
+    await finish('foil').check()
+    await page.locator('.btn-add-card', { hasText: 'Update Card' }).click()
+
+    await expect(heading).toContainText(`Select a printing for ${TWIN_NAME}`)
+    await page.locator('.printing-select-card', { hasText: 'ALT' }).click()
+    await expect(heading).toContainText('Set finish & condition')
+    await expect(finish('nonfoil')).toBeChecked()
+    await page.locator('.btn-add-card', { hasText: 'Update Card' }).click()
+
+    await expect(heading).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    // Each tile shows its own pick: PLN in foil ($20.00), ALT nonfoil ($5.00).
+    await expect(page.locator('.card-item', { hasText: '20.00' })).toHaveCount(1)
+    await expect(page.locator('.card-item', { hasText: '5.00' })).toHaveCount(1)
+    await page.locator('.btn-changes').click()
+    const changes = page.locator('.changes-modal .changes-dialog')
+    await expect(changes).toContainText(`Set ${TWIN_NAME} printing to PLN:1`)
+    await expect(changes).toContainText(`Set ${TWIN_NAME} printing to ALT:1`)
+  })
+})
+
+/** A card the set default (PLN) narrows to one printing, and one it does not. */
+const NARROWED_NAME = 'Aaa Narrowed'
+const OTHER_NAME = 'Zzz Other'
+const narrowedPrinting = (name: string, set: string, collectorNumber: string): ScryfallCard =>
+  makeMockScryfallCard({
+    id: `${name}-${set}`,
+    name,
+    cmc: 1,
+    type_line: 'Instant',
+    prices: { usd: '1.00' },
+    set,
+    set_name: `${set} set`,
+    collector_number: collectorNumber,
+  })
+const NARROWED_PRINTINGS: Record<string, ScryfallCard[]> = {
+  [NARROWED_NAME]: [
+    narrowedPrinting(NARROWED_NAME, 'tst', '1'),
+    narrowedPrinting(NARROWED_NAME, 'pln', '1'),
+  ],
+  // No PLN printing: the default falls back to every printing, so no auto-pick.
+  [OTHER_NAME]: [
+    narrowedPrinting(OTHER_NAME, 'tst', '5'),
+    narrowedPrinting(OTHER_NAME, 'alt', '5'),
+  ],
+}
+
+test.describe('Deck Editor — bulk change printing with a narrowing set default', () => {
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    // The editor's set-code default, as the defaults panel stores it.
+    await page.addInitScript(() =>
+      localStorage.setItem('ritual:admin:defaults:deck', JSON.stringify({ sets: ['pln'] })),
+    )
+    await gotoAdminDashboard(page)
+
+    await fulfillJson(
+      page,
+      '**/api/decks',
+      { decks: [{ slug: 'test-narrowed-printing', name: 'Narrowed Printing Deck' }] },
+      { method: 'GET' },
+    )
+    const line = (name: string, collectorNumber: string, cardId: number) => ({
+      quantity: 1,
+      name,
+      set: 'tst',
+      collectorNumber,
+      cardId,
+    })
+    await fulfillJson(page, '**/api/deck/test-narrowed-printing', {
+      success: true,
+      slug: 'test-narrowed-printing',
+      contentHash: 'hash-1',
+      deck: {
+        name: 'Narrowed Printing Deck',
+        // Displayed, and so selected, in the order narrowed, narrowed, other.
+        sections: [
+          { name: 'Main', cards: [line(NARROWED_NAME, '1', 1)] },
+          { name: 'Sideboard', cards: [line(NARROWED_NAME, '1', 2), line(OTHER_NAME, '5', 3)] },
+        ],
+      },
+      cards: {
+        [NARROWED_NAME]: NARROWED_PRINTINGS[NARROWED_NAME]![0],
+        [OTHER_NAME]: NARROWED_PRINTINGS[OTHER_NAME]![0],
+      },
+      printings: NARROWED_PRINTINGS,
+      lowestPriceCards: {},
+      lowestPriceCardsEur: {},
+      lowestPriceCardsTix: {},
+      symbolMap: {},
+      frontMatter: {},
+    })
+    await fulfillJson(page, '**/api/card-printings*', (route) => ({
+      success: true,
+      printings:
+        NARROWED_PRINTINGS[new URL(route.request().url()).searchParams.get('name') ?? ''] ?? [],
+    }))
+
+    await openDeckWithCards(page, 'test-narrowed-printing')
+  })
+
+  test('a card skipped while its printings load leaves the auto-pick to the next card only', async ({
+    page,
+  }) => {
+    const narrowed = await holdRoute(page, /\/api\/card-printings\?name=Aaa%20Narrowed/)
+    for (let i = 0; i < 3; i++) await selectCard(page, i)
+    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(3\)/)
+    await page.locator('.selection-menu-btn').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Change Printing' })
+      .click()
+
+    const heading = page.locator('.modal-heading-flex')
+    await expect(heading).toContainText(`Select a printing for ${NARROWED_NAME}`)
+    await narrowed.arrived
+    // Skip the first copy while its printings are still out.
+    await page.keyboard.press('Escape')
+    await expect(heading).toContainText(`Select a printing for ${NARROWED_NAME}`)
+    narrowed.release()
+
+    // The second copy takes the one PLN printing, and the run moves on to the
+    // other card, which the default does not narrow.
+    await expect(heading).toContainText(`Select a printing for ${OTHER_NAME}`)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.keyboard.press('Escape')
+    await expect(heading).toHaveCount(0)
+
+    await page.locator('.btn-changes').click()
+    const changes = page.locator('.changes-modal .changes-dialog')
+    await expect(changes).toContainText(`Set ${NARROWED_NAME} printing to PLN:1 &2`)
+    await expect(changes).not.toContainText('&1')
+    await expect(changes).not.toContainText(OTHER_NAME)
   })
 })
 

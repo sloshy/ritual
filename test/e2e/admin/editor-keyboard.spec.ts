@@ -1,9 +1,12 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import type { SearchDebounceOverride } from '../../../src/config/search-debounce'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
+import { mockConfigApi } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -383,9 +386,11 @@ test.describe('Admin Editor — keyboard navigation', () => {
   })
 
   test('Enter on a search result opens the printing step without committing', async ({ page }) => {
-    // The printings are held so the step is open before they land: the Enter
-    // that chose the result must not reach the printing step's own Enter
-    // handler (armed by that very keystroke) and commit "No specific printing".
+    // The printings are held so the step is open before they land. Neither the
+    // Enter that chose the result (the printing step's handler is armed by that
+    // very keystroke) nor a fresh Enter while the printings load may commit
+    // anything: the step has no grid yet, so there is no cell to commit, not
+    // even "No specific printing".
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => {
       release = resolve
@@ -402,6 +407,10 @@ test.describe('Admin Editor — keyboard navigation', () => {
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
 
+    await expect(page.locator('.modal-heading-flex')).toContainText('Select a printing')
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(page.getByText('Loading printings…')).toBeVisible()
+    await page.keyboard.press('Enter')
     await expect(page.locator('.modal-heading-flex')).toContainText('Select a printing')
     await expect(page.locator('.changes-badge')).toHaveCount(0)
 
@@ -524,5 +533,150 @@ test.describe('Admin Editor — keyboard navigation', () => {
     const ids = saved!.map((c) => c.cardId)
     expect(ids[0]).toBeDefined()
     expect(ids[0]).toBe(ids[1])
+  })
+
+  test('a failed suggestions request keeps the previous suggestions', async ({ page }) => {
+    let failing = false
+    await page.route('**/api/autocomplete*', (route) =>
+      failing ? route.abort() : route.fallback(),
+    )
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await searchInput.fill('Lightning')
+    await expect(page.locator('.search-result-item')).toHaveCount(2)
+
+    failing = true
+    const logged = page.waitForEvent('console', (message) =>
+      message.text().includes('Could not load card name suggestions:'),
+    )
+    await searchInput.fill('Lightning Bo')
+    await logged
+    await expect(page.locator('.search-result-item')).toHaveCount(2)
+    // The kept suggestions still work: ↓ and Enter open the first one.
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.modal-heading-flex')).toContainText(
+      'Select a printing for Lightning Bolt',
+    )
+  })
+
+  test('a search typed and then closed does not fire into the next opening', async ({ page }) => {
+    // A real debounce, so the first search is still waiting when the dialog closes.
+    await page.evaluate(() => {
+      ;(window as unknown as SearchDebounceOverride).__ritualSearchDebounceMs__ = 400
+    })
+    const asked: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === '/api/autocomplete') asked.push(url.searchParams.get('q') ?? '')
+    })
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await searchInput.fill('Lightning Bo')
+    // Dismiss through the backdrop, the dialog's own close control.
+    await page.mouse.click(5, 5)
+    await expect(searchInput).toHaveCount(0)
+
+    await page.keyboard.press('Control+Enter')
+    await searchInput.fill('Lightning He')
+    // The next opening's own search is asked for (armed after the first one,
+    // so the first would have fired by now) ...
+    await expect.poll(() => asked).toContain('Lightning He')
+    await expect(page.locator('.search-result-item')).toHaveCount(2)
+    // ... and the closed one never was.
+    expect(asked).not.toContain('Lightning Bo')
+  })
+
+  test('each opening, and Add Another Card, starts from a fresh search', async ({ page }) => {
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    const heading = page.locator('.modal-heading-flex')
+    await page.keyboard.press('Control+Enter')
+    await gotoPrintingStep(page, 'Lightning Bolt')
+    // Escape with no filter typed closes the dialog from the printing step.
+    await page.keyboard.press('Escape')
+    await expect(heading).toHaveCount(0)
+
+    await page.keyboard.press('Control+Enter')
+    await expect(searchInput).toBeVisible()
+    await expect(searchInput).toHaveValue('')
+    await expect(page.locator('.search-result-item')).toHaveCount(0)
+    await expect(heading).toHaveCount(0)
+
+    // Add Another Card after a foil pick: a blank search, and nonfoil again.
+    await gotoFinishCondition(page, 'Lightning Helix')
+    await page.locator('.search-modal input[name="finish"][value="foil"]').check()
+    await page.locator('.add-card-actions button', { hasText: 'Add Another Card' }).click()
+    await expect(searchInput).toHaveValue('')
+    await expect(page.locator('.search-result-item')).toHaveCount(0)
+    await gotoFinishCondition(page, 'Lightning Helix')
+    await expect(page.locator('.search-modal input[name="finish"][value="nonfoil"]')).toBeChecked()
+  })
+
+  test('a printings lookup the API refuses shows the failure, not an empty grid', async ({
+    page,
+  }) => {
+    // The refusal as the route sends it: an error status with its message body.
+    await fulfillJson(
+      page,
+      '**/api/card-printings*',
+      {
+        success: false,
+        printings: [],
+        message: '"name" is required.',
+        messageKey: 'admin.api.field.required',
+        messageParams: { field: 'name' },
+      },
+      { status: 400 },
+    )
+    await page.keyboard.press('Control+Enter')
+    await gotoPrintingStep(page, 'Lightning Bolt')
+    await expect(page.locator('.search-modal .load-failed')).toContainText(
+      'Could not load the printings for this card.',
+    )
+    await expect(page.locator('.printing-no-printing')).toHaveCount(0)
+  })
+})
+
+test.describe('Admin Editor — add card with Card Kingdom quotes', () => {
+  test.beforeEach(async ({ page }) => {
+    // Card Kingdom in view, so the printing step asks for buylist quotes.
+    await mockConfigApi(page, {
+      defaultPriceSource: 'cardkingdom',
+      priceSources: ['tcgplayer', 'cardkingdom'],
+    })
+    await fulfillJson(
+      page,
+      '**/api/buylist/quotes',
+      {
+        success: true,
+        buyer: 'cardkingdom',
+        quotes: {},
+        feedCreatedAt: '2026-08-04 06:06:09',
+        feedRetrievedAt: 1785850800000,
+        stale: false,
+        productCount: 1,
+      },
+      { method: 'POST' },
+    )
+    await openDeckEditor(page)
+  })
+
+  test('picking a suggestion shows the printing step at once while its printings load', async ({
+    page,
+  }) => {
+    const printings = await holdRoute(page, '**/api/card-printings?name=Lightning%20Helix*')
+    await page.keyboard.press('Control+Enter')
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await searchInput.fill('Lightning')
+    await page.locator('.search-result-item', { hasText: 'Lightning Helix' }).click()
+    await expect(page.locator('.modal-heading-flex')).toContainText(
+      'Select a printing for Lightning Helix',
+    )
+    await expect(page.getByText('Loading printings…')).toBeVisible()
+    // Card Kingdom is in view: the landed printings are asked for quotes.
+    const quoted = page.waitForRequest('**/api/buylist/quotes')
+    printings.release()
+    await quoted
+    await expect(page.locator('.printing-select-card')).toHaveCount(1)
   })
 })

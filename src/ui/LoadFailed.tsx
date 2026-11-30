@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect } from 'solid-js'
+import { createEffect, createMemo } from 'solid-js'
 import type { ParameterlessKey } from '../i18n/t'
 import { renderSyncMessage, SyncMessageError } from '../sync/message'
 import { useI18n, useTKey } from './i18n'
@@ -14,6 +14,8 @@ export type LoadFailedProps = {
   messageKey?: ParameterlessKey
   /** Replaces the default `load-failed--default` class. */
   class?: string
+  /** A retry is out: Try again is disabled. */
+  retrying?: boolean
 }
 
 /**
@@ -26,13 +28,13 @@ export type LoadFailedProps = {
 export function LoadFailed(props: LoadFailedProps): JSX.Element {
   const i18n = useI18n()
   const tKey = useTKey()
-  // One fallback stays up across retries, so each new error is logged as it arrives.
-  createEffect(
-    () => props.error,
-    (error) => {
-      if (!(error instanceof SyncMessageError)) console.error(error)
-    },
-  )
+  // One fallback stays up across retries, so each new error is logged as it
+  // arrives. Keyed on a memo, so a caller that rebuilds its props (the retry
+  // flag flipping) does not log the same error again.
+  const error = createMemo(() => props.error)
+  createEffect(error, (failure) => {
+    if (!(failure instanceof SyncMessageError)) console.error(failure)
+  })
   return (
     <div class={['load-failed', props.class ?? 'load-failed--default']} role="alert">
       <span class="load-failed-text">
@@ -40,7 +42,12 @@ export function LoadFailed(props: LoadFailedProps): JSX.Element {
           ? renderSyncMessage(props.error.syncMessage, i18n.locale())
           : tKey(props.messageKey ?? 'ui.load.failed')}
       </span>
-      <button type="button" class="btn btn-secondary btn-sm" onClick={() => props.onRetry()}>
+      <button
+        type="button"
+        class="btn btn-secondary btn-sm"
+        disabled={props.retrying}
+        onClick={() => props.onRetry()}
+      >
         {i18n.t('ui.load.retry')}
       </button>
     </div>

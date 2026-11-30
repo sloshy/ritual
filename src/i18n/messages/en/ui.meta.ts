@@ -542,6 +542,14 @@ export const uiMeta = {
   'ui.addCard.loadingPrintings': {
     description: "Placeholder while the card's printings are being fetched.",
   },
+  'ui.addCard.printingsFailed': {
+    description:
+      'Shown in place of the printing grid of the add-card (and change-printing) dialog when the card\'s printings could not be fetched, beside a "Try again" button.',
+  },
+  'ui.addCard.autocompleteFailedLog': {
+    description:
+      "Browser console line logged when the add-card dialog's card-name suggestions could not be fetched; the error follows it. The previous suggestions stay on screen.",
+  },
   'ui.printingFilter.placeholder': {
     description:
       'Placeholder of the box narrowing a printing picker by set code and/or collector number — typing anywhere in the dialog also feeds it. Shared by the add-card grid and the trade picker. The example query must stay as it is.',

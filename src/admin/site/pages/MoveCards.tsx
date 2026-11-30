@@ -445,6 +445,7 @@ export function MoveCards(): JSX.Element {
         <CardSearchModal
           open={flow()?.step === 'printing'}
           initialCardName={flow()?.target.cardName}
+          subject={flow()?.target}
           onClose={cancelFlow}
           onAddCard={(_name, options) => onPrintingPicked(options)}
           search={adminSearch}

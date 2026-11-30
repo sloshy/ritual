@@ -38,8 +38,8 @@ export type SearchSourceNote = {
  * Scryfall otherwise. Both return the same shapes so the modal is agnostic to
  * the source.
  *
- * Both lookups reject when the backend could not be asked or answered with an
- * error status; `[]` means "asked, nothing there".
+ * Both lookups reject when the backend could not be asked, answered with an
+ * error status, or refused; `[]` means "asked, nothing there".
  */
 export type SearchProvider = {
   /** Autocomplete card names for a partial query (already debounced by the caller). */
@@ -62,7 +62,7 @@ export function createApiSearchProvider(): SearchProvider {
       })
       if (!resp.ok) throw new HttpStatusError(resp.status)
       const data = (await resp.json()) as AutocompleteResponse
-      return data.success ? data.names : []
+      return data.names
     },
     printings: async (cardName) => {
       const resp = await fetch(`/api/card-printings?name=${encodeURIComponent(cardName)}`, {
@@ -70,7 +70,9 @@ export function createApiSearchProvider(): SearchProvider {
       })
       if (!resp.ok) throw new HttpStatusError(resp.status)
       const data = (await resp.json()) as CardPrintingsResponse
-      return data.success ? data.printings : []
+      // A refusal is a failure, not "no printings", whatever status it came with.
+      if (!data.success) throw new HttpStatusError(resp.status)
+      return data.printings
     },
   }
 }
