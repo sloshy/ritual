@@ -23,11 +23,12 @@ afterEach(() => {
   stubbed = undefined
 })
 
-/** Only the fields `namedLists` reads. */
+/** Only the fields `namedLists` reads, and the ones `parseSiteIndex` requires. */
 const index = {
   decks: [{ slug: 'burn', name: 'Burn' }],
   collections: [{ slug: 'binder', name: 'Binder' }],
   wantedLists: [{ slug: 'wants', name: 'Wants' }],
+  availableLocales: ['en'],
 } as unknown as SiteIndex
 
 describe('fetchSiteIndex', () => {
@@ -64,7 +65,7 @@ describe('fetchSiteIndex', () => {
 })
 
 describe('parseSiteIndex', () => {
-  test('accepts an object with a decks array, with or without a string apiBaseUrl', () => {
+  test('accepts an object with decks and availableLocales arrays, with or without a string apiBaseUrl', () => {
     expect(parseSiteIndex(index)).toBe(index)
     const live = { ...index, apiBaseUrl: 'https://api.test' }
     expect(parseSiteIndex(live)).toBe(live)
@@ -76,7 +77,9 @@ describe('parseSiteIndex', () => {
     ['a string', 'index'],
     ['an object without decks', { collections: [] }],
     ['decks that are not an array', { decks: {} }],
-    ['an apiBaseUrl that is not a string', { decks: [], apiBaseUrl: 42 }],
+    ['an apiBaseUrl that is not a string', { decks: [], apiBaseUrl: 42, availableLocales: [] }],
+    ['an index without availableLocales', { decks: [] }],
+    ['availableLocales that are not an array', { decks: [], availableLocales: 'en' }],
   ])('rejects %s', (_label, value) => {
     expect(parseSiteIndex(value)).toBeNull()
   })

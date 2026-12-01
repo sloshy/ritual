@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { coerceCatalog } from '../../../src/i18n/catalog'
-import { createLocaleApplier, ensureLocaleLoaded } from '../../../src/i18n/dictionary-fetch'
+import { ensureLocaleLoaded } from '../../../src/i18n/dictionary-fetch'
 import {
   DEFAULT_LOCALE,
   getDictionary,
@@ -48,6 +48,31 @@ describe('resolveBrowserLocale', () => {
         available,
       }),
     ).toBe(localeTag('ja'))
+  })
+
+  test('the seam beats the pick', () => {
+    expect(resolveBrowserLocale({ override: 'ja', picked: localeTag('de-AT'), available })).toBe(
+      localeTag('ja'),
+    )
+  })
+
+  test('the pick beats the ?locale= query and the stored choice', () => {
+    expect(
+      resolveBrowserLocale({
+        picked: localeTag('de-AT'),
+        query: 'ja',
+        stored: 'ja',
+        preferred: ['ja'],
+        configured: 'ja',
+        available,
+      }),
+    ).toBe(localeTag('de-AT'))
+  })
+
+  test('the pick is honored verbatim, not negotiated against the available set', () => {
+    // `fr` is not published; a pick is still applied as made (and degrades to
+    // English only when its dictionary cannot be fetched).
+    expect(resolveBrowserLocale({ picked: localeTag('fr'), available })).toBe(localeTag('fr'))
   })
 
   test('a ?locale= query beats a stored choice', () => {
@@ -222,67 +247,5 @@ describe('ensureLocaleLoaded — unreadable replies', () => {
     expect(lines.warn[0]).toStartWith(
       'Could not load the de-AT dictionary from locales/de-AT.json; using English. SyntaxError',
     )
-  })
-})
-
-/**
- * A `fetch` whose replies the test settles by hand, in any order — what two
- * dictionary requests racing over a real network look like.
- */
-function deferredFetch(): { settle: (url: string, body: unknown) => void; restore: () => void } {
-  const original = globalThis.fetch
-  const pending = new Map<string, (response: Response) => void>()
-  globalThis.fetch = ((input: string | URL | Request) =>
-    new Promise<Response>((resolve) => {
-      pending.set(input instanceof Request ? input.url : input.toString(), resolve)
-    })) as typeof fetch
-  return {
-    settle: (url, body) => pending.get(url)?.(new Response(JSON.stringify(body))),
-    restore: () => {
-      globalThis.fetch = original
-    },
-  }
-}
-
-describe('createLocaleApplier', () => {
-  test('a call a later one overtook applies nothing, even when its fetch settles last', async () => {
-    const network = deferredFetch()
-    try {
-      const applied: string[] = []
-      const apply = createLocaleApplier((usable) => applied.push(usable))
-
-      // The reader picks German, then Japanese; German's dictionary arrives last.
-      const first = apply(localeTag('de'))
-      const second = apply(localeTag('ja'))
-      await Bun.sleep(0)
-      network.settle('locales/ja.json', { 'ui.dialog.cancel': 'キャンセル' })
-      expect(await second).toBe(localeTag('ja'))
-      network.settle('locales/de.json', { 'ui.dialog.cancel': 'Abbrechen' })
-      expect(await first).toBeUndefined()
-
-      expect(applied).toEqual([localeTag('ja')])
-    } finally {
-      network.restore()
-    }
-  })
-
-  test('an aborted call applies nothing, not even the English it degrades to', async () => {
-    const applied: string[] = []
-    const apply = createLocaleApplier((usable) => applied.push(usable))
-    stubLocaleFetch(() => {
-      throw new DOMException('aborted', 'AbortError')
-    })
-    const controller = new AbortController()
-    controller.abort()
-    expect(await apply(localeTag('de'), controller.signal)).toBeUndefined()
-    expect(applied).toEqual([])
-  })
-
-  test('a lone call applies what it loaded', async () => {
-    const applied: string[] = []
-    const apply = createLocaleApplier((usable) => applied.push(usable))
-    stubLocaleFetch(() => new Response(JSON.stringify({ 'ui.dialog.cancel': 'Abbrechen' })))
-    expect(await apply(localeTag('de'))).toBe(localeTag('de'))
-    expect(applied).toEqual([localeTag('de')])
   })
 })

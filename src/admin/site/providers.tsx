@@ -2,8 +2,8 @@ import type { JSX } from '@solidjs/web'
 import type { ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../../list-view/useCardSelection'
 import { createSessionCache, SessionCacheContext } from '../../list-view/session-cache'
-import { createI18nStore, I18nProvider } from '../../ui/i18n'
-import { bootAdminLocale } from './hooks/useAdminLocale'
+import { createI18n, I18nContext } from '../../ui/i18n'
+import { availableLocales } from './admin-locales'
 import { createPromptHost, PromptHostContext } from '../../ui/prompt-host'
 import { MOVE_PROMPT } from '../../list-view/move-prompt'
 import { PRINTING_PROMPT } from '../../list-view/printing-prompt'
@@ -22,11 +22,11 @@ import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
  * session cache is here because the admin editors mount the shared list pages,
  * which overlay and seed it.
  *
- * The i18n store wraps everything: `useT()` reads its locale signal on every
- * call, so a language switch re-renders every translated string in one pass.
- * The boot resolution runs before the store is created, so the sign-in screen,
- * which mounts long before `/api/config` can be read, already speaks the
- * remembered language.
+ * The i18n store wraps everything: `useT()` reads its locale on every call, so
+ * a language switch re-renders every translated string in one pass. Its config
+ * is known from the start (the configured `uiLocale` joins it when
+ * `/api/config` is first read), so the sign-in screen, which mounts long before
+ * that, already speaks the remembered language.
  *
  * The prompt host offers the dialogs this app renders: `App` mounts the move,
  * printing and custom-art dialogs, and each editor shell the tags and
@@ -39,10 +39,11 @@ import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
  * once it has.
  */
 export function AdminProviders(props: ParentProps): JSX.Element {
-  bootAdminLocale()
   const session = createAdminSession()
   const admin = createAdminConfig(session.signedIn)
-  const i18nStore = createI18nStore()
+  const i18n = createI18n({
+    config: () => ({ configured: admin.configuredLocale(), available: availableLocales() }),
+  })
   const prompts = createPromptHost([
     MOVE_PROMPT,
     PRINTING_PROMPT,
@@ -58,7 +59,7 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   return (
     <AdminSessionContext value={session}>
       <AdminConfigContext value={admin}>
-        <I18nProvider store={i18nStore}>
+        <I18nContext value={i18n}>
           <PromptHostContext value={prompts}>
             <CardSelectionContext value={selection}>
               <SessionCacheContext value={sessionCache}>
@@ -74,7 +75,7 @@ export function AdminProviders(props: ParentProps): JSX.Element {
               </SessionCacheContext>
             </CardSelectionContext>
           </PromptHostContext>
-        </I18nProvider>
+        </I18nContext>
       </AdminConfigContext>
     </AdminSessionContext>
   )

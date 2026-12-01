@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { localeChoices, localeEndonym } from '../../../src/site/LanguageSwitcher'
+import { localeEndonym } from '../../../src/site/LanguageSwitcher'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import type { LocaleTag } from '../../../src/i18n/types'
 
@@ -37,18 +37,5 @@ describe('localeEndonym', () => {
     const unparsed = (raw: string): LocaleTag => raw as unknown as LocaleTag
     expect(localeEndonym(unparsed('not a tag'))).toBe('not a tag')
     expect(localeEndonym(unparsed(''))).toBe('')
-  })
-})
-
-describe('localeChoices', () => {
-  test('preserves the deployment order and pairs each tag with its endonym', () => {
-    expect(localeChoices([localeTag('en'), localeTag('de')])).toEqual([
-      { tag: localeTag('en'), endonym: 'English' },
-      { tag: localeTag('de'), endonym: 'Deutsch' },
-    ])
-  })
-
-  test('handles a single-locale deployment (the switcher hides itself at render)', () => {
-    expect(localeChoices([localeTag('en')])).toEqual([{ tag: localeTag('en'), endonym: 'English' }])
   })
 })

@@ -19,7 +19,7 @@ import {
 import { LoadBoundary } from '../../../ui/LoadBoundary'
 import { LoadingNote } from '../../../ui/LoadingNote'
 import { AdminConfigContext } from '../admin-config'
-import { useT, useTKey } from '../../../ui/i18n'
+import { useI18n, useT, useTKey } from '../../../ui/i18n'
 import { PAGE_DISPLAY, type Page, useRouting } from '../routing'
 import { NavLink } from './NavLink'
 import { AdminAbout } from './AdminAbout'
@@ -28,7 +28,7 @@ import { FlameIcon } from '../../../site/FlameIcon'
 import { Modal } from '../../../ui/Modal'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'
 import { LanguageSwitcher } from '../../../site/LanguageSwitcher'
-import { availableLocales, switchAdminLocale, useAdminLocale } from '../hooks/useAdminLocale'
+import { availableLocales } from '../admin-locales'
 import { SelectionMenu } from '../../../site/SelectionMenu'
 import { SelectionModal } from '../../../site/SelectionModal'
 import type { NamedListRef } from '../../../list-view/combined-list'
@@ -153,6 +153,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   const t = useT()
   const prompts = useContext(PromptHostContext)
   const tKey = useTKey()
+  const i18n = useI18n()
   const [menuOpen, setMenuOpen] = createSignal(false)
   // The header's store picker and the navbar selection surfaces share the
   // admin's one price view, seeded from the configured default store.
@@ -163,7 +164,6 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   // read the non-reactive runtime holder this hook primes. Settings pushes
   // later changes directly, so a once-only fetch at the shell is enough.
   useDefaultLanguage()
-  const uiLocale = useAdminLocale()
   const routing = useRouting()
   const admin = useContext(AdminConfigContext)
   // The navbar's "Move all" destinations. A list created, renamed or deleted
@@ -366,9 +366,9 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
               offered store, or a build shipping a single locale. */}
           <PriceStoreSelect />
           <LanguageSwitcher
-            locale={uiLocale()}
+            locale={i18n.shown()}
             available={availableLocales()}
-            onChange={switchAdminLocale}
+            onChange={i18n.choose}
           />
           <SelectionMenu
             selection={allSelections}

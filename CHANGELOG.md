@@ -432,6 +432,10 @@ release changes a file format or a generated file, it ships the change as a
   printing or it could not be moved, instead of deselecting every card it was given.
 - Site: a card moved from the selection menu into a collection keeps its language when the
   printing you pick has none of its own, instead of arriving as English.
+- Admin: the configured interface language (`uiLocale`) applies after sign-in, and a change made
+  outside the admin is picked up on the next page, not only after saving Settings.
+- Language picker: when a language's dictionary cannot be loaded, the picker goes back to English
+  with the page.
 
 ## [1.0.0] - 2026-11-25
 

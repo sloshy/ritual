@@ -50,7 +50,6 @@ import { AdminSessionContext } from './admin-session'
 import { AdminConfigContext } from './admin-config'
 import { useI18n } from '../../ui/i18n'
 import { registerAdminMessages } from '../../i18n/register/admin'
-import { useAdminLocale } from './hooks/useAdminLocale'
 import { AdminConfigProviders, AdminProviders } from './providers'
 
 // The English catalog is registered per surface, not imported by the runtime:
@@ -86,14 +85,7 @@ const PAGE_COMPONENTS: Record<Page, Component> = {
 }
 
 function App() {
-  const { t, setLocale: publishLocale } = useI18n()
-  const uiLocale = useAdminLocale()
-  // `useAdminLocale` owns resolution and dictionary loading (plain module state,
-  // which Solid cannot observe); mirroring what it applied into the i18n store is
-  // what makes every `t()` in the tree re-render on a switch.
-  createEffect(uiLocale, (locale) => {
-    publishLocale(locale)
-  })
+  const { t } = useI18n()
 
   const session = useContext(AdminSessionContext)
   const admin = useContext(AdminConfigContext)

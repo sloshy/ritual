@@ -12,16 +12,21 @@ import { SiteDataContext } from './site-data'
 export type SiteBootProps = ParentProps
 
 /**
- * The boot gate: the app below is constructed once the site's index (and the
- * boot locale's dictionary) has its first value, so nothing under it handles
- * "index not loaded". Until then the frame shows a spinner; a first load that
- * fails shows the failure with Try again. The `Show` is the gate: it is what
- * keeps the children from being constructed while the index is pending.
+ * The boot gate: the app below is constructed once the site's index has its
+ * first value and the text is rendered in the language it configures, so
+ * nothing under it handles "index not loaded" and the app is built in its boot
+ * language. Until then the frame shows a spinner; a first load that fails shows
+ * the failure with Try again. The `Show` is the gate: it is what keeps the
+ * children from being constructed while the index is pending or the boot
+ * language's dictionary is loading.
  */
 export function SiteBoot(props: SiteBootProps): JSX.Element {
   const site = useContext(SiteDataContext)
-  // Both the index and the boot locale have a first value.
-  const ready = (): boolean => Boolean(site.index() && site.bootLocale())
+  const i18n = useI18n()
+  // The index has its first value, and the text is rendered in the configured
+  // language. The index is read first, so a pending or failed index reaches the
+  // boundary.
+  const ready = (): boolean => Boolean(site.index()) && i18n.booted()
   return (
     <LoadBoundary
       fallback={
@@ -35,7 +40,16 @@ export function SiteBoot(props: SiteBootProps): JSX.Element {
         </BootScreen>
       )}
     >
-      <Show when={ready()}>{props.children}</Show>
+      <Show
+        when={ready()}
+        fallback={
+          <BootScreen>
+            <LoadingSpinner />
+          </BootScreen>
+        }
+      >
+        {props.children}
+      </Show>
     </LoadBoundary>
   )
 }

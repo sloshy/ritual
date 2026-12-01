@@ -12,8 +12,6 @@ import type { SourceOffer } from '../config/source-offer'
 import { setSearchDebounceMs } from '../config/search-debounce'
 import { setDefaultCategories } from '../config/default-categories'
 import { setDefaultLanguage } from '../editor/default-language'
-import { ensureLocaleLoaded } from '../i18n/dictionary-fetch'
-import { setLocale as setRuntimeLocale } from '../i18n/runtime'
 import type { LocaleTag } from '../i18n/types'
 import type {
   CollectionSummary,
@@ -26,6 +24,7 @@ import {
   dataUrl,
   isApiActive,
   isRemoteBase,
+  normalizeApiBase,
   type DataConnection,
 } from '../list-view/api-base'
 import {
@@ -36,14 +35,15 @@ import {
 import { sameListRefs, type NamedListRef } from '../list-view/combined-list'
 import { seedPriceView } from '../list-view/price-view'
 import { sameItems } from '../ui/equals'
+import type { LocaleConfig } from '../ui/i18n'
 import { createSiteBackend, type SiteBackend } from './site-backend'
-import { bootLocaleRequest, fetchSiteIndex, namedLists } from './site-index'
-import { applyDocumentLocale } from './site-locale'
+import { fetchSiteIndex, namedLists } from './site-index'
 
 /**
  * The public site's index and what derives from it. Created once, above the
- * boot gate. Every accessor but `revalidate` and `backend` reads the index, so
- * each pends until the first index load; below `SiteBoot` none of them does.
+ * boot gate. Every accessor but `revalidate`, `backend` and `bootLocales` reads
+ * the index, so each pends until the first index load; below `SiteBoot` none of
+ * them does.
  */
 export type SiteData = {
   /** The index in force: the live one when a backend answers, else the baked one. */
@@ -66,11 +66,11 @@ export type SiteData = {
   /** Every locale this deployment publishes a dictionary for, English first. */
   availableLocales: Accessor<LocaleTag[]>
   /**
-   * The locale resolved at boot, with its dictionary loaded and applied to the
-   * runtime, the document and the i18n store. Latched: a refetch never
-   * changes it. The boot gate waits for it, so the app is built in it.
+   * What the index the site booted with says about UI languages: `undefined`
+   * until that index has loaded, then fixed. Plain state, never pending and
+   * never failed, for the i18n store, which is created above the boot gate.
    */
-  bootLocale: Accessor<LocaleTag>
+  bootLocales: Accessor<LocaleConfig | undefined>
   /**
    * Re-ask the live index in the background and write it in force when it
    * answers. `connection` is the connection in force, read by the caller in a
@@ -103,12 +103,6 @@ function applyIndexConfig(index: SiteIndex): void {
   seedPriceView({ stores: index.priceSources, defaultSource: index.defaultPriceSource })
 }
 
-/** What {@link createSiteData} needs from the stores beside it. */
-export type SiteDataInputs = {
-  /** Publish a locale (its dictionary loaded) to the i18n store every `t()` reads. */
-  publishLocale: (tag: LocaleTag) => void
-}
-
 /** Pushed for an index without configured categories: none. */
 const NO_CATEGORIES: readonly CardCategory[] = Object.freeze([])
 
@@ -131,7 +125,7 @@ function sameSourceOffer(a: SourceOffer, b: SourceOffer): boolean {
  * Only the first load of the origin's index can fail (the boot boundary shows
  * it); a later re-ask that fails keeps what is on screen.
  */
-export function createSiteData(inputs: SiteDataInputs): SiteData {
+export function createSiteData(): SiteData {
   // The origin's index and whether the backend has degraded: plain state, read
   // by the degrade and by later loads to decide whose config is in force.
   let baked: SiteIndex | undefined
@@ -139,10 +133,26 @@ export function createSiteData(inputs: SiteDataInputs): SiteData {
   // A re-ask is out: later calls wait for it instead of asking again.
   let reasking = false
 
+  const [bootLocales, setBootLocales] = createSignal<LocaleConfig | undefined>(undefined)
+  // Called from a load's continuation with the index the site boots with. The first one stands.
+  const bootsWith = (index: SiteIndex): SiteIndex => {
+    setBootLocales(
+      (known) => known ?? { configured: index.uiLocale, available: index.availableLocales },
+    )
+    return index
+  }
+
   const loadOrigin = (): Promise<SiteIndex> =>
     fetchSiteIndex('index.json').then((loaded) => {
       baked = loaded
       applyIndexConfig(loaded)
+      // With no remote backend to ask, the origin's index is the one in force.
+      // This decides from the index's own base, before the backend exists;
+      // `booted` decides the same question from `connection.base`. They agree
+      // because nothing can degrade the backend before `booted` first runs. If
+      // they disagreed, neither would call `bootsWith`, the i18n store would
+      // never boot and the site would stay on its boot screen with no error.
+      if (!isRemoteBase(normalizeApiBase(loaded.apiBaseUrl))) bootsWith(loaded)
       return loaded
     })
   const loadRemote = (url: string): Promise<SiteIndex> =>
@@ -175,12 +185,16 @@ export function createSiteData(inputs: SiteDataInputs): SiteData {
     const connection = backend.connection()
     const base = connection.base
     // Static, degraded, or same-origin live (the origin's index is the live one).
+    // `loadOrigin` has called `bootsWith` for this case: it must decide it the
+    // same way (see there), or the site never leaves its boot screen.
     if (!isRemoteBase(base)) return origins
-    return loadRemote(dataUrl(base, 'index.json')).catch((error: unknown) => {
-      // A dead remote backend degrades: this memo re-runs and answers the origin's.
-      connection.reportFailure(error)
-      return origins
-    })
+    return loadRemote(dataUrl(base, 'index.json'))
+      .catch((error: unknown) => {
+        // A dead remote backend degrades: this memo re-runs and answers the origin's.
+        connection.reportFailure(error)
+        return origins
+      })
+      .then(bootsWith)
   })
 
   // The index in force: the boot answer, then whatever a re-ask wrote. It is
@@ -207,20 +221,6 @@ export function createSiteData(inputs: SiteDataInputs): SiteData {
         reasking = false
       })
   }
-
-  // Latched: once it has a value it reads nothing, so it never changes. The
-  // locale is applied when its dictionary has loaded, before the boot gate
-  // opens, so the app is built in it.
-  const bootLocale = createMemo<LocaleTag>((prev) =>
-    prev !== undefined
-      ? prev
-      : ensureLocaleLoaded(bootLocaleRequest(index())).then((usable) => {
-          setRuntimeLocale(usable)
-          applyDocumentLocale(usable)
-          inputs.publishLocale(usable)
-          return usable
-        }),
-  )
 
   const lists = createMemo(() => namedLists(index()), { equals: sameListRefs })
   const pricesDate = createMemo<string | null>((prev) => index().pricesDate ?? prev ?? null)
@@ -256,7 +256,7 @@ export function createSiteData(inputs: SiteDataInputs): SiteData {
     sellMode: () => index().sellMode === true,
     about,
     availableLocales,
-    bootLocale,
+    bootLocales,
     revalidate,
     backend,
   }

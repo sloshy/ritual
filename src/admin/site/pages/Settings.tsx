@@ -26,7 +26,7 @@ import {
   type SiteSelectionConfig,
 } from '../../../config/list-selection'
 import { applyDefaultLanguage } from '../hooks/useDefaultLanguage'
-import { adoptConfiguredLocale, availableLocales } from '../hooks/useAdminLocale'
+import { availableLocales } from '../admin-locales'
 import { localeEndonym } from '../../../site/LanguageSwitcher'
 import { isLocaleTagError, parseLocaleTag } from '../../../i18n/locale-tag'
 import type { LocaleTag, MessageSegment } from '../../../i18n/types'
@@ -159,10 +159,6 @@ export function Settings(): JSX.Element {
     // the module signal once per page mount, so without this push an
     // already-open editor keeps offering the stale suggestions.
     setDefaultCategories(saved.defaultCategories)
-    // Same reasoning for the interface language: the admin resolves it once at
-    // boot, so a saved change has to be pushed for the running app to adopt it
-    // (it is the weakest tier, so an explicit choice still wins).
-    adoptConfiguredLocale(saved.uiLocale)
   }
 
   /**

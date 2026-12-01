@@ -1,13 +1,13 @@
 import { test, expect } from '../helpers/test'
 import type { Page } from '@playwright/test'
-import { LOCALE_STORAGE_KEY } from '../../../src/i18n/runtime'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { fulfillJson } from '../helpers/fulfill'
-import { openListEditor, selectList } from '../helpers/editor-nav'
+import { openAdminPage, openListEditor, selectList } from '../helpers/editor-nav'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import {
   expectNotReloaded,
   expectPseudo,
+  failPseudoDictionary,
   holdPseudoDictionary,
   languageSelect,
   markPage,
@@ -16,6 +16,7 @@ import {
   pseudoCatalog,
   pseudoString,
   setLocale,
+  storedLocale,
 } from '../helpers/i18n'
 import {
   emitStreamConnectionError,
@@ -38,7 +39,9 @@ import {
   mockTotpApi,
   skippedLineWarning,
   unreadableLinesFrame,
+  serveConfigApi,
 } from '../helpers/mock-admin'
+import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { apiMessage } from '../../../src/api/result'
 import { MALFORMED_MOVE_BUNDLE, MALFORMED_MOVE_ENGLISH } from '../../helpers/change-problem'
 import type { DeckSyncRunResponse } from '../../../src/admin/api/deck-sync'
@@ -874,9 +877,7 @@ test.describe('admin language switch', () => {
 
     await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), LOCALE_STORAGE_KEY))
-      .toBe(PSEUDO_LOCALE)
+    await expect.poll(() => storedLocale(page)).toBe(PSEUDO_LOCALE)
   })
 
   test('survives navigation within the SPA', async ({ page }) => {
@@ -928,5 +929,105 @@ test.describe('admin language switch', () => {
 
     await expect(languageSelect(page)).toHaveCount(0)
     await expectPseudo(chromeTexts(page).nav, false)
+  })
+})
+
+test.describe('admin language switch — a dictionary that cannot be loaded', () => {
+  test('the picker goes back to English with the page', async ({ page }) => {
+    await offerLocales(page, ['en', PSEUDO_LOCALE])
+    await failPseudoDictionary(page)
+    await gotoAdminDashboard(page)
+
+    await languageSelect(page).selectOption(PSEUDO_LOCALE)
+
+    await expect.poll(() => storedLocale(page)).toBe('en')
+    await expect(languageSelect(page)).toHaveValue('en')
+    await expect(chromeTexts(page).nav).toContainText('Dashboard')
+  })
+})
+
+test.describe('admin language switch — the configured interface language', () => {
+  // A browser asking for no language this build ships, so the configured
+  // `uiLocale` is the tier that decides.
+  test.use({ locale: 'fr-FR' })
+
+  test.beforeEach(async ({ page }) => {
+    await offerLocales(page, ['en', PSEUDO_LOCALE])
+  })
+
+  test('applies once the config has been read', async ({ page }) => {
+    await serveConfigApi(page, { uiLocale: PSEUDO_LOCALE })
+    await gotoAdminDashboard(page)
+
+    await expectPseudo(chromeTexts(page).nav, true)
+    await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
+    // The configured default is not a choice: nothing is stored for it.
+    expect(await storedLocale(page)).toBeNull()
+  })
+
+  test('saving another interface language in Settings relabels the app', async ({ page }) => {
+    await serveConfigApi(page)
+    await gotoAdminDashboard(page)
+    await openAdminPage(page, 'Settings')
+    await markPage(page)
+    const nav = chromeTexts(page).nav
+    await expect(nav).toContainText('Dashboard')
+
+    const main = page.locator('main')
+    await main.locator('select[name="uiLocale"]').selectOption(PSEUDO_LOCALE)
+    await main.locator('button.btn-primary', { hasText: /^Sav/ }).click()
+
+    await expectPseudo(nav, true)
+    await expect(main.locator('.alert-success')).toBeVisible()
+    await expectNotReloaded(page)
+  })
+
+  test('a uiLocale changed on the server is picked up by the next navigation', async ({ page }) => {
+    const served = await serveConfigApi(page)
+    await gotoAdminDashboard(page)
+    await markPage(page)
+    const nav = chromeTexts(page).nav
+    await expect(nav).toContainText('Dashboard')
+
+    served.set({ uiLocale: PSEUDO_LOCALE })
+    const before = served.reads()
+    await page.evaluate(() => {
+      window.location.hash = '#/build'
+    })
+
+    await expectPseudo(nav, true)
+    // The navigation's own read of the config brought it.
+    expect(served.reads()).toBeGreaterThan(before)
+    expect(await storedLocale(page)).toBeNull()
+    await expectNotReloaded(page)
+  })
+
+  test('a pick is not overruled by a uiLocale that changes on the server afterwards', async ({
+    page,
+  }) => {
+    const other = localeTag('de')
+    await offerLocales(page, ['en', PSEUDO_LOCALE, other])
+    // An empty dictionary: were the configured language to win, the page
+    // would fall back to English.
+    await fulfillJson(page, `**/locales/${other}.json`, {})
+    const served = await serveConfigApi(page)
+    await gotoAdminDashboard(page)
+
+    await languageSelect(page).selectOption(PSEUDO_LOCALE)
+    const nav = chromeTexts(page).nav
+    await expectPseudo(nav, true)
+
+    served.set({ uiLocale: other })
+    const before = served.reads()
+    await page.evaluate(() => {
+      window.location.hash = '#/build'
+    })
+    await expect.poll(() => served.reads()).toBeGreaterThan(before)
+    await expectPseudo(page.locator('.section-heading'), true)
+
+    await expectPseudo(nav, true)
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
+    expect(await storedLocale(page)).toBe(PSEUDO_LOCALE)
   })
 })

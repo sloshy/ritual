@@ -2,24 +2,25 @@ import type { SiteIndex } from '../list/site-data'
 import type { NamedListRef } from '../list-view/combined-list'
 import { fetchJson } from '../list-view/fetch-json'
 import { LoadError, asLoadError } from '../ui/load-error'
-import { readStoredLocale, resolveBrowserLocale, type LocaleOverride } from '../i18n/runtime'
-import type { LocaleTag } from '../i18n/types'
 
 /** The fields {@link parseSiteIndex} checks, before it has checked them. */
-type IndexCandidate = { decks?: unknown; apiBaseUrl?: unknown }
+type IndexCandidate = { decks?: unknown; apiBaseUrl?: unknown; availableLocales?: unknown }
 
 /**
  * A fetched body as a site index, or `null` when it is not one. Minimal on
  * purpose: the index is the build's own output, so this only tells an index
  * from something else answering at its URL (a JSON error page from a backend):
- * an object whose `decks` is an array and whose `apiBaseUrl` is a string or
- * absent.
+ * an object whose `decks` is an array, whose `apiBaseUrl` is a string or
+ * absent, and whose `availableLocales` is an array. The last is read by the
+ * i18n store above the boot boundary, where a malformed value would halt the
+ * app instead of reaching the boot failure.
  */
 export function parseSiteIndex(value: unknown): SiteIndex | null {
   if (typeof value !== 'object' || value === null) return null
   const candidate = value as IndexCandidate
   if (!Array.isArray(candidate.decks)) return null
   if (candidate.apiBaseUrl !== undefined && typeof candidate.apiBaseUrl !== 'string') return null
+  if (!Array.isArray(candidate.availableLocales)) return null
   return value as SiteIndex
 }
 
@@ -54,20 +55,4 @@ export function localeFromHashQuery(hash: string): string | undefined {
   const start = hash.indexOf('?')
   if (start < 0) return undefined
   return new URLSearchParams(hash.slice(start + 1)).get('locale') ?? undefined
-}
-
-/**
- * The locale the site boots in: the `__ritualLocale__` seam, a `?locale=`
- * query, a stored choice, the browser's languages, then the index's own
- * `uiLocale`, among the locales the index publishes.
- */
-export function bootLocaleRequest(index: SiteIndex): LocaleTag {
-  return resolveBrowserLocale({
-    override: (globalThis as unknown as LocaleOverride).__ritualLocale__,
-    query: localeFromHashQuery(window.location.hash),
-    stored: readStoredLocale(),
-    preferred: navigator.languages,
-    configured: index.uiLocale,
-    available: index.availableLocales,
-  })
 }

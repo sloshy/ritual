@@ -6,10 +6,11 @@
  * 1. The `__ritualLocale__` global — the end-to-end test seam, injected by
  *    Playwright's `addInitScript` before the app boots. Always wins so a
  *    configured or negotiated value can never leak into an assertion.
- * 2. The locale applied at boot via {@link setLocale} — resolved by the CLI
- *    from `--locale` / `RITUAL_LOCALE` / `uiLocale` / OS detection, and by the
- *    SPAs from the hash query, localStorage, `navigator.languages` and the
- *    baked default.
+ * 2. The locale applied via {@link setLocale} — resolved by the CLI from
+ *    `--locale` / `RITUAL_LOCALE` / `uiLocale` / OS detection, and in the SPAs
+ *    by the i18n store (`src/ui/i18n.tsx`) from the pick, the hash query,
+ *    localStorage, `navigator.languages` and the configured default
+ *    ({@link resolveBrowserLocale}).
  * 3. {@link DEFAULT_LOCALE} (`en`).
  *
  * This is a verbatim copy of the three-tier seam in
@@ -49,12 +50,22 @@ export { DEFAULT_LOCALE } from './constants'
  */
 export type LocaleOverride = { __ritualLocale__?: string }
 
-/** The locale applied for this app instance; null until boot resolves one. */
+/** The `__ritualLocale__` seam's raw value, or undefined when no test set it. */
+export function readLocaleOverride(): string | undefined {
+  return (globalThis as typeof globalThis & LocaleOverride).__ritualLocale__
+}
+
+/**
+ * The locale applied for this app instance; null until one is applied. In an
+ * SPA it is the plain copy of the i18n store's locale, written by the store's
+ * effect after each rendering lands.
+ */
 let appliedLocale: LocaleTag | null = null
 
 /**
- * A reactive accessor mirroring {@link appliedLocale}, installed by the Solid
- * layer at boot (`createI18nStore` in `src/ui/i18n.tsx`).
+ * The i18n store's reactive locale accessor, installed by the Solid layer at
+ * boot (`createI18n` in `src/ui/i18n.tsx`). It leads: {@link appliedLocale}
+ * follows it, written by the store's effect once a rendering has landed.
  *
  * Module state is invisible to Solid, so every module-level renderer that reads
  * the locale ambiently — `formatDateTime`, `formatPrice`, `compareDisplay`,
@@ -70,29 +81,10 @@ let localeSource: (() => LocaleTag) | null = null
 
 /**
  * Install (or, with `null`, remove) the reactive locale accessor described on
- * {@link localeSource}. Called once per app boot; the accessor must report the
- * same value {@link setLocale} was last given.
+ * {@link localeSource}. Called once per app boot by the i18n store.
  */
 export function registerLocaleSource(source: (() => LocaleTag) | null): void {
   localeSource = source
-}
-
-/**
- * Told whenever a dictionary is registered. The Solid store installs one so a
- * dictionary that arrives *after* the first render re-renders the text already
- * on screen: the applied tag may not change at all (the `__ritualLocale__` seam
- * names it before its dictionary is fetched), so a locale signal alone would
- * never fire. `null` everywhere else.
- *
- * It is told nothing about *which* dictionary arrived, on purpose: the listener
- * re-reads the runtime's applied state, so a fetch a later switch superseded
- * can never push its own tag onto the screen.
- */
-let dictionaryListener: (() => void) | null = null
-
-/** Install (or, with `null`, remove) the {@link dictionaryListener}. */
-export function registerDictionaryListener(listener: (() => void) | null): void {
-  dictionaryListener = listener
 }
 
 /**
@@ -145,8 +137,8 @@ export function registeredMessageCount(): number {
 }
 
 /**
- * Apply the resolved UI locale. Called once at boot, and again whenever the
- * user switches language in an SPA.
+ * Apply the resolved UI locale. Called once at boot by the CLI, and in an SPA
+ * by the i18n store's effect when a rendering lands.
  */
 export function setLocale(tag: LocaleTag): void {
   appliedLocale = tag
@@ -159,12 +151,16 @@ export function resetLocale(): void {
 
 /**
  * The effective UI locale from module state alone, ignoring any registered
- * reactive source. This is what {@link registerLocaleSource}'s accessor is
- * expected to mirror, so the Solid store seeds and re-seeds its signal from here
- * rather than from {@link currentLocale} (which would read its own signal back).
+ * reactive source: the seam, else {@link appliedLocale}. The i18n store seeds
+ * its boot rendering from here rather than from {@link currentLocale} (which
+ * would read its own source back).
+ *
+ * In an SPA this trails the store's locale by the flush that lands a rendering,
+ * so **nothing on a render path reads it**: it is for promise continuations,
+ * constructors and console wording, which cannot interleave with a flush.
  */
 export function appliedLocaleTag(): LocaleTag {
-  const override = (globalThis as unknown as LocaleOverride).__ritualLocale__
+  const override = readLocaleOverride()
   if (typeof override === 'string') {
     const parsed = parseLocaleTag(override)
     if (!isLocaleTagError(parsed)) return parsed
@@ -192,7 +188,6 @@ export function currentLocale(): LocaleTag {
 export function loadDictionary(tag: LocaleTag, catalog: LocaleCatalog): void {
   if (tag === DEFAULT_LOCALE) return
   dictionaries.set(tag, catalog)
-  dictionaryListener?.()
 }
 
 /** The dictionary registered for a locale, or `undefined` when none is loaded. */
@@ -235,7 +230,6 @@ export function loadedLocales(): LocaleTag[] {
 export function resetI18nRuntime(): void {
   resetLocale()
   registerLocaleSource(null)
-  registerDictionaryListener(null)
   bakedTags = []
   for (const tag of dictionaries.keys()) {
     if (tag !== DEFAULT_LOCALE) dictionaries.delete(tag)
@@ -287,6 +281,8 @@ export function isDictionaryFileName(name: string): boolean {
 export type BrowserLocaleInput = {
   /** The `__ritualLocale__` global — the e2e seam. Always wins when set. */
   override?: string | undefined
+  /** The language picked in this page session. Outranks the link's query and the stored value. */
+  picked?: LocaleTag | undefined
   /** `?locale=` from the hash query. Public site only; the admin has no hash query. */
   query?: string | undefined
   /** The value stored under {@link LOCALE_STORAGE_KEY}. */
@@ -302,8 +298,8 @@ export type BrowserLocaleInput = {
 /**
  * Resolve the UI locale for a browser.
  *
- * The explicit tiers (`__ritualLocale__`, `?locale=`, localStorage, the
- * configured default) are honored verbatim when they are well-formed tags —
+ * The explicit tiers (`__ritualLocale__`, the pick, `?locale=`, localStorage,
+ * the configured default) are honored verbatim when they are well-formed tags —
  * per-key English fallback covers a partial catalog, so an explicit choice is
  * never second-guessed. Only `navigator.languages` is *negotiated* against the
  * available set, because a browser preference list is a statement about the
@@ -315,7 +311,7 @@ export type BrowserLocaleInput = {
  * form `locales/<tag>.json` is published under.
  */
 export function resolveBrowserLocale(input: BrowserLocaleInput): LocaleTag {
-  for (const candidate of [input.override, input.query, input.stored]) {
+  for (const candidate of [input.override, input.picked, input.query, input.stored]) {
     const parsed = parseLocaleTag(candidate)
     if (!isLocaleTagError(parsed)) return parsed
   }

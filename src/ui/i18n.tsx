@@ -2,7 +2,8 @@
  * Solid bindings for the i18n runtime.
  *
  * The runtime (`src/i18n/runtime.ts`) is plain module state, which Solid cannot
- * observe. This wraps it in a signal so a locale switch actually re-renders:
+ * observe. The store here derives the locale on screen reactively and writes
+ * the runtime's state after it, so a locale switch actually re-renders:
  * {@link useT} hands back a `t` that **reads `locale()` on every call**, which
  * makes every `t()` inside JSX a real reactive dependency.
  *
@@ -20,15 +21,28 @@
  * `MessageKey`s — data — and is resolved at render time.
  */
 
-import type { JSX } from '@solidjs/web'
-import { createContext, useContext, type Accessor } from 'solid-js'
-import { createLatestSignal } from './latest-signal'
+import {
+  createContext,
+  createDeferred,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  useContext,
+  type Accessor,
+} from 'solid-js'
+import { ensureLocaleLoaded } from '../i18n/dictionary-fetch'
+import { localeDirection } from '../i18n/direction'
 import {
   appliedLocaleTag,
+  DEFAULT_LOCALE,
   getDictionary,
-  registerDictionaryListener,
+  readLocaleOverride,
+  readStoredLocale,
   registerLocaleSource,
-  setLocale as applyRuntimeLocale,
+  resolveBrowserLocale,
+  setLocale as setRuntimeLocale,
+  writeStoredLocale,
 } from '../i18n/runtime'
 import {
   tDynamic,
@@ -42,13 +56,38 @@ import {
 import type { MessageKey } from '../i18n/messages/en'
 import type { LocaleCatalog, LocaleTag, MessageSegment } from '../i18n/types'
 
+/** What a deployment says about UI languages. */
+export type LocaleConfig = {
+  /** Its `uiLocale`; undefined when it has none or it is not known yet. */
+  configured: string | undefined
+  /** The locales it ships dictionaries for, English first. */
+  available: readonly LocaleTag[]
+}
+
+/** What the i18n store derives the UI locale from. */
+export type I18nInputs = {
+  /**
+   * The deployment's locale config, or `undefined` while it is not known.
+   * Plain state: it never pends and never throws. The store is created above
+   * the app's boot boundary, where a read of a source that fails would halt
+   * the app.
+   */
+  config: Accessor<LocaleConfig | undefined>
+  /** `?locale=` from the link the page was opened with. The public root reads it once; the admin omits it. */
+  query?: string | undefined
+}
+
 /** The reactive translator handed to components. */
 export type I18nStore = {
-  /** The active UI locale. Read inside JSX to make a subtree locale-reactive. */
+  /** The locale the text on screen is rendered in. Never pending; safe in a handler, a continuation and at setup. */
   locale: Accessor<LocaleTag>
-  /** Switch the UI locale for the whole app. */
-  setLocale: (tag: LocaleTag) => void
-  /** Reactive `t` — tracks {@link I18nStore.locale} on every call. */
+  /** What a language picker shows: the pick while its dictionary loads, else `locale()`. */
+  shown: Accessor<LocaleTag>
+  /** True once the text is rendered from the deployment's config with its dictionary loaded. Latched; never pending. The public boot gate reads it. */
+  booted: Accessor<boolean>
+  /** Pick a UI language. Each call asks again, so a dictionary that failed is retried. */
+  choose: (tag: LocaleTag) => void
+  /** Reactive `t`: tracks {@link I18nStore.locale} on every call. */
   t: <K extends MessageKey>(key: K, ...args: TranslateArgs<K>) => string
   /** Reactive renderer for a key chosen at runtime. See {@link useTDynamic}. */
   tDynamic: (key: MessageKey, params?: RenderParams) => string
@@ -56,146 +95,197 @@ export type I18nStore = {
   tSegments: <K extends MessageKey>(key: K, params: MessageParams<K>) => MessageSegment[]
 }
 
-/**
- * The one store, built lazily on first use.
- *
- * There is exactly one i18n runtime (module state in `src/i18n/runtime.ts`), so
- * there is exactly one signal mirroring it. A second store would hold a second
- * signal that `setLocale` never reaches, and every consumer resolving to it —
- * a component outside `I18nProvider`, a `useT()` called after an `await` — would
- * silently stop following language switches. Both app roots call
- * {@link createI18nStore} and get this same object, and so does
- * {@link useI18n}'s no-provider path.
- */
-let store: I18nStore | undefined
+/** One pick of a UI language. A fresh object per pick: its identity is the pick. */
+type LocalePick = { readonly tag: LocaleTag }
 
 /**
- * Installs {@link store}'s two hooks into the runtime. Kept beside it and run
- * on every {@link createI18nStore} call, so a runtime reset (which clears both
- * slots) never leaves the cached store unwired.
+ * What the text on screen was rendered from, and why: the locale **and** the
+ * dictionary it had when it rendered (either changing means every `t()` call
+ * may now answer differently), whether the deployment's config informed it,
+ * and the pick it answers.
  */
-let wireStore: (() => void) | undefined
-
-/**
- * What the text on screen was rendered from: the applied locale **and** the
- * dictionary it had when it rendered. Either changing means every `t()` call
- * may now answer differently.
- */
-type RenderedLocale = { tag: LocaleTag; dictionary: LocaleCatalog | undefined }
-
-/** The runtime's current {@link RenderedLocale}. */
-function renderedLocale(): RenderedLocale {
-  const tag = appliedLocaleTag()
-  return { tag, dictionary: getDictionary(tag) }
+type RenderedLocale = {
+  readonly tag: LocaleTag
+  readonly dictionary: LocaleCatalog | undefined
+  /** False only for the boot rendering: the deployment's config was not known yet. */
+  readonly informed: boolean
+  /** The pick this rendering answers; undefined when no pick decided it. */
+  readonly pick: LocalePick | undefined
 }
 
+/** What the tiers resolve to, and whether the deployment's config was among them. */
+type LocaleTarget = { readonly tag: LocaleTag; readonly informed: boolean }
+
+/** Answered for the available locales while the deployment's config is not known. */
+const NO_LOCALES: readonly LocaleTag[] = Object.freeze([])
+
+/** Every field of {@link RenderedLocale}, `pick` by identity. A new field is added here too. */
 function sameRendering(a: RenderedLocale, b: RenderedLocale): boolean {
-  return a.tag === b.tag && a.dictionary === b.dictionary
+  return (
+    a.tag === b.tag &&
+    a.dictionary === b.dictionary &&
+    a.informed === b.informed &&
+    a.pick === b.pick
+  )
 }
 
-/** A built store and the function that wires it into the runtime. */
-type BuiltStore = { store: I18nStore; wire: () => void }
+/** Every field of {@link LocaleTarget}. A new field is added here too. */
+function sameTarget(a: LocaleTarget | undefined, b: LocaleTarget | undefined): boolean {
+  return a?.tag === b?.tag && a?.informed === b?.informed
+}
 
-function buildStore(): BuiltStore {
-  // The signal tracks the dictionary as well as the tag. A tag alone misses the
-  // case where the locale is known before its dictionary is: the
-  // `__ritualLocale__` seam (or any boot that applies a tag ahead of its fetch)
-  // renders the first paint from the English fallback, and when the dictionary
-  // lands the tag is unchanged — so a tag-only signal's equality check would
-  // swallow the update and leave that first paint English for good.
-  //
-  // Latest-valued: `registerLocaleSource`'s contract is that `t()` and the
-  // formatters follow the locale as soon as it is set, including in the same
-  // handler that set it, before the update flushes.
-  const [rendered, setRendered] = createLatestSignal<RenderedLocale>(renderedLocale(), {
-    equals: sameRendering,
-  })
-  // A plain accessor, never a memo: `currentLocale()` reads it through
-  // `registerLocaleSource`, and the module-level renderers it serves must re-run
-  // on a dictionary-only change too. A memo of the tag would compare equal
-  // across that change and swallow it, which is the very bug this guards.
+/**
+ * Stamp the locale onto the document, matching what the shell's `boot.js` did
+ * before first paint, so a switch leaves no stale `lang` behind for screen
+ * readers, hyphenation, or a right-to-left stylesheet.
+ */
+function applyDocumentLocale(tag: LocaleTag): void {
+  const element = document.documentElement
+  element.lang = tag
+  element.dir = localeDirection(tag)
+}
+
+/**
+ * The app's i18n store, created once in each app's root providers, above the
+ * boot gate.
+ *
+ * The locale resolves, in order, from the `__ritualLocale__` seam, the pick, a
+ * `?locale=` link, the stored choice, the browser's languages and the
+ * deployment's configured `uiLocale`. The text on screen is a rendering of one
+ * resolved locale with its dictionary: it never suspends, keeps the current
+ * language on screen while a dictionary loads, and a later pick supersedes an
+ * earlier one still in flight. One effect applies each landed rendering to the
+ * runtime's plain state, the document and, for a pick, `localStorage`.
+ */
+export function createI18n(inputs: I18nInputs): I18nStore {
+  // Plain, read once: boot facts that never change in a page session.
+  const override = readLocaleOverride()
+  const storedAtBoot = readStoredLocale()
+  const preferred = navigator.languages
+  const bootTag = appliedLocaleTag()
+  const boot: RenderedLocale = {
+    tag: bootTag,
+    dictionary: getDictionary(bootTag),
+    informed: false,
+    pick: undefined,
+  }
+
+  // The pick. A fresh object each time, so the same language picked again asks
+  // for its dictionary again.
+  const [picked, setPicked] = createSignal<LocalePick | undefined>(undefined)
+
+  // What the tiers resolve to. A memo, so a config that is written again with
+  // the same answer (the admin re-reads its config on every navigation) asks
+  // for nothing.
+  const target = createMemo<LocaleTarget | undefined>(
+    () => {
+      const config = inputs.config()
+      const pick = picked()
+      if (config === undefined && pick === undefined) return undefined
+      return {
+        tag: resolveBrowserLocale({
+          override,
+          picked: pick?.tag,
+          query: inputs.query,
+          stored: storedAtBoot,
+          preferred,
+          configured: config?.configured,
+          available: config?.available ?? NO_LOCALES,
+        }),
+        informed: config !== undefined,
+      }
+    },
+    { equals: sameTarget },
+  )
+
+  // The rendering. Never suspends: the loading value answers until a first run
+  // that fetches has landed, and a later run that fetches keeps the last one
+  // readable. A plain function that returns a value or a promise, never
+  // `async`: a language whose dictionary is loaded (English always is) lands in
+  // the same flush, with no flight. The promise never rejects: a dictionary
+  // that cannot be fetched answers English.
+  const rendered = createDeferred<RenderedLocale>(
+    () => {
+      // Read here too: every pick re-runs this, same tag or not.
+      const pick = picked()
+      const wanted = target()
+      if (wanted === undefined) return boot
+      const land = (tag: LocaleTag): RenderedLocale => ({
+        tag,
+        dictionary: getDictionary(tag),
+        informed: wanted.informed,
+        pick,
+      })
+      if (wanted.tag === DEFAULT_LOCALE || getDictionary(wanted.tag) !== undefined) {
+        return land(wanted.tag)
+      }
+      return ensureLocaleLoaded(wanted.tag).then(land)
+    },
+    { loadingValue: boot, equals: sameRendering },
+  )
+
+  // A plain function, never a memo of the tag: a dictionary that arrives for
+  // the tag already in force (the seam) must re-run every reader.
   const locale: Accessor<LocaleTag> = () => rendered().tag
-
-  function setLocale(tag: LocaleTag): void {
-    // The module state is updated *before* the signal, and the signal is
-    // re-seeded from the runtime rather than from `tag`, so the two holders can
-    // never disagree: non-reactive callers (`compareDisplay`, the formatters,
-    // anything outside a component) must never observe a stale locale
-    // mid-render, and the `__ritualLocale__` test seam must keep outranking an
-    // applied value on both paths.
-    applyRuntimeLocale(tag)
-    setRendered(renderedLocale())
+  // The pick until the rendering answers it. Compared as data, not read from
+  // `isPending`, which is false during a source's first load. A pick that
+  // changes nothing still lands a rendering that names it, so the picker's
+  // value is re-applied.
+  const shown: Accessor<LocaleTag> = () => {
+    const pick = picked()
+    return pick !== undefined && rendered().pick !== pick ? pick.tag : locale()
   }
+  const booted = createMemo((prev: boolean = false) => prev || rendered().informed)
 
-  function wire(): void {
-    // Reading `locale()` from inside `currentLocale()` is what makes every
-    // module-level renderer reactive.
-    registerLocaleSource(locale)
-    // A dictionary arriving for the locale already applied re-renders the text
-    // it now translates; one for any other locale changes nothing on screen,
-    // which the equality check absorbs.
-    registerDictionaryListener(() => setRendered(renderedLocale()))
-  }
+  // Reading `locale()` from inside `currentLocale()` is what makes every
+  // module-level renderer reactive.
+  registerLocaleSource(locale)
+  onCleanup(() => registerLocaleSource(null))
 
-  const built: I18nStore = {
+  // The imperative boundary: the runtime's plain state, the document, localStorage.
+  createEffect(
+    () => rendered(),
+    (now) => {
+      // The boot rendering: the shell's own stamp stands. A pick that lands
+      // before the config is known is applied and stored like any other.
+      if (!now.informed && now.pick === undefined) return
+      setRuntimeLocale(now.tag)
+      applyDocumentLocale(now.tag)
+      // What was applied, and only for a pick: a dictionary that could not be
+      // fetched remembers English, so the next load does not retry it.
+      if (now.pick !== undefined) writeStoredLocale(now.tag)
+    },
+  )
+
+  return {
     locale,
-    setLocale,
+    shown,
+    booted,
+    choose: (tag: LocaleTag): void => {
+      setPicked({ tag })
+    },
     t: <K extends MessageKey>(key: K, ...args: TranslateArgs<K>): string =>
       tIn(locale(), key, ...args),
     tDynamic: (key: MessageKey, params?: RenderParams): string => tDynamic(locale(), key, params),
     tSegments: <K extends MessageKey>(key: K, params: MessageParams<K>): MessageSegment[] =>
       tSegmentsIn(locale(), key, params),
   }
-  return { store: built, wire }
 }
+
+/** The app's i18n store, provided at each app's root. */
+export const I18nContext = createContext<I18nStore>()
 
 /**
- * The app-wide i18n store. Seeded from the runtime, so whatever boot resolved
- * (the `__ritualLocale__` test seam, a `?locale=` query, localStorage,
- * `navigator.languages`, the baked default) is already in place on first paint.
- *
- * Idempotent — see {@link store} for why there can only be one.
- */
-export function createI18nStore(): I18nStore {
-  if (store === undefined) {
-    const built = buildStore()
-    store = built.store
-    wireStore = built.wire
-  }
-  wireStore?.()
-  return store
-}
-
-// `null`, not `undefined`: a default-less context throws outside its provider.
-const I18nContext = createContext<I18nStore | null>(null)
-
-/** Props for {@link I18nProvider}. */
-export type I18nProviderProps = {
-  store: I18nStore
-  children: JSX.Element
-}
-
-export function I18nProvider(props: I18nProviderProps): JSX.Element {
-  return <I18nContext value={props.store}>{props.children}</I18nContext>
-}
-
-/**
- * The i18n store.
- *
- * Outside a provider it resolves to the same store {@link createI18nStore}
- * returns rather than throwing. Shared components (`src/ui`, `src/editor`) are
- * mounted by three different app roots and by unit/Playwright fixtures that
- * render a single dialog; throwing there would make "no provider yet" a blank
- * screen rather than untranslated text, which is the wrong failure for a
- * *translation* layer.
+ * The i18n store. Throws outside {@link I18nContext}: both app roots provide it
+ * above everything that renders.
  */
 export function useI18n(): I18nStore {
-  return useContext(I18nContext) ?? createI18nStore()
+  return useContext(I18nContext)
 }
 
 /**
  * The reactive translator. `const t = useT()` at the top of a component, then
- * `t('ui.dialog.cancel')` in JSX — each call reads the locale signal, so the
+ * `t('ui.dialog.cancel')` in JSX — each call reads the locale, so the
  * text updates when the language changes.
  */
 export function useT(): I18nStore['t'] {

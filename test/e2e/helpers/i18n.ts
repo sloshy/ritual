@@ -5,9 +5,9 @@ import { pseudoLocalize } from '../../../scripts/generate-locales'
 import { en, type MessageKey } from '../../../src/i18n/messages/en'
 import { enMeta } from '../../../src/i18n/messages/en.meta'
 import type { LocaleCatalog, LocaleTag } from '../../../src/i18n/types'
-import type { LocaleOverride } from '../../../src/i18n/runtime'
+import { LOCALE_STORAGE_KEY, type LocaleOverride } from '../../../src/i18n/runtime'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
-import type { AdminLocalesOverride } from '../../../src/admin/site/hooks/useAdminLocale'
+import type { AdminLocalesOverride } from '../../../src/admin/site/admin-locales'
 import { fulfillJson, fulfillJsonRoute } from './fulfill'
 
 /**
@@ -89,6 +89,43 @@ export async function holdPseudoDictionary(page: Page): Promise<() => void> {
     await fulfillJsonRoute(route, pseudoCatalog())
   })
   return release
+}
+
+/** A dictionary route that answers 404, and how often it was asked. */
+export type FailedDictionary = {
+  /** How many requests for the dictionary have arrived so far. */
+  requests: () => number
+}
+
+/**
+ * Answer the pseudo-locale's dictionary with a 404, counting the requests.
+ * Registered last, it wins over any earlier handler for the same file.
+ */
+export async function failPseudoDictionary(page: Page): Promise<FailedDictionary> {
+  let requests = 0
+  await page.route(`**/locales/${PSEUDO_LOCALE}.json`, (route) => {
+    requests += 1
+    return route.fulfill({ status: 404, body: 'missing' })
+  })
+  return { requests: () => requests }
+}
+
+/** The language stored under the key the shell's `boot.js` reads, or null when none is. */
+export function storedLocale(page: Page): Promise<string | null> {
+  return page.evaluate((key) => localStorage.getItem(key), LOCALE_STORAGE_KEY)
+}
+
+/**
+ * Store `tag` as the remembered language before every document load, as a
+ * pick in an earlier visit would have. Call it before the page navigates.
+ */
+export async function rememberLocale(page: Page, tag: string): Promise<void> {
+  await page.addInitScript(
+    ([key, value]) => {
+      localStorage.setItem(key, value)
+    },
+    [LOCALE_STORAGE_KEY, tag] as const,
+  )
 }
 
 /** The header's language `<select>`. Hidden entirely when one locale ships. */

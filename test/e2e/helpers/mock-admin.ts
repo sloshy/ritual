@@ -318,6 +318,58 @@ export async function mockConfigApi(
   await fulfillJson(page, '**/api/config', { success: true, config }, { method: 'PUT' })
 }
 
+/** Controls for the config {@link serveConfigApi} serves. */
+export type ServedConfig = {
+  /** Merge `overrides` into the stored config, as an edit made outside the admin would. */
+  set: (overrides: Partial<RitualConfig>) => void
+  /** How many `GET /api/config` reads have arrived so far. */
+  reads: () => number
+}
+
+/** The top-level keys a PUT clears when it sends them empty, as the real route does. */
+const CLEARED_WHEN_EMPTY = ['defaultPriceSource', 'cacheFeedUrl', 'cacheDir'] as const
+
+/**
+ * Serve `/api/config` from one stored config the test controls, starting from
+ * {@link MOCK_CONFIG} with `overrides`: a read answers it, and a save merges
+ * its body over it as `src/admin/api/config.ts` does (`admin` merged deep, an
+ * empty `defaultPriceSource` / `cacheFeedUrl` / `cacheDir` removed), so the
+ * save's re-read answers what was saved. Install it before the first navigation.
+ */
+export async function serveConfigApi(
+  page: Page,
+  overrides: Partial<RitualConfig> = {},
+): Promise<ServedConfig> {
+  let config: RitualConfig = { ...MOCK_CONFIG, ...overrides }
+  let reads = 0
+  await page.route('**/api/config', async (route) => {
+    const method = route.request().method()
+    if (method === 'GET') reads += 1
+    else if (method === 'PUT') {
+      const body = route.request().postDataJSON() as Partial<RitualConfig>
+      const merged: RitualConfig = {
+        ...config,
+        ...body,
+        admin: body.admin ? { ...config.admin, ...body.admin } : config.admin,
+      }
+      for (const key of CLEARED_WHEN_EMPTY) {
+        if (body[key] === '') delete merged[key]
+      }
+      config = merged
+    } else {
+      await route.fallback()
+      return
+    }
+    await fulfillJsonRoute(route, { success: true, config })
+  })
+  return {
+    set: (next) => {
+      config = { ...config, ...next }
+    },
+    reads: () => reads,
+  }
+}
+
 /**
  * The synthetic backend {@link mockListManagerApi} serves and mutates: the
  * three list indexes (keyed as their GET bodies key them) and the config's

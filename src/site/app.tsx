@@ -40,7 +40,6 @@ import { routeIdentity, useRouting } from './useRouting'
 import { SiteDataContext, useSiteRevalidation } from './site-data'
 import { SiteBackendContext } from './site-backend'
 import { SiteBoot } from './SiteBoot'
-import { useSiteLocale } from './site-locale'
 import { CollectionRoute, DeckRoute, WantedRoute } from './list-routes'
 import { LoadBoundary } from '../ui/LoadBoundary'
 import { TradeBoardContext } from './trade-store'
@@ -84,7 +83,6 @@ import { tIn } from '../i18n/t'
 import { appliedLocaleTag } from '../i18n/runtime'
 import { SiteConfigProviders, SiteProviders } from './providers'
 import { registerSiteMessages } from '../i18n/register/site'
-import type { LocaleTag } from '../i18n/types'
 import { useMobileLayout } from '../ui/useMediaQuery'
 import { useHeaderFit } from './useHeaderFit'
 import { activeCurrency, offeredPriceSources } from '../list-view/price-view'
@@ -96,13 +94,13 @@ import { useHideOnScroll } from './useHideOnScroll'
 registerSiteMessages()
 
 function App() {
-  const { t } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const prompts = useContext(PromptHostContext)
   const { route, visible } = useRouting()
   const site = useContext(SiteDataContext)
   const backend = useContext(SiteBackendContext)
   const tradeBoard = useContext(TradeBoardContext)
-  const { uiLocale, switchLocale } = useSiteLocale()
 
   // The transient dialogs below reset whenever the *view* changes.
   //
@@ -131,14 +129,6 @@ function App() {
   // language, edit, and theme controls. Deliberately not reset on navigation — it's a display preference for
   // the session, not a transient dialog.
   const [headerUtilityOpen, setHeaderUtilityOpen] = createSignal(false)
-
-  // Switching the UI language loads the target dictionary before it takes
-  // effect, so the switch is fire-and-forget from the control's point of view:
-  // `switchLocale` resolves to whatever was actually applied (English, if the
-  // fetch failed) and updates the signals the header reads.
-  const changeLocale = (tag: LocaleTag) => {
-    void switchLocale(tag)
-  }
 
   // Site-wide edit mode: a single toggle that persists across navigation. While
   // on, the list in view (if any) is shown in its editor, and moving to another
@@ -418,7 +408,7 @@ function App() {
     header: () => headerRef,
     enabled: () => !mobileLayout(),
     invalidate: () => [
-      uiLocale(),
+      i18n.locale(),
       editMode(),
       offeredPriceSources().length,
       site.availableLocales().length,
@@ -528,9 +518,9 @@ function App() {
           <Show when={!utilitiesFolded()}>
             <PriceStoreSelect />
             <LanguageSwitcher
-              locale={uiLocale()}
+              locale={i18n.shown()}
               available={site.availableLocales()}
-              onChange={changeLocale}
+              onChange={i18n.choose}
             />
             <EditModeButton
               editMode={editMode()}
@@ -582,9 +572,9 @@ function App() {
           <div class="site-header-utility">
             <PriceStoreSelect />
             <LanguageSwitcher
-              locale={uiLocale()}
+              locale={i18n.shown()}
               available={site.availableLocales()}
-              onChange={changeLocale}
+              onChange={i18n.choose}
             />
             <EditModeButton
               editMode={editMode()}

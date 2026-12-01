@@ -3,7 +3,7 @@ import { useContext, type ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../list-view/useCardSelection'
 import { inertNavigationGuard, NavigationGuardContext } from '../editor/navigation-guard'
 import { createSessionCache, SessionCacheContext } from '../list-view/session-cache'
-import { createI18nStore, I18nProvider } from '../ui/i18n'
+import { createI18n, I18nContext } from '../ui/i18n'
 import { createPromptHost, PromptHostContext } from '../ui/prompt-host'
 import { MOVE_PROMPT } from '../list-view/move-prompt'
 import { PRINTING_PROMPT } from '../list-view/printing-prompt'
@@ -14,6 +14,7 @@ import { EditChromeProvider } from './editor/edit-chrome'
 import { syncFaviconToTheme } from './useFavicon'
 import { createThemeStore, ThemeContext } from './useTheme'
 import { createSiteData, SiteDataContext } from './site-data'
+import { localeFromHashQuery } from './site-index'
 import { SiteBackendContext } from './site-backend'
 import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
 import { createSiteSession, SiteSessionContext } from './site-session'
@@ -30,14 +31,14 @@ import { createTradeBoard, TradeBoardContext } from './trade-store'
  * the tags and categories dialogs.
  *
  * The i18n store wraps everything that renders, the theme store included:
- * `useT()` reads its locale signal on every call, so a language switch
- * re-renders the whole tree rather than only the components that happen to
- * remount.
+ * `useT()` reads its locale on every call, so a language switch re-renders the
+ * whole tree rather than only the components that happen to remount. It is
+ * handed the locale config of the index the site boots with, plain state the
+ * site data writes when that index loads, and the link's `?locale=`, read once.
  */
 export function SiteProviders(props: ParentProps): JSX.Element {
   const theme = createThemeStore()
   syncFaviconToTheme(theme)
-  const i18nStore = createI18nStore()
   const prompts = createPromptHost([
     MOVE_PROMPT,
     PRINTING_PROMPT,
@@ -48,12 +49,16 @@ export function SiteProviders(props: ParentProps): JSX.Element {
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
   const tradeBoard = createTradeBoard(prompts)
-  const site = createSiteData({ publishLocale: i18nStore.setLocale })
+  const site = createSiteData()
+  const i18n = createI18n({
+    config: site.bootLocales,
+    query: localeFromHashQuery(window.location.hash),
+  })
   const shares = createListShareCache(createPublicListShareSource(site.backend.connection))
   return (
     <SiteDataContext value={site}>
       <SiteBackendContext value={site.backend}>
-        <I18nProvider store={i18nStore}>
+        <I18nContext value={i18n}>
           <ThemeContext value={theme}>
             <PromptHostContext value={prompts}>
               <NavigationGuardContext value={inertNavigationGuard}>
@@ -69,7 +74,7 @@ export function SiteProviders(props: ParentProps): JSX.Element {
               </NavigationGuardContext>
             </PromptHostContext>
           </ThemeContext>
-        </I18nProvider>
+        </I18nContext>
       </SiteBackendContext>
     </SiteDataContext>
   )

@@ -2,6 +2,8 @@ import { test, expect } from '../helpers/test'
 import { failFirst } from '../helpers/fail-first'
 import { holdRoute } from '../helpers/hold'
 import { mockPublicSiteForQuickSwitch } from '../helpers/mock-public-site'
+import { fulfillJson } from '../helpers/fulfill'
+import { expectPseudo, PSEUDO_LOCALE, pseudoCatalog, rememberLocale } from '../helpers/i18n'
 
 /**
  * What the public site shows while a load is out and when one fails: the boot
@@ -103,6 +105,31 @@ test.describe('Load errors', () => {
 
     retry.release()
     await expect(page.locator('h1')).toContainText('My Decks')
+    expect(index.reads()).toBe(2)
+  })
+
+  test('a site whose index fails with a remembered language says so, and Try again boots in it', async ({
+    page,
+  }) => {
+    await rememberLocale(page, PSEUDO_LOCALE)
+    await fulfillJson(page, `**/locales/${PSEUDO_LOCALE}.json`, pseudoCatalog())
+    const index = await failFirst(page, '**/index.json')
+
+    await page.goto('/')
+    // The failure frame appearing, and Try again booting the app below, is
+    // what shows the failed index did not halt the app: the i18n store above
+    // the boot boundary reads nothing the failed load could throw into.
+    const failure = page.locator('.load-failed')
+    await expect(failure).toContainText('Failed to load the site.')
+    // Worded in English: the remembered language's dictionary is asked for
+    // once the index has said what the site speaks.
+    const nav = page.locator('.site-nav-link').first()
+    await expect(nav).toHaveText('Decks')
+
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.locator('.quick-switch-trigger')).toBeVisible()
+    await expectPseudo(nav, true)
+    await expectPseudo(page.locator('h1'), true)
     expect(index.reads()).toBe(2)
   })
 })

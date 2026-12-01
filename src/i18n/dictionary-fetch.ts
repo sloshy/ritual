@@ -82,45 +82,8 @@ export async function ensureLocaleLoaded(
     if (isAbortError(error)) return DEFAULT_LOCALE
     return warn(error)
   }
-  // Outside the `try`: registering re-renders whatever the dictionary now
-  // translates, and a throw from that render is not a dictionary that failed to
-  // load — reporting it as one would also make the caller apply English.
+  // Outside the `try`, so that a failure to register it is not reported as a
+  // dictionary that failed to load.
   loadDictionary(tag, catalog)
   return tag
-}
-
-/**
- * Apply a locale whose dictionary has been made renderable — set the runtime,
- * the document and whatever signal mirrors it. Supplied by each SPA.
- */
-export type ApplyLocale = (usable: LocaleTag) => void
-
-/**
- * Load a locale's dictionary, then apply it — unless a later call has started
- * since, or `signal` was aborted while the fetch was in flight. Resolves with
- * the locale applied (English when the dictionary could not be fetched), or
- * `undefined` when the call was superseded or cancelled and applied nothing.
- */
-export type LocaleApplier = (tag: LocaleTag, signal?: AbortSignal) => Promise<LocaleTag | undefined>
-
-/**
- * A latest-wins {@link LocaleApplier} around `apply`.
- *
- * Two switches in quick succession (or the boot's resolution racing a switch)
- * each await a fetch, and fetches settle in any order: without a guard, a slow
- * dictionary for the language the reader picked *first* lands last and
- * overrules the one they picked second. Each call takes a monotonic token and
- * applies only if it is still the newest when its fetch settles; an aborted
- * call (a disposed boot) applies nothing either, so it cannot stamp English
- * over the page after the fact.
- */
-export function createLocaleApplier(apply: ApplyLocale): LocaleApplier {
-  let latest = 0
-  return async (tag, signal) => {
-    const token = ++latest
-    const usable = await ensureLocaleLoaded(tag, signal ? { signal } : undefined)
-    if (token !== latest || signal?.aborted === true) return undefined
-    apply(usable)
-    return usable
-  }
 }

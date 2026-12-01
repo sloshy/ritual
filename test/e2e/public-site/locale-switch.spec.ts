@@ -2,24 +2,29 @@ import { test, expect } from '../helpers/test'
 import type { Page } from '@playwright/test'
 import { LOCALE_STORAGE_KEY } from '../../../src/i18n/runtime'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { settleLayout } from '../helpers/header'
 import { filterRow, openFilterMenu } from '../helpers/filter-menu'
 import {
   expectNotReloaded,
   expectPseudo,
+  failPseudoDictionary,
   holdPseudoDictionary,
   languageSelect,
   markPage,
   pseudoCatalog,
   pseudoString,
   PSEUDO_LOCALE,
+  PSEUDO_TEXT,
   pickLanguage,
+  rememberLocale,
   revealLanguageSelect,
   setLocale,
+  storedLocale,
 } from '../helpers/i18n'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { MALFORMED_MOVE_BUNDLE, MALFORMED_MOVE_ENGLISH } from '../../helpers/change-problem'
-import type { LocaleTag } from '../../../src/i18n/types'
+import type { LocaleCatalog, LocaleTag } from '../../../src/i18n/types'
 import {
   makeCollectionSummary,
   makeDeckDetail,
@@ -97,6 +102,35 @@ function chromeTexts(page: Page) {
     // A tile's copy-count badge (the fixture's one two-copy card).
     qtyBadge: page.locator('.card-item[data-name="golgari lord"] .qty-badge'),
   }
+}
+
+/** A third language for the specs that need two to race; its dictionary relabels the first nav link only. */
+const SECOND_LOCALE: LocaleTag = localeTag('de')
+const SECOND_NAV = 'Stapel'
+const SECOND_CATALOG = { 'domain.nav.decks': SECOND_NAV } satisfies LocaleCatalog
+
+/** The `window` property the document-stamp test fills with every `lang` the document is given. */
+type LangStamps = { __langStamps__?: string[] }
+
+/** The `window` property {@link recordLocaleWrites} fills. */
+type LocaleWrites = { __localeWrites__?: string[] }
+
+/**
+ * Record every value the page writes under the remembered-locale key, in
+ * order, from the first document load on. Call it before the page navigates;
+ * the returned function reads the record.
+ */
+async function recordLocaleWrites(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript((key) => {
+    const writes: string[] = []
+    ;(window as unknown as LocaleWrites).__localeWrites__ = writes
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name: string, value: string): void {
+      if (name === key) writes.push(value)
+      setItem.call(this, name, value)
+    }
+  }, LOCALE_STORAGE_KEY)
+  return () => page.evaluate(() => (window as unknown as LocaleWrites).__localeWrites__ ?? [])
 }
 
 test.describe('public site language switch', () => {
@@ -364,9 +398,7 @@ test.describe('public site language switch', () => {
 
     await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), LOCALE_STORAGE_KEY))
-      .toBe(PSEUDO_LOCALE)
+    await expect.poll(() => storedLocale(page)).toBe(PSEUDO_LOCALE)
   })
 
   test('survives navigation within the SPA', async ({ page }) => {
@@ -390,16 +422,8 @@ test.describe('public site language switch', () => {
   test('a remembered locale whose dictionary cannot be fetched boots in English', async ({
     page,
   }) => {
-    await page.addInitScript(
-      ([key, tag]) => {
-        localStorage.setItem(key, tag)
-      },
-      [LOCALE_STORAGE_KEY, PSEUDO_LOCALE] as const,
-    )
-    // Registered last, so it answers before the bilingual mock's dictionary.
-    await page.route(`**/locales/${PSEUDO_LOCALE}.json`, (route) =>
-      route.fulfill({ status: 404, body: 'missing' }),
-    )
+    await rememberLocale(page, PSEUDO_LOCALE)
+    await failPseudoDictionary(page)
 
     await page.goto(DECK_HASH)
     await page.waitForSelector('[data-view]', { timeout: 15_000 })
@@ -407,10 +431,39 @@ test.describe('public site language switch', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   })
 
+  test('a remembered locale keeps the shell’s document stamp while its dictionary loads', async ({
+    page,
+  }) => {
+    await rememberLocale(page, PSEUDO_LOCALE)
+    const held = await holdRoute(page, `**/locales/${PSEUDO_LOCALE}.json`)
+    // Every `lang` the document is given from the first paint on, so a stamp
+    // that is overwritten again before an assertion runs is still seen.
+    await page.addInitScript(() => {
+      const seen: string[] = []
+      ;(window as unknown as LangStamps).__langStamps__ = seen
+      new MutationObserver(() => seen.push(document.documentElement.lang)).observe(document, {
+        attributes: true,
+        attributeFilter: ['lang'],
+        subtree: true,
+      })
+    })
+
+    await page.goto(DECK_HASH)
+    await held.arrived
+    // The boot rendering (no config, no dictionary) is not stamped: the
+    // shell's stamp of the remembered locale stands.
+    await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+
+    held.release()
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    await expectPseudo(chromeTexts(page).nav, true)
+    const stamps = await page.evaluate(() => (window as unknown as LangStamps).__langStamps__)
+    expect(stamps).not.toContain('en')
+    await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+  })
+
   test('?locale= in the hash query outranks the remembered choice', async ({ page }) => {
-    await page.addInitScript((key) => {
-      localStorage.setItem(key, 'en')
-    }, LOCALE_STORAGE_KEY)
+    await rememberLocale(page, 'en')
 
     await page.goto(`${DECK_HASH}?locale=${PSEUDO_LOCALE}`)
     await page.waitForSelector('[data-view]', { timeout: 15_000 })
@@ -444,6 +497,135 @@ test.describe('public site language switch', () => {
     await expectPseudo(chrome.toolbarLabel, true)
     await expectPseudo(chrome.scryfallLink, true)
     await expectNotReloaded(page)
+  })
+
+  test('a dictionary that cannot be loaded leaves the page, the picker and the stored choice in English', async ({
+    page,
+  }) => {
+    await failPseudoDictionary(page)
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+
+    await expect.poll(() => storedLocale(page)).toBe('en')
+    // The picker follows the page back to English: it does not keep naming
+    // the language that failed.
+    await expect(languageSelect(page)).toHaveValue('en')
+    await expect(chromeTexts(page).nav).toHaveText('Decks')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  })
+
+  test('two quick picks end on the second, whichever dictionary lands last', async ({ page }) => {
+    await mockBilingualSite(page, [localeTag('en'), PSEUDO_LOCALE, SECOND_LOCALE])
+    await fulfillJson(page, `**/locales/${SECOND_LOCALE}.json`, SECOND_CATALOG)
+    const first = await holdRoute(page, `**/locales/${PSEUDO_LOCALE}.json`)
+    const writes = await recordLocaleWrites(page)
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    const nav = chromeTexts(page).nav
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await first.arrived
+    await pickLanguage(page, SECOND_LOCALE)
+
+    await expect(nav).toHaveText(SECOND_NAV)
+    await expect.poll(() => storedLocale(page)).toBe(SECOND_LOCALE)
+
+    // The superseded pick's dictionary arrives after the second has landed.
+    const landed = page.waitForResponse(`**/locales/${PSEUDO_LOCALE}.json`)
+    first.release()
+    await (await landed).finished()
+
+    // Picking it again uses the dictionary the superseded run fetched: the
+    // page relabels with no second request.
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await expectPseudo(nav, true)
+    expect(first.requests()).toBe(1)
+    // The superseded pick never landed: nothing stored it in between.
+    expect(await writes()).toEqual([SECOND_LOCALE, PSEUDO_LOCALE])
+  })
+
+  test('picking a language again after its dictionary failed asks for it again', async ({
+    page,
+  }) => {
+    const dictionary = await failPseudoDictionary(page)
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await expect.poll(() => dictionary.requests()).toBe(1)
+    await expect(languageSelect(page)).toHaveValue('en')
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await expect.poll(() => dictionary.requests()).toBe(2)
+    await expect(languageSelect(page)).toHaveValue('en')
+  })
+
+  test('a page opened while a picked dictionary loads renders in the language in force, then relabels', async ({
+    page,
+  }) => {
+    const held = await holdRoute(page, `**/locales/${PSEUDO_LOCALE}.json`)
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    await markPage(page)
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await held.arrived
+    await page.evaluate(() => {
+      window.location.hash = '#/collections'
+    })
+
+    // The collections index is built at once, in English: the switch holds nothing.
+    await expect(page).toHaveURL(/#\/collections$/)
+    const title = page.locator('h1.section-title')
+    await expect(title).toHaveText('My Collections')
+
+    held.release()
+    await expectPseudo(title, true)
+    await expectPseudo(chromeTexts(page).nav, true)
+    await expectNotReloaded(page)
+  })
+
+  test('the picker keeps the page’s language when a live index re-ask changes the offered locales', async ({
+    page,
+  }) => {
+    // A live (same-origin) backend, so a re-ask writes the index it answers.
+    let offered: LocaleTag[] = [localeTag('en'), PSEUDO_LOCALE]
+    await fulfillJson(page, '**/index.json', () =>
+      makeSiteIndex({
+        decks: [makeDeckSummary({ slug: DECK_SLUG, name: 'Test Filter Deck', cardCount: 6 })],
+        priceSources: ['tcgplayer', 'cardmarket'],
+        availableLocales: offered,
+        apiBaseUrl: '',
+      }),
+    )
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await expectPseudo(chromeTexts(page).nav, true)
+
+    offered = [localeTag('en'), PSEUDO_LOCALE, SECOND_LOCALE]
+    const reask = page.waitForResponse((response) => response.url().endsWith('/index.json'))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await reask).finished()
+
+    await expect(languageSelect(page).locator('option')).toHaveCount(3)
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
+    await expectPseudo(chromeTexts(page).nav, true)
+  })
+
+  test('a link with ?locale= can be switched away from', async ({ page }) => {
+    await page.goto(`${DECK_HASH}?locale=${PSEUDO_LOCALE}`)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+    const label = chromeTexts(page).toolbarLabel
+    await expectPseudo(label, true)
+
+    await pickLanguage(page, localeTag('en'))
+
+    await expect(label).toHaveText('Group:')
+    await expect(languageSelect(page)).toHaveValue('en')
+    await expect.poll(() => storedLocale(page)).toBe('en')
   })
 
   test('hides itself when the site ships a single locale', async ({ page }) => {
@@ -565,5 +747,63 @@ test.describe('public site language switch — the trade board', () => {
     await expectPseudo(tag, true)
     await expect(row.locator('.trade-row-name-text')).toContainText('Mana Crypt')
     await expectNotReloaded(page)
+  })
+})
+
+test.describe('public site language switch — the configured language', () => {
+  // A browser asking for no language the site ships, so the index's own
+  // `uiLocale` is the tier that decides.
+  test.use({ locale: 'fr-FR' })
+
+  test('the site boots in the index’s uiLocale without remembering it', async ({ page }) => {
+    await mockPublicSiteDeckForFilters(page)
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        decks: [makeDeckSummary({ slug: DECK_SLUG, name: 'Test Filter Deck', cardCount: 6 })],
+        availableLocales: [localeTag('en'), PSEUDO_LOCALE],
+        uiLocale: PSEUDO_LOCALE,
+      }),
+    )
+    await fulfillJson(page, `**/locales/${PSEUDO_LOCALE}.json`, pseudoCatalog())
+
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+
+    await expectPseudo(chromeTexts(page).nav, true)
+    await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+    await revealLanguageSelect(page)
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
+    // The configured default is not a choice: nothing is stored for it.
+    expect(await storedLocale(page)).toBeNull()
+  })
+})
+
+test.describe('public site language switch — a picker built while a dictionary loads', () => {
+  // Phone width: the picker lives in the ⚙ row, which is built each time it opens.
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('names the pick, then the language it lands in', async ({ page }) => {
+    await mockBilingualSite(page)
+    const held = await holdRoute(page, `**/locales/${PSEUDO_LOCALE}.json`)
+    await page.goto(DECK_HASH)
+    await page.waitForSelector('[data-view]', { timeout: 15_000 })
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await held.arrived
+    // Close the ⚙ row and open it again: a new picker is built during the flight.
+    const toggle = page.locator('.header-utility-toggle')
+    await toggle.click()
+    await expect(languageSelect(page)).toHaveCount(0)
+    await toggle.click()
+
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
+    // The page itself is still in English (the ⚙ toggle's own label).
+    await expect(toggle).not.toHaveAttribute('aria-label', PSEUDO_TEXT)
+
+    held.release()
+    await expect(toggle).toHaveAttribute('aria-label', PSEUDO_TEXT)
+    await expect(languageSelect(page)).toHaveValue(PSEUDO_LOCALE)
   })
 })
