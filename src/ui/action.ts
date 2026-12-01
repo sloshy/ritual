@@ -1,8 +1,9 @@
 import { refresh, until, type Refreshable } from 'solid-js'
 
 /** A typed `yield` for actions: `const saved = yield* call(api.save(draft))`. */
-export function* call<T>(promise: Promise<T>): Generator<Promise<T>, T, T> {
-  return yield promise
+export function* call<T>(promise: Promise<T>): Generator<Promise<T>, T, unknown> {
+  // The action runner resumes the generator with what the yielded promise resolved to.
+  return (yield promise) as T
 }
 
 /** Anything `refresh` accepts. */

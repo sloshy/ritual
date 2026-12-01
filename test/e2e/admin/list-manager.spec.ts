@@ -1,228 +1,111 @@
 import { test, expect } from '../helpers/test'
-import { type Page, type Route } from '@playwright/test'
+import { type Locator, type Page, type Request } from '@playwright/test'
 import { DECK_FORMAT_KEYS } from '../../../src/list/deck-format'
+import { apiMessage } from '../../../src/api/result'
+import type { ConfigPatch } from '../../../src/admin/site/api'
+import type { DeckCreateRequest } from '../../../src/admin/api/deck-create'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
+import { failFirst } from '../helpers/fail-first'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
-import { MOCK_CONFIG } from '../helpers/mock-admin'
-import type { ConfigResponse } from '../../../src/admin/api/config'
-import type { ListDeleteResponse, ListRenameResponse } from '../../../src/admin/api/list-lifecycle'
+import { holdRoute } from '../helpers/hold'
+import {
+  freshListManagerState,
+  mockListManagerApi,
+  type ListManagerState,
+} from '../helpers/mock-admin'
 
-type ListItem = { slug: string; name: string }
-
-type ManagerState = {
-  decks: ListItem[]
-  collections: ListItem[]
-  wantedLists: ListItem[]
+/** A list-type tab of the page, by its label ("Decks", "Collections", "Wanted Lists"). */
+function tab(page: Page, name: string): Locator {
+  return page.locator(`.list-type-tab:has-text("${name}")`)
 }
 
-type SiteState = {
-  includeDecks: string[]
-  includeCollections: string[]
-  includeWantedLists: string[]
-  excludeDecks: string[]
-  excludeCollections: string[]
-  excludeWantedLists: string[]
+/** The same tab, matched only while it is the active one. */
+function activeTab(page: Page, name: string): Locator {
+  return page.locator(`.list-type-tab[data-active="true"]:has-text("${name}")`)
 }
 
-type ConfigPutBody = { site?: Partial<SiteState> }
+/** The row of the list named `name`. */
+function row(page: Page, name: string): Locator {
+  return page.locator(`.deck-list-item:has-text("${name}")`)
+}
 
-function freshSite(): SiteState {
+/** A request's JSON body. */
+function bodyOf<T>(request: Request): T {
+  return JSON.parse(request.postData() ?? '{}') as T
+}
+
+/** The next `PUT /api/config` the page sends. */
+function nextConfigPut(page: Page): Promise<Request> {
+  return page.waitForRequest((req) => req.url().includes('/api/config') && req.method() === 'PUT')
+}
+
+/** Fails every GET to `url` with a 500 while it is on; `stop()` lets them through. */
+type FailWhile = { stop: () => void }
+
+async function failWhile(page: Page, url: string): Promise<FailWhile> {
+  let failing = true
+  await page.route(url, async (route) => {
+    if (!failing || route.request().method() !== 'GET') return route.fallback()
+    await fulfillJsonRoute(route, { success: false }, 500)
+  })
   return {
-    includeDecks: ['*'],
-    includeCollections: ['*'],
-    includeWantedLists: ['*'],
-    excludeDecks: [],
-    excludeCollections: [],
-    excludeWantedLists: [],
-  }
-}
-
-/**
- * Mock the config API the visibility toggles read and write. The PUT replaces the
- * whole `site` object (matching the real merge), so the toggle round-trips through
- * synthetic state rather than touching the real ritual.config.json.
- */
-async function installConfigMock(page: Page, site: SiteState): Promise<void> {
-  // Typed as the real response over the shared mock config, so a field the
-  // real server always sends cannot go missing here unnoticed.
-  const config = (): ConfigResponse => ({ success: true, config: { ...MOCK_CONFIG, site } })
-  await page.route('**/api/config', async (route) => {
-    const method = route.request().method()
-    if (method === 'GET') {
-      await fulfillJsonRoute(route, config())
-      return
-    }
-    if (method === 'PUT') {
-      const body = JSON.parse(route.request().postData() ?? '{}') as ConfigPutBody
-      if (body.site) Object.assign(site, body.site)
-      await fulfillJsonRoute(route, config())
-      return
-    }
-    await route.fallback()
-  })
-}
-
-/** The list type each mock collection holds, as the API names it. */
-const LIST_TYPE_OF = {
-  decks: 'deck',
-  collections: 'collection',
-  wantedLists: 'wanted',
-} as const satisfies Record<keyof ManagerState, string>
-
-/**
- * Stateful mock for the list-manager backend. Routes for all three
- * categories share the same handler shape so the manager UI can be
- * exercised end-to-end without touching real files.
- */
-async function installManagerMocks(page: Page, state: ManagerState): Promise<void> {
-  const GET = { method: 'GET' } as const
-  await fulfillJson(page, '**/api/decks', () => ({ decks: state.decks }), GET)
-  await fulfillJson(page, '**/api/collections', () => ({ collections: state.collections }), GET)
-  await fulfillJson(page, '**/api/wanted', () => ({ wantedLists: state.wantedLists }), GET)
-
-  const handleCreate = async (route: Route, key: keyof ManagerState) => {
-    if (route.request().method() !== 'POST') return route.fallback()
-    const { name } = JSON.parse(route.request().postData() ?? '{}') as { name?: string }
-    const trimmed = (name ?? '').trim()
-    if (!trimmed) {
-      await fulfillJsonRoute(route, { success: false, message: 'name required' }, 400)
-      return
-    }
-    state[key].push({ slug: trimmed, name: trimmed })
-    await fulfillJsonRoute(route, { success: true, message: `Created ${trimmed}`, slug: trimmed })
-  }
-
-  await page.route('**/api/deck/create', (route) => handleCreate(route, 'decks'))
-  await page.route('**/api/collection/create', (route) => handleCreate(route, 'collections'))
-  await page.route('**/api/wanted/create', (route) => handleCreate(route, 'wantedLists'))
-
-  const handleRenameOrDelete = async (route: Route, key: keyof ManagerState, slug: string) => {
-    const method = route.request().method()
-    if (method === 'POST') {
-      const { newName } = JSON.parse(route.request().postData() ?? '{}') as { newName?: string }
-      const trimmed = (newName ?? '').trim()
-      const idx = state[key].findIndex((it) => it.slug === slug)
-      if (idx === -1) {
-        await fulfillJsonRoute(route, { success: false, message: 'not found' }, 404)
-        return
-      }
-      state[key][idx] = { slug: trimmed, name: trimmed }
-      const listType = LIST_TYPE_OF[key]
-      await fulfillJsonRoute(route, {
-        success: true,
-        message: `Renamed ${listType} to '${trimmed}'`,
-        messageKey: 'admin.api.list.renamed',
-        messageParams: { listType, name: trimmed },
-        listType,
-        slug: trimmed,
-        name: trimmed,
-        oldSlug: slug,
-        newFilePath: `/workspace/${trimmed}.md`,
-        oldFilePath: `/workspace/${slug}.md`,
-        warnings: [],
-      } satisfies ListRenameResponse)
-      return
-    }
-    if (method === 'DELETE') {
-      const idx = state[key].findIndex((it) => it.slug === slug)
-      const name = state[key][idx]?.name ?? slug
-      if (idx !== -1) state[key].splice(idx, 1)
-      // Shaped like the real handler's response, whose message names the
-      // trash folder the files moved to.
-      const listType = LIST_TYPE_OF[key]
-      const trash = `.trash/2026-10-05T14-03-22Z-${listType}-${slug}`
-      await fulfillJsonRoute(route, {
-        success: true,
-        message: `Deleted ${listType} '${name}'; its files are in ${trash}`,
-        messageKey: 'admin.api.list.deleted',
-        messageParams: { listType, name, trash },
-        listType,
-        slug,
-        name,
-        deletedFiles: [],
-        trashDir: `/workspace/${trash}`,
-      } satisfies ListDeleteResponse)
-      return
-    }
-    await route.fallback()
-  }
-
-  await page.route('**/api/deck/*/rename', (route) => {
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    return handleRenameOrDelete(route, 'decks', slug)
-  })
-  await page.route('**/api/collection/*/rename', (route) => {
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    return handleRenameOrDelete(route, 'collections', slug)
-  })
-  await page.route('**/api/wanted/*/rename', (route) => {
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    return handleRenameOrDelete(route, 'wantedLists', slug)
-  })
-
-  // DELETE handlers route on the bare item URL — must avoid clashing with
-  // GET handlers used by the editors. We only intercept DELETE.
-  await page.route('**/api/deck/*', async (route) => {
-    if (route.request().method() !== 'DELETE') return route.fallback()
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    await handleRenameOrDelete(route, 'decks', slug)
-  })
-  await page.route('**/api/collection/*', async (route) => {
-    if (route.request().method() !== 'DELETE') return route.fallback()
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    await handleRenameOrDelete(route, 'collections', slug)
-  })
-  await page.route('**/api/wanted/*', async (route) => {
-    if (route.request().method() !== 'DELETE') return route.fallback()
-    const slug = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
-    await handleRenameOrDelete(route, 'wantedLists', slug)
-  })
-}
-
-function freshState(): ManagerState {
-  return {
-    decks: [{ slug: 'Existing Deck', name: 'Existing Deck' }],
-    collections: [{ slug: 'Existing Collection', name: 'Existing Collection' }],
-    wantedLists: [{ slug: 'Existing Wanted', name: 'Existing Wanted' }],
+    stop: () => {
+      failing = false
+    },
   }
 }
 
 test.describe('List Manager', () => {
-  let state: ManagerState
-  let site: SiteState
+  let state: ListManagerState
 
   test.beforeEach(async ({ page }) => {
-    state = freshState()
-    site = freshSite()
-    await installManagerMocks(page, state)
-    await installConfigMock(page, site)
+    state = freshListManagerState()
+    await mockListManagerApi(page, state)
     await gotoAdminDashboard(page)
     await page.locator('.admin-nav-item:has-text("Manage Lists")').click()
     await expect(page.locator('.section-heading')).toContainText('Manage Lists')
   })
 
   test('shows the Decks tab by default and lists existing decks', async ({ page }) => {
-    await expect(page.locator('.list-type-tab[data-active="true"]:has-text("Decks")')).toBeVisible()
-    await expect(page.locator('.deck-list-item:has-text("Existing Deck")')).toBeVisible()
+    await expect(activeTab(page, 'Decks')).toBeVisible()
+    await expect(row(page, 'Existing Deck')).toBeVisible()
   })
 
   test('switching tabs loads each category', async ({ page }) => {
-    await page.locator('.list-type-tab:has-text("Collections")').click()
-    await expect(
-      page.locator('.list-type-tab[data-active="true"]:has-text("Collections")'),
-    ).toBeVisible()
-    await expect(page.locator('.deck-list-item:has-text("Existing Collection")')).toBeVisible()
+    await tab(page, 'Collections').click()
+    await expect(activeTab(page, 'Collections')).toBeVisible()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
 
-    await page.locator('.list-type-tab:has-text("Wanted Lists")').click()
-    await expect(page.locator('.deck-list-item:has-text("Existing Wanted")')).toBeVisible()
+    await tab(page, 'Wanted Lists').click()
+    await expect(row(page, 'Existing Wanted')).toBeVisible()
   })
 
   test('creates a new collection and shows it in the list', async ({ page }) => {
-    await page.locator('.list-type-tab:has-text("Collections")').click()
+    await tab(page, 'Collections').click()
     await page.locator('.btn-primary:has-text("New Collection")').click()
     await page.locator('.form-input').first().fill('Brand New Collection')
     await page.locator('.btn-primary:has-text("Create Collection")').click()
-    await expect(page.locator('.deck-list-item:has-text("Brand New Collection")')).toBeVisible()
+    await expect(row(page, 'Brand New Collection')).toBeVisible()
+  })
+
+  test('a deck is created with its format, a collection without one', async ({ page }) => {
+    await page.locator('.btn-primary:has-text("New Deck")').click()
+    await page.locator('input.form-input').first().fill('Fresh Deck')
+    await page.locator('select.form-input').selectOption('modern')
+    const deckPost = page.waitForRequest('**/api/deck/create')
+    await page.locator('.btn-primary:has-text("Create Deck")').click()
+    expect(bodyOf<DeckCreateRequest>(await deckPost)).toEqual({
+      name: 'Fresh Deck',
+      format: 'modern',
+    })
+    await expect(row(page, 'Fresh Deck')).toBeVisible()
+
+    await tab(page, 'Collections').click()
+    await page.locator('.btn-primary:has-text("New Collection")').click()
+    await page.locator('input.form-input').first().fill('Fresh Binder')
+    const collectionPost = page.waitForRequest('**/api/collection/create')
+    await page.locator('.btn-primary:has-text("Create Collection")').click()
+    expect(bodyOf<DeckCreateRequest>(await collectionPost)).toEqual({ name: 'Fresh Binder' })
   })
 
   test('previews the file name as entered, and blocks a name that cannot be one', async ({
@@ -257,7 +140,7 @@ test.describe('List Manager', () => {
     await expect(page.locator('select.form-input')).toBeVisible()
     await page.locator('.btn-secondary:has-text("Cancel")').click()
 
-    await page.locator('.list-type-tab:has-text("Collections")').click()
+    await tab(page, 'Collections').click()
     await page.locator('.btn-primary:has-text("New Collection")').click()
     await expect(page.locator('select.form-input')).toHaveCount(0)
   })
@@ -275,22 +158,18 @@ test.describe('List Manager', () => {
   })
 
   test('renames a collection', async ({ page }) => {
-    await page.locator('.list-type-tab:has-text("Collections")').click()
-    await page
-      .locator('.deck-list-item:has-text("Existing Collection") .btn:has-text("Rename")')
-      .click()
+    await tab(page, 'Collections').click()
+    await row(page, 'Existing Collection').locator('.btn:has-text("Rename")').click()
     const input = page.locator('.form-input').first()
     await input.fill('Renamed Collection')
     await page.locator('.btn-primary:has-text("Rename")').click()
-    await expect(page.locator('.deck-list-item:has-text("Renamed Collection")')).toBeVisible()
-    await expect(page.locator('.deck-list-item:has-text("Existing Collection")')).toHaveCount(0)
+    await expect(row(page, 'Renamed Collection')).toBeVisible()
+    await expect(row(page, 'Existing Collection')).toHaveCount(0)
   })
 
   test('delete confirmation gates the Delete button', async ({ page }) => {
-    await page.locator('.list-type-tab:has-text("Wanted Lists")').click()
-    await page
-      .locator('.deck-list-item:has-text("Existing Wanted") .btn:has-text("Delete")')
-      .click()
+    await tab(page, 'Wanted Lists').click()
+    await row(page, 'Existing Wanted').locator('.btn:has-text("Delete")').click()
 
     const deleteBtn = page.locator('.btn-delete:has-text("Delete Wanted List")')
     await expect(deleteBtn).toBeDisabled()
@@ -302,43 +181,65 @@ test.describe('List Manager', () => {
     await expect(deleteBtn).toBeEnabled()
 
     await deleteBtn.click()
-    await expect(page.locator('.deck-list-item:has-text("Existing Wanted")')).toHaveCount(0)
+    await expect(row(page, 'Existing Wanted')).toHaveCount(0)
     await expect(page.locator('.alert-success')).toContainText(
       '.trash/2026-10-05T14-03-22Z-wanted-Existing Wanted',
     )
   })
 
   test('hiding a deck adds it to the exclude list and flips the toggle', async ({ page }) => {
-    const item = page.locator('.deck-list-item:has-text("Existing Deck")')
+    const item = row(page, 'Existing Deck')
     const toggle = item.locator('.visibility-toggle input[type="checkbox"]')
     await expect(toggle).toBeChecked()
     await expect(item.locator('.visibility-toggle-label')).toHaveText('Public')
 
-    const putPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
-    )
+    const put = nextConfigPut(page)
     await item.locator('.visibility-toggle').click()
-    const body = JSON.parse((await putPromise).postData() ?? '{}') as ConfigPutBody
-    // Visibility flips exclusively through the exclude list, never the include list.
+    const body = bodyOf<ConfigPatch>(await put)
+    // Visibility flips exclusively through the exclude list, never the include
+    // list, and the PUT carries the whole `site`, deployment settings included.
     expect(body.site?.excludeDecks).toContain('Existing Deck')
     expect(body.site?.includeDecks).toEqual(['*'])
+    expect(body.site?.includeCollections).toEqual(['*'])
+    expect(body.site?.distDir).toBe('./public')
 
     await expect(toggle).not.toBeChecked()
     await expect(item.locator('.visibility-toggle-label')).toHaveText('Hidden')
+    await expect(page.locator('.alert-success')).toHaveText(
+      "'Existing Deck' is now hidden from the public site",
+    )
   })
 
   test('showing a hidden deck removes it from the exclude list', async ({ page }) => {
-    const item = page.locator('.deck-list-item:has-text("Existing Deck")')
+    const item = row(page, 'Existing Deck')
     await item.locator('.visibility-toggle').click()
     await expect(item.locator('.visibility-toggle-label')).toHaveText('Hidden')
 
-    const putPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
-    )
+    const put = nextConfigPut(page)
     await item.locator('.visibility-toggle').click()
-    const body = JSON.parse((await putPromise).postData() ?? '{}') as ConfigPutBody
+    const body = bodyOf<ConfigPatch>(await put)
     expect(body.site?.excludeDecks ?? []).not.toContain('Existing Deck')
     await expect(item.locator('.visibility-toggle-label')).toHaveText('Public')
+  })
+
+  test('two toggles clicked in one frame make one save', async ({ page }) => {
+    let puts = 0
+    page.on('request', (req) => {
+      if (req.url().includes('/api/config') && req.method() === 'PUT') puts += 1
+    })
+    await expect(row(page, 'Second Deck')).toBeVisible()
+    await page.evaluate(() => {
+      const boxes = document.querySelectorAll<HTMLInputElement>('.visibility-toggle input')
+      boxes[0]?.click()
+      boxes[1]?.click()
+    })
+    await expect(page.locator('.alert-success')).toHaveText(
+      "'Existing Deck' is now hidden from the public site",
+    )
+    expect(puts).toBe(1)
+    const second = row(page, 'Second Deck')
+    await expect(second.locator('.visibility-toggle-label')).toHaveText('Public')
+    await expect(second.locator('.visibility-toggle input[type="checkbox"]')).toBeChecked()
   })
 
   test('Edit opens the Edit Lists page on the Decks tab with the deck pre-selected', async ({
@@ -365,13 +266,10 @@ test.describe('List Manager', () => {
       { method: 'GET' },
     )
 
-    await page.locator('.deck-list-item:has-text("Existing Deck") .btn:has-text("Edit")').click()
+    await row(page, 'Existing Deck').locator('.btn:has-text("Edit")').click()
 
     await expect(page.locator('.section-heading')).toContainText('Edit Lists')
-    await expect(page.locator('.list-type-tab:has-text("Decks")')).toHaveAttribute(
-      'data-active',
-      'true',
-    )
+    await expect(tab(page, 'Decks')).toHaveAttribute('data-active', 'true')
     await expect(page.locator('#deck-select')).toHaveValue('Existing Deck')
   })
 
@@ -393,31 +291,254 @@ test.describe('List Manager', () => {
       { method: 'GET' },
     )
 
-    await page.locator('.list-type-tab:has-text("Collections")').click()
-    await page
-      .locator('.deck-list-item:has-text("Existing Collection") .btn:has-text("Edit")')
-      .click()
+    await tab(page, 'Collections').click()
+    await row(page, 'Existing Collection').locator('.btn:has-text("Edit")').click()
 
     await expect(page.locator('.section-heading')).toContainText('Edit Lists')
-    await expect(page.locator('.list-type-tab:has-text("Collections")')).toHaveAttribute(
-      'data-active',
-      'true',
-    )
+    await expect(tab(page, 'Collections')).toHaveAttribute('data-active', 'true')
     await expect(page.locator('#collection-select')).toHaveValue('Existing Collection')
   })
 
   test('hiding a collection writes the collection exclude list, not the deck one', async ({
     page,
   }) => {
-    await page.locator('.list-type-tab:has-text("Collections")').click()
-    const item = page.locator('.deck-list-item:has-text("Existing Collection")')
-    const putPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/config') && req.method() === 'PUT',
-    )
+    await tab(page, 'Collections').click()
+    const item = row(page, 'Existing Collection')
+    const put = nextConfigPut(page)
     await item.locator('.visibility-toggle').click()
-    const body = JSON.parse((await putPromise).postData() ?? '{}') as ConfigPutBody
+    const body = bodyOf<ConfigPatch>(await put)
     expect(body.site?.excludeCollections).toContain('Existing Collection')
     expect(body.site?.excludeDecks).toEqual([])
     await expect(item.locator('.visibility-toggle-label')).toHaveText('Hidden')
+  })
+
+  test('fast tab switching shows the last tab’s lists', async ({ page }) => {
+    const decks = await holdRoute(page, '**/api/decks', { method: 'GET' })
+    await tab(page, 'Collections').click()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    await tab(page, 'Decks').click()
+    await decks.arrived
+    await tab(page, 'Collections').click()
+    await expect(activeTab(page, 'Collections')).toBeVisible()
+
+    // The decks answer lands last, after the page settled on Collections.
+    const answered = page.waitForResponse('**/api/decks')
+    decks.release()
+    await answered
+    // An ordering point after it: a toggle's save round-trips and its outcome
+    // shows, so the decks answer has been handled by the time it does.
+    await row(page, 'Existing Collection').locator('.visibility-toggle').click()
+    await expect(page.locator('.alert-success')).toHaveText(
+      "'Existing Collection' is now hidden from the public site",
+    )
+
+    await expect(activeTab(page, 'Collections')).toBeVisible()
+    await expect(page.locator('.deck-list-item')).toHaveCount(1)
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    await expect(row(page, 'Existing Deck')).toHaveCount(0)
+  })
+
+  test('the tab moves at once and the old rows stay, dimmed, while the next load is held', async ({
+    page,
+  }) => {
+    const collections = await holdRoute(page, '**/api/collections', { method: 'GET' })
+    await tab(page, 'Collections').click()
+    await collections.arrived
+
+    await expect(activeTab(page, 'Collections')).toBeVisible()
+    await expect(row(page, 'Existing Deck')).toBeVisible()
+    await expect(page.locator('.deck-list')).toHaveClass(/is-pending/)
+
+    collections.release()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    await expect(row(page, 'Existing Deck')).toHaveCount(0)
+    await expect(page.locator('.deck-list')).not.toHaveClass(/is-pending/)
+  })
+
+  test('the dimmed rows of the previous tab cannot be acted on', async ({ page }) => {
+    const collections = await holdRoute(page, '**/api/collections', { method: 'GET' })
+    await tab(page, 'Collections').click()
+    await collections.arrived
+
+    const deck = row(page, 'Existing Deck')
+    await expect(deck.locator('.btn:has-text("Rename")')).toBeDisabled()
+    await expect(deck.locator('.btn:has-text("Delete")')).toBeDisabled()
+    await expect(deck.locator('.visibility-toggle input[type="checkbox"]')).toBeDisabled()
+    await expect(page.locator('.deck-manager-actions .btn-primary')).toBeDisabled()
+    // A second tab click during the slow load still works.
+    await expect(tab(page, 'Wanted Lists')).toBeEnabled()
+
+    collections.release()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    await expect(page.locator('.form-container')).toHaveCount(0)
+    await expect(row(page, 'Existing Collection').locator('.btn:has-text("Delete")')).toBeEnabled()
+  })
+
+  test('a tab click closes an open form before the new tab’s lists arrive', async ({ page }) => {
+    await row(page, 'Existing Deck').locator('.btn:has-text("Rename")').click()
+    await expect(page.locator('.form-container')).toBeVisible()
+    const collections = await holdRoute(page, '**/api/collections', { method: 'GET' })
+    await tab(page, 'Collections').click()
+    await collections.arrived
+
+    // While the load is held: the form is gone, the tab has moved, the old rows dim.
+    await expect(page.locator('.form-container')).toHaveCount(0)
+    await expect(activeTab(page, 'Collections')).toBeVisible()
+    await expect(row(page, 'Existing Deck')).toBeVisible()
+    await expect(page.locator('.deck-list')).toHaveClass(/is-pending/)
+
+    collections.release()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    await expect(page.locator('.deck-list')).not.toHaveClass(/is-pending/)
+    await expect(page.locator('.form-container')).toHaveCount(0)
+  })
+
+  test('a failed list load shows the error and Try again recovers', async ({ page }) => {
+    const reads = await failFirst(page, '**/api/wanted')
+    await tab(page, 'Wanted Lists').click()
+
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Failed to load wanted lists')
+    await expect(page.locator('.deck-list')).toHaveCount(0)
+    await expect(tab(page, 'Decks')).toBeEnabled()
+
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveCount(0)
+    await expect(row(page, 'Existing Wanted')).toBeVisible()
+    expect(reads.reads()).toBe(2)
+  })
+
+  test('a failed list load is left behind by switching tab', async ({ page }) => {
+    await failFirst(page, '**/api/wanted')
+    await tab(page, 'Wanted Lists').click()
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Failed to load wanted lists')
+
+    await tab(page, 'Decks').click()
+    await expect(failed).toHaveCount(0)
+    await expect(row(page, 'Existing Deck')).toBeVisible()
+  })
+
+  test('a failed visibility toggle flips back', async ({ page }) => {
+    const put = await holdRoute(page, '**/api/config', {
+      method: 'PUT',
+      respond: (route) =>
+        fulfillJsonRoute(
+          route,
+          { success: false, ...apiMessage('admin.api.config.notString', { key: 'site' }) },
+          400,
+        ),
+    })
+    const item = row(page, 'Existing Deck')
+    const toggle = item.locator('.visibility-toggle input[type="checkbox"]')
+    const toggles = page.locator('.visibility-toggle input[type="checkbox"]')
+    const sent = nextConfigPut(page)
+    await item.locator('.visibility-toggle').click()
+    await put.arrived
+    expect(bodyOf<ConfigPatch>(await sent).site?.excludeDecks).toContain('Existing Deck')
+
+    // While the save is out: the toggle shows the change, and the page is locked.
+    await expect(toggle).not.toBeChecked()
+    await expect(item.locator('.visibility-toggle-label')).toHaveText('Hidden')
+    await expect(toggles).toHaveCount(2)
+    for (const each of await toggles.all()) await expect(each).toBeDisabled()
+    await expect(tab(page, 'Collections')).toBeDisabled()
+
+    put.release()
+    await expect(page.locator('.alert-error')).toHaveText('"site" must be a string')
+    await expect(toggle).toBeChecked()
+    await expect(item.locator('.visibility-toggle-label')).toHaveText('Public')
+    for (const each of await toggles.all()) await expect(each).toBeEnabled()
+  })
+
+  test('Creating… stays until the new row is on screen', async ({ page }) => {
+    await tab(page, 'Collections').click()
+    await expect(row(page, 'Existing Collection')).toBeVisible()
+    const reread = await holdRoute(page, '**/api/collections', { method: 'GET' })
+
+    await page.locator('.btn-primary:has-text("New Collection")').click()
+    await page.locator('.form-input').first().fill('Brand New Collection')
+    await page.locator('.btn-primary:has-text("Create Collection")').click()
+    await reread.arrived
+
+    await expect(page.locator('.form-container .btn-primary')).toHaveText('Creating...')
+    await expect(page.locator('.form-container')).toBeVisible()
+    await expect(page.locator('.alert-success')).toHaveCount(0)
+
+    reread.release()
+    await expect(row(page, 'Brand New Collection')).toBeVisible()
+    await expect(page.locator('.form-container')).toHaveCount(0)
+    await expect(page.locator('.alert-success')).toHaveText(
+      "Created collection 'Brand New Collection'",
+    )
+  })
+})
+
+test.describe('List Manager first load', () => {
+  test('says it is loading instead of claiming there are no lists', async ({ page }) => {
+    await mockListManagerApi(page, freshListManagerState())
+    await gotoAdminDashboard(page)
+    const decks = await holdRoute(page, '**/api/decks', { method: 'GET' })
+    await page.locator('.admin-nav-item:has-text("Manage Lists")').click()
+    await decks.arrived
+
+    await expect(page.locator('main [role="status"]')).toHaveText('Loading...')
+    await expect(page.locator('main')).not.toContainText('No decks found.')
+
+    decks.release()
+    await expect(row(page, 'Existing Deck')).toBeVisible()
+    await expect(page.locator('main [role="status"]')).toHaveCount(0)
+  })
+
+  test('a config that cannot be read is the page’s failure, and Try again recovers', async ({
+    page,
+  }) => {
+    const state = freshListManagerState()
+    state.site.excludeDecks = ['Existing Deck']
+    await mockListManagerApi(page, state)
+    await gotoAdminDashboard(page)
+    // Installed after boot: every config read fails until the test lets them through.
+    const config = await failWhile(page, '**/api/config')
+    await page.locator('.admin-nav-item:has-text("Manage Lists")').click()
+
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Failed to load config')
+    await expect(page.locator('.deck-list')).toHaveCount(0)
+
+    config.stop()
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveCount(0)
+    const item = row(page, 'Existing Deck')
+    await expect(item.locator('.visibility-toggle input[type="checkbox"]')).not.toBeChecked()
+    await expect(item.locator('.visibility-toggle-label')).toHaveText('Hidden')
+  })
+
+  test('lists and config both failing at mount recover with two Try again clicks', async ({
+    page,
+  }) => {
+    await mockListManagerApi(page, freshListManagerState())
+    await gotoAdminDashboard(page)
+    const config = await failWhile(page, '**/api/config')
+    const decks = await failWhile(page, '**/api/decks')
+    await page.locator('.admin-nav-item:has-text("Manage Lists")').click()
+
+    // The boundary shows one failure at a time: the lists' first.
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toHaveText(/Failed to load decks/)
+    await expect(page.locator('.deck-list')).toHaveCount(0)
+
+    config.stop()
+    decks.stop()
+    // Try again re-asks what failed: the lists load, and the config's earlier
+    // failure surfaces next.
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveText(/Failed to load config/)
+
+    await failed.locator('button:has-text("Try again")').click()
+    await expect(failed).toHaveCount(0)
+    await expect(row(page, 'Existing Deck')).toBeVisible()
+    await expect(
+      row(page, 'Existing Deck').locator('.visibility-toggle input[type="checkbox"]'),
+    ).toBeChecked()
   })
 })

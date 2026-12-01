@@ -317,6 +317,11 @@ release changes a file format or a generated file, it ships the change as a
   Try again; the queue is locked while a save is in flight, so a move changed during the save can
   no longer be left behind. A collection card with no finish token is priced at its printing's
   price instead of $0.00, and the list picker keeps showing the viewed list after a save.
+- Admin, Manage Lists: switching tabs quickly can no longer show the previous tab's lists; the
+  first load says it is loading instead of claiming there are no lists; a failed load offers Try
+  again; a Rename or Delete started while another tab's lists are still loading can no longer act
+  on a list of the other type. A config that cannot be read is reported with Try again instead of
+  silently disabling the visibility toggles.
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you
   imported it), a deck whose name only folds onto the import's (`burn` over `Burn.md`), or

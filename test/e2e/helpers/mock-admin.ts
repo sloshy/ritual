@@ -35,7 +35,7 @@ import type {
 import { CSV_UPLOAD_THRESHOLD } from '../../../src/collection-sync/csv'
 import type { AmbiguousRemoval } from '../../../src/collection-sync/describe'
 import type { CardIndexResponse } from '../../../src/admin/api/card-index'
-import type { StatusResponse } from '../../../src/admin/api/status'
+import type { DecksListResponse, StatusResponse } from '../../../src/admin/api/status'
 import type { SellRefreshResponse } from '../../../src/admin/api/sell'
 import type { HistoryLoadResponse } from '../../../src/admin/api/history'
 import { apiMessage } from '../../../src/api/result'
@@ -57,6 +57,19 @@ import type {
 } from '../../../src/admin/api/load-results'
 import type { ListInfo } from '../../../src/list/list-identity'
 import type { RitualConfig } from '../../../src/config/ritual-config'
+import { defaultSiteSelection } from '../../../src/config/list-selection'
+import type { SiteConfig } from '../../../src/config/ritual-config'
+import type { ConfigResponse } from '../../../src/admin/api/config'
+import type { DeckCreateRequest } from '../../../src/admin/api/deck-create'
+import type { CollectionsListResponse } from '../../../src/admin/api/collection-list'
+import type { WantedListsListResponse } from '../../../src/admin/api/wanted-list'
+import type {
+  ListCreateResponse,
+  ListDeleteResponse,
+  ListRenameResponse,
+} from '../../../src/admin/api/list-lifecycle'
+import type { ConfigPatch, ListIndexItem } from '../../../src/admin/site/api'
+import { LIST_TYPES, type ListType } from '../../../src/list/list-type'
 import { DEFAULT_SEARCH_DEBOUNCE_MS } from '../../../src/config/search-debounce'
 import { fulfillJson, fulfillJsonRoute } from './fulfill'
 import type { ScryfallCard } from '../../../src/scryfall/types'
@@ -303,6 +316,183 @@ export async function mockConfigApi(
   const config: RitualConfig = { ...MOCK_CONFIG, ...overrides }
   await fulfillJson(page, '**/api/config', { success: true, config }, { method: 'GET' })
   await fulfillJson(page, '**/api/config', { success: true, config }, { method: 'PUT' })
+}
+
+/**
+ * The synthetic backend {@link mockListManagerApi} serves and mutates: the
+ * three list indexes (keyed as their GET bodies key them) and the config's
+ * `site` object, which a PUT replaces wholesale as the real route does.
+ */
+export type ListManagerState = {
+  decks: ListIndexItem[]
+  collections: ListIndexItem[]
+  wantedLists: ListIndexItem[]
+  site: SiteConfig
+}
+
+/**
+ * A fresh {@link ListManagerState}: one list of each type (two decks), every
+ * list public, and a `site` that also holds a deployment setting (`distDir`),
+ * so a test can see that a visibility PUT sends the whole object.
+ */
+export function freshListManagerState(): ListManagerState {
+  return {
+    decks: [
+      { slug: 'Existing Deck', name: 'Existing Deck' },
+      { slug: 'Second Deck', name: 'Second Deck' },
+    ],
+    collections: [{ slug: 'Existing Collection', name: 'Existing Collection' }],
+    wantedLists: [{ slug: 'Existing Wanted', name: 'Existing Wanted' }],
+    site: { ...defaultSiteSelection(), distDir: './public' },
+  }
+}
+
+/** The keys of {@link ListManagerState} that hold a list index. */
+type ManagedListKey = Exclude<keyof ListManagerState, 'site'>
+
+/** Each list type's index key in {@link ListManagerState}. */
+const MANAGED_LIST_KEY = {
+  deck: 'decks',
+  collection: 'collections',
+  wanted: 'wantedLists',
+} as const satisfies Record<ListType, ManagedListKey>
+
+/** `POST /api/{type}/{slug}/rename` body, as the page sends it. */
+type RenameListBody = { newName?: string }
+
+/** `DELETE /api/{type}/{slug}` body, as the page sends it. */
+type DeleteListBody = { confirmName?: string }
+
+/** The `<slug>` segment of `/api/<type>/<slug>[/rename]`. */
+function managedSlug(route: Route): string {
+  return decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3] ?? '')
+}
+
+/** A request's JSON body, typed as what the page sends. */
+function requestBody<T>(route: Route): Partial<T> {
+  return JSON.parse(route.request().postData() ?? '{}') as Partial<T>
+}
+
+/**
+ * Mock the backend of Manage Lists over `state`: the three list indexes, create,
+ * rename and delete for each type, and `GET`/`PUT /api/config`. The PUT replaces
+ * `state.site` with the body's `site`, as the real route replaces a top-level
+ * key, so a visibility toggle round-trips. Install it before the first
+ * navigation; hold or fail one of its routes after it with `holdRoute` /
+ * `failFirst`.
+ */
+export async function mockListManagerApi(page: Page, state: ListManagerState): Promise<void> {
+  const config = (): ConfigResponse => ({
+    success: true,
+    config: { ...MOCK_CONFIG, site: state.site },
+  })
+  await fulfillJson(page, '**/api/config', config, { method: 'GET' })
+  await fulfillJson(
+    page,
+    '**/api/config',
+    (route) => {
+      const patch = requestBody<ConfigPatch>(route)
+      if (patch.site) state.site = patch.site
+      return config()
+    },
+    { method: 'PUT' },
+  )
+
+  const GET = { method: 'GET' } as const
+  await fulfillJson(
+    page,
+    '**/api/decks',
+    () => ({ decks: state.decks }) satisfies DecksListResponse,
+    GET,
+  )
+  await fulfillJson(
+    page,
+    '**/api/collections',
+    () => ({ collections: state.collections }) satisfies CollectionsListResponse,
+    GET,
+  )
+  await fulfillJson(
+    page,
+    '**/api/wanted',
+    () => ({ wantedLists: state.wantedLists }) satisfies WantedListsListResponse,
+    GET,
+  )
+
+  for (const listType of LIST_TYPES) {
+    const key = MANAGED_LIST_KEY[listType]
+
+    await page.route(`**/api/${listType}/create`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      const name = (requestBody<DeckCreateRequest>(route).name ?? '').trim()
+      if (!name) {
+        await fulfillJsonRoute(
+          route,
+          { success: false, ...apiMessage('admin.api.list.nameRequired', { listType }) },
+          400,
+        )
+        return
+      }
+      state[key].push({ slug: name, name })
+      await fulfillJsonRoute(route, {
+        success: true,
+        ...apiMessage('admin.api.list.created', { listType, name }),
+        slug: name,
+      } satisfies ListCreateResponse)
+    })
+
+    await page.route(`**/api/${listType}/*/rename`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      const slug = managedSlug(route)
+      const trimmed = (requestBody<RenameListBody>(route).newName ?? '').trim()
+      const index = state[key].findIndex((list) => list.slug === slug)
+      if (index === -1) {
+        await fulfillJsonRoute(route, { success: false, message: 'not found' }, 404)
+        return
+      }
+      state[key][index] = { slug: trimmed, name: trimmed }
+      await fulfillJsonRoute(route, {
+        success: true,
+        ...apiMessage('admin.api.list.renamed', { listType, name: trimmed }),
+        listType,
+        slug: trimmed,
+        name: trimmed,
+        oldSlug: slug,
+        newFilePath: `/workspace/${trimmed}.md`,
+        oldFilePath: `/workspace/${slug}.md`,
+        warnings: [],
+      } satisfies ListRenameResponse)
+    })
+
+    // Only DELETE: the editors' GETs of the same URL fall through to their own mocks.
+    await page.route(`**/api/${listType}/*`, async (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback()
+      const slug = managedSlug(route)
+      const index = state[key].findIndex((list) => list.slug === slug)
+      const name = state[key][index]?.name ?? slug
+      // The real route refuses a confirmation that is not the list's name.
+      if (requestBody<DeleteListBody>(route).confirmName !== name) {
+        await fulfillJsonRoute(
+          route,
+          { success: false, ...syncMessage('domain.list.lifecycle.confirmMismatch', { name }) },
+          400,
+        )
+        return
+      }
+      if (index !== -1) state[key].splice(index, 1)
+      // Shaped like the real handler's response, whose message names the trash
+      // folder the files moved to.
+      const trash = `.trash/2026-10-05T14-03-22Z-${listType}-${slug}`
+      await fulfillJsonRoute(route, {
+        success: true,
+        ...apiMessage('admin.api.list.deleted', { listType, name, trash }),
+        listType,
+        slug,
+        name,
+        deletedFiles: [],
+        trashDir: `/workspace/${trash}`,
+      } satisfies ListDeleteResponse)
+    })
+  }
 }
 
 /**

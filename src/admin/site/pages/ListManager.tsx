@@ -1,5 +1,17 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, createEffect, createMemo, onSettled, Show, For } from 'solid-js'
+import {
+  action,
+  createMemo,
+  createOptimisticStore,
+  createProjection,
+  createSignal,
+  For,
+  isPending,
+  latest,
+  onFlush,
+  Show,
+  snapshot,
+} from 'solid-js'
 import { NavLink } from '../components/NavLink'
 import {
   DECK_FORMAT_KEYS,
@@ -11,20 +23,38 @@ import { listFileName } from '../../../list/list-file-name'
 import { type ListType, LIST_TYPE_DISPLAY } from '../../../list/list-type'
 import { useT, useTKey, useTSegments } from '../../../ui/i18n'
 import { apiMessage } from '../../../api/result'
-import type { RitualConfig, SiteConfig } from '../../../config/ritual-config'
-import { type SiteSelectionConfig, defaultSiteSelection } from '../../../config/list-selection'
-import { fetchRitualConfig } from '../config-api'
+import type { SiteConfig } from '../../../config/ritual-config'
+import { defaultSiteSelection } from '../../../config/list-selection'
+import type { SyncMessage } from '../../../sync/message'
 import { StatusAlerts } from '../components/StatusAlerts'
-import { useApiAction } from '../hooks/useApiAction'
 import { PageHeading } from '../components/PageHeading'
+import * as api from '../api'
+import { createNotice } from '../notice'
+import { type ExcludeKey, setListHidden, withVisibility } from '../list-visibility'
+import { call, reloaded } from '../../../ui/action'
+import { LoadBoundary } from '../../../ui/LoadBoundary'
+import { LoadingNote } from '../../../ui/LoadingNote'
+import { EmphasizedMessage } from '../../../ui/EmphasizedMessage'
+import { isParamSegment } from '../../../i18n/types'
 import type { ParameterlessKey } from '../../../i18n/t'
 
 type Category = 'decks' | 'collections' | 'wanted'
 type ViewState = 'list' | 'create' | 'rename' | 'delete'
-type ListItem = { slug: string; name: string }
-type CreateBody = { name: string; format?: DeckFormatKey }
-/** The `site` selection keys that hold an exclude list — never the include lists. */
-type ExcludeKey = Extract<keyof SiteSelectionConfig, `exclude${string}`>
+/**
+ * The list a rename or delete form works on: a plain copy, so a reload cannot
+ * change it under the form, carrying the type of the tab its row was shown on.
+ */
+type SelectedList = Readonly<{ listType: ListType; slug: string; name: string }>
+
+/** One visibility toggle, computed by its handler from what is on screen. */
+type VisibilityChange = {
+  key: ExcludeKey
+  listType: ListType
+  name: string
+  hidden: boolean
+  /** The whole `site` object with the change made: the PUT replaces `site` wholesale. */
+  nextSite: SiteConfig
+}
 
 type CategoryMeta = {
   /**
@@ -33,54 +63,34 @@ type CategoryMeta = {
    */
   labelKey: ParameterlessKey
   icon: string
-  listUrl: string
-  listKey: 'decks' | 'collections' | 'wantedLists'
   /** The `site` selection key whose exclude list gates this category's visibility. */
   excludeKey: ExcludeKey
-  /** Which Edit Lists tab edits this category's lists. */
+  /** The list type this category holds; also which Edit Lists tab edits it. */
   listType: ListType
   hasFormat: boolean
-  createUrl: string
-  itemUrl: (slug: string) => string
-  renameUrl: (slug: string) => string
 }
 
 const CATEGORY_META: Record<Category, CategoryMeta> = {
   decks: {
     labelKey: LIST_TYPE_DISPLAY.deck.label,
     icon: LIST_TYPE_DISPLAY.deck.icon,
-    listUrl: '/api/decks',
-    listKey: 'decks',
     excludeKey: 'excludeDecks',
     listType: 'deck',
     hasFormat: true,
-    createUrl: '/api/deck/create',
-    itemUrl: (slug) => `/api/deck/${slug}`,
-    renameUrl: (slug) => `/api/deck/${slug}/rename`,
   },
   collections: {
     labelKey: LIST_TYPE_DISPLAY.collection.label,
     icon: LIST_TYPE_DISPLAY.collection.icon,
-    listUrl: '/api/collections',
-    listKey: 'collections',
     excludeKey: 'excludeCollections',
     listType: 'collection',
     hasFormat: false,
-    createUrl: '/api/collection/create',
-    itemUrl: (slug) => `/api/collection/${slug}`,
-    renameUrl: (slug) => `/api/collection/${slug}/rename`,
   },
   wanted: {
     labelKey: LIST_TYPE_DISPLAY.wanted.label,
     icon: LIST_TYPE_DISPLAY.wanted.icon,
-    listUrl: '/api/wanted',
-    listKey: 'wantedLists',
     excludeKey: 'excludeWantedLists',
     listType: 'wanted',
     hasFormat: false,
-    createUrl: '/api/wanted/create',
-    itemUrl: (slug) => `/api/wanted/${slug}`,
-    renameUrl: (slug) => `/api/wanted/${slug}/rename`,
   },
 }
 
@@ -91,14 +101,27 @@ export function ListManager(): JSX.Element {
   const tKey = useTKey()
   const tSegments = useTSegments()
   const [category, setCategory] = createSignal<Category>('decks')
-  const [items, setItems] = createSignal<ListItem[]>([])
-  const [loadError, setLoadError] = createSignal<string | null>(null)
+  /** The current tab's lists. A tab change holds the old rows (dimmed) until the new ones arrive. */
+  const items = createProjection<api.ListIndexItem[]>(
+    () => api.listsOfType(CATEGORY_META[category()].listType),
+    [],
+    { key: 'slug' },
+  )
+  // The server's config, page-local: read when the page opens and again after
+  // each saved toggle, so the toggles show the exclude lists the server holds.
+  const config = createMemo(() => api.config())
+  /** The `site` selection the toggles show; a toggle's optimistic write reverts by itself if the save fails. */
+  const [site, setSite] = createOptimisticStore<SiteConfig>(
+    () => structuredClone(config().site ?? defaultSiteSelection()),
+    defaultSiteSelection(),
+  )
+  const notice = createNotice()
   // The view and its forms start over on every category switch.
   const [view, setView] = createSignal<ViewState>((): ViewState => {
     void category()
     return 'list'
   })
-  const [selected, setSelected] = createSignal<ListItem | null>(() => {
+  const [selected, setSelected] = createSignal<SelectedList | null>(() => {
     void category()
     return null
   })
@@ -119,9 +142,6 @@ export function ListManager(): JSX.Element {
     void category()
     return ''
   })
-  const [config, setConfig] = createSignal<RitualConfig | null>(null)
-
-  const { status, error, loading, run, setStatus, setError } = useApiAction()
 
   const meta = createMemo((): CategoryMeta => CATEGORY_META[category()])
   /**
@@ -139,8 +159,12 @@ export function ListManager(): JSX.Element {
     key: 'admin.list.fileNameHint' | 'admin.list.newFileNameHint',
     file: string,
   ) => (
-    <For each={tSegments(key, { file })}>
-      {(segment) => (segment.kind === 'param' ? <code>{segment.value}</code> : segment.value)}
+    <For each={tSegments(key, { file })} keyed={false}>
+      {(segment) => (
+        <Show when={isParamSegment(segment())} fallback={segment().value}>
+          <code>{segment().value}</code>
+        </Show>
+      )}
     </For>
   )
   const fileNameHint = (file: string) => codeFileName('admin.list.fileNameHint', file)
@@ -149,22 +173,13 @@ export function ListManager(): JSX.Element {
   const boldName = (
     key: 'admin.list.renamingWhich' | 'admin.list.deleteConfirmLabel',
     name: string,
-  ) => (
-    <For each={tSegments(key, { name })}>
-      {(segment) => (segment.kind === 'param' ? <strong>{segment.value}</strong> : segment.value)}
-    </For>
-  )
+  ) => <EmphasizedMessage segments={tSegments(key, { name })} />
 
   const deleteWarning = (name: string) => (
-    <For each={tSegments('admin.list.deleteWarning', { listType: listType(), name })}>
-      {(segment) =>
-        segment.kind === 'param' && segment.name === 'name' ? (
-          <strong>{segment.value}</strong>
-        ) : (
-          segment.value
-        )
-      }
-    </For>
+    <EmphasizedMessage
+      segments={tSegments('admin.list.deleteWarning', { listType: listType(), name })}
+      param="name"
+    />
   )
 
   // The file each form would write, or null when the typed name has no characters
@@ -173,66 +188,15 @@ export function ListManager(): JSX.Element {
   const newFile = createMemo((): string | null => listFileName(newName()))
   const renameFile = createMemo((): string | null => listFileName(renameName()))
 
-  // The exclude list gating the current category's public visibility. A list is
-  // public unless its display name appears here; toggling visibility edits only
-  // this list (never the include list).
-  const excludeList = createMemo((): string[] => config()?.site?.[meta().excludeKey] ?? [])
-  const isPublic = (item: ListItem): boolean => !excludeList().includes(item.name)
-
-  const fetchItems = async () => {
-    const m = meta()
-    setLoadError(null)
-    try {
-      const resp = await fetch(m.listUrl, { credentials: 'same-origin' })
-      const data = (await resp.json()) as Record<string, ListItem[]>
-      setItems(data[m.listKey] ?? [])
-    } catch {
-      setLoadError(t('admin.list.loadFailed', { listType: m.listType }))
-      setItems([])
-    }
-  }
-
-  const fetchConfig = async () => {
-    const cfg = await fetchRitualConfig()
-    // On failure the visibility toggles stay disabled until the config loads.
-    if (cfg) setConfig(cfg)
-  }
-
-  // Flip a list's public visibility by editing only the category's exclude list:
-  // hiding adds the display name, showing removes it. The full `site` object is
-  // sent so the PUT (a top-level replace) preserves deployment + include settings.
-  const toggleVisibility = async (item: ListItem) => {
-    const cfg = config()
-    if (!cfg) return
-    const m = meta()
-    const site: SiteConfig = cfg.site ?? defaultSiteSelection()
-    const currentExclude = site[m.excludeKey]
-    const makeHidden = isPublic(item)
-    const nextExclude = makeHidden
-      ? [...currentExclude, item.name]
-      : currentExclude.filter((name) => name !== item.name)
-    const nextSite: SiteConfig = { ...site, [m.excludeKey]: nextExclude }
-    // Optimistically reflect the new state, reverting if the save fails.
-    setConfig({ ...cfg, site: nextSite })
-    const ok = await run(
-      '/api/config',
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ site: nextSite }),
-      },
-      apiMessage('admin.list.visibilityFailed', { listType: m.listType }),
-    )
-    if (ok) {
-      setStatus(
-        makeHidden
-          ? apiMessage('admin.list.nowHidden', { name: item.name })
-          : apiMessage('admin.list.nowVisible', { name: item.name }),
-      )
-    } else {
-      setConfig(cfg)
-    }
-  }
+  // A list is public unless its display name is on the current category's
+  // exclude list; toggling visibility edits only that list (never the include list).
+  const isPublic = (name: string): boolean => !site[meta().excludeKey].includes(name)
+  /**
+   * The rows on screen are the previous tab's while the next tab's load is held:
+   * they dim, and nothing on them can be acted on (a form opened from one would
+   * land on the new tab).
+   */
+  const stale = (): boolean => isPending(() => items.length)
 
   const resetForms = () => {
     setNewName('')
@@ -240,84 +204,136 @@ export function ListManager(): JSX.Element {
     setRenameName('')
     setDeleteConfirm('')
     setSelected(null)
-    setError(null)
   }
 
-  createEffect(category, () => {
-    setError(null)
-    void fetchItems()
+  /**
+   * Flip a list's public visibility: shown at once through the optimistic store,
+   * by the same rule that built the `nextSite` the PUT sends. Sending the whole
+   * `site` keeps the deployment and include settings.
+   */
+  const toggleVisibility = action(function* (change: VisibilityChange) {
+    notice.begin()
+    setSite((draft) => setListHidden(draft[change.key], change.name, change.hidden))
+    try {
+      yield api.saveConfig({ site: change.nextSite })
+    } catch (error) {
+      notice.fail(error, apiMessage('admin.list.visibilityFailed', { listType: change.listType }))
+      return
+    }
+    notice.succeed(
+      apiMessage(change.hidden ? 'admin.list.nowHidden' : 'admin.list.nowVisible', {
+        name: change.name,
+      }),
+    )
+    yield reloaded(config)
   })
 
-  onSettled(() => {
-    void fetchConfig()
+  /**
+   * The body of the three form actions: one list request that ends the form on
+   * success. The server's sentence, the closed form and the re-read rows land
+   * together, so the busy label stays until the fresh rows are on screen.
+   */
+  function* submitForm(
+    request: () => Promise<SyncMessage | null>,
+    fallback: SyncMessage,
+  ): Generator<Promise<unknown>, void, unknown> {
+    notice.begin()
+    let message: SyncMessage | null
+    try {
+      message = yield* call(request())
+    } catch (error) {
+      notice.fail(error, fallback)
+      return
+    }
+    notice.succeed(message)
+    resetForms()
+    setView('list')
+    yield reloaded(items)
+  }
+
+  const create = action(function* (listType: ListType, body: api.CreateListBody) {
+    yield* submitForm(
+      () => api.createList(listType, body),
+      apiMessage('admin.list.createFailed', { listType }),
+    )
   })
 
-  const handleCreate = async () => {
-    const m = meta()
+  const rename = action(function* (listType: ListType, slug: string, newName: string) {
+    yield* submitForm(
+      () => api.renameList(listType, slug, newName),
+      apiMessage('admin.list.renameFailed', { listType }),
+    )
+  })
+
+  // The server's success sentence names the trash folder the files moved to.
+  const remove = action(function* (listType: ListType, slug: string, confirmName: string) {
+    yield* submitForm(
+      () => api.deleteList(listType, slug, confirmName),
+      apiMessage('admin.list.deleteFailed', { listType }),
+    )
+  })
+
+  // Up from the click that starts one of the page's actions until that action
+  // settles: one at a time, so two whole-`site` PUTs can never interleave. A
+  // plain flag, because `notice.busy()` reads its old value for the rest of the
+  // frame that raised it.
+  let running = false
+  /** Start `run` unless one of the page's actions is out; whether it started. */
+  const start = (run: () => Promise<void>): boolean => {
+    if (running) return false
+    running = true
+    run()
+      .catch((error: unknown) => console.error(error))
+      .finally(() => {
+        running = false
+      })
+    return true
+  }
+
+  const handleToggle = (name: string, input: HTMLInputElement) => {
+    const { excludeKey: key, listType: type } = meta()
+    const hidden = isPublic(name)
+    const nextSite = withVisibility(snapshot(site), key, name, hidden)
+    // A refused click has already flipped the box; put it back (checked is
+    // public), as nothing changed that would re-apply the binding.
+    if (!start(() => toggleVisibility({ key, listType: type, name, hidden, nextSite }))) {
+      input.checked = hidden
+    }
+  }
+
+  const handleCreate = () => {
+    const type = listType()
     const trimmed = newName().trim()
     if (!trimmed || !newFile()) return
-    const body: CreateBody = { name: trimmed }
-    if (m.hasFormat) body.format = newFormat()
-    const ok = await run(
-      m.createUrl,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-      apiMessage('admin.list.createFailed', { listType: m.listType }),
-    )
-    if (ok) {
-      // `run` already shows the server's message.
-      resetForms()
-      setView('list')
-      await fetchItems()
-    }
+    const body: api.CreateListBody = { name: trimmed }
+    if (meta().hasFormat) body.format = newFormat()
+    start(() => create(type, body))
   }
 
-  const handleRename = async () => {
-    const m = meta()
+  const handleRename = () => {
     const item = selected()
-    if (!item) return
+    if (!item || item.listType !== listType()) return
     const trimmed = renameName().trim()
     if (!trimmed || !renameFile() || trimmed === item.name) return
-    const ok = await run(
-      m.renameUrl(item.slug),
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ newName: trimmed }),
-      },
-      apiMessage('admin.list.renameFailed', { listType: m.listType }),
-    )
-    if (ok) {
-      // `run` already shows the server's message.
-      resetForms()
-      setView('list')
-      await fetchItems()
-    }
+    start(() => rename(item.listType, item.slug, trimmed))
   }
 
-  const handleDelete = async () => {
-    const m = meta()
+  const handleDelete = () => {
     const item = selected()
-    if (!item) return
-    if (deleteConfirm() !== item.name) return
-    const ok = await run(
-      m.itemUrl(item.slug),
-      {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmName: deleteConfirm() }),
-      },
-      apiMessage('admin.list.deleteFailed', { listType: m.listType }),
-    )
-    if (ok) {
-      // `run` already shows the server's message, which names the trash folder.
-      resetForms()
-      setView('list')
-      await fetchItems()
-    }
+    if (!item || item.listType !== listType()) return
+    const confirmName = deleteConfirm()
+    if (confirmName !== item.name) return
+    start(() => remove(item.listType, item.slug, confirmName))
+  }
+
+  const selectCategory = (c: Category) => {
+    notice.clear()
+    resetForms()
+    setView('list')
+    // The tab change starts in the next flush: a write in this frame would be
+    // held with the new tab's load, so the open form and the alert would stay
+    // up until the new rows arrive. Closed first, no form is part of the hold.
+    onFlush(() => setCategory(c))
   }
 
   const openCreate = () => {
@@ -325,16 +341,16 @@ export function ListManager(): JSX.Element {
     setView('create')
   }
 
-  const openRename = (item: ListItem) => {
+  const openRename = (item: api.ListIndexItem) => {
     resetForms()
-    setSelected(item)
+    setSelected({ listType: listType(), slug: item.slug, name: item.name })
     setRenameName(item.name)
     setView('rename')
   }
 
-  const openDelete = (item: ListItem) => {
+  const openDelete = (item: api.ListIndexItem) => {
     resetForms()
-    setSelected(item)
+    setSelected({ listType: listType(), slug: item.slug, name: item.name })
     setView('delete')
   }
 
@@ -352,8 +368,9 @@ export function ListManager(): JSX.Element {
           {(c) => (
             <button
               class="list-type-tab"
-              data-active={category() === c ? 'true' : undefined}
-              onClick={() => setCategory(c)}
+              data-active={latest(category) === c ? 'true' : undefined}
+              disabled={notice.busy()}
+              onClick={() => selectCategory(c)}
             >
               <span class="nav-icon">{CATEGORY_META[c].icon}</span>
               {tKey(CATEGORY_META[c].labelKey)}
@@ -362,29 +379,27 @@ export function ListManager(): JSX.Element {
         </For>
       </div>
 
-      <Show when={loadError()}>
-        <p class="text-danger">{loadError()}</p>
-      </Show>
+      {/* Outside the boundary: a re-read that fails after a save replaces the
+          content with the failure, and the outcome of the save stays up. */}
+      <StatusAlerts status={notice.status()} error={notice.error()} />
 
-      <Show when={!loadError()}>
-        <StatusAlerts status={status()} error={error()} />
-
+      <LoadBoundary fallback={<LoadingNote>{t('admin.app.loading')}</LoadingNote>}>
         <Show when={view() === 'list'}>
           <div>
             <div class="deck-manager-actions">
-              <button class="btn btn-primary" onClick={openCreate}>
+              <button class="btn btn-primary" onClick={openCreate} disabled={stale()}>
                 {t('admin.list.newButton', { listType: listType() })}
               </button>
             </div>
 
             <Show
-              when={items().length > 0}
+              when={items.length > 0}
               fallback={<p class="text-muted">{t('admin.list.empty', { listType: listType() })}</p>}
             >
-              <div class="deck-list">
-                <For each={items()}>
+              <div class={['deck-list', { 'is-pending': stale() }]}>
+                <For each={items}>
                   {(item) => {
-                    const pub = () => isPublic(item)
+                    const pub = () => isPublic(item.name)
                     return (
                       <div class="deck-list-item">
                         <div>
@@ -400,8 +415,8 @@ export function ListManager(): JSX.Element {
                               type="checkbox"
                               name="visibility"
                               checked={pub()}
-                              disabled={loading() || !config()}
-                              onChange={() => void toggleVisibility(item)}
+                              disabled={notice.busy() || stale()}
+                              onChange={(e) => handleToggle(item.name, e.currentTarget)}
                             />
                             <span class="visibility-toggle-track" aria-hidden="true" />
                             <span class="visibility-toggle-label">
@@ -415,10 +430,18 @@ export function ListManager(): JSX.Element {
                           >
                             {t('admin.list.edit')}
                           </NavLink>
-                          <button class="btn btn-secondary btn-sm" onClick={() => openRename(item)}>
+                          <button
+                            class="btn btn-secondary btn-sm"
+                            disabled={stale()}
+                            onClick={() => openRename(item)}
+                          >
                             {t('admin.list.rename')}
                           </button>
-                          <button class="btn btn-danger btn-sm" onClick={() => openDelete(item)}>
+                          <button
+                            class="btn btn-danger btn-sm"
+                            disabled={stale()}
+                            onClick={() => openDelete(item)}
+                          >
                             {t('admin.list.delete')}
                           </button>
                         </div>
@@ -445,9 +468,10 @@ export function ListManager(): JSX.Element {
                 class="form-input"
                 placeholder={t('admin.list.namePlaceholder', { listType: listType() })}
                 value={newName()}
+                disabled={notice.busy()}
                 onInput={(e) => setNewName(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCreate()
+                  if (e.key === 'Enter') handleCreate()
                 }}
                 autofocus
               />
@@ -470,6 +494,7 @@ export function ListManager(): JSX.Element {
                 <select
                   class="form-input"
                   value={newFormat()}
+                  disabled={notice.busy()}
                   onChange={(e) =>
                     setNewFormat(parseDeckFormat(e.currentTarget.value) ?? 'commander')
                   }
@@ -483,14 +508,14 @@ export function ListManager(): JSX.Element {
             <div class="form-actions">
               <button
                 class="btn btn-primary"
-                onClick={() => void handleCreate()}
-                disabled={loading() || !newFile()}
+                onClick={handleCreate}
+                disabled={notice.busy() || !newFile()}
               >
-                {loading()
+                {notice.busy()
                   ? t('admin.list.creating')
                   : t('admin.list.createButton', { listType: listType() })}
               </button>
-              <button class="btn btn-secondary" onClick={cancel} disabled={loading()}>
+              <button class="btn btn-secondary" onClick={cancel} disabled={notice.busy()}>
                 {t('ui.dialog.cancel')}
               </button>
             </div>
@@ -511,9 +536,10 @@ export function ListManager(): JSX.Element {
                     type="text"
                     class="form-input"
                     value={renameName()}
+                    disabled={notice.busy()}
                     onInput={(e) => setRenameName(e.currentTarget.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleRename()
+                      if (e.key === 'Enter') handleRename()
                     }}
                     autofocus
                   />
@@ -535,12 +561,12 @@ export function ListManager(): JSX.Element {
                 <div class="form-actions">
                   <button
                     class="btn btn-primary"
-                    onClick={() => void handleRename()}
-                    disabled={loading() || !renameFile() || renameName() === item().name}
+                    onClick={handleRename}
+                    disabled={notice.busy() || !renameFile() || renameName() === item().name}
                   >
-                    {loading() ? t('admin.list.renaming') : t('admin.list.rename')}
+                    {notice.busy() ? t('admin.list.renaming') : t('admin.list.rename')}
                   </button>
-                  <button class="btn btn-secondary" onClick={cancel} disabled={loading()}>
+                  <button class="btn btn-secondary" onClick={cancel} disabled={notice.busy()}>
                     {t('ui.dialog.cancel')}
                   </button>
                 </div>
@@ -568,9 +594,10 @@ export function ListManager(): JSX.Element {
                     class="form-input"
                     placeholder={item().name}
                     value={deleteConfirm()}
+                    disabled={notice.busy()}
                     onInput={(e) => setDeleteConfirm(e.currentTarget.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && deleteConfirm() === item().name) void handleDelete()
+                      if (e.key === 'Enter') handleDelete()
                     }}
                     autofocus
                   />
@@ -578,14 +605,14 @@ export function ListManager(): JSX.Element {
                 <div class="form-actions">
                   <button
                     class="btn btn-delete"
-                    onClick={() => void handleDelete()}
-                    disabled={loading() || deleteConfirm() !== item().name}
+                    onClick={handleDelete}
+                    disabled={notice.busy() || deleteConfirm() !== item().name}
                   >
-                    {loading()
+                    {notice.busy()
                       ? t('admin.list.deleting')
                       : t('admin.list.deleteButton', { listType: listType() })}
                   </button>
-                  <button class="btn btn-secondary" onClick={cancel} disabled={loading()}>
+                  <button class="btn btn-secondary" onClick={cancel} disabled={notice.busy()}>
                     {t('ui.dialog.cancel')}
                   </button>
                 </div>
@@ -593,7 +620,7 @@ export function ListManager(): JSX.Element {
             )}
           </Show>
         </Show>
-      </Show>
+      </LoadBoundary>
     </div>
   )
 }
