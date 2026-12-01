@@ -20,6 +20,8 @@ import { TagsEditDialog } from './TagsEditDialog'
 import { CategoriesEditDialog } from './CategoriesEditDialog'
 import { categoryUsageCount } from '../card-categories-edit'
 import { categoryManagerOrder } from '../category-edits'
+import { sameManagerRow } from '../manager-row'
+import { sameItems } from '../../ui/equals'
 import type { CategoryManagerRow } from './EditorActionBar'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { StatusToast } from '../../ui/StatusToast'
@@ -82,8 +84,8 @@ type EditorShellProps<TData, TCardEntry> = {
   swap?: SwapPrintingsWizardProps
   contextMenu?: JSX.Element
   /**
-   * The page, rendered once the list is loaded and non-empty with the data it
-   * shows — non-null by construction, so no body has to assert it.
+   * The page, rendered once the list is loaded (an empty list included) with
+   * the data it shows — non-null by construction, so no body has to assert it.
    */
   children: (data: Accessor<TData>) => JSX.Element
 }
@@ -91,7 +93,6 @@ type EditorShellProps<TData, TCardEntry> = {
 export function EditorShell<TData, TCardEntry>(
   props: EditorShellProps<TData, TCardEntry>,
 ): JSX.Element {
-  const editor = props.editor
   const t = useT()
   const tDyn = useTDynamic()
   const listType = (): ListType => props.listType
@@ -99,18 +100,21 @@ export function EditorShell<TData, TCardEntry>(
   const [showShortcuts, setShowShortcuts] = createSignal(false)
 
   /** The Manage-categories rows: the list's vocabulary with each name's usage count. */
-  const categoryRows = createMemo((): CategoryManagerRow[] => {
-    const record = editor.categoriesRecord()
-    return categoryManagerOrder(record).map((name) => ({
-      name,
-      count: categoryUsageCount(record, name),
-    }))
-  })
+  const categoryRows = createMemo(
+    (): CategoryManagerRow[] => {
+      const record = props.editor.categoriesRecord()
+      return categoryManagerOrder(record).map((name) => ({
+        name,
+        count: categoryUsageCount(record, name),
+      }))
+    },
+    { equals: (a, b) => sameItems(a, b, sameManagerRow) },
+  )
 
   // Whether the change-printing flow's target already pins a printing — false
   // both when it does not and when no flow is running (the dialogs are closed).
   const changePrintingTargetPinned = createMemo(() => {
-    const target = editor.changePrinting()?.target
+    const target = props.editor.changePrinting()?.target
     return target !== undefined && hasSpecificPrinting(target)
   })
 
@@ -123,7 +127,7 @@ export function EditorShell<TData, TCardEntry>(
   }))
 
   useEditorShortcuts({
-    onAddCard: () => editor.dialogs.openSearchModal(),
+    onAddCard: () => props.editor.dialogs.openSearchModal(),
     onFocusActionBar: () => focusActionBar(actionBarEl),
     onShowShortcuts: () => setShowShortcuts(true),
   })
@@ -131,7 +135,7 @@ export function EditorShell<TData, TCardEntry>(
   return (
     <div>
       {/* Selector dropdown (hidden for the public single-item editor) */}
-      <Show when={editor.showSelector}>
+      <Show when={props.editor.showSelector}>
         <div class="deck-selector-container">
           <label class="deck-selector-label" for={props.selectorId}>
             {t('ui.editor.selectorLabel', { listType: listType() })}
@@ -139,20 +143,14 @@ export function EditorShell<TData, TCardEntry>(
           <select
             id={props.selectorId}
             class="deck-selector"
-            value={editor.slug() ?? ''}
-            onChange={editor.handleSelect}
+            value={props.editor.slug() ?? ''}
+            onChange={(event) => props.editor.handleSelect(event)}
           >
             <option value="">
               — {t('ui.editor.selectorPlaceholder', { listType: listType() })} —
             </option>
-            <For each={editor.list()}>
-              {(item: ListItem) => (
-                // `selected` as well as the select's value: options rendered in
-                // the same update as the value must still come up chosen.
-                <option value={item.slug} selected={item.slug === editor.slug()}>
-                  {item.name}
-                </option>
-              )}
+            <For each={props.editor.list()} keyed={(item: ListItem) => item.slug}>
+              {(item) => <option value={item().slug}>{item().name}</option>}
             </For>
           </select>
         </div>
@@ -162,16 +160,16 @@ export function EditorShell<TData, TCardEntry>(
           of the page: a list is long, and a save result the reader has to scroll
           up to find is a save result they never see. */}
       <StatusToast
-        error={editor.status.error}
-        status={editor.status.saveStatus}
+        error={props.editor.status.error}
+        status={props.editor.status.saveStatus}
         render={(message) => renderStatus(tDyn, message)}
       />
-      <Show when={editor.status.loading}>
+      <Show when={props.editor.status.loading}>
         <p class="text-muted">{t('ui.editor.loading', { listType: listType() })}</p>
       </Show>
 
       {/* Content slot */}
-      <Show when={editor.isDataReady() ? editor.data() : null}>
+      <Show when={props.editor.isDataReady() ? props.editor.data() : null}>
         {(data) => props.children(data)}
       </Show>
 
@@ -180,9 +178,9 @@ export function EditorShell<TData, TCardEntry>(
 
       {/* Card search modal */}
       <CardSearchModal
-        open={editor.dialogs.showSearchModal()}
-        onClose={editor.dialogs.closeSearchModal}
-        onAddCard={(...args) => void editor.handleAddCardFromSearch(...args)}
+        open={props.editor.dialogs.showSearchModal()}
+        onClose={() => props.editor.dialogs.closeSearchModal()}
+        onAddCard={(...args) => void props.editor.handleAddCardFromSearch(...args)}
         search={props.search}
         requirePrinting={props.requirePrinting}
         defaults={props.defaults.defaults()}
@@ -192,21 +190,21 @@ export function EditorShell<TData, TCardEntry>(
       {/* Change-printing flow: optional quantity prompt, then the printing picker
           (the add-card dialog reused at its printing step). */}
       <ChangePrintingQuantityDialog
-        open={editor.changePrinting()?.step === 'quantity'}
-        cardName={editor.changePrinting()?.target.cardName ?? ''}
+        open={props.editor.changePrinting()?.step === 'quantity'}
+        cardName={props.editor.changePrinting()?.target.cardName ?? ''}
         hasPrinting={changePrintingTargetPinned()}
-        total={editor.changePrinting()?.target.quantity ?? 1}
-        onConfirm={editor.confirmChangePrintingCount}
-        onCancel={editor.cancelChangePrinting}
+        total={props.editor.changePrinting()?.target.quantity ?? 1}
+        onConfirm={(count) => props.editor.confirmChangePrintingCount(count)}
+        onCancel={() => props.editor.cancelChangePrinting()}
       />
       <CardSearchModal
-        open={editor.changePrinting()?.step === 'printing'}
-        initialCardName={editor.changePrinting()?.target.cardName}
-        subject={editor.changePrinting()?.target}
+        open={props.editor.changePrinting()?.step === 'printing'}
+        initialCardName={props.editor.changePrinting()?.target.cardName}
+        subject={props.editor.changePrinting()?.target}
         targetHasPrinting={changePrintingTargetPinned()}
-        onClose={editor.cancelChangePrinting}
+        onClose={() => props.editor.cancelChangePrinting()}
         onAddCard={(_cardName, options, scryfallCard, allPrintings) =>
-          editor.handleChangePrintingSelect(options, scryfallCard, allPrintings)
+          props.editor.handleChangePrintingSelect(options, scryfallCard, allPrintings)
         }
         search={props.search}
         requirePrinting={props.requirePrinting}
@@ -215,33 +213,35 @@ export function EditorShell<TData, TCardEntry>(
 
       {/* Changes dialog */}
       <ChangesDialog
-        open={editor.dialogs.showChanges()}
-        changes={editor.liveChanges()}
+        open={props.editor.dialogs.showChanges()}
+        changes={props.editor.liveChanges()}
         cards={props.cardData.cards}
         printings={props.cardData.printings}
         symbolMap={props.cardData.symbolMap}
-        currency={editor.currency()}
-        onClose={editor.dialogs.closeChanges}
+        currency={props.editor.currency()}
+        onClose={() => props.editor.dialogs.closeChanges()}
       />
 
       {/* Discard confirm dialog */}
       <DiscardConfirmDialog
-        open={editor.dialogs.showDiscard()}
-        changes={editor.liveChanges()}
-        onConfirm={editor.handleDiscard}
-        onCancel={editor.handleCancelDiscard}
+        open={props.editor.dialogs.showDiscard()}
+        changes={props.editor.liveChanges()}
+        onConfirm={() => props.editor.handleDiscard()}
+        onCancel={() => props.editor.handleCancelDiscard()}
       />
 
       {/* Import changes dialog (admin only) */}
       <Show when={props.enableImport && props.importKind}>
         {(kind) => (
           <ImportChangesDialog
-            open={editor.dialogs.showImport()}
-            onClose={editor.dialogs.closeImport}
+            open={props.editor.dialogs.showImport()}
+            onClose={() => props.editor.dialogs.closeImport()}
             expectedKind={kind()}
-            expectedSlug={editor.slug() ?? undefined}
-            expectedName={editor.list().find((item) => item.slug === editor.slug())?.name}
-            onImport={(changes) => editor.importChanges(changes)}
+            expectedSlug={props.editor.slug() ?? undefined}
+            expectedName={
+              props.editor.list().find((item) => item.slug === props.editor.slug())?.name
+            }
+            onImport={(changes) => props.editor.importChanges(changes)}
           />
         )}
       </Show>
@@ -257,14 +257,14 @@ export function EditorShell<TData, TCardEntry>(
 
       {/* Section-naming prompt (new section / rename), replacing native window.prompt */}
       <TextPromptDialog
-        open={editor.textPrompt() !== null}
-        title={editor.textPrompt()?.title ?? ''}
-        label={editor.textPrompt()?.label ?? ''}
-        initialValue={editor.textPrompt()?.initialValue ?? ''}
-        confirmLabel={editor.textPrompt()?.confirmLabel ?? ''}
-        validate={editor.textPrompt()?.validate}
-        onConfirm={(v) => editor.textPrompt()?.onConfirm(v)}
-        onCancel={editor.closeTextPrompt}
+        open={props.editor.textPrompt() !== null}
+        title={props.editor.textPrompt()?.title ?? ''}
+        label={props.editor.textPrompt()?.label ?? ''}
+        initialValue={props.editor.textPrompt()?.initialValue ?? ''}
+        confirmLabel={props.editor.textPrompt()?.confirmLabel ?? ''}
+        validate={props.editor.textPrompt()?.validate}
+        onConfirm={(v) => props.editor.textPrompt()?.onConfirm(v)}
+        onCancel={() => props.editor.closeTextPrompt()}
       />
 
       {/* "Edit Tags…" dialog, driven by the `tags-prompt` singleton the card
@@ -277,27 +277,27 @@ export function EditorShell<TData, TCardEntry>(
       <CategoriesEditDialog />
 
       {/* Action bar */}
-      <Show when={editor.isDataReady()}>
+      <Show when={props.editor.isDataReady()}>
         <EditorActionBar
-          changeCount={editor.changeCount()}
-          canUndo={editor.canUndo()}
-          saving={editor.status.saving}
+          changeCount={props.editor.changeCount()}
+          canUndo={props.editor.canUndo()}
+          saving={props.editor.status.saving}
           defaults={props.defaults}
-          sections={editor.sectionInfo()}
-          onAddCard={editor.dialogs.openSearchModal}
-          onShowChanges={editor.dialogs.openChanges}
-          onUndo={editor.handleUndo}
-          onSave={() => void editor.handleSave()}
-          onDiscard={editor.dialogs.openDiscard}
-          onAddSection={editor.handleAddSection}
-          onRequestRename={editor.promptRenameSection}
-          onRemoveSection={editor.handleRemoveSection}
+          sections={props.editor.sectionInfo()}
+          onAddCard={() => props.editor.dialogs.openSearchModal()}
+          onShowChanges={() => props.editor.dialogs.openChanges()}
+          onUndo={() => props.editor.handleUndo()}
+          onSave={() => void props.editor.handleSave()}
+          onDiscard={() => props.editor.dialogs.openDiscard()}
+          onAddSection={(name) => props.editor.handleAddSection(name)}
+          onRequestRename={(name) => props.editor.promptRenameSection(name)}
+          onRemoveSection={(name) => props.editor.handleRemoveSection(name)}
           categories={categoryRows()}
-          onSetCategoryOrder={editor.handleSetCategoryOrder}
-          onRequestRenameCategory={editor.promptRenameCategory}
-          onRemoveCategory={editor.handleRemoveCategory}
+          onSetCategoryOrder={(order) => props.editor.handleSetCategoryOrder(order)}
+          onRequestRenameCategory={(name) => props.editor.promptRenameCategory(name)}
+          onRemoveCategory={(name) => props.editor.handleRemoveCategory(name)}
           onShowShortcuts={() => setShowShortcuts(true)}
-          onImport={props.enableImport ? editor.dialogs.openImport : undefined}
+          onImport={props.enableImport ? () => props.editor.dialogs.openImport() : undefined}
           onSwapPrintings={props.onSwapPrintings}
           onEditLabels={props.onEditLabels}
           onEditImage={props.onEditImage}

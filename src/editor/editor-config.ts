@@ -38,6 +38,7 @@ import type { IdReplayOps } from '../changes/replay-ids'
 import type { PendingArt } from './pending-art'
 import type { CardArtRefs } from './card-art-view'
 import type { SwapSourceProvider } from './swap-printings'
+import type { ManagerRow } from './manager-row'
 
 export type ListItem = { slug: string; name: string }
 
@@ -200,8 +201,6 @@ export type EditorConfig<TData> = {
     tx: EditTransaction<TData, TCardEntry>,
     request: ChangePrintingRequest,
   ) => boolean
-  /** Whether the loaded data is non-empty (e.g. entries.length > 0) */
-  hasData: (data: TData) => boolean
 
   /**
    * The card name on every line, keyed by its `&N` — the keys seed the id pool,
@@ -233,12 +232,7 @@ export type EditorConfig<TData> = {
   currency?: Accessor<PriceCurrency>
 }
 
-/**
- * One row of a manager modal: a name and how many cards it currently covers.
- * The Sections modal and the Manage-categories modal render the same row markup
- * (`.section-manager-row`) from this one model, so the two cannot drift apart.
- */
-export type ManagerRow = { name: string; count: number }
+export type { ManagerRow } from './manager-row'
 
 /** A section plus how many cards it currently holds — a {@link ManagerRow}. */
 export type SectionInfo = ManagerRow

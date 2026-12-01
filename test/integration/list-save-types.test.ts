@@ -21,6 +21,10 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { hashOf, listSaveRequest, saveList } from '../helpers/list-save'
+import { loadHash } from '../../src/changes/content-hash'
+
+/** The binder file once both its cards are removed. */
+const EMPTIED = '# Binder\n\n## Main\n'
 
 /**
  * What the shared save route does per list type: the file each type's adapter
@@ -123,6 +127,41 @@ describe('POST /api/collection/:slug/save', () => {
       cardId: 1,
       name: 'Lightning Bolt',
     })
+  })
+
+  test('a save that removes every card writes the emptied collection, which takes a card again', async () => {
+    const resp = await saveList('collection', 'binder', filePath, [
+      toWireChange(createRemoveChange('Lightning Bolt', { cardId: 1 })),
+      toWireChange(createRemoveChange('Counterspell', { cardId: 2 })),
+    ])
+
+    expect(resp.status).toBe(200)
+    const body = (await resp.json()) as ListSaveResponse
+    expect(body.effects.map((effect) => [effect.action, effect.cardId])).toEqual([
+      ['removed', 1],
+      ['removed', 2],
+    ])
+    expect(await fs.readFile(filePath, 'utf-8')).toBe(EMPTIED)
+    const changelog = await fs.readFile(changelogOf(filePath), 'utf-8')
+    expect(changelog).toContain('- Removed "Lightning Bolt" &1')
+    expect(changelog).toContain('- Removed "Counterspell" &2')
+    // The sidecar and the answer both hash the bytes on disk.
+    expect(body.contentHash).toBe(await hashOf(filePath))
+    expect(await loadHash(filePath)).toBe(body.contentHash)
+
+    const again = await saveList(
+      'collection',
+      'binder',
+      filePath,
+      [
+        toWireChange(
+          createAddChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 1 }),
+        ),
+      ],
+      { contentHash: body.contentHash },
+    )
+    expect(again.status).toBe(200)
+    expect(await fs.readFile(filePath, 'utf-8')).toContain('- Lightning Bolt (LEA:161) &1\n')
   })
 
   test('set-label writes the token and the changelog line', async () => {

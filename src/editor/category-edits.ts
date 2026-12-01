@@ -16,10 +16,12 @@ import {
   parseCardCategory,
   type CardCategory,
 } from '../card/card-categories'
+import { sameFields, sameItems, type FieldEquals } from '../ui/equals'
 import {
   pruneCardCategories,
   resolveCategoryOrder,
   type CardCategoriesRecord,
+  type CardCategoryEntry,
 } from '../list/card-categories-record'
 
 /**
@@ -70,3 +72,39 @@ export function recordWithoutCardNames(
   const kept = new Set([...record.cards.keys()].filter((key) => !gone.has(key)))
   return pruneCardCategories(record, kept).categories
 }
+
+/** Whether two card entries hold the same stored name and categories, in order. */
+const sameCategoryEntry = sameFields<CardCategoryEntry>({
+  name: Object.is,
+  categories: (a, b) => sameItems(a, b),
+})
+
+/** Whether two records' card maps hold the same keys with the same entries. */
+function sameCategoryEntries(
+  a: CardCategoriesRecord['cards'],
+  b: CardCategoriesRecord['cards'],
+): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const [key, entry] of a) {
+    const other = b.get(key)
+    if (other === undefined || !sameCategoryEntry(entry, other)) return false
+  }
+  return true
+}
+
+/** The record's fields, each with its comparison. */
+const RECORD_FIELDS = {
+  order: (a, b) => sameItems(a, b),
+  cards: sameCategoryEntries,
+} satisfies FieldEquals<CardCategoriesRecord>
+
+/**
+ * Whether two records hold the same vocabulary order and, for every card, the
+ * same stored name and the same categories in the same order. Exact strings:
+ * the JSON the pages read is built from them. The order the card entries were
+ * filed in is not compared: every serializer sorts them
+ * (`orderedCategoryEntries`).
+ */
+export const sameCategoriesRecord: (a: CardCategoriesRecord, b: CardCategoriesRecord) => boolean =
+  sameFields<CardCategoriesRecord>(RECORD_FIELDS)

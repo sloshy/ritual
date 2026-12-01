@@ -120,7 +120,6 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
 
     model: COLLECTION_MODEL_OPS,
     applyChangePrinting: applyCollectionChangePrinting,
-    hasData: (entries) => entries.length > 0,
 
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'collection', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),

@@ -1,18 +1,17 @@
 {
   "$comment": "Solid dev diagnostics the e2e suite tolerates, per Playwright project. Only the keys are enforced (the numbers are what the last baseline run counted). It only shrinks; regenerate with `bun run scripts/e2e-diagnostics.ts --write` after a report run (RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e).",
   "admin": {
-    "EFFECT_RELAY_TEAR": 94,
-    "IMMUTABLE_UPDATE_IN_STORE": 15,
-    "STRICT_READ_UNTRACKED": 1893,
-    "UNSTABLE_LIST_IDENTITY": 89,
-    "UNSTABLE_MEMO_OUTPUT": 115
+    "EFFECT_RELAY_TEAR": 2,
+    "STRICT_READ_UNTRACKED": 1942,
+    "UNSTABLE_LIST_IDENTITY": 1,
+    "UNSTABLE_MEMO_OUTPUT": 46
   },
   "public-site": {
-    "EFFECT_RELAY_TEAR": 69,
-    "EFFECT_WRITES_OWN_SOURCE": 23,
-    "IMMUTABLE_UPDATE_IN_STORE": 10,
-    "STRICT_READ_UNTRACKED": 3917,
-    "UNSTABLE_LIST_IDENTITY": 127,
-    "UNSTABLE_MEMO_OUTPUT": 97
+    "EFFECT_RELAY_TEAR": 13,
+    "EFFECT_WRITES_OWN_SOURCE": 10,
+    "IMMUTABLE_UPDATE_IN_STORE": 11,
+    "STRICT_READ_UNTRACKED": 2667,
+    "UNSTABLE_LIST_IDENTITY": 1,
+    "UNSTABLE_MEMO_OUTPUT": 24
   }
 }

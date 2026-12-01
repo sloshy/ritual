@@ -118,7 +118,6 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
 
     model: WANTED_MODEL_OPS,
     applyChangePrinting: applyWantedChangePrinting,
-    hasData: (entries) => entries.length > 0,
 
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'wanted', currentSlug),
   })

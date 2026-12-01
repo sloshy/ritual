@@ -17,7 +17,7 @@ import {
   type CardCategoriesJson,
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
-import { categoryManagerOrder, categoryRenameError } from './category-edits'
+import { categoryManagerOrder, categoryRenameError, sameCategoriesRecord } from './category-edits'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardLabel } from '../card/card-labels'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -95,6 +95,7 @@ import {
   type PrintingFlowState,
 } from './change-printing-flow'
 import { sectionInfoFrom, sectionNameError } from './section-edits'
+import { sameManagerRow } from './manager-row'
 
 /** A navigation deferred until the user confirms discarding unsaved changes. */
 type PendingNavigation = { run: () => void; cancel?: () => void }
@@ -107,11 +108,6 @@ const MAX_ADD_COPIES = 999
 
 /** The art a page renders while no list is loaded. */
 const NO_ART: CardArtRefs = new Map()
-
-/** Whether two manager rows name the same section with the same count. */
-function sameRow(a: SectionInfo, b: SectionInfo): boolean {
-  return a.name === b.name && a.count === b.count
-}
 
 /** What a save that did not come back through shows: a commit that threw, or a settle that did. */
 const REQUEST_FAILED_MESSAGE: EditorStatusMessage = statusMessage('ui.editor.saveRequestFailed')
@@ -167,10 +163,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     return state !== null && state.load.slug === slug()
   }
 
-  const isDataReady = createMemo(() => {
-    const state = session()
-    return state !== null && config.hasData(state.data) && editsLoaded() && !status.loading
-  })
+  const isDataReady = createMemo(() => editsLoaded() && !status.loading)
 
   // Set while a transaction callback runs. The callback sees only its `tx`:
   // anything else that wrote the session meanwhile would be overwritten by the
@@ -285,9 +278,6 @@ export function useEditor<TData, TCardEntry = unknown>(
         const items = config.extractListItems(response)
         if (items) setList(items)
         // A deep-linked selection; the data-fetch effect below then loads it.
-        // The two writes land in one flush, so the <select> marks its option
-        // `selected` itself (see EditorShell) rather than relying on its value
-        // binding running after the options render.
         if (initialSlug) setSlug(initialSlug)
       })
       .catch(() =>
@@ -538,14 +528,19 @@ export function useEditor<TData, TCardEntry = unknown>(
       const counts = state && ops.cardCountsBySection ? ops.cardCountsBySection(state.data) : {}
       return sectionInfoFrom(sectionOrder(), counts)
     },
-    { equals: (a, b) => sameItems(a, b, sameRow) },
+    { equals: (a, b) => sameItems(a, b, sameManagerRow) },
   )
 
   // The record the list shows and a save writes: cards with a line only.
-  const categoriesRecord = createMemo((): CardCategoriesRecord => {
-    const state = session()
-    return state === null ? emptyCardCategoriesRecord() : liveCategoriesOf(state, ops)
-  })
+  // Gated: a session write that leaves the categories alone hands the readers
+  // the record they already hold.
+  const categoriesRecord = createMemo(
+    (): CardCategoriesRecord => {
+      const state = session()
+      return state === null ? emptyCardCategoriesRecord() : liveCategoriesOf(state, ops)
+    },
+    { equals: sameCategoriesRecord },
+  )
 
   // One derivation of the JSON shape the read pages take, so the three editor
   // bodies neither repeat it nor hand the page a fresh object every render.

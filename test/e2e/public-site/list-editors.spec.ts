@@ -2,10 +2,17 @@ import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
 import {
+  makeCollectionSummary,
+  makeCollectionDetail,
+  makeSiteIndex,
+  makeWantedDetail,
+  makeWantedListSummary,
   mockPublicSiteCollection,
   mockPublicSiteCollectionWithDuplicates,
   mockPublicSiteWantedList,
 } from '../helpers/mock-public-site'
+import { fulfillJson } from '../helpers/fulfill'
+import { makeMockScryfallCard } from '../helpers/mock-cards'
 
 /**
  * The public collection and wanted-list editors share the flat-list editor with
@@ -196,5 +203,65 @@ test.describe('Public wanted-list editor', () => {
     await expect(menu.locator('.card-context-menu-item', { hasText: 'Set Printing' })).toHaveCount(
       0,
     )
+  })
+})
+
+test.describe('Public wanted-list editor — an empty list', () => {
+  const BOLT = makeMockScryfallCard({ id: 'bolt-lea', name: 'Lightning Bolt', set: 'lea' })
+
+  test.beforeEach(async ({ page }) => {
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        collections: [makeCollectionSummary()],
+        wantedLists: [
+          makeWantedListSummary({ slug: 'empty-wants', name: 'Empty Wants', cardCount: 0 }),
+        ],
+      }),
+    )
+    await fulfillJson(page, '**/wanted/empty-wants.json', makeWantedDetail({ name: 'Empty Wants' }))
+    await fulfillJson(
+      page,
+      '**/collections/test-collection.json',
+      makeCollectionDetail({ entries: [] }),
+    )
+    await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+      object: 'catalog',
+      total_values: 1,
+      data: [BOLT.name],
+    })
+    await fulfillJson(page, '**/api.scryfall.com/cards/search**', {
+      object: 'list',
+      total_cards: 1,
+      has_more: false,
+      data: [BOLT],
+    })
+  })
+
+  test('offers Add card, and the added card is still pending after leaving and coming back', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/wanted/empty-wants', '.page-title')
+    await enterEditMode(page)
+
+    await page.locator('.btn-add').click()
+    await page.locator('.search-modal input[type="text"]').fill('Lightning')
+    await page.locator('.search-result-item', { hasText: 'Lightning Bolt' }).first().click()
+    // One nonfoil printing: picking it commits the add.
+    await page.locator('.printing-select-card').first().click()
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/test-collection'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Test Collection')
+    await page.evaluate(() => {
+      window.location.hash = '#/wanted/empty-wants'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Empty Wants')
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toHaveCount(1)
   })
 })

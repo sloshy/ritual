@@ -1,11 +1,7 @@
 import { createStore, reconcile } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
-import {
-  type AddCardToStore,
-  buildPrintingKeys,
-  indexPrintingCard,
-  seedNameRepresentative,
-} from './card-data-utils'
+import { type AddCardToStore, indexPrintingCard, seedNameRepresentative } from './card-data-utils'
+import { putCard, putPrintingKeys } from './card-store-put'
 
 export type EntryCardData = {
   cards: Record<string, ScryfallCard | null>
@@ -35,10 +31,10 @@ export function useEntryCardData(): [EntryCardData, EntryCardDataActions] {
           seedNameRepresentative(draft.cards, cardName, card)
           // Foreign-language objects key under `set:cn@lang`; the plain slot
           // keeps (or falls back to) the default-language object.
-          indexPrintingCard(draft.cards, card)
+          indexPrintingCard(draft.cards, card, putCard)
         }
         if (printings && printings.length > 0) {
-          Object.assign(draft.cards, buildPrintingKeys(printings))
+          putPrintingKeys(draft.cards, printings)
           draft.printings[cardName] = printings
         }
       })
@@ -46,10 +42,10 @@ export function useEntryCardData(): [EntryCardData, EntryCardDataActions] {
     setPrices: (cardName, representative, printings) => {
       setState((draft) => {
         if (representative) {
-          draft.cards[cardName] = representative
+          putCard(draft.cards, cardName, representative)
         }
         if (printings && printings.length > 0) {
-          Object.assign(draft.cards, buildPrintingKeys(printings))
+          putPrintingKeys(draft.cards, printings)
           draft.printings[cardName] = printings
         }
       })

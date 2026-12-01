@@ -10,7 +10,7 @@ import { extractChangelogCardNames, parseChangelog } from '../../changes/changel
 import type { ScryfallCard } from '../../scryfall/types'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { CardKingdomCards } from '../../list/site-data'
-import { indexPrintingCard } from '../../editor/card-data-utils'
+import { assignCard, indexPrintingCard } from '../../editor/card-data-utils'
 
 const ALL_CURRENCIES: PriceCurrency[] = ['usd', 'eur', 'tix']
 
@@ -200,7 +200,7 @@ export async function loadEntryCardData(
       // slot keeps the default-language (en) object so unpinned lines and
       // English entries resolve exactly as before an `all_cards` cache.
       for (const card of cached) {
-        indexPrintingCard(cards, card)
+        indexPrintingCard(cards, card, assignCard)
       }
 
       const sorted = [...cached].sort((a, b) =>
@@ -220,11 +220,11 @@ export async function loadEntryCardData(
       const card = await fetchCardData(name, { silent: true })
       cards[name] = card
       if (card) {
-        indexPrintingCard(cards, card)
+        indexPrintingCard(cards, card, assignCard)
         try {
           printings[name] = await getCardPrintings(name)
           for (const p of printings[name]) {
-            indexPrintingCard(cards, p)
+            indexPrintingCard(cards, p, assignCard)
           }
         } catch {
           printings[name] = [card]

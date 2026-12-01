@@ -219,6 +219,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- List editors: an empty collection or wanted list shows its page and its action bar, so the last
+  card can be removed and the removal saved, and the first card added with the Add card button.
 - List pages: when a price update fetches nothing, the page says "Could not update prices."
 - Trade page: lists added to or removed from the site are picked up without a reload.
 - Find Other Printings: lists added to or removed from the site are picked up without a reload.

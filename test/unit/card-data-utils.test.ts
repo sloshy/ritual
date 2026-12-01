@@ -2,6 +2,7 @@ import { describe, test, expect } from 'bun:test'
 import type { ScryfallCard } from '../../src/scryfall/types'
 import { makePrintingIn as printing } from '../test-utils'
 import {
+  assignCard,
   buildPrintingKeys,
   indexPrintingCard,
   seedNameRepresentative,
@@ -39,8 +40,8 @@ describe('indexPrintingCard / buildPrintingKeys', () => {
 
   test('indexPrintingCard never overwrites an existing plain slot with a foreign object', () => {
     const map: Record<string, ScryfallCard | null> = {}
-    indexPrintingCard(map, STA_EN)
-    indexPrintingCard(map, STA_JA)
+    indexPrintingCard(map, STA_EN, assignCard)
+    indexPrintingCard(map, STA_JA, assignCard)
     expect(map['sta:42']).toBe(STA_EN)
   })
 })

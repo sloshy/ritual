@@ -78,7 +78,6 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
 
     model: WANTED_MODEL_OPS,
     applyChangePrinting: applyWantedChangePrinting,
-    hasData: (entries) => entries.length > 0,
   })
 
   const ctrl = useFlatListEditController<WantedListCardEntry>({

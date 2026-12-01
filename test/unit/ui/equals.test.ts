@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { sameItems } from '../../../src/ui/equals'
+import { sameFields, sameItems } from '../../../src/ui/equals'
 
 describe('sameItems', () => {
   test('two fresh arrays with the same elements in the same order are equal', () => {
@@ -36,5 +36,30 @@ describe('sameItems with a comparator', () => {
   test('a field the comparator reads, or the length, is a change', () => {
     expect(sameItems([{ slug: 'a', count: 1 }], [{ slug: 'a', count: 2 }], sameRow)).toBe(false)
     expect(sameItems([{ slug: 'a', count: 1 }], [], sameRow)).toBe(false)
+  })
+})
+
+describe('sameFields', () => {
+  type Row = { slug: string; tags: readonly string[] }
+  const sameRow = sameFields<Row>({ slug: Object.is, tags: (a, b) => sameItems(a, b) })
+
+  test('the same object is equal without comparing a field', () => {
+    let compared = 0
+    const counted = sameFields<Row>({
+      slug: (a, b) => (compared++, a === b),
+      tags: (a, b) => (compared++, a === b),
+    })
+    const row: Row = { slug: 'a', tags: [] }
+    expect(counted(row, row)).toBe(true)
+    expect(compared).toBe(0)
+  })
+
+  test('two objects are equal when every field’s comparison holds', () => {
+    expect(sameRow({ slug: 'a', tags: ['x'] }, { slug: 'a', tags: ['x'] })).toBe(true)
+  })
+
+  test('one field that differs is a change', () => {
+    expect(sameRow({ slug: 'a', tags: ['x'] }, { slug: 'b', tags: ['x'] })).toBe(false)
+    expect(sameRow({ slug: 'a', tags: ['x'] }, { slug: 'a', tags: ['y'] })).toBe(false)
   })
 })

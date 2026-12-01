@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test'
 import { makePrintingIn as printing } from '../test-utils'
+import type { ScryfallCard } from '../../src/scryfall/types'
 import { useDeckCardData } from '../../src/editor/useDeckCardData'
 import { useEntryCardData } from '../../src/editor/useEntryCardData'
 
@@ -17,6 +18,11 @@ import { useEntryCardData } from '../../src/editor/useEntryCardData'
 const LEA = printing('lea', '161')
 const M10 = printing('m10', '146')
 const STA_JA = printing('sta', '42', 'ja')
+
+/** A fresh copy of `card` with its USD price set: a re-fetch of the same card. */
+function repriced(card: ScryfallCard, usd: string): ScryfallCard {
+  return { ...card, prices: { ...card.prices, usd } }
+}
 
 /** The deck store's by-name maps: which one a tile reads follows the Lowest Price toggle. */
 const DECK_NAME_MAPS = [
@@ -65,6 +71,24 @@ describe('useDeckCardData', () => {
     expect(state.cards['Lightning Bolt']).toBe(M10)
     expect(state.lowestPriceCards['Lightning Bolt']).toBe(M10)
   })
+
+  test('setPrices with a re-fetch of the held card merges it into each slot', () => {
+    const [state, actions] = useDeckCardData()
+    // A fresh card, not a shared constant: under the server build a merge
+    // writes into the held object itself, which would leak between tests.
+    const held = printing('lea', '161')
+    actions.addCard('Lightning Bolt', held, [held])
+    const before = state.cards['Lightning Bolt']
+    const beforeLowest = state.lowestPriceCards['Lightning Bolt']
+
+    actions.setPrices('Lightning Bolt', repriced(held, '4.00'), null, null, repriced(held, '9.99'))
+
+    // Merged, not assigned: each slot keeps the object it held, with the new price.
+    expect(state.cards['Lightning Bolt']).toBe(before)
+    expect(state.lowestPriceCards['Lightning Bolt']).toBe(beforeLowest)
+    expect(state.lowestPriceCards['Lightning Bolt']?.prices.usd).toBe('4.00')
+    expect(state.lowestPriceCardsEur['Lightning Bolt']).toBeNull()
+  })
 })
 
 describe('useEntryCardData', () => {
@@ -96,5 +120,18 @@ describe('useEntryCardData', () => {
 
     expect(state.cards['Lightning Bolt']).toBe(LEA)
     expect(state.cards['sta:42@ja']).toBe(STA_JA)
+  })
+
+  test('a re-fetched printing list merges into the slots that hold it', () => {
+    const [state, actions] = useEntryCardData()
+    // A fresh card, not a shared constant (see the deck store's merge test).
+    const held = printing('lea', '161')
+    actions.addCard('Lightning Bolt', held, [held])
+    const before = state.cards['lea:161']
+
+    actions.setPrices('Lightning Bolt', undefined, [repriced(held, '4.20')])
+
+    expect(state.cards['lea:161']).toBe(before)
+    expect(state.cards['lea:161']?.prices.usd).toBe('4.20')
   })
 })

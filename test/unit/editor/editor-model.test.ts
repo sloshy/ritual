@@ -9,6 +9,7 @@ import {
   createEditorState,
   discard,
   importChanges,
+  importableCount,
   isDirty,
   liveChangesOf,
   recordEvent,
@@ -42,7 +43,9 @@ import {
   consolidateSetPrinting,
   consolidateSetSection,
   createAddChange,
+  createRemoveChange,
   createSetCategoriesChange,
+  createSetCommanderChange,
   createSetLanguageChange,
   type ChangeEvent,
   type ListRef,
@@ -1594,6 +1597,124 @@ describe('importChanges', () => {
 
     expect(step.state.data.find((e) => e.name === 'Forest')?.cardId).not.toBe(6)
     expectModelInvariants(step.state, FLAT)
+  })
+})
+
+describe('importableCount', () => {
+  /** A bolt line `&1` and a name-only bolt with no id, as a deck. */
+  const deckWithIdlessBolt = (): EditorState<DeckData, unknown> =>
+    stateOf<DeckData>(
+      deckLoad(
+        deckOf({
+          Main: [
+            { quantity: 1, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+            { quantity: 1, name: 'Lightning Bolt' },
+          ],
+        }),
+      ),
+      DECK,
+    )
+
+  /** One import: the list it lands on, what it carries, and the badge it leaves. */
+  type Row = {
+    name: string
+    count: () => { counted: number; badge: number }
+    expected: number
+  }
+
+  /** The count, and the badge the import itself leaves, for a flat list. */
+  const flat =
+    (state: () => FlatState, changes: () => ChangeEvent[]) =>
+    (): { counted: number; badge: number } => {
+      const base = state()
+      return {
+        counted: importableCount(base, FLAT, changes()),
+        badge: liveChangesOf(importChanges(base, FLAT, changes()).state, FLAT).length,
+      }
+    }
+
+  const rows: Row[] = [
+    {
+      name: 'an add and a category event',
+      count: flat(binderState, () => [
+        createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 }),
+        createSetCategoriesChange('Sol Ring', ['Ramp']),
+      ]),
+      expected: 2,
+    },
+    {
+      name: 'a removal, and a category event for the card it removes (dormant)',
+      count: flat(binderState, () => [
+        createRemoveChange('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 }),
+        createSetCategoriesChange('Lightning Bolt', ['Burn']),
+      ]),
+      expected: 1,
+    },
+    { name: 'no changes', count: flat(binderState, () => []), expected: 0 },
+    {
+      name: 'only a change aimed at a card the list lacks',
+      count: flat(binderState, () => [
+        createSetLanguageChange('Ghost Card', { language: 'ja', cardId: 77 }),
+      ]),
+      expected: 0,
+    },
+    {
+      name: 'only a category event whose card has no line',
+      count: flat(binderState, () => [createSetCategoriesChange('Ghost Card', ['Burn'])]),
+      expected: 0,
+    },
+    {
+      name: 'only a deck event, on a flat list',
+      count: flat(binderState, () => [createSetCommanderChange('Sol Ring', { cardId: 2 })]),
+      expected: 0,
+    },
+    {
+      name: 'pending edits in the state: the import replaces them',
+      count: flat(
+        () => removeEntry(binderState(), 2).state,
+        () => [createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 })],
+      ),
+      expected: 1,
+    },
+    {
+      name: 'a line edit that lost its id',
+      count: () => {
+        const changes = [
+          createAddChange('Lightning Bolt', { cardId: 40 }),
+          createSetLanguageChange('Lightning Bolt', { language: 'ja', cardId: 40 }),
+        ]
+        const base = deckWithIdlessBolt()
+        return {
+          counted: importableCount(base, DECK, changes),
+          badge: liveChangesOf(importChanges(base, DECK, changes).state, DECK).length,
+        }
+      },
+      expected: 1,
+    },
+  ]
+
+  for (const row of rows) {
+    test(`${row.name}: counts what the import leaves on the badge`, () => {
+      const { counted, badge } = row.count()
+      expect(counted).toBe(row.expected)
+      expect(counted).toBe(badge)
+    })
+  }
+
+  test('is zero while a save is out', () => {
+    const begun = beginSave(recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state, FLAT)
+    expect(importableCount(begun.state, FLAT, [createAddChange('Ponder', {})])).toBe(0)
+  })
+
+  test('changes nothing in the state it counts against', () => {
+    const state = deepFreeze(removeEntry(binderState(), 2).state)
+    const before = structuredClone(state)
+    importableCount(state, FLAT, [
+      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 }),
+      createRemoveChange('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 }),
+      createSetCategoriesChange('Lightning Bolt', ['Burn']),
+    ])
+    expect(state).toEqual(before)
   })
 })
 

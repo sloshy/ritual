@@ -7,7 +7,7 @@
 
 import type { WithCardCategories } from '../../card/card-categories'
 import { toCollectionCardEntries } from '../../changes/collection-changes'
-import { indexPrintingCard } from '../../editor/card-data-utils'
+import { assignCard, indexPrintingCard } from '../../editor/card-data-utils'
 import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-data'
 import { toWantedCardEntries, type ParsedWantedEntry } from '../../list/wanted-entries'
 import type { ScryfallCard } from '../../scryfall/types'
@@ -47,7 +47,7 @@ export function indexPrintingsByName(found: readonly NamedPrintings[]): MoveCard
   for (const { name, printings: own } of found) {
     const newest = newestPrinting(own)
     if (newest === undefined) continue
-    for (const printing of own) indexPrintingCard(cards, printing)
+    for (const printing of own) indexPrintingCard(cards, printing, assignCard)
     cards[name] = newest
     printings[name] = [...own]
   }

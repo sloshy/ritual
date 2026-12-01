@@ -4,7 +4,11 @@ import {
   categoryUsageCount,
   openCategoriesPrompt,
 } from '../../src/editor/card-categories-edit'
-import { categoryRenameError, recordWithoutCardNames } from '../../src/editor/category-edits'
+import {
+  categoryRenameError,
+  recordWithoutCardNames,
+  sameCategoriesRecord,
+} from '../../src/editor/category-edits'
 import { CATEGORIES_PROMPT } from '../../src/editor/categories-prompt'
 import { fakePromptHost } from '../helpers/fake-prompt-host'
 import { categorizedBinderTx, type FlatData } from '../helpers/editor-model'
@@ -72,6 +76,54 @@ describe('recordWithoutCardNames', () => {
   test('an empty prune list returns the record untouched', () => {
     const rec = record([], { 'Sol Ring': ['Ramp'] })
     expect(recordWithoutCardNames(rec, [])).toBe(rec)
+  })
+})
+
+describe('sameCategoriesRecord', () => {
+  const ORDER = ['Ramp', 'Draw']
+  const CARDS = { 'Sol Ring': ['Ramp', 'Artifacts'], 'Rhystic Study': ['Draw'] }
+
+  test('a record is the same as itself', () => {
+    const rec = record(ORDER, CARDS)
+    expect(sameCategoriesRecord(rec, rec)).toBe(true)
+  })
+
+  test('two records built with the same content are the same', () => {
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, CARDS))).toBe(true)
+  })
+
+  test('a different vocabulary order is not', () => {
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(['Draw', 'Ramp'], CARDS))).toBe(false)
+  })
+
+  test("a card's categories in another order is not", () => {
+    const reordered = { ...CARDS, 'Sol Ring': ['Artifacts', 'Ramp'] }
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, reordered))).toBe(false)
+  })
+
+  test('a card added is not', () => {
+    const added = { ...CARDS, Ponder: ['Draw'] }
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, added))).toBe(false)
+  })
+
+  test("a card's stored spelling changed is not", () => {
+    const respelled = { 'SOL RING': ['Ramp', 'Artifacts'], 'Rhystic Study': ['Draw'] }
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, respelled))).toBe(false)
+  })
+
+  test('the same number of cards under another key is not', () => {
+    const swapped = { 'Sol Ring': ['Ramp', 'Artifacts'], Ponder: ['Draw'] }
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, swapped))).toBe(false)
+  })
+
+  test('maps filled in another order are the same', () => {
+    const reversed = Object.fromEntries(Object.entries(CARDS).reverse())
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, reversed))).toBe(true)
+  })
+
+  test('a category recased is not', () => {
+    const recased = { ...CARDS, 'Rhystic Study': ['draw'] }
+    expect(sameCategoriesRecord(record(ORDER, CARDS), record(ORDER, recased))).toBe(false)
   })
 })
 

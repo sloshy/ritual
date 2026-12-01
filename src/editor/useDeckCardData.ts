@@ -1,6 +1,7 @@
 import { createStore, reconcile } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { type AddCardToStore, seedNameRepresentative } from './card-data-utils'
+import { putCard } from './card-store-put'
 
 export type DeckCardData = {
   cards: Record<string, ScryfallCard | null>
@@ -67,10 +68,11 @@ export function useDeckCardData(): [DeckCardData, DeckCardDataActions] {
           // place a *pinned* line can resolve one from. Now that the by-name
           // slot is seeded rather than assigned, a card handed over without a
           // printing list would otherwise be recorded nowhere at all.
-          // Rebuilt, not pushed into: the stored array is the caller's by
-          // reference (the session cache holds the same one), and replacing the
-          // key also notifies a reader that reads `printings[name]` without
-          // iterating it. Nothing depends on the array's identity.
+          // Rebuilt, not pushed into: under Solid's server build (unit tests)
+          // the stored array is the caller's own, which the session cache also
+          // holds, and replacing the key notifies a reader that reads
+          // `printings[name]` without iterating it. Nothing depends on the
+          // array's identity.
           const known = draft.printings[cardName]
           if (known === undefined) draft.printings[cardName] = [card]
           else if (!known.some((p) => p.id === card.id))
@@ -88,14 +90,14 @@ export function useDeckCardData(): [DeckCardData, DeckCardDataActions] {
     ) => {
       setState((draft) => {
         if (representative) {
-          draft.cards[cardName] = representative
+          putCard(draft.cards, cardName, representative)
         }
         if (printings && printings.length > 0) {
           draft.printings[cardName] = printings
         }
-        draft.lowestPriceCards[cardName] = lowestPriceCard
-        draft.lowestPriceCardsEur[cardName] = lowestPriceCardEur
-        draft.lowestPriceCardsTix[cardName] = lowestPriceCardTix
+        putCard(draft.lowestPriceCards, cardName, lowestPriceCard)
+        putCard(draft.lowestPriceCardsEur, cardName, lowestPriceCardEur)
+        putCard(draft.lowestPriceCardsTix, cardName, lowestPriceCardTix)
       })
     },
   }

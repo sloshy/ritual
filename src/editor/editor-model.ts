@@ -1428,6 +1428,21 @@ export function importChanges<TData, TCardEntry>(
 }
 
 /**
+ * How many pending changes importing `changes` into `state` would leave: the
+ * live changes ({@link liveChangesOf}, what the changes badge counts) of the
+ * state the import makes. An import refused (a save of this list is out) counts
+ * as nothing to restore. A dry run: `state` is not changed.
+ */
+export function importableCount<TData, TCardEntry>(
+  state: EditorState<TData, TCardEntry>,
+  ops: EditorModelOps<TData>,
+  changes: readonly ChangeEvent[],
+): number {
+  const step = importChanges(state, ops, changes)
+  return step.outcome.kind === 'imported' ? liveChangesOf(step.state, ops).length : 0
+}
+
+/**
  * Resume a change list captured from this same baseline, verbatim: every id
  * is kept as recorded. Changes the replay refuses are dropped; the pool is
  * rebuilt from the replayed lines and the ids the pending adds carry.

@@ -134,7 +134,6 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
 
     model: DECK_MODEL_OPS,
     applyChangePrinting: applyDeckChangePrinting,
-    hasData: () => true,
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'deck', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),
   })

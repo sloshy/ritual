@@ -2,6 +2,18 @@ import type { ScryfallCard } from '../scryfall/types'
 import { scryfallCardLanguage } from '../card/card-language'
 import { cardPrintingKey, printingLanguageKey } from '../card/printing-key'
 
+/** How {@link indexPrintingCard} files a card under a key of a card map. */
+export type PutCard = (
+  map: Record<string, ScryfallCard | null>,
+  key: string,
+  card: ScryfallCard | null,
+) => void
+
+/** File `card` under `key` by plain assignment: for a map that is not a store. */
+export const assignCard: PutCard = (map, key, card) => {
+  map[key] = card
+}
+
 /**
  * Index one card object into a printing-keyed `cards` map. English objects own
  * the plain `set:cn` slot; a foreign-language object goes under its
@@ -9,26 +21,29 @@ import { cardPrintingKey, printingLanguageKey } from '../card/printing-key'
  * when nothing holds it yet (a printing that exists in no other language must
  * still resolve art and price by its plain key). An English object always wins
  * the plain slot back from such a fallback, whatever order the list arrived in.
+ * `put` files each slot: {@link assignCard} for a plain object, the stores'
+ * `putCard` (`card-store-put.ts`) for a store's draft.
  */
 export function indexPrintingCard(
   result: Record<string, ScryfallCard | null>,
   card: ScryfallCard,
+  put: PutCard,
 ): void {
   const plainKey = cardPrintingKey(card)
   const language = scryfallCardLanguage(card)
   if (language === 'en') {
-    result[plainKey] = card
+    put(result, plainKey, card)
     return
   }
-  result[printingLanguageKey(card.set, card.collector_number, language)] = card
-  if (!Object.hasOwn(result, plainKey)) result[plainKey] = card
+  put(result, printingLanguageKey(card.set, card.collector_number, language), card)
+  if (!Object.hasOwn(result, plainKey)) put(result, plainKey, card)
 }
 
 /** Builds a set:collectorNumber(@lang) → ScryfallCard lookup from a printings array. */
-export function buildPrintingKeys(items: ScryfallCard[]): Record<string, ScryfallCard> {
+export function buildPrintingKeys(items: readonly ScryfallCard[]): Record<string, ScryfallCard> {
   const result: Record<string, ScryfallCard> = {}
   for (const p of items) {
-    indexPrintingCard(result, p)
+    indexPrintingCard(result, p, assignCard)
   }
   return result
 }
@@ -68,6 +83,10 @@ export type AddCardToStore = (
  * same rule {@link indexPrintingCard} applies to the plain printing key: a `[ja]`
  * copy resolved first must not leave every name-only line of that card in
  * Japanese for the rest of the session.
+ *
+ * Both writes assign: one fills an empty slot, the other replaces a foreign
+ * printing with an English one (another card id), so neither is a re-fetch of
+ * the card the slot holds.
  */
 export function seedNameRepresentative(
   cards: Record<string, ScryfallCard | null>,

@@ -917,3 +917,54 @@ test.describe('Collection Editor — a click on a card that changed since it was
     await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toHaveCount(2)
   })
 })
+
+test.describe('Collection Editor — an emptied collection', () => {
+  test('keeps its page and its action bar, and the removal saves', async ({ page }) => {
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'one-card', name: 'One Card' }] },
+      { method: 'GET' },
+    )
+    await fulfillJson(page, '**/api/collection/one-card', {
+      success: true,
+      slug: 'one-card',
+      entries: [
+        {
+          name: 'Sol Ring',
+          set: 'c21',
+          collectorNumber: '167',
+          finish: 'nonfoil',
+          condition: 'NM',
+          price: 0,
+          fileOrder: 0,
+          section: 'Main',
+          cardId: 1,
+        },
+      ],
+      sectionOrder: ['Main'],
+      cards: { 'c21:167': MOCK_SOL_RING, 'Sol Ring': MOCK_SOL_RING },
+      printings: { 'Sol Ring': [MOCK_SOL_RING] },
+      symbolMap: {},
+      contentHash: 'hash-1',
+    })
+    const saves = await captureListSaves<ChangeInput>(page, 'collection', 'one-card')
+
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'one-card')
+    await page.locator('.card-item', { hasText: 'Sol Ring' }).locator('.edit-btn-decrement').click()
+
+    // The last card is gone; the page and its action bar stay, so the removal
+    // can be saved and a card added again.
+    await expect(page.locator('.card-item')).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.btn-add')).toBeVisible()
+    await expect(page.locator('.page-stats')).toHaveText('0 cards · Total: $0.00')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.changes).toMatchObject([
+      { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
+    ])
+  })
+})

@@ -92,7 +92,6 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
 
     model: DECK_MODEL_OPS,
     applyChangePrinting: applyDeckChangePrinting,
-    hasData: () => true,
   })
 
   const ctrl = useDeckEditController(buildConfig, props.slug)

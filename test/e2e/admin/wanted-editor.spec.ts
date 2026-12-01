@@ -4,6 +4,8 @@ import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
+import { captureListSaves } from '../helpers/mock-admin'
+import type { ChangeInput } from '../../../src/changes/change-event'
 
 /** Two printings of one card at clearly different prices, so a tile names which it renders. */
 const LEA_BOLT = makeMockScryfallCard({
@@ -88,5 +90,53 @@ test.describe('Wanted List Editor — adding a pinned copy of a card already lis
     await expect(tiles).toHaveCount(2)
     await expect(tiles.filter({ hasText: '2.50' })).toHaveCount(1)
     await expect(tiles.filter({ hasText: '1.00' })).toHaveCount(1)
+  })
+})
+
+test.describe('Wanted List Editor — an empty list', () => {
+  test('offers Add card; the first card is added with it and saved', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/wanted',
+      { wantedLists: [{ slug: 'empty-wants', name: 'Empty Wants' }] },
+      { method: 'GET' },
+    )
+    await fulfillJson(page, '**/api/wanted/empty-wants', {
+      success: true,
+      view: 'full',
+      slug: 'empty-wants',
+      contentHash: 'hash-1',
+      entries: [],
+      sectionOrder: [],
+      cards: {},
+      printings: {},
+      symbolMap: {},
+      warnings: [],
+    })
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
+    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [LEA_BOLT] })
+    const saves = await captureListSaves<ChangeInput>(page, 'wanted', 'empty-wants')
+
+    await openListEditor(page, 'wanted')
+    await selectList(page, 'wanted', 'empty-wants')
+
+    await page.locator('.btn-add').click()
+    const searchInput = page.locator('.search-modal input[type="text"]')
+    await expect(searchInput).toBeVisible()
+    await searchInput.fill('Lightning Bolt')
+    await page.locator('.search-result-item', { hasText: 'Lightning Bolt' }).first().click()
+    // Nonfoil-only, so picking the printing commits the add.
+    await page.locator('.printing-select-card', { hasText: 'LEA' }).click()
+
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.changes).toMatchObject([
+      { action: 'add', cardName: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+    ])
   })
 })

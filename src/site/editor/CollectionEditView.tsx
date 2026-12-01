@@ -84,7 +84,6 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
 
     model: COLLECTION_MODEL_OPS,
     applyChangePrinting: applyCollectionChangePrinting,
-    hasData: (entries) => entries.length > 0,
   })
 
   const ctrl = useFlatListEditController<CollectionCardEntry>({
