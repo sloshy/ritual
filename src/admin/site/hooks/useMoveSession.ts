@@ -170,6 +170,7 @@ function sameViewedList(a: ListInfo | null, b: ListInfo | null): boolean {
 function toCommitItem(move: PendingMove): MoveCommitItem {
   return {
     cardKey: move.cardKey,
+    name: move.source.name,
     toListType: move.to.listType,
     toSlug: move.to.slug,
     set: move.dest.set,

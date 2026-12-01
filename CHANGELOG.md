@@ -130,6 +130,10 @@ release changes a file format or a generated file, it ships the change as a
   does. Each `files[]` result also carries the list's title
   as `name`. A hook that matched the old keys, or relied on a run with such lists exiting `0`,
   must follow.
+- Admin API: every item of [`POST /api/move/commit`](https://ritual.rpeters.dev/admin/api/cards/#commit-moves)
+  must carry the card's `name`, as `GET /api/card-index` reported it; an item without one is
+  refused with `400` and `admin.api.move.invalidMove`. A client that posts to this route must
+  send it.
 
 ### Added
 
@@ -219,6 +223,9 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Admin, Move Cards: a queued move can no longer move a different card when a list changed after
+  the page loaded (a card's id is reused once it is removed). Such a move is skipped and counted
+  among the skipped moves.
 - Admin list editors: after adding several cards and removing one of the earlier ones, Save is no
   longer refused with `changes[0] claims &N, past the … this save could allocate.` The save route
   now allows a new card's id up to the list's highest id plus the most changes one save may carry.

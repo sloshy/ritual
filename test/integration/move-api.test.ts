@@ -3,11 +3,12 @@ import { execSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { getDefaultRitualConfig } from '../../src/config/ritual-config'
 import { handleMoveCommit } from '../../src/admin/api/move'
-import type { MovePhysicalCard } from '../../src/admin/api/move'
+import type { MoveCommitItem, MovePhysicalCard } from '../../src/admin/api/move'
 import { handleCardIndex, type CardIndexResponse } from '../../src/admin/api/card-index'
 import {
   bindWorkspace,
   initGitRepo,
+  snapshotTree,
   writeCollectionFile,
   writeConfig,
   writeDeckFile,
@@ -52,6 +53,11 @@ type CommitResult = {
   droppedNotes: { cardName: string; cardId?: number; note: string }[]
 }
 
+/** A commit item for an index card, carrying the name the index reported. */
+function moveOf(card: MovePhysicalCard, toSlug: string): MoveCommitItem {
+  return { cardKey: card.key, name: card.name, toListType: 'collection', toSlug }
+}
+
 async function commit(moves: unknown[]): Promise<CommitResult> {
   const { body } = await callJson<CommitResult>(handleMoveCommit, 'POST', '/api/move/commit', {
     moves,
@@ -72,7 +78,7 @@ describe('move API', () => {
     const data = await loadData()
     const card = findCard(data, 'Lightning Bolt')
 
-    const result = await commit([{ cardKey: card.key, toListType: 'collection', toSlug: 'dst' }])
+    const result = await commit([moveOf(card, 'dst')])
     expect(result.success).toBe(true)
     expect(result.moved).toBe(1)
     expect(result.skipped).toBe(0)
@@ -96,9 +102,7 @@ describe('move API', () => {
 
     const result = await commit([
       {
-        cardKey: card.key,
-        toListType: 'collection',
-        toSlug: 'binder',
+        ...moveOf(card, 'binder'),
         set: '2XM',
         collectorNumber: '270',
         finish: 'nonfoil',
@@ -121,7 +125,12 @@ describe('move API', () => {
     await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
 
     const result = await commit([
-      { cardKey: 'collection:src:999:0', toListType: 'collection', toSlug: 'dst' },
+      {
+        cardKey: 'collection:src:999:0',
+        name: 'Sol Ring',
+        toListType: 'collection',
+        toSlug: 'dst',
+      },
     ])
     expect(result.success).toBe(true)
     expect(result.moved).toBe(0)
@@ -145,7 +154,7 @@ describe('move API', () => {
 
     const data = await loadData()
     const card = findCard(data, 'Sol Ring')
-    const result = await commit([{ cardKey: card.key, toListType: 'collection', toSlug: 'dst' }])
+    const result = await commit([moveOf(card, 'dst')])
     expect(result.moved).toBe(1)
 
     const subject = execSync('git log -1 --pretty=%s', { cwd: tmpDir, encoding: 'utf-8' }).trim()
@@ -179,7 +188,13 @@ describe('move API', () => {
     const card = findCard(data, 'Duress')
 
     const result = await commit([
-      { cardKey: card.key, toListType: 'deck', toSlug: 'my-deck', toSection: 'Sideboard' },
+      {
+        cardKey: card.key,
+        name: card.name,
+        toListType: 'deck',
+        toSlug: 'my-deck',
+        toSection: 'Sideboard',
+      },
     ])
     expect(result.moved).toBe(1)
     // No quantity-merge happened, so nothing was dropped.
@@ -212,7 +227,9 @@ describe('move API', () => {
     // The load endpoint returns both copies; pick the collection one as the source.
     const source = data.cards.find((c) => c.name === 'Sol Ring' && c.listType === 'collection')!
 
-    const result = await commit([{ cardKey: source.key, toListType: 'deck', toSlug: 'my-deck' }])
+    const result = await commit([
+      { cardKey: source.key, name: source.name, toListType: 'deck', toSlug: 'my-deck' },
+    ])
     expect(result.moved).toBe(1)
     expect(result.droppedNotes).toEqual([{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }])
   })
@@ -229,6 +246,7 @@ describe('move API', () => {
         moves: [
           {
             cardKey: 'collection:binder:1:0',
+            name: 'Sol Ring',
             toListType: 'collection',
             toSlug: 'binder',
             toSection: 'Main',
@@ -253,9 +271,7 @@ describe('move API', () => {
     const data = await loadData()
     const card = findCard(data, 'Sol Ring')
 
-    const result = await commit([
-      { cardKey: card.key, toListType: 'collection', toSlug: 'dst', language: 'ja' },
-    ])
+    const result = await commit([{ ...moveOf(card, 'dst'), language: 'ja' }])
     expect(result.moved).toBe(1)
     expect(await fs.readFile(dstPath, 'utf-8')).toContain('Sol Ring (C21:240) [ja]')
   })
@@ -275,6 +291,7 @@ describe('move API', () => {
         moves: [
           {
             cardKey: 'collection:src:1:0',
+            name: 'Sol Ring',
             toListType: 'collection',
             toSlug: 'dst',
             language: 'jp',
@@ -297,6 +314,7 @@ describe('move API', () => {
         moves: [
           {
             cardKey: 'collection:src:1:0',
+            name: 'Sol Ring',
             toListType: 'collection',
             toSlug: 'dst',
             set: 'lea',
@@ -327,9 +345,136 @@ describe('move API', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // cardKey must be a string and toListType must be a valid list type.
-      body: JSON.stringify({ moves: [{ cardKey: 123, toListType: 'bogus', toSlug: 'dst' }] }),
+      body: JSON.stringify({
+        moves: [{ cardKey: 123, name: 'Sol Ring', toListType: 'bogus', toSlug: 'dst' }],
+      }),
     })
     const resp = await handleMoveCommit(req)
     expect(resp.status).toBe(400)
+  })
+
+  test('refuses a move item that is not an object', async () => {
+    const { status, body } = await callJson<{ messageKey?: string }>(
+      handleMoveCommit,
+      'POST',
+      '/api/move/commit',
+      { moves: [null] },
+    )
+    expect(status).toBe(400)
+    expect(body.messageKey).toBe('admin.api.move.invalidMove')
+  })
+
+  test('moves both copies of a deck line queued in one batch', async () => {
+    // Each copy has its own key and both carry the line's name: the name check
+    // reads each copy's own card, so the first move does not disturb the second.
+    await writeDeckFile(tmpDir, 'src-deck', {
+      name: 'Source Deck',
+      cards: [{ quantity: 2, name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 }],
+    })
+    const dstPath = await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
+    const copies = (await loadData()).cards.filter((c) => c.name === 'Sol Ring')
+    expect(copies).toHaveLength(2)
+
+    const result = await commit(copies.map((copy) => moveOf(copy, 'dst')))
+    expect(result.moved).toBe(2)
+    expect(result.skipped).toBe(0)
+    expect((await fs.readFile(dstPath, 'utf-8')).match(/Sol Ring/g)).toHaveLength(2)
+  })
+
+  test('refuses a move item without a name and writes nothing', async () => {
+    await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 }],
+    })
+    await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
+    const card = findCard(await loadData(), 'Sol Ring')
+    const before = await snapshotTree(tmpDir)
+
+    const { status, body } = await callJson<{ messageKey?: string }>(
+      handleMoveCommit,
+      'POST',
+      '/api/move/commit',
+      { moves: [{ cardKey: card.key, toListType: 'collection', toSlug: 'dst' }] },
+    )
+    expect(status).toBe(400)
+    expect(body.messageKey).toBe('admin.api.move.invalidMove')
+    expect(await snapshotTree(tmpDir)).toEqual(before)
+  })
+})
+
+/**
+ * Card ids are reused after a removal, so a key the index issued can come to
+ * name a different card when a list changes while the queue is open. Each test
+ * reads the index, then rewrites the source so its `&1` holds another card.
+ */
+describe('move API when the key now names another card', () => {
+  test('skips the move and leaves the workspace unchanged', async () => {
+    await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 }],
+    })
+    await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
+    const card = findCard(await loadData(), 'Sol Ring')
+
+    await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [{ name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 }],
+    })
+    const before = await snapshotTree(tmpDir)
+
+    const result = await commit([moveOf(card, 'dst')])
+    expect(result.moved).toBe(0)
+    expect(result.skipped).toBe(1)
+    expect(await snapshotTree(tmpDir)).toEqual(before)
+  })
+
+  test('compares the name exactly, case included', async () => {
+    await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 }],
+    })
+    await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
+    const card = findCard(await loadData(), 'Sol Ring')
+    const before = await snapshotTree(tmpDir)
+
+    const result = await commit([{ ...moveOf(card, 'dst'), name: 'sol ring' }])
+    expect(result.moved).toBe(0)
+    expect(result.skipped).toBe(1)
+    expect(await snapshotTree(tmpDir)).toEqual(before)
+  })
+
+  test('applies the rest of the batch', async () => {
+    const srcPath = await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [
+        { name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 },
+        { name: 'Counterspell', set: 'lea', collectorNumber: '54', cardId: 2 },
+      ],
+    })
+    const dstPath = await writeCollectionFile(tmpDir, 'dst', { title: 'Dest', entries: [] })
+    const data = await loadData()
+    const solRing = findCard(data, 'Sol Ring')
+    const counterspell = findCard(data, 'Counterspell')
+
+    await writeCollectionFile(tmpDir, 'src', {
+      title: 'Source',
+      entries: [
+        { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+        { name: 'Counterspell', set: 'lea', collectorNumber: '54', cardId: 2 },
+      ],
+    })
+
+    // The mismatched move goes first, so a skip that stopped the batch would
+    // leave Counterspell behind.
+    const result = await commit([moveOf(solRing, 'dst'), moveOf(counterspell, 'dst')])
+    expect(result.moved).toBe(1)
+    expect(result.skipped).toBe(1)
+
+    const src = await fs.readFile(srcPath, 'utf-8')
+    const dst = await fs.readFile(dstPath, 'utf-8')
+    expect(src).toContain('Lightning Bolt')
+    expect(src).not.toContain('Counterspell')
+    expect(dst).toContain('Counterspell')
+    expect(dst).not.toContain('Lightning Bolt')
   })
 })

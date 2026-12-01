@@ -66,8 +66,10 @@ test.describe('Move Cards page', () => {
     expect(committed!.moves[0]!.toListType).toBe('deck')
     expect(committed!.moves[0]!.toSlug).toBe('move-deck')
     // A bare line sends its own printing and nothing it does not carry.
+    // It carries the index's name for the card, so a reused id is not moved.
     expect(committed!.moves[0]).toEqual({
       cardKey: BINDER_CARD_KEY,
+      name: 'Lightning Bolt',
       toListType: 'deck',
       toSlug: 'move-deck',
       set: 'lea',

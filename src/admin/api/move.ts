@@ -19,6 +19,7 @@ import { listSlug } from '../../list/list-file-name'
 import { indexPhysicalCards, moveCardKey, type MovePhysicalCard } from '../../card/card-index-types'
 import { refuseUnknownCardNames } from './card-name-check'
 import { apiMessage, type ApiMessage } from '../../api/result'
+import { isRecord } from '../../util/json'
 import { DEFAULT_LOCALE } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
 import { autoCommitAndPush, refuseLineBreaks } from './save-helpers'
@@ -47,6 +48,14 @@ export function isToSectionInvalid(toSection: unknown, toListType: unknown): boo
 /** A single queued move, identified by the source card's session key and a destination list. */
 export type MoveCommitItem = {
   cardKey: string
+  /**
+   * The card's name as the card index reported it. Card ids are reused after a
+   * removal, so a key can come to name a different card when a list changed
+   * after the index was read; a move whose key now resolves to a card of
+   * another name is skipped. A guard against the wrong card, not an identity:
+   * another copy of the same name that took the id is still moved.
+   */
+  name: string
   toListType: ListType
   toSlug: string
   /** Destination deck section (deck destinations only; exact name, created when missing). */
@@ -142,7 +151,8 @@ type RawCommitBody = { moves?: unknown }
  * resolves to the current files), each requested move is applied to it, and the
  * shared {@link commitAllMoves} performs the atomic LOAD→APPLY→WRITE→CHANGELOG
  * pass. Moves whose card or destination can no longer be resolved (e.g. the file
- * changed since the page loaded) are skipped and reported.
+ * changed since the page loaded), or whose key now names a card of another name,
+ * are skipped and reported.
  */
 export async function handleMoveCommit(req: Request): Promise<Response> {
   try {
@@ -153,9 +163,11 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       return badRequest(apiMessage('admin.api.move.movesRequired'))
     }
     for (const m of raw.moves as unknown[]) {
-      const item = m as Record<string, unknown>
+      if (!isRecord(m)) return badRequest(apiMessage('admin.api.move.invalidMove'))
+      const item = m
       if (
         typeof item.cardKey !== 'string' ||
+        typeof item.name !== 'string' ||
         typeof item.toListType !== 'string' ||
         !isListType(item.toListType) ||
         typeof item.toSlug !== 'string' ||
@@ -195,6 +207,13 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       }
       const vc = state.get(internalKey)
       if (!vc) {
+        skipped++
+        continue
+      }
+      // The key names a card by its reusable `&N`: when the lists changed since
+      // the index was read, it may now resolve to a different card. Compared
+      // against the same physical-card name `GET /api/card-index` reports.
+      if (vc.card.name !== m.name) {
         skipped++
         continue
       }
@@ -294,7 +313,8 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       return badRequest(apiMessage('admin.api.move.removesRequired'))
     }
     for (const r of raw.removes as unknown[]) {
-      const item = r as Record<string, unknown>
+      if (!isRecord(r)) return badRequest(apiMessage('admin.api.move.invalidRemove'))
+      const item = r
       if (
         typeof item.listType !== 'string' ||
         !isListType(item.listType) ||
@@ -408,7 +428,8 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       return badRequest(apiMessage('admin.api.move.movesRequired'))
     }
     for (const m of raw.moves as unknown[]) {
-      const item = m as Record<string, unknown>
+      if (!isRecord(m)) return badRequest(apiMessage('admin.api.move.invalidMove'))
+      const item = m
       if (
         typeof item.listType !== 'string' ||
         !isListType(item.listType) ||

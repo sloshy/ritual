@@ -294,6 +294,8 @@ POST /api/move/commit
 
 Apply a batch of queued moves atomically. The move state is rebuilt from disk and each move is applied through the shared move engine, writing the source/destination files and their changelogs. Moves whose `cardKey` or destination can no longer be resolved are skipped and reported. When git auto-commit is enabled, the written files are committed in a single commit, as the editor save routes do.
 
+Each move names its card by `cardKey` and `name`, both as [Card Index](#card-index) reported them, and its destination by `toListType` and `toSlug`. Card ids are reused after a removal, so a `cardKey` can come to name a different card when a list changed after the index was read: a move whose `cardKey` now names a card of another name (compared exactly) is skipped and counted in `skipped`. An item without a `name` is a `400` with `messageKey: admin.api.move.invalidMove`.
+
 Optional fields per move:
 
 - Printing fields (`set`, `collectorNumber`, `finish`, `condition`) override the destination printing, for a printing-less card moved into a collection.
@@ -307,6 +309,7 @@ Optional fields per move:
   "moves": [
     {
       "cardKey": "collection:binder:1:0",
+      "name": "Mana Crypt",
       "toListType": "deck",
       "toSlug": "my-deck",
       "toSection": "Sideboard",
