@@ -361,6 +361,15 @@ release changes a file format or a generated file, it ships the change as a
   again; a Rename or Delete started while another tab's lists are still loading can no longer act
   on a list of the other type. A config that cannot be read is reported with Try again instead of
   silently disabling the visibility toggles.
+- Admin, Import CSV: changing the list type clears the chosen target list, and a target list that
+  cannot be loaded is reported with Try again instead of reading as "no lists".
+- Admin, Import Changes: the result of an apply no longer stays on screen over a different bundle
+  after switching between Upload and Paste Text.
+- Admin, Import Deck, Import CSV and Import Changes: the form is locked while its import is
+  running.
+- Admin, Import Deck, Import CSV and Import Changes: picking the same file again reads it again (a
+  file corrected on disk was not re-read), and a second file picked while the first is still being
+  read is the one that is used.
 - Importing a deck over an existing one no longer leaves the file titled differently from its
   name. Replacing the deck that holds the same source id (the source renamed the deck since you
   imported it), a deck whose name only folds onto the import's (`burn` over `Burn.md`), or

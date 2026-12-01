@@ -289,7 +289,7 @@ export function Settings(): JSX.Element {
         {/* Locked while a save is in flight, the two-factor block and Save
             included: nothing typed during the save can be lost when it lands. */}
         <fieldset
-          class={['form-container', 'settings-form', { 'is-pending': notice.busy() }]}
+          class={['form-container', 'form-lock', { 'is-pending': notice.busy() }]}
           disabled={notice.busy()}
         >
           {/* Directories */}

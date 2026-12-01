@@ -6,7 +6,7 @@
  * own chrome) because the two are read on different surfaces: these keys are
  * rendered to English at the handler — that is what `message` carries,
  * unchanged, for MCP, `curl` and scripts — and re-rendered in the reader's
- * locale from `messageKey` + `messageParams` by the admin SPA (`useApiAction`,
+ * locale from `messageKey` + `messageParams` by the admin SPA (`createNotice`,
  * `useApiText`). So the CLI barrel registers this fragment (the server renders
  * the English) and so does the admin SPA (`src/i18n/register/admin.ts`).
  *

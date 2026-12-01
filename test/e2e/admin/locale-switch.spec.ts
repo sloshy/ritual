@@ -517,7 +517,7 @@ test.describe('admin language switch', () => {
     await expect(alert).not.toContainText('is not an object')
   })
 
-  test('relabels a flat API alert held by useApiAction', async ({ page }) => {
+  test('relabels a flat API alert held by a notice', async ({ page }) => {
     await offerLocales(page, ['en', PSEUDO_LOCALE])
     await mockDecksApi(page)
     await mockCollectionsApi(page)
@@ -543,7 +543,7 @@ test.describe('admin language switch', () => {
     await expect(created).toContainText('Burn')
   })
 
-  test('relabels a list-engine refusal held by useApiAction, its list-type branch included', async ({
+  test('relabels a list-engine refusal held by a notice, its list-type branch included', async ({
     page,
   }) => {
     await offerLocales(page, ['en', PSEUDO_LOCALE])

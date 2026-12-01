@@ -1291,8 +1291,8 @@
   margin-top: 1rem;
 }
 
-/* The Settings form is a fieldset (so one `disabled` locks it); it draws no box of its own. */
-.settings-form {
+/* A form's controls in one fieldset, so one `disabled` locks them while it submits; it draws no box of its own. */
+.form-lock {
   border: 0;
   padding: 0;
   margin: 0;

@@ -252,7 +252,7 @@ export function renderApiMessage(t: TranslateDynamicFn, result: ApiMessage): str
 }
 
 /**
- * A status or error line held by the admin SPA (`useApiAction`, `useApiText`): either prose a caller
+ * A status or error line held by the admin SPA (`createNotice`, `useApiText`): either prose a caller
  * handed in already rendered, or the message triple a response carried.
  *
  * Held **unrendered**. An alert can sit on screen for minutes, so storing the

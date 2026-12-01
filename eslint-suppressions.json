@@ -1,9 +1,4 @@
 {
-  "src/admin/site/hooks/useApiAction.ts": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
   "src/admin/site/hooks/useMoveSession.ts": {
     "solid/reactivity": {
       "count": 1

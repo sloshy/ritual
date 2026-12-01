@@ -1,6 +1,19 @@
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { mockImportChangesApi } from '../helpers/mock-admin'
+import { holdRoute } from '../helpers/hold'
+import { fulfillJson } from '../helpers/fulfill'
+import type { ListImportResult } from '../../../src/admin/api/import-changes'
+
+/** The deck's outcome: both of its changes applied. */
+const DECK_APPLIED: ListImportResult = {
+  listType: 'deck',
+  slug: 'my-deck',
+  name: 'My Deck',
+  applied: 2,
+  conflicts: [],
+  droppedNotes: [],
+}
 
 const BUNDLE = {
   format: 'ritual-change-bundle',
@@ -38,14 +51,7 @@ test.describe('Import Changes Page', () => {
     await mockImportChangesApi(
       page,
       [
-        {
-          listType: 'deck',
-          slug: 'my-deck',
-          name: 'My Deck',
-          applied: 2,
-          conflicts: [],
-          droppedNotes: [],
-        },
+        DECK_APPLIED,
         {
           listType: 'collection',
           slug: 'binder',
@@ -84,20 +90,7 @@ test.describe('Import Changes Page', () => {
 
   test('uploading a change file previews and applies it', async ({ page }) => {
     let captured: unknown
-    await mockImportChangesApi(
-      page,
-      [
-        {
-          listType: 'deck',
-          slug: 'my-deck',
-          name: 'My Deck',
-          applied: 2,
-          conflicts: [],
-          droppedNotes: [],
-        },
-      ],
-      (body) => (captured = body),
-    )
+    await mockImportChangesApi(page, [DECK_APPLIED], (body) => (captured = body))
     const main = page.locator('main')
 
     // Upload is the page's default source method — no segmented-control click needed.
@@ -155,6 +148,76 @@ test.describe('Import Changes Page', () => {
     )
     await expect(results.nth(1)).toContainText("Collection 'binder' not found")
     await expect(results.nth(1)).toHaveAttribute('data-error', 'true')
+  })
+
+  test('switching to a tab that holds another bundle retires the last result', async ({ page }) => {
+    await mockImportChangesApi(page, [DECK_APPLIED])
+    const main = page.locator('main')
+    const pending = main.locator('label.form-label', { hasText: 'changes across' })
+
+    // The Upload tab holds a one-list bundle; the Paste Text tab the whole one.
+    await main.locator('input[type="file"]').setInputFiles({
+      name: 'edits.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...BUNDLE, lists: [BUNDLE.lists[0]] })),
+    })
+    await expect(pending).toContainText('2 changes across 1 list')
+    await main.locator('.segmented-option:has-text("Paste Text")').click()
+    await main.locator('textarea.form-textarea').fill(JSON.stringify(BUNDLE))
+    await main.locator('button', { hasText: 'Apply 3 changes to 2 lists' }).click()
+    await expect(main.locator('.alert-success')).toBeVisible()
+    await expect(main.locator('.import-changes-result')).toHaveCount(1)
+
+    // The result described the pasted bundle, not the uploaded one.
+    await main.locator('.segmented-option:has-text("Upload File")').click()
+    await expect(pending).toContainText('2 changes across 1 list')
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+    await expect(main.locator('.import-changes-result')).toHaveCount(0)
+  })
+
+  test('the form is locked while an apply is held, and one request is sent', async ({ page }) => {
+    await mockImportChangesApi(page, [DECK_APPLIED])
+    const held = await holdRoute(page, '**/api/import-changes', { method: 'POST' })
+    const main = page.locator('main')
+
+    await main.locator('.segmented-option:has-text("Paste Text")').click()
+    await main.locator('textarea.form-textarea').fill(JSON.stringify(BUNDLE))
+    const apply = main.locator('fieldset.form-lock .btn-primary')
+    // Two clicks in one frame: the second must not send a second apply.
+    await apply.evaluate((b: HTMLButtonElement) => {
+      b.click()
+      b.click()
+    })
+    await held.arrived
+
+    await expect(main.locator('fieldset.form-lock')).toHaveAttribute('disabled')
+    await expect(apply).toHaveText('Applying...')
+    await expect(main.locator('textarea.form-textarea')).toBeDisabled()
+
+    held.release()
+    await expect(main.locator('.alert-success')).toBeVisible()
+    await expect(main.locator('fieldset.form-lock')).not.toHaveAttribute('disabled')
+    await expect(main.locator('textarea.form-textarea')).toBeEnabled()
+    expect(held.requests()).toBe(1)
+  })
+
+  test('a refused bundle shows the server’s words and no result', async ({ page }) => {
+    await fulfillJson(
+      page,
+      '**/api/import-changes',
+      { success: false, message: 'The bundle names no lists this server has.' },
+      { method: 'POST', status: 400 },
+    )
+    const main = page.locator('main')
+    await main.locator('.segmented-option:has-text("Paste Text")').click()
+    await main.locator('textarea.form-textarea').fill(JSON.stringify(BUNDLE))
+    await main.locator('button', { hasText: 'Apply 3 changes to 2 lists' }).click()
+
+    await expect(main.locator('.alert-error')).toHaveText(
+      'The bundle names no lists this server has.',
+    )
+    await expect(main.locator('.alert-success')).toHaveCount(0)
+    await expect(main.locator('.import-changes-results')).toHaveCount(0)
   })
 
   test('rejects invalid JSON with a parse error and no apply button', async ({ page }) => {
