@@ -12,6 +12,7 @@ import {
   type ListRef,
 } from '../../src/changes/change-event'
 import { toWireChange } from '../../src/changes/wire-changes'
+import { MAX_SAVE_CHANGES } from '../../src/changes/save-limits'
 import { parseChangelog } from '../../src/changes/changelog-parser'
 import {
   handleListSave,
@@ -262,19 +263,49 @@ describe('POST /api/:type/:slug/save', () => {
     expect(content).toContain('- Mana Vault &3')
   })
 
-  test('an add claiming an id far past the list’s own is a 400 that writes nothing', async () => {
-    // The id pool fills every number up to the file's highest, so honouring
-    // `&999999` would cost every later load of this list that many entries.
+  test('an add claiming an id past the save limit’s allowance is a 400 that writes nothing', async () => {
+    // The id pool fills every number up to the file's highest, so honouring a
+    // runaway id would cost every later load of this list that many entries.
     const filePath = await writeWishlist()
     const before = await snapshotTree(ws.dir)
+    const cardId = 1 + MAX_SAVE_CHANGES + 1
 
     const resp = await saveList('wanted', 'wishlist', filePath, [
-      toWireChange(createAddChange('Mana Crypt', { cardId: 999_999 })),
+      toWireChange(createAddChange('Mana Crypt', { cardId })),
     ])
 
     expect(resp.status).toBe(400)
-    expect(((await resp.json()) as ApiErrorResponse).message).toContain('&999999')
+    expect((await resp.json()) as ApiErrorResponse).toMatchObject({
+      messageKey: 'admin.api.save.idPastCeiling',
+      messageParams: { id: cardId, ceiling: 1 + MAX_SAVE_CHANGES },
+    })
     expect(await snapshotTree(ws.dir)).toEqual(before)
+  })
+
+  test('an add claiming the last id the allowance covers is saved under it', async () => {
+    const filePath = await writeWishlist()
+    const cardId = 1 + MAX_SAVE_CHANGES
+
+    const resp = await saveList('wanted', 'wishlist', filePath, [
+      toWireChange(createAddChange('Mana Crypt', { cardId })),
+    ])
+
+    expect(resp.status).toBe(200)
+    expect(await fs.readFile(filePath, 'utf-8')).toContain(`- Mana Crypt &${cardId}\n`)
+  })
+
+  test('an add whose id leaves a gap below it is saved under that id', async () => {
+    // What an editor sends after two cards were added and the first taken
+    // back: the surviving add keeps the second id, and no other change in the
+    // batch makes room for it.
+    const filePath = await writeWishlist()
+
+    const resp = await saveList('wanted', 'wishlist', filePath, [
+      toWireChange(createAddChange('Mana Crypt', { cardId: 3 })),
+    ])
+
+    expect(resp.status).toBe(200)
+    expect(await fs.readFile(filePath, 'utf-8')).toContain('- Mana Crypt &3\n')
   })
 
   test('a deck without a # Title, found through a loose slug, keeps its file name as its title', async () => {

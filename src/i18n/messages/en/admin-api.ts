@@ -248,7 +248,7 @@ export const adminApiMessages = {
   'admin.api.save.frontMatterNotMapping':
     "The deck's front matter could not be read (not a mapping). Fix it before saving.",
   'admin.api.save.idPastCeiling':
-    'changes[{index}] claims &{id}, past the {ceiling} this save could allocate.',
+    'changes[{index}] claims &{id}, past the highest id a save may claim on this list ({ceiling}).',
 
   // ── The local card cache ──────────────────────────────────────────────
   'admin.api.cache.empty': {

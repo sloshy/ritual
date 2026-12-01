@@ -311,7 +311,7 @@ export const adminApiMeta = {
   },
   'admin.api.save.idPastCeiling': {
     description:
-      'Refusal of a list save whose change claims a card id far beyond what the save could need. {index} is the change’s position in the request, {id} the claimed id (shown after a literal "&", the card-line id marker) and {ceiling} the highest id the save could allocate.',
+      'Refusal of a list save whose change claims a card id far beyond what the save could need. {index} is the change’s position in the request, {id} the claimed id (shown after a literal "&", the card-line id marker) and {ceiling} the highest id a save may claim on this list (the list’s highest id plus the most changes one save may carry).',
   },
 
   // ── The local card cache ──────────────────────────────────────────────

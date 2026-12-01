@@ -219,6 +219,9 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Admin list editors: after adding several cards and removing one of the earlier ones, Save is no
+  longer refused with `changes[0] claims &N, past the … this save could allocate.` The save route
+  now allows a new card's id up to the list's highest id plus the most changes one save may carry.
 - List editors: an empty collection or wanted list shows its page and its action bar, so the last
   card can be removed and the removal saved, and the first card added with the Add card button.
 - Admin list editors: a list that fails to load shows the failure in place of the list, with Try

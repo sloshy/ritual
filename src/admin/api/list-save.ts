@@ -38,6 +38,7 @@ import {
 import { describeUnmatchedChanges, listUnmatchedChanges } from '../../changes/apply-batch'
 import { deckLineQuantities, entryLineQuantities } from '../../changes/line-copies'
 import { decodeWireChanges } from '../../changes/wire-changes'
+import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import { normalizeNote } from '../../card/note-helpers'
 import { changeCardNames, refuseUnknownCardNames } from './card-name-check'
 import { applyCrossListMoves } from '../../list/move-prepare'
@@ -385,16 +386,21 @@ function normalizeRawNotes(changes: unknown): Response | null {
 }
 
 /**
- * Refuse an `add` / `move-to` id beyond what this save could need: one past the
- * list's highest id for every change in the batch. An id is a hint the reducers
- * honour, and the id pool fills every number up to the highest one in the file,
- * so `&2000000000` would cost the next load of this list that many entries.
+ * Refuse an `add` / `move-to` id beyond what a save is allowed: the list's
+ * highest id plus the most changes one save may carry. An id is a hint the
+ * reducers honour, and the id pool fills every number up to the highest one in
+ * the file, so `&2000000000` would cost the next load of this list that many
+ * entries. The allowance is the save limit rather than this batch's length
+ * because an editor's ids are not dense: a card added and then taken back
+ * frees its id, and the cards added after it keep theirs.
  */
 function refuseRunawayIds(
   changes: readonly ChangeEvent[],
-  baselineIds: number[],
+  baselineIds: readonly number[],
 ): ApiMessage | null {
-  const ceiling = Math.max(0, ...baselineIds) + changes.length
+  // A loop, not a spread: a spread passes one argument per line of the list.
+  const highest = baselineIds.reduce((max, id) => Math.max(max, id), 0)
+  const ceiling = highest + MAX_SAVE_CHANGES
   for (const [index, change] of changes.entries()) {
     if (change.action !== 'add' && change.action !== 'move-to') continue
     if (change.cardId !== undefined && change.cardId > ceiling) {
