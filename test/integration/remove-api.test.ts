@@ -2,15 +2,24 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { execSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { getDefaultRitualConfig } from '../../src/config/ritual-config'
-import { handleRemoveCommit } from '../../src/admin/api/move'
+import { handleRemoveCommit, type RemoveCommitItem } from '../../src/admin/api/move'
+import { handleCollectionLoad } from '../../src/admin/api/collection-load'
+import { handleDeckLoad } from '../../src/admin/api/deck-load'
+import type {
+  CollectionCardsLoadResult,
+  DeckCardsLoadResult,
+} from '../../src/admin/api/load-results'
 import {
   bindWorkspace,
   initGitRepo,
+  snapshotTree,
   writeCollectionFile,
   writeConfig,
+  writeDeckFile,
   writeWantedFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
+import { callJson } from './helpers/request'
 
 /**
  * End-to-end coverage for the admin cross-list remove endpoint. The client
@@ -151,5 +160,139 @@ describe('remove API', () => {
       encoding: 'utf-8',
     })
     expect(committedFiles).toContain('collections/binder.changes.md')
+  })
+
+  test('refuses a remove item that is not an object', async () => {
+    const { status, body } = await callJson<{ messageKey?: string }>(
+      handleRemoveCommit,
+      'POST',
+      '/api/remove/commit',
+      { removes: [null] },
+    )
+    expect(status).toBe(400)
+    expect(body.messageKey).toBe('admin.api.move.invalidRemove')
+  })
+})
+
+/**
+ * Card ids are reused after a removal, so an item's `cardId` can come to name a
+ * different card when a list changed after the client read it: the mismatch
+ * tests write a binder whose `&1` holds Lightning Bolt and remove `&1` as Sol
+ * Ring. The comparison is exact, which the case test pins on an unchanged list.
+ */
+describe('remove API when the cardId now names another card', () => {
+  /** A binder item for `&cardId` under `name`. */
+  const binderItem = (name: string, cardId: number): RemoveCommitItem => ({
+    listType: 'collection',
+    listSlug: 'binder',
+    name,
+    cardId,
+    copyIndex: 0,
+  })
+
+  test('skips the item and leaves the workspace unchanged', async () => {
+    await writeCollectionFile(tmpDir, 'binder', {
+      title: 'Binder',
+      entries: [{ name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 }],
+    })
+    const before = await snapshotTree(tmpDir)
+
+    const result = await remove([binderItem('Sol Ring', 1)])
+    expect(result.removed).toBe(0)
+    expect(result.skipped).toBe(1)
+    expect(await snapshotTree(tmpDir)).toEqual(before)
+  })
+
+  test('compares the name exactly, case included', async () => {
+    await writeCollectionFile(tmpDir, 'binder', {
+      title: 'Binder',
+      entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 }],
+    })
+    const before = await snapshotTree(tmpDir)
+
+    const result = await remove([binderItem('sol ring', 1)])
+    expect(result.removed).toBe(0)
+    expect(result.skipped).toBe(1)
+    expect(await snapshotTree(tmpDir)).toEqual(before)
+  })
+
+  test('applies the rest of the batch', async () => {
+    const binderPath = await writeCollectionFile(tmpDir, 'binder', {
+      title: 'Binder',
+      entries: [
+        { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+        { name: 'Counterspell', set: 'lea', collectorNumber: '54', cardId: 2 },
+      ],
+    })
+
+    // The mismatched item goes first, so a skip that stopped the batch would
+    // leave Counterspell behind.
+    const result = await remove([binderItem('Sol Ring', 1), binderItem('Counterspell', 2)])
+    expect(result.removed).toBe(1)
+    expect(result.skipped).toBe(1)
+
+    const binder = await fs.readFile(binderPath, 'utf-8')
+    expect(binder).toContain('Lightning Bolt')
+    expect(binder).not.toContain('Counterspell')
+  })
+})
+
+/**
+ * The admin's "Remove all selected" sends the name and id its load routes
+ * reported, and the route refuses a name that differs by one character from the
+ * line's. These read a list through the load route and hand the entry straight
+ * back, with a double-faced name, the kind a load might be tempted to normalize.
+ */
+describe('remove API with the names the load routes report', () => {
+  const FABLE = 'Fable of the Mirror-Breaker // Reflection of Kiki-Jiki'
+
+  test('a collection entry resolves under its loaded name and id', async () => {
+    const binderPath = await writeCollectionFile(tmpDir, 'binder', {
+      title: 'Binder',
+      entries: [
+        { name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 1 },
+        { name: FABLE, set: 'neo', collectorNumber: '141', cardId: 2 },
+      ],
+    })
+    const { body } = await callJson<CollectionCardsLoadResult>(
+      handleCollectionLoad,
+      'GET',
+      '/api/collection/binder?view=cards',
+    )
+    const entry = body.entries.find((e) => e.cardId === 2)
+    if (!entry) throw new Error('the loaded binder has no &2')
+
+    const result = await remove([
+      { listType: 'collection', listSlug: 'binder', name: entry.name, cardId: entry.cardId },
+    ])
+    expect(result.removed).toBe(1)
+    expect(result.skipped).toBe(0)
+    const binder = await fs.readFile(binderPath, 'utf-8')
+    expect(binder).not.toContain('Fable')
+    expect(binder).toContain('Sol Ring')
+  })
+
+  test('a deck copy resolves under its loaded name, id and copy index', async () => {
+    const deckPath = await writeDeckFile(tmpDir, 'my-deck', {
+      name: 'My Deck',
+      cards: [
+        { quantity: 1, name: 'Sol Ring', cardId: 1 },
+        { quantity: 2, name: FABLE, set: 'neo', collectorNumber: '141', cardId: 2 },
+      ],
+    })
+    const { body } = await callJson<DeckCardsLoadResult>(
+      handleDeckLoad,
+      'GET',
+      '/api/deck/my-deck?view=cards',
+    )
+    const card = body.deck.sections.flatMap((s) => s.cards).find((c) => c.cardId === 2)
+    if (!card) throw new Error('the loaded deck has no &2')
+
+    const result = await remove([
+      { listType: 'deck', listSlug: 'my-deck', name: card.name, cardId: card.cardId, copyIndex: 1 },
+    ])
+    expect(result.removed).toBe(1)
+    expect(result.skipped).toBe(0)
+    expect(await fs.readFile(deckPath, 'utf-8')).toContain(`1 ${FABLE}`)
   })
 })

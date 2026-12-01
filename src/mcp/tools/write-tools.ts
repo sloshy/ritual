@@ -123,8 +123,9 @@ type ImportDeckBody = {
  * How the batch tools address one entry that already exists: the list holding
  * it, the card's exact name, and — when the entry has them — the `&N` id and the
  * copy index that pin the individual line. `cardId` must match whenever the
- * entry has one (`get_list` shows it); a name-only item matches only entries
- * without an id.
+ * entry has one (`get_list` shows it), and must belong to the card the name
+ * names: the routes skip an item where the two disagree. A name-only item
+ * matches only entries without an id.
  *
  * Shared by `move_selected_cards`' source half and every `remove_selected_cards`
  * item, which is also why {@link toEntryTarget} exists: the two schemas and the
@@ -135,7 +136,8 @@ const entryTargetFields = {
   slug: slugField.describe('Slug of the list holding the entry.'),
   cardName: cardNameField.describe('Exact card name of the entry.'),
   cardId: cardIdField.describe(
-    'The entry’s persistent card ID (the &N suffix). Required to match when the entry has one.',
+    'The entry’s persistent card ID (the &N suffix). Required to match when the entry has one, ' +
+      'and it must belong to the card cardName names: an item where the two disagree is skipped.',
   ),
   copyIndex: copyIndexField,
 }
@@ -991,8 +993,9 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         'Move cards between lists in one atomic batch. Each move names its source entry ' +
         '(listType + slug + cardName, with cardId/copyIndex to pin the exact entry) and a ' +
         'destination list; set/collectorNumber/finish/condition/language override the printing ' +
-        'on arrival, and toSection picks a destination deck section. Unresolvable moves are ' +
-        'skipped and counted; notes that a destination cannot keep are reported in droppedNotes. ' +
+        'on arrival, and toSection picks a destination deck section. Unresolvable moves (a ' +
+        'move whose cardId now belongs to a card of another name among them) are skipped and ' +
+        'counted; notes that a destination cannot keep are reported in droppedNotes. ' +
         "A moved card's tags and note follow it onto the destination line (a copy merging onto " +
         "a deck line with a different note keeps that line's note; see droppedNotes), and so " +
         'do its labels: a proxy stays a proxy and a real card stays real wherever both lists ' +
@@ -1040,7 +1043,8 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
       description:
         'Remove a batch of cards across lists in one atomic pass. Each item names its entry by ' +
         'listType + slug + cardName, with cardId/copyIndex to pin the exact entry. Unresolvable ' +
-        "items are skipped and counted. A removed line's custom art is dropped with it; a deck " +
+        'items (an item whose cardId now belongs to a card of another name among them) are ' +
+        "skipped and counted. A removed line's custom art is dropped with it; a deck " +
         'line that still has copies left keeps its cardId, and its art. A removal that takes a ' +
         'list’s last copy of a name also drops that name’s categories, reported in ' +
         'prunedCategories.',

@@ -144,6 +144,29 @@ export type MoveCommitResponse = ApiMessage & {
 /** Untrusted request body shape, validated before narrowing to {@link MoveCommitRequest}. */
 type RawCommitBody = { moves?: unknown }
 
+/** A request item's card: its key in the virtual state, and the card there. */
+type ResolvedCard = { internalKey: string; vc: VirtualCard }
+
+/**
+ * The card `clientKey` resolves to, when it still carries `name`. A key names
+ * a card by its reusable `&N`, so after a list changed it may resolve to a
+ * different card; the name is compared exactly against the physical card's
+ * (the one `GET /api/card-index` reports). A guard against the wrong card, not
+ * an identity: another copy of the same name that took the id still resolves.
+ */
+function resolveNamedCard(
+  state: ReadonlyMap<string, VirtualCard>,
+  internalByClient: ReadonlyMap<string, string>,
+  clientKey: string,
+  name: string,
+): ResolvedCard | undefined {
+  const internalKey = internalByClient.get(clientKey)
+  if (internalKey === undefined) return undefined
+  const vc = state.get(internalKey)
+  if (vc === undefined || vc.card.name !== name) return undefined
+  return { internalKey, vc }
+}
+
 /**
  * POST /api/move/commit — apply a batch of queued moves atomically.
  *
@@ -199,26 +222,14 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
 
     let skipped = 0
     for (const m of body.moves) {
-      const internalKey = internalByClient.get(m.cardKey)
+      const resolved = resolveNamedCard(state, internalByClient, m.cardKey, m.name)
       const dest = findDest(m.toListType, m.toSlug)
-      if (!internalKey || !dest) {
+      if (!resolved || !dest) {
         skipped++
         continue
       }
-      const vc = state.get(internalKey)
-      if (!vc) {
-        skipped++
-        continue
-      }
-      // The key names a card by its reusable `&N`: when the lists changed since
-      // the index was read, it may now resolve to a different card. Compared
-      // against the same physical-card name `GET /api/card-index` reports.
-      if (vc.card.name !== m.name) {
-        skipped++
-        continue
-      }
-      applyMoveOverrides(vc, m)
-      applyVirtualMove(state, internalKey, dest, { section: m.toSection })
+      applyMoveOverrides(resolved.vc, m)
+      applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
     const { moved, writtenFiles, droppedNotes, prunedCategories } = await commitAllMoves(state)
@@ -302,7 +313,8 @@ type RawRemoveBody = { removes?: unknown; validateCardNames?: unknown }
  * state is rebuilt fresh from disk, each requested card is resolved back to its
  * physical key and marked for removal, and {@link commitAllRemovals} performs the
  * atomic LOAD→APPLY→WRITE→CHANGELOG pass. Cards that can no longer be resolved
- * (e.g. the file changed since the page loaded) are skipped and reported.
+ * (e.g. the file changed since the page loaded), or whose `cardId` now belongs
+ * to a card of another name, are skipped and reported.
  */
 export async function handleRemoveCommit(req: Request): Promise<Response> {
   try {
@@ -345,8 +357,10 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
     let skipped = 0
     for (const r of body.removes) {
       const clientKey = moveCardKey(r.listType, r.listSlug, r.cardId, r.name, r.copyIndex)
-      const internalKey = internalByClient.get(clientKey)
-      if (!internalKey || !applyVirtualRemove(state, internalKey)) {
+      const resolved = resolveNamedCard(state, internalByClient, clientKey, r.name)
+      // `applyVirtualRemove` refuses only a key the state lacks, which a
+      // resolved card rules out; counted as a skip all the same.
+      if (!resolved || !applyVirtualRemove(state, resolved.internalKey)) {
         skipped++
       }
     }
@@ -417,7 +431,8 @@ type RawSelectedMoveBody = { moves?: unknown; validateCardNames?: unknown }
  * resolved back to its physical key (same scheme as the load endpoint) and its
  * destination by type + slug, optional printing overrides are applied, and the
  * shared {@link commitAllMoves} performs the atomic LOAD→APPLY→WRITE→CHANGELOG pass.
- * Cards or destinations that can no longer be resolved are skipped and reported.
+ * Cards or destinations that can no longer be resolved, and cards whose `cardId`
+ * now belongs to a card of another name, are skipped and reported.
  */
 export async function handleSelectedMove(req: Request): Promise<Response> {
   try {
@@ -472,22 +487,24 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
 
     let skipped = 0
     for (const m of body.moves) {
-      const internalKey = internalByClient.get(
+      const resolved = resolveNamedCard(
+        state,
+        internalByClient,
         moveCardKey(m.listType, m.listSlug, m.cardId, m.name, m.copyIndex),
+        m.name,
       )
       const dest = findDest(m.toListType, m.toSlug)
-      const vc = internalKey ? state.get(internalKey) : undefined
-      if (!internalKey || !dest || !vc) {
+      if (!resolved || !dest) {
         skipped++
         continue
       }
       // Don't move a card onto the list it already lives in.
-      if (vc.currentList.filePath === dest.filePath) {
+      if (resolved.vc.currentList.filePath === dest.filePath) {
         skipped++
         continue
       }
-      applyMoveOverrides(vc, m)
-      applyVirtualMove(state, internalKey, dest, { section: m.toSection })
+      applyMoveOverrides(resolved.vc, m)
+      applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
     const { moved, writtenFiles, droppedNotes, prunedCategories } = await commitAllMoves(state)

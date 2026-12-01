@@ -347,7 +347,7 @@ Optional fields per move:
 POST /api/move/selected
 ```
 
-Move a batch of selected cards across lists atomically. It backs the cross-list **Move all selected** action. Each item addresses its source card by list + identity (the same `cardId`/`copyIndex` scheme as [Remove Cards](#remove-cards)) and its destination by `toListType` + `toSlug`. The optional printing fields, `language`, and `toSection` behave as in [Commit Moves](#commit-moves). Cards or destinations that can no longer be resolved, or whose destination is the list that already holds them, are skipped and reported. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too.
+Move a batch of selected cards across lists atomically. It backs the cross-list **Move all to list…** action. Each item addresses its source card by list + identity (the same `cardId`/`copyIndex` scheme as [Remove Cards](#remove-cards)) and its destination by `toListType` + `toSlug`. The optional printing fields, `language`, and `toSection` behave as in [Commit Moves](#commit-moves). Cards or destinations that can no longer be resolved, or whose destination is the list that already holds them, are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too.
 
 **Request Body:**
 
@@ -391,7 +391,7 @@ Move a batch of selected cards across lists atomically. It backs the cross-list 
 POST /api/remove/commit
 ```
 
-Remove a batch of cards across lists atomically. It backs the cross-list **Remove all selected** action. The state is rebuilt from disk, each requested card is resolved to its physical key, and the source files and their changelogs are written in a single pass. Deck copies are addressed by `copyIndex` (one item per copy); collection and wanted entries use their `cardId` at `copyIndex` 0. Cards that can no longer be resolved are skipped and reported. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. When git auto-commit is enabled, the written files are committed in a single commit (`Remove N cards`).
+Remove a batch of cards across lists atomically. It backs the cross-list **Remove all selected** action. The state is rebuilt from disk, each requested card is resolved to its physical key, and the source files and their changelogs are written in a single pass. Deck copies are addressed by `copyIndex` (one item per copy); collection and wanted entries use their `cardId` at `copyIndex` 0. Cards that can no longer be resolved are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. When git auto-commit is enabled, the written files are committed in a single commit (`Remove N cards`).
 
 **Request Body:**
 

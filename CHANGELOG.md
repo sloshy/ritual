@@ -134,6 +134,12 @@ release changes a file format or a generated file, it ships the change as a
   must carry the card's `name`, as `GET /api/card-index` reported it; an item without one is
   refused with `400` and `admin.api.move.invalidMove`. A client that posts to this route must
   send it.
+- Admin API [`POST /api/remove/commit`](https://ritual.rpeters.dev/admin/api/cards/#remove-cards)
+  and [`POST /api/move/selected`](https://ritual.rpeters.dev/admin/api/cards/#move-selected-cards),
+  and the MCP tools `remove_selected_cards` and `move_selected_cards`: an item whose `cardId`
+  belongs to a card of another name is now skipped and counted in `skipped`, where the id used to
+  win. A client must send the card's `name` exactly (case included) as the list line has it, as
+  `GET /api/card-index`, `find_cards` or `get_list` reports it.
 
 ### Added
 
@@ -226,6 +232,9 @@ release changes a file format or a generated file, it ships the change as a
 - Admin, Move Cards: a queued move can no longer move a different card when a list changed after
   the page loaded (a card's id is reused once it is removed). Such a move is skipped and counted
   among the skipped moves.
+- Admin, "Remove all selected" and "Move all to list…": can no longer remove or move a different
+  card when a list changed after it was shown (a card's id is reused once it is removed). Such a
+  card is skipped and counted among the skipped cards.
 - Admin list editors: after adding several cards and removing one of the earlier ones, Save is no
   longer refused with `changes[0] claims &N, past the … this save could allocate.` The save route
   now allows a new card's id up to the list's highest id plus the most changes one save may carry.

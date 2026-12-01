@@ -13,7 +13,7 @@ import {
   applyOutgoingMoves,
   prepareOutgoingMoves,
 } from '../../src/list/move-prepare'
-import { handleSelectedMove } from '../../src/admin/api/move'
+import { handleSelectedMove, type SelectedMoveItem } from '../../src/admin/api/move'
 import { handleLists } from '../../src/admin/api/lists'
 import {
   categoriesHashPath,
@@ -24,12 +24,14 @@ import {
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import {
   bindWorkspace,
+  snapshotTree,
   writeCollectionFile,
   writeDeckFile,
   writeWantedFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
+import { callJson } from './helpers/request'
 
 let ws: BoundWorkspace
 let tmpDir: string
@@ -1009,6 +1011,87 @@ describe('POST /api/move/selected', () => {
     const resp = await handleSelectedMove(req)
     expect(resp.status).toBe(400)
     expect(((await resp.json()) as { success: boolean }).success).toBe(false)
+  })
+
+  test('refuses a move item that is not an object', async () => {
+    const { status, body } = await callJson<{ messageKey?: string }>(
+      handleSelectedMove,
+      'POST',
+      '/api/move/selected',
+      { moves: [null] },
+    )
+    expect(status).toBe(400)
+    expect(body.messageKey).toBe('admin.api.move.invalidMove')
+  })
+
+  /**
+   * Card ids are reused after a removal, so an item's `cardId` can come to name
+   * a different card when a list changed after the client read it. The
+   * fixture's binder holds Lightning Bolt at `&1`; the mismatch tests name `&1`
+   * as Sol Ring. The comparison is exact, which the case test pins on a card
+   * the fixture does hold.
+   */
+  describe('when the cardId now names another card', () => {
+    /** A binder-to-deck move of `&cardId` under `name`. */
+    const binderMove = (name: string, cardId: number): SelectedMoveItem => ({
+      listType: 'collection',
+      listSlug: 'binder',
+      name,
+      cardId,
+      copyIndex: 0,
+      toListType: 'deck',
+      toSlug: 'my-deck',
+    })
+
+    test('skips the item and leaves the workspace unchanged', async () => {
+      const before = await snapshotTree(tmpDir)
+      const res = await move([binderMove('Sol Ring', 1)])
+      expect(res.moved).toBe(0)
+      expect(res.skipped).toBe(1)
+      expect(await snapshotTree(tmpDir)).toEqual(before)
+    })
+
+    test('compares the name exactly, case included', async () => {
+      // The fixture deck's `&1` is Sol Ring.
+      const before = await snapshotTree(tmpDir)
+      const res = await move([
+        {
+          listType: 'deck',
+          listSlug: 'my-deck',
+          name: 'sol ring',
+          cardId: 1,
+          copyIndex: 0,
+          toListType: 'collection',
+          toSlug: 'binder',
+        },
+      ])
+      expect(res.moved).toBe(0)
+      expect(res.skipped).toBe(1)
+      expect(await snapshotTree(tmpDir)).toEqual(before)
+    })
+
+    test('applies the rest of the batch', async () => {
+      await writeCollectionFile(tmpDir, 'binder', {
+        title: 'Binder',
+        entries: [
+          { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+          { name: 'Counterspell', set: 'lea', collectorNumber: '54', cardId: 2 },
+        ],
+      })
+
+      // The mismatched item goes first, so a skip that stopped the batch would
+      // leave Counterspell behind.
+      const res = await move([binderMove('Sol Ring', 1), binderMove('Counterspell', 2)])
+      expect(res.moved).toBe(1)
+      expect(res.skipped).toBe(1)
+
+      const binder = await fs.readFile(binderPath(), 'utf-8')
+      expect(binder).toContain('Lightning Bolt')
+      expect(binder).not.toContain('Counterspell')
+      const deck = await fs.readFile(deckPath(), 'utf-8')
+      expect(deck).toContain('Counterspell')
+      expect(deck).not.toContain('Lightning Bolt')
+    })
   })
 })
 

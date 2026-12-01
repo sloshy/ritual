@@ -220,7 +220,7 @@ export const adminMeta = {
   },
   'admin.layout.cardsSkippedTitle': {
     description:
-      'Title of the notice shown when the server skipped some copies of a navbar "Remove all selected" or "Move all to list" (no longer in its list, or already on the destination).',
+      'Title of the notice shown when the server skipped some copies of a navbar "Remove all selected" or "Move all to list" (no longer in its list, its id now names a different card, or already on the destination).',
   },
   'admin.layout.cardsSkipped': {
     description:
