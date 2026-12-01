@@ -681,7 +681,6 @@ function App() {
               </Match>
               <Match when={route().page === 'find'}>
                 <FindPage
-                  lists={site.lists}
                   currency={activeCurrency()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                 />
@@ -749,8 +748,7 @@ function App() {
       {/* Cross-list "Find Other Printings" lookup, opened from the card modal or
           the editor context menu. */}
       <FindPrintingsModal
-        lists={site.lists}
-        current={currentListRef}
+        current={currentListRef()}
         currency={activeCurrency()}
         useScryfallImgUrls={site.useScryfallImgUrls()}
       />

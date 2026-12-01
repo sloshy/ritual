@@ -110,6 +110,20 @@ export async function openCardMenu(page: Page, tile: Locator): Promise<Locator> 
 }
 
 /**
+ * Open "Find Other Printings" for `cardName` from its tile's card dialog on the
+ * list page in view, and return the lookup dialog.
+ */
+export async function openFindPrintings(page: Page, cardName: string): Promise<Locator> {
+  await page.locator(`.card-item[data-name="${cardName.toLowerCase()}"] .card-binder`).click()
+  const cardModal = page.locator('.card-modal')
+  await expect(cardModal).toBeVisible()
+  await cardModal.getByRole('button', { name: 'Find in Lists' }).click()
+  const modal = page.locator('.find-printings-modal')
+  await expect(modal).toBeVisible()
+  return modal
+}
+
+/**
  * Remove a single-copy tile from the open editor with its decrement control —
  * the gesture that takes a whole card line out of the list.
  */

@@ -1,5 +1,5 @@
-import type { Accessor, Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, onCleanup, For, Show, useContext } from 'solid-js'
+import type { Component } from 'solid-js'
+import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import { useT } from '../ui/i18n'
 import type { PriceCurrency } from '../pricing/price-currency'
@@ -8,10 +8,11 @@ import { CardItem } from './CardItem'
 import { cardPricelessReason } from '../list-view/priceless'
 import { CARD_SIZE_WIDTHS } from '../list-view/card-sorting'
 import { SessionCacheContext } from '../list-view/session-cache'
-import { SiteBackendContext } from './site-backend'
-import { fetchListDetails } from '../list-view/list-detail'
+import { SiteDataContext } from './site-data'
+import { NO_LISTS, useListDetailsSource } from './list-details-source'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
+import { sameItems } from '../ui/equals'
 import { SiteSessionContext } from './site-session'
 import {
   type FindPrintingsCopy,
@@ -32,11 +33,12 @@ import {
 /** How the found copies are displayed: card-art grid or compact text rows. */
 type FindPrintingsViewMode = 'binder' | 'list'
 
+/** No lists to search: before the first lookup, on a site without lists, or after a failed download. */
+const NO_LOADED_LISTS: readonly LoadedListDetail[] = Object.freeze([])
+
 export interface FindPrintingsModalProps {
-  /** Every list known to the site index, in display order. */
-  lists: Accessor<NamedListRef[]>
   /** The single list currently in view, if any — clicks on it skip navigation. */
-  current: Accessor<NamedListRef | undefined>
+  current: NamedListRef | undefined
   currency: PriceCurrency
   useScryfallImgUrls: boolean
 }
@@ -50,57 +52,47 @@ export interface FindPrintingsModalProps {
  */
 export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
-  const backend = useContext(SiteBackendContext)
+  const site = useContext(SiteDataContext)
   const session = useContext(SiteSessionContext)
   // The dialog is mounted once at the app root, so its own signal keeps the
   // chosen view across closing and reopening it.
   const [viewMode, setViewMode] = createSignal<FindPrintingsViewMode>('binder')
   const t = useT()
   const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
-  const [loaded, setLoaded] = createSignal<LoadedListDetail[] | null>(null)
-  const [loading, setLoading] = createSignal(false)
 
-  // Lazily load every list's detail JSON on the first lookup, then keep it for
-  // the session (the component outlives page navigation). Waits until the site
-  // index has produced the list refs so an early open can't cache an empty set.
-  let loadController: AbortController | null = null
-  onCleanup(() => loadController?.abort())
+  // Every list's detail, downloaded on the first lookup and kept: the
+  // component outlives page navigation. A list the site gains or loses
+  // re-downloads them, with the results on screen kept meanwhile. Deferred and
+  // never rejecting, so opening the dialog holds nothing and it needs no
+  // boundary; a list that fails is logged and skipped by the shared loader.
+  const requested = createMemo((prev: boolean = false) => prev || request() !== null)
+  const { value: loaded, busy: searching } = useListDetailsSource({
+    lists: () => (requested() ? site.lists() : NO_LISTS),
+    seedSessionCache: true,
+    build: (load): readonly LoadedListDetail[] => load.lists,
+    none: NO_LOADED_LISTS,
+  })
 
-  createEffect(
-    (): NamedListRef[] => (request() && !loaded() ? props.lists() : []),
-    (refs) => {
-      // `loading` is read in the untracked apply phase: the effect only guards
-      // on it, and tracking it would re-run the load when it starts.
-      if (refs.length === 0 || loading()) return
-      setLoading(true)
-      loadController = new AbortController()
-      fetchListDetails(backend.connection(), sessionCache, refs, loadController.signal)
-        .then((result) => {
-          loadController = null
-          setLoaded(result.lists)
-          setLoading(false)
-        })
-        .catch((e) => {
-          setLoading(false)
-          if ((e as Error).name !== 'AbortError') throw e
-        })
-    },
-  )
-
-  const symbolMap = createMemo(() => mergeSymbolMaps(loaded() ?? []))
+  const symbolMap = createMemo(() => mergeSymbolMaps(loaded()))
 
   // Rebuilt reactively so prices follow the header's store picker and an
-  // in-session "Update Prices" (through `overlaid()`).
-  const allCards = createMemo(() => {
-    const l = loaded()
-    if (!l) return []
-    return buildCombinedCards(sessionCache.overlaid(), l, props.currency, props.useScryfallImgUrls)
-  })
+  // in-session "Update Prices" (through `overlaid()`). Gated so a rebuild with
+  // no lists (before the first lookup) does not re-run the groups.
+  const allCards = createMemo(
+    () =>
+      buildCombinedCards(
+        sessionCache.overlaid(),
+        loaded(),
+        props.currency,
+        props.useScryfallImgUrls,
+      ),
+    { equals: sameItems },
+  )
 
   const groups = createMemo<FindPrintingsGroup[]>(() => {
     const req = request()
     if (!req) return []
-    return buildFindPrintingsGroups(allCards(), req.cardName, props.current())
+    return buildFindPrintingsGroups(allCards(), req.cardName, props.current)
   })
 
   const copyCount = createMemo(() => countFindPrintingsCopies(groups()))
@@ -159,7 +151,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
 
       <div class="find-printings-controls">
         <span class="find-printings-summary" role="status">
-          <Show when={!loading()} fallback={t('site.findPrintings.searching')}>
+          <Show when={!searching()} fallback={t('site.findPrintings.searching')}>
             {t('site.findPrintings.summary', {
               count: copyCount(),
               lists: t('domain.count.lists', { count: groups().length }),
@@ -185,13 +177,17 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
       </div>
 
       <div
-        class={['find-printings-results', 'card-sections', `view-${viewMode()}`]}
+        class={[
+          'find-printings-results',
+          'card-sections',
+          { 'view-binder': viewMode() === 'binder', 'view-list': viewMode() === 'list' },
+        ]}
         style={{ '--card-width': `${CARD_SIZE_WIDTHS.small}px` }}
       >
         <Show
           when={groups().length > 0}
           fallback={
-            <Show when={!loading()}>
+            <Show when={!searching()}>
               <div class="find-printings-empty">{t('site.findPrintings.empty')}</div>
             </Show>
           }

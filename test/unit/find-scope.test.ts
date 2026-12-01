@@ -4,7 +4,9 @@ import {
   refsOfType,
   toggleListExclusion,
   toggleTypeExclusion,
+  missingListRefs,
   typeScopeState,
+  unionListRefs,
 } from '../../src/list-view/find-scope'
 import { listRefKey, type ListRefKey } from '../../src/list-view/combined-list'
 import type { CombinedListRef, NamedListRef } from '../../src/list-view/combined-list'
@@ -114,5 +116,53 @@ describe('toggleListExclusion', () => {
     const off = toggleListExclusion(input, { type: 'collection', slug: 'binder' })
     expect(input.size).toBe(0)
     expect(off).not.toBe(input)
+  })
+})
+
+describe('unionListRefs', () => {
+  test('returns the first array itself when the second adds nothing', () => {
+    const a = REFS.slice(0, 3)
+    expect(unionListRefs(a, [REFS[2]!, REFS[0]!])).toBe(a)
+    expect(unionListRefs(a, [])).toBe(a)
+  })
+
+  test("appends the lists the first does not name, in the second's order", () => {
+    const a = [REFS[1]!]
+    expect(unionListRefs(a, [REFS[3]!, REFS[1]!, REFS[0]!]).map(listRefKey)).toEqual([
+      'deck:mill',
+      'wanted:wish',
+      'deck:burn',
+    ])
+  })
+
+  test('matches by type and slug, not by name', () => {
+    const renamed: NamedListRef = { type: 'deck', slug: 'burn', name: 'Burn (renamed)' }
+    const otherType: NamedListRef = { type: 'collection', slug: 'burn', name: 'Burn' }
+    const a = [REFS[0]!]
+    expect(unionListRefs(a, [renamed])).toBe(a)
+    expect(unionListRefs(a, [otherType]).map(listRefKey)).toEqual(['deck:burn', 'collection:burn'])
+  })
+})
+
+describe('missingListRefs', () => {
+  test("returns the refs of the second not named by the first, in the second's order", () => {
+    expect(missingListRefs([REFS[1]!], [REFS[3]!, REFS[1]!, REFS[0]!]).map(listRefKey)).toEqual([
+      'wanted:wish',
+      'deck:burn',
+    ])
+  })
+
+  test('is empty when the first names every ref of the second', () => {
+    expect(missingListRefs(REFS, [REFS[2]!, REFS[0]!])).toEqual([])
+    expect(missingListRefs([], [])).toEqual([])
+  })
+
+  test('compares by type and slug, so the first may be bare refs', () => {
+    const have: CombinedListRef[] = [{ type: 'deck', slug: 'burn' }]
+    const want: NamedListRef[] = [
+      { type: 'deck', slug: 'burn', name: 'Burn (renamed)' },
+      { type: 'collection', slug: 'burn', name: 'Burn' },
+    ]
+    expect(missingListRefs(have, want)).toEqual([want[1]!])
   })
 })

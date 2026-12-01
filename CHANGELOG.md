@@ -221,6 +221,7 @@ release changes a file format or a generated file, it ships the change as a
 
 - List pages: when a price update fetches nothing, the page says "Could not update prices."
 - Trade page: lists added to or removed from the site are picked up without a reload.
+- Find Other Printings: lists added to or removed from the site are picked up without a reload.
 - Trade page: a shared trade link is applied once. Coming back to it (Back from a list) keeps the
   cards added since, instead of replacing the board with the link's trade again.
 - Trade page: a search suggestion's price follows the selected price store, like the rows do;

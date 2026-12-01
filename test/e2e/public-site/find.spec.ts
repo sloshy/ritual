@@ -1,4 +1,6 @@
 import { test, expect } from '../helpers/test'
+import { failFirst } from '../helpers/fail-first'
+import { holdRoute } from '../helpers/hold'
 import { mockPublicSiteForFind } from '../helpers/mock-public-site'
 
 /**
@@ -206,6 +208,132 @@ test.describe('Find page', () => {
     await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Add Cards to Search' })).toBeDisabled()
     await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
+  })
+
+  test('widening the scope keeps the earlier results, dimmed, until the new list lands', async ({
+    page,
+  }) => {
+    const scope = page.locator('.find-scope')
+    const collections = scope
+      .locator('.find-scope-type')
+      .filter({ hasText: 'Collections' })
+      .locator('input')
+    const searchButton = page.locator('.find-controls .btn-export')
+    const results = page.locator('.find-results')
+
+    // First search without collections: only the deck's Lightning Bolt.
+    await collections.uncheck()
+    await page.locator('.find-input').fill('Lightning Bolt\nSol Ring')
+    await searchButton.click()
+    await expect(page.locator('[data-section="Find Deck"]')).toContainText('Lightning Bolt')
+    await expect(page.locator('.find-input')).toHaveValue('Sol Ring')
+
+    // Widen the scope and search again with the collection's download held.
+    const held = await holdRoute(page, '**/collections/find-box.json')
+    await collections.check()
+    await searchButton.click()
+    await held.arrived
+    await expect(searchButton).toHaveText('Searching…')
+    await expect(results).toHaveClass(/is-pending/)
+    await expect(page.locator('[data-section="Find Deck"]')).toContainText('Lightning Bolt')
+
+    // A selection change would wait for the download, so the results and the
+    // selection bar are dimmed and take no input meanwhile.
+    const selectionBar = page.locator('.find-selection-bar')
+    await expect(results).toHaveAttribute('inert', '')
+    await expect(selectionBar).toHaveAttribute('inert', '')
+    await expect(selectionBar).toHaveClass(/is-pending/)
+
+    held.release()
+    await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
+    await expect(page.locator('[data-section="Find Deck"]')).toHaveCount(0)
+    await expect(results).not.toHaveClass(/is-pending/)
+    await expect(results).not.toHaveAttribute('inert')
+    await expect(selectionBar).not.toHaveClass(/is-pending/)
+    await expect(selectionBar).not.toHaveAttribute('inert')
+    // Selecting a result works again once the search has landed.
+    await page
+      .locator('[data-section="Find Box"] .binder-grid .card-select-checkbox')
+      .first()
+      .click()
+    await expect(page.locator('.find-selection-count')).toHaveText('1 card selected')
+    await expect(searchButton).toHaveText('Search')
+  })
+
+  test('a search retries a list whose download failed, and waits for it', async ({ page }) => {
+    const box = await failFirst(page, '**/collections/find-box.json')
+    const searchButton = page.locator('.find-controls .btn-export')
+
+    // The collection fails to download: its card is not found.
+    await page.locator('.find-input').fill('Sol Ring')
+    await searchButton.click()
+    await expect(page.locator('.find-warning')).toContainText('1 card could not be found')
+    await expect(page.locator('.find-input')).toHaveValue('Sol Ring')
+    expect(box.reads()).toBe(1)
+
+    // The same scope again: the collection is asked for once more. The search
+    // reads as running until that answer lands, then finds the card in it.
+    const held = await holdRoute(page, '**/collections/find-box.json')
+    await searchButton.click()
+    await held.arrived
+    await expect(searchButton).toHaveText('Searching…')
+    await expect(searchButton).toBeDisabled()
+
+    held.release()
+    await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
+    await expect(page.locator('.find-warning')).toHaveCount(0)
+    await expect(page.locator('.find-input')).toHaveValue('')
+    await expect(searchButton).toHaveText('Search')
+    expect(box.reads()).toBe(2)
+  })
+
+  test('a search whose every list fails again leaves Search usable', async ({ page }) => {
+    // The first two searches' downloads of every list fail; later ones answer.
+    const details = await failFirst(page, /\/(decks|collections|wanted)\/[^/]+\.json$/, {
+      times: 8,
+    })
+    const searchButton = page.locator('.find-controls .btn-export')
+    const inertResults = page.locator('.find-results[inert], .find-selection-bar[inert]')
+    await page.locator('.find-input').fill('Sol Ring')
+
+    // Every list in scope fails: nothing is found, and Search is usable again.
+    await searchButton.click()
+    await expect(page.locator('.find-warning')).toContainText('1 card could not be found')
+    await expect(searchButton).toHaveText('Search')
+    await expect(searchButton).toBeEnabled()
+    expect(details.reads()).toBe(4)
+
+    // The retry fails again: the download added no list, and the search still ends.
+    await searchButton.click()
+    await expect.poll(() => details.reads()).toBe(8)
+    await expect(page.locator('.find-warning')).toContainText('1 card could not be found')
+    await expect(searchButton).toHaveText('Search')
+    await expect(searchButton).toBeEnabled()
+    await expect(inertResults).toHaveCount(0)
+
+    // The lists answer now: a third search finds the card.
+    await searchButton.click()
+    await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
+    await expect(page.locator('.find-warning')).toHaveCount(0)
+    await expect(searchButton).toHaveText('Search')
+  })
+
+  test('leaving the page while a search downloads raises no error', async ({ page }) => {
+    const held = await holdRoute(page, '**/collections/find-box.json')
+    await page.locator('.find-input').fill('Sol Ring')
+    await page.locator('.find-controls .btn-export').click()
+    await held.arrived
+
+    // Unmounting the page aborts the download and ends the search's wait.
+    const aborted = page.waitForEvent('requestfailed', (r) => r.url().includes('find-box.json'))
+    await page.evaluate(() => {
+      window.location.hash = '#/'
+    })
+    await expect(page.locator('.find-page')).toHaveCount(0)
+    await aborted
+    held.release()
+    // The fixture fails the test on any uncaught page error the abort raises.
+    await expect(page.locator('.deck-cover').first()).toBeVisible()
   })
 
   test('"Add Selected to Trade" adds the selected cards to the active trade', async ({ page }) => {

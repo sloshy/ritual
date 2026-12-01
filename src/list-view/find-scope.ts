@@ -75,3 +75,26 @@ export function toggleListExclusion(
   else next.add(key)
   return next
 }
+
+/** The refs of `want` whose {@link listRefKey} is not among `have`, in `want`'s order. */
+export function missingListRefs<T extends CombinedListRef>(
+  have: readonly CombinedListRef[],
+  want: readonly T[],
+): T[] {
+  const keys = new Set(have.map(listRefKey))
+  return want.filter((ref) => !keys.has(listRefKey(ref)))
+}
+
+/**
+ * The lists of `a` followed by those of `b` that `a` does not name, by
+ * {@link listRefKey}. Returns `a` itself when `b` adds nothing, so a signal
+ * setter given the union leaves an unchanged set alone (signals compare by
+ * identity).
+ */
+export function unionListRefs<T extends CombinedListRef>(
+  a: readonly T[],
+  b: readonly T[],
+): readonly T[] {
+  const missing = missingListRefs(a, b)
+  return missing.length === 0 ? a : [...a, ...missing]
+}

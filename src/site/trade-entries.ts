@@ -64,24 +64,6 @@ export interface TradeSearchEntry {
   editable?: boolean
 }
 
-/** One load of a side's entries. `loaded` is false only for the placeholder shown before the first answer. */
-export type TradeEntrySet = {
-  readonly entries: readonly TradeSearchEntry[]
-  readonly loaded: boolean
-}
-
-/** A side whose entries have not answered yet. */
-export const TRADE_ENTRIES_NOT_LOADED: TradeEntrySet = Object.freeze({
-  entries: Object.freeze([]),
-  loaded: false,
-})
-
-/** A side with nothing to search: no lists of its type, not asked for, or a failed load. */
-export const TRADE_ENTRIES_NONE: TradeEntrySet = Object.freeze({
-  entries: Object.freeze([]),
-  loaded: true,
-})
-
 /** How many suggestions the trade search box shows. */
 const MAX_SEARCH_RESULTS = 20
 

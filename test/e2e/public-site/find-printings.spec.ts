@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
-import { type Page } from '@playwright/test'
-import { enterEditMode, gotoList } from '../helpers/list-ui'
+import { failFirst } from '../helpers/fail-first'
+import { enterEditMode, gotoList, openFindPrintings } from '../helpers/list-ui'
 import { mockPublicSiteForFindPrintings } from '../helpers/mock-public-site'
 
 /**
@@ -13,14 +13,6 @@ import { mockPublicSiteForFindPrintings } from '../helpers/mock-public-site'
  * current list.
  */
 
-/** Open the modal for Steam Vents from the deck page's card detail modal. */
-async function openFromCardModal(page: Page): Promise<void> {
-  await page.locator('.card-item[data-name="steam vents"] .card-binder').click()
-  await expect(page.locator('.card-modal')).toBeVisible()
-  await page.locator('.card-modal').getByRole('button', { name: 'Find in Lists' }).click()
-  await expect(page.locator('.find-printings-modal')).toBeVisible()
-}
-
 test.describe('Find Other Printings modal', () => {
   test.beforeEach(async ({ page }) => {
     await mockPublicSiteForFindPrintings(page)
@@ -30,7 +22,7 @@ test.describe('Find Other Printings modal', () => {
   test('shows every copy grouped by list, expanded side by side, with foil sheen', async ({
     page,
   }) => {
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
     const modal = page.locator('.find-printings-modal')
 
     // The card modal handed off to the lookup.
@@ -58,7 +50,7 @@ test.describe('Find Other Printings modal', () => {
   })
 
   test('toggles to the list view with printing labels and hover preview', async ({ page }) => {
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
     const modal = page.locator('.find-printings-modal')
 
     await modal.locator('.view-toggle button', { hasText: 'List' }).click()
@@ -78,16 +70,31 @@ test.describe('Find Other Printings modal', () => {
     // The chosen view persists across close/reopen within the session.
     await page.keyboard.press('Escape')
     await expect(modal).not.toBeVisible()
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
     await expect(modal.locator('.find-printings-results')).toHaveClass(/view-list/)
 
     // … and when the dialog opens for another card.
     await page.keyboard.press('Escape')
     await expect(modal).not.toBeVisible()
-    await page.locator('.card-item[data-name="lightning bolt"] .card-binder').click()
-    await page.locator('.card-modal').getByRole('button', { name: 'Find in Lists' }).click()
+    await openFindPrintings(page, 'Lightning Bolt')
     await expect(modal.locator('.find-printings-card-name')).toHaveText('Lightning Bolt')
     await expect(modal.locator('.find-printings-results')).toHaveClass(/view-list/)
+  })
+
+  test('a list whose detail cannot be read is skipped and the rest still answer', async ({
+    page,
+  }) => {
+    // The binder's first request is the dialog's: the deck page loaded only the deck.
+    const binder = await failFirst(page, '**/collections/print-binder.json')
+    await openFindPrintings(page, 'Steam Vents')
+    const modal = page.locator('.find-printings-modal')
+
+    await expect(modal.locator('.find-printings-summary')).toHaveText('2 copies across 1 list')
+    await expect(modal.locator('.find-printings-group')).toHaveCount(1)
+    await expect(modal.locator('.find-printings-group-name')).toHaveText(
+      'Current List — Print Deck',
+    )
+    expect(binder.reads()).toBe(1)
   })
 
   test('the current list is pinned to the top of the results', async ({ page }) => {
@@ -96,7 +103,7 @@ test.describe('Find Other Printings modal', () => {
     // satisfies the default `.card-item` wait, and a card modal opened on it
     // would be the deck's.
     await gotoList(page, '#/collection/print-binder', '.page-title:text-is("Print Binder")')
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
 
     const names = page.locator('.find-printings-group .find-printings-group-name')
     await expect(names.nth(0)).toHaveText('Current List — Print Binder')
@@ -104,7 +111,7 @@ test.describe('Find Other Printings modal', () => {
   })
 
   test('clicking a copy in another list navigates there and highlights it', async ({ page }) => {
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
 
     // The binder's second copy (nonfoil gpt:233, cardId 2).
     await page
@@ -123,7 +130,7 @@ test.describe('Find Other Printings modal', () => {
   test('clicking a copy in the current list just closes and highlights in place', async ({
     page,
   }) => {
-    await openFromCardModal(page)
+    await openFindPrintings(page, 'Steam Vents')
 
     await page
       .locator('.find-printings-group')

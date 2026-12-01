@@ -1,10 +1,8 @@
 import type { Component } from 'solid-js'
 import {
-  createDeferred,
   createEffect,
   createMemo,
   createSignal,
-  isPending,
   onSettled,
   For,
   Match,
@@ -18,9 +16,7 @@ import { resolveCardThumbnailUrl } from '../card/image-sources'
 import { scoreMatch } from './quick-switch-search'
 import type { CardCandidate } from './quick-switch-candidates'
 import { buildCandidates, cardNameKey, totalQuantityByName } from './quick-switch-candidates'
-import { fetchListDetails } from '../list-view/list-detail'
-import { SessionCacheContext } from '../list-view/session-cache'
-import { SiteBackendContext } from './site-backend'
+import { NO_LISTS, useListDetailsSource } from './list-details-source'
 import { SiteDataContext } from './site-data'
 import {
   getSummaryEstimatedPriceCount,
@@ -276,8 +272,6 @@ const QuickSwitchRow: Component<QuickSwitchRowProps> = (props) => {
 export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   const { t, locale } = useI18n()
   const site = useContext(SiteDataContext)
-  const backend = useContext(SiteBackendContext)
-  const sessionCache = useContext(SessionCacheContext)
   const opened = createMemo(() => props.open)
   // Opening the dialog starts a fresh query.
   const [query, setQuery] = createSignal<string>((prev) => (opened() ? '' : (prev ?? '')))
@@ -287,31 +281,14 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   // The lists' details download the first time the dialog opens, and again
   // when the site's lists or the connection change. Deferred, so opening the
   // dialog is never held: list and commander rows are searchable at once, card
-  // and printing rows join when the details land. The loader cannot reject (a
-  // deferred source must not): `fetchListDetails` without an abort signal logs
-  // and skips a list that fails, and the chain ends in a catch that answers none.
-  // The component is constructed closed, so the source answers its construction
-  // pass synchronously (`NO_DETAILS`): that is what makes `isPending` report the
-  // first download.
+  // and printing rows join when the details land.
   const everOpened = createMemo((prev: boolean = false) => prev || opened())
-  const details = createDeferred(
-    (): readonly LoadedDetail[] | Promise<readonly LoadedDetail[]> => {
-      const connection = backend.connection()
-      const lists = site.lists()
-      if (!everOpened() || lists.length === 0) return NO_DETAILS
-      return (
-        fetchListDetails(connection, sessionCache, lists)
-          .then((load) => load.lists.map(toLoadedDetail))
-          // Anything the shared loader or the indexing throws; the loader itself
-          // skips a list that fails.
-          .catch((error: unknown) => {
-            console.error(error)
-            return NO_DETAILS
-          })
-      )
-    },
-    { loadingValue: NO_DETAILS },
-  )
+  const { value: details, busy: detailsBusy } = useListDetailsSource({
+    lists: () => (everOpened() ? site.lists() : NO_LISTS),
+    seedSessionCache: true,
+    build: (load): readonly LoadedDetail[] => load.lists.map(toLoadedDetail),
+    none: NO_DETAILS,
+  })
 
   const listEntries = createMemo<ListEntry[]>(() => {
     const source = activeStore()
@@ -558,13 +535,13 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
           <div
             class="quick-switch-results"
             ref={listEl}
-            aria-busy={isPending(() => details()) ? 'true' : 'false'}
+            aria-busy={detailsBusy() ? 'true' : 'false'}
           >
             <Show
               when={filtered().length > 0}
               fallback={
                 <Show
-                  when={isPending(() => details())}
+                  when={detailsBusy()}
                   fallback={<div class="quick-switch-empty">{t('site.quickSwitch.noMatches')}</div>}
                 >
                   <div class="quick-switch-empty" role="status">

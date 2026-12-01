@@ -249,11 +249,11 @@ export const TradePage: Component<TradePageProps> = (props) => {
   })
 
   const leftAutocompleteLoading = createMemo(
-    () => tradeData.collectionsBusy() || (includeDecks() && tradeData.decksBusy()),
+    () => tradeData.collections.busy() || (includeDecks() && tradeData.decks.busy()),
   )
 
   const rightAutocompleteLoading = createMemo(() => {
-    const wanted = rightMode() !== 'scryfall' && tradeData.wantedBusy()
+    const wanted = rightMode() !== 'scryfall' && tradeData.wanted.busy()
     return wanted || (rightSearchesCards() && cardSearch.namesBusy())
   })
 
@@ -309,7 +309,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
   /** Every printing any wanted list asks for under this card name. */
   const desiredPrintingsFor = (nameKey: string): string[] => {
     const keys = new Set<string>()
-    for (const entry of tradeData.wanted().entries) {
+    for (const entry of tradeData.wanted.value()) {
       if (entry.nameKey !== nameKey) continue
       if (hasSpecificPrinting(entry)) keys.add(printingKey(entry.set, entry.collectorNumber))
     }
@@ -579,17 +579,17 @@ export const TradePage: Component<TradePageProps> = (props) => {
       .then(() =>
         until(
           () =>
-            tradeData.collections().loaded &&
-            tradeData.wanted().loaded &&
-            (!linkNeedsDecks || tradeData.decks().loaded),
+            tradeData.collections.loaded() &&
+            tradeData.wanted.loaded() &&
+            (!linkNeedsDecks || tradeData.decks.loaded()),
           { signal: linkWait.signal },
         ),
       )
       .then(() =>
         decodeTradeFromParams(backend.connection(), sharedTradeParams, {
-          collectionEntries: tradeData.collections().entries,
-          deckEntries: linkNeedsDecks ? tradeData.decks().entries : [],
-          wantedEntries: tradeData.wanted().entries,
+          collectionEntries: tradeData.collections.value(),
+          deckEntries: linkNeedsDecks ? tradeData.decks.value() : [],
+          wantedEntries: tradeData.wanted.value(),
         }),
       )
       .then(applySharedTrade)

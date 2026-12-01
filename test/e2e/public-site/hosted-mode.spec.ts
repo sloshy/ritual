@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
-import type { DeckDetail } from '../../../src/list/site-data'
+import type { DeckDetail, SiteIndex } from '../../../src/list/site-data'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
@@ -14,7 +14,7 @@ import {
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
 import { disableSearchDebounce } from '../helpers/search-modal'
-import { enterEditMode } from '../helpers/list-ui'
+import { enterEditMode, openFindPrintings } from '../helpers/list-ui'
 
 /**
  * The hosted public site: when index.json carries an `apiBaseUrl`, list data is
@@ -113,6 +113,25 @@ async function mockRemoteSite(page: Page): Promise<void> {
     route.request().url().startsWith('https://api.test') ? LIVE_REMOTE_INDEX : REMOTE_INDEX,
   )
   await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
+}
+
+/** Switches the live index between {@link HOSTED_INDEX} and the grown one. */
+type IndexToggle = (gained: boolean) => void
+
+/** Serve {@link HOSTED_INDEX} until the returned toggle says the index gained the lists of `grown`. */
+async function mockGrowingIndex(page: Page, grown: SiteIndex): Promise<IndexToggle> {
+  let gained = false
+  await fulfillJson(page, '**/index.json', () => (gained ? grown : HOSTED_INDEX))
+  return (next) => {
+    gained = next
+  }
+}
+
+/** Return to the tab, which re-asks the live index, and wait for its answer. */
+async function reaskIndex(page: Page): Promise<void> {
+  const response = page.waitForResponse((r) => r.url().endsWith('/index.json'))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await (await response).finished()
 }
 
 /** Collect every request the page makes to Scryfall — the hosted mode must make none. */
@@ -301,24 +320,17 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.deck-cover')).toContainText('Hosted Deck')
     const before = reads
 
-    const reask = page.waitForResponse((response) => response.url().endsWith('/index.json'))
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await (await reask).finished()
+    await reaskIndex(page)
     expect(reads).toBe(before + 1)
   })
 
   test('Quick Switch searches the cards of a list the live index gained', async ({ page }) => {
-    let gained = false
-    await fulfillJson(page, '**/index.json', () =>
-      gained
-        ? makeSiteIndex({
-            decks: [
-              ...HOSTED_INDEX.decks,
-              makeDeckSummary({ slug: 'vault-deck', name: 'Vault Deck' }),
-            ],
-            apiBaseUrl: '',
-          })
-        : HOSTED_INDEX,
+    const setGained = await mockGrowingIndex(
+      page,
+      makeSiteIndex({
+        decks: [...HOSTED_INDEX.decks, makeDeckSummary({ slug: 'vault-deck', name: 'Vault Deck' })],
+        apiBaseUrl: '',
+      }),
     )
     let hostedReads = 0
     await fulfillJson(page, '**/decks/hosted-deck.json', () => {
@@ -352,10 +364,8 @@ test.describe('Hosted public site', () => {
 
     // The index gains a list: the details download again, held here.
     const held = await holdRoute(page, '**/decks/*.json')
-    gained = true
-    const reask = page.waitForResponse((response) => response.url().endsWith('/index.json'))
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await (await reask).finished()
+    setGained(true)
+    await reaskIndex(page)
     await expect(page.locator('.deck-cover', { hasText: 'Vault Deck' })).toBeVisible()
     await held.arrived
 
@@ -377,15 +387,13 @@ test.describe('Hosted public site', () => {
   test('the trade page follows the collections the live index gains and loses', async ({
     page,
   }) => {
-    let gained = false
-    await fulfillJson(page, '**/index.json', () =>
-      gained
-        ? makeSiteIndex({
-            decks: HOSTED_INDEX.decks,
-            collections: [makeCollectionSummary({ slug: 'vault-box', name: 'Vault Box' })],
-            apiBaseUrl: '',
-          })
-        : HOSTED_INDEX,
+    const setGained = await mockGrowingIndex(
+      page,
+      makeSiteIndex({
+        decks: HOSTED_INDEX.decks,
+        collections: [makeCollectionSummary({ slug: 'vault-box', name: 'Vault Box' })],
+        apiBaseUrl: '',
+      }),
     )
     await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
     let vaultReads = 0
@@ -409,11 +417,6 @@ test.describe('Hosted public site', () => {
         cards: { 'vma:292': MANA_VAULT },
       })
     })
-    const reask = async (): Promise<void> => {
-      const response = page.waitForResponse((r) => r.url().endsWith('/index.json'))
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-      await (await response).finished()
-    }
     await page.goto('#/trade')
     await expect(page.locator('h1')).toContainText('Trade Editor')
 
@@ -424,20 +427,61 @@ test.describe('Hosted public site', () => {
     await expect(vault).toHaveCount(0)
 
     // The index gains the collection: its card is offered without retyping.
-    gained = true
-    await reask()
+    setGained(true)
+    await reaskIndex(page)
     await expect(vault).toHaveCount(1)
     await expect(vault).toContainText('Vault Box')
 
     // An index that names the same lists downloads nothing again.
-    await reask()
+    await reaskIndex(page)
     await expect(vault).toHaveCount(1)
     expect(vaultReads).toBe(1)
 
     // The index loses it: its card is no longer offered.
-    gained = false
-    await reask()
+    setGained(false)
+    await reaskIndex(page)
     await expect(vault).toHaveCount(0)
+  })
+
+  test('Find Other Printings follows the lists the live index gains and loses', async ({
+    page,
+  }) => {
+    const setGained = await mockGrowingIndex(
+      page,
+      makeSiteIndex({
+        decks: [
+          ...HOSTED_INDEX.decks,
+          makeDeckSummary({ slug: 'second-deck', name: 'Second Deck' }),
+        ],
+        apiBaseUrl: '',
+      }),
+    )
+    await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
+    await fulfillJson(page, '**/decks/second-deck.json', deckDetail('Second Deck', CREATURE))
+    await page.goto('#/deck/hosted-deck')
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    const summary = page.locator('.find-printings-modal .find-printings-summary')
+
+    // The first lookup downloads the lists the index names.
+    const modal = await openFindPrintings(page, 'Test Creature')
+    await expect(summary).toHaveText('1 copy across 1 list')
+    await page.keyboard.press('Escape')
+    await expect(modal).not.toBeVisible()
+
+    // The index gains a deck holding the same card: the next lookup finds it.
+    setGained(true)
+    await reaskIndex(page)
+    await openFindPrintings(page, 'Test Creature')
+    await expect(summary).toHaveText('2 copies across 2 lists')
+    await expect(modal.locator('.find-printings-group-name').nth(1)).toHaveText('Second Deck')
+    await page.keyboard.press('Escape')
+    await expect(modal).not.toBeVisible()
+
+    // The index loses it again: the next lookup no longer counts its copy.
+    setGained(false)
+    await reaskIndex(page)
+    await openFindPrintings(page, 'Test Creature')
+    await expect(summary).toHaveText('1 copy across 1 list')
   })
 
   test('Quick Switch finds the baked cards once a remote backend degrades', async ({ page }) => {

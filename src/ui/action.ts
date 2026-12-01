@@ -30,13 +30,17 @@ type SettledValue<T> = { value: T }
  * ordinary readers keep the previous value meanwhile), and rejects with the
  * source's error, so `catch` it.
  *
+ * `signal` ends the wait: the promise rejects with the signal's reason when it
+ * aborts. Pass one the caller aborts in a body-level `onCleanup` when the wait
+ * must not outlive its component.
+ *
  * The read starts one microtask later: by then the frame's writes have been
  * flushed, so it sees the load they started and not the value from before
  * them. Do not `yield` it in an action for an input the action wrote: that
  * write is held until the action settles, which would wait on this promise.
  */
-export function settled<T>(read: () => T): Promise<T> {
+export function settled<T>(read: () => T, signal?: AbortSignal): Promise<T> {
   return Promise.resolve()
-    .then(() => until((): SettledValue<T> => ({ value: read() })))
+    .then(() => until((): SettledValue<T> => ({ value: read() }), { signal }))
     .then((box) => box.value)
 }
