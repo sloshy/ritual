@@ -3738,13 +3738,47 @@ const SWAP_INDEX = makeSiteIndex({
   useScryfallImgUrls: true,
 })
 
+/** Knobs for {@link mockPublicSiteForSwap}. */
+export type SwapMockOptions = {
+  /** The stores the site offers (TCGplayer alone by default, so the header shows no picker). */
+  priceSources?: SiteIndex['priceSources']
+  /**
+   * Bake every list without these cards' printings, so a lookup of them is
+   * not answered from the session cache and reaches the network.
+   */
+  unbakedPrintingsOf?: readonly string[]
+}
+
+/** A detail body with the baked printings of `names` left out. */
+function withoutPrintingsOf<T extends { printings?: Record<string, ScryfallCard[]> }>(
+  detail: T,
+  names: readonly string[] = [],
+): T {
+  if (!detail.printings) return detail
+  const printings = Object.fromEntries(
+    Object.entries(detail.printings).filter(([name]) => !names.includes(name)),
+  )
+  return { ...detail, printings }
+}
+
 /** Serve the two decks + binder + wanted list for the Swap Printings wizard tests. */
-export async function mockPublicSiteForSwap(page: Page): Promise<void> {
-  await fulfillJson(page, '**/index.json', SWAP_INDEX)
-  await fulfillJson(page, '**/decks/swap-deck.json', SWAP_DECK)
-  await fulfillJson(page, '**/decks/swap-other.json', SWAP_OTHER_DECK)
-  await fulfillJson(page, '**/collections/swap-binder.json', SWAP_BINDER)
-  await fulfillJson(page, '**/wanted/swap-wants.json', SWAP_WANTS)
+export async function mockPublicSiteForSwap(
+  page: Page,
+  options: SwapMockOptions = {},
+): Promise<void> {
+  const unbaked = options.unbakedPrintingsOf
+  await fulfillJson(page, '**/index.json', {
+    ...SWAP_INDEX,
+    priceSources: options.priceSources ?? SWAP_INDEX.priceSources,
+  })
+  await fulfillJson(page, '**/decks/swap-deck.json', withoutPrintingsOf(SWAP_DECK, unbaked))
+  await fulfillJson(page, '**/decks/swap-other.json', withoutPrintingsOf(SWAP_OTHER_DECK, unbaked))
+  await fulfillJson(
+    page,
+    '**/collections/swap-binder.json',
+    withoutPrintingsOf(SWAP_BINDER, unbaked),
+  )
+  await fulfillJson(page, '**/wanted/swap-wants.json', withoutPrintingsOf(SWAP_WANTS, unbaked))
 }
 
 // ---- Bulk move into a collection ----

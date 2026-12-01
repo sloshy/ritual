@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, onCleanup, Show, Switch, Match } from 'solid-js'
+import { createDeferred, createMemo, createSignal, Show, Switch, Match } from 'solid-js'
 import type { ScryfallCard } from '../../scryfall/types'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import { displayLanguage, scryfallCardLanguage } from '../../card/card-language'
@@ -13,7 +13,8 @@ import { usePrintingQuotes } from '../../list-view/printing-quotes'
 import { isCardSideways } from '../../card/image-sources'
 import { TooltipOverlay } from '../../ui/TooltipOverlay'
 import { useTooltip } from '../../ui/useTooltip'
-import { isAbortError } from '../../util/errors'
+import { sameItems } from '../../ui/equals'
+import { createOpeningSeed } from '../../ui/opening-seed'
 import { Modal } from '../../ui/Modal'
 import { useT } from '../../ui/i18n'
 import {
@@ -37,6 +38,7 @@ import type {
   SwapMode,
   SwapMove,
   SwapSourceList,
+  SwapSourceLoad,
   SwapSourceProvider,
   SwapSummary,
   SwapTarget,
@@ -96,6 +98,58 @@ export type SwapPrintingsWizardProps = {
 /** No replacement picks: what Apply reads while the option is off. */
 const NO_PICKS: ReadonlyMap<string, ChosenPrinting> = new Map()
 
+/**
+ * What one run of the wizard starts from, copied out of its request and the
+ * provider when the run opens, so a later change to the provider's lists does
+ * not reset a choice made in the run.
+ */
+type SwapRunSeed = {
+  /** The request this run was opened with. */
+  readonly request: SwapWizardRequest
+  /** The keys ({@link swapTargetKey}) pre-checked on the Cards step. */
+  readonly checked: readonly string[]
+  /** The source lists off by default (the wanted lists). */
+  readonly excluded: ReadonlySet<ListRefKey>
+  /** The scope a single-card run loads at once; null when the Sources step picks it. */
+  readonly scope: readonly NamedListRef[] | null
+}
+
+/** No scope asked for: the run has not reached the Sources step, or no run is open. */
+type SwapSourcesIdle = { readonly status: 'idle' }
+
+/** The sources as loaded for one scope. */
+type SwapSourcesReady = {
+  readonly status: 'ready'
+  /** The scope object this value was loaded for. */
+  readonly scope: readonly NamedListRef[]
+  /** The lists that loaded. */
+  readonly lists: readonly SwapSourceList[]
+  /** Source lists the load could not read; their copies are not on offer. */
+  readonly failed: readonly NamedListRef[]
+}
+
+/** The load for one scope failed; asking again (Back, then Next) retries it. */
+type SwapSourcesFailed = {
+  readonly status: 'failed'
+  /** The scope object this value was loaded for. */
+  readonly scope: readonly NamedListRef[]
+}
+
+/** The sources as answered for one scope. */
+type SwapSourcesLoaded = SwapSourcesReady | SwapSourcesFailed
+
+/**
+ * The wizard's sources. Each loaded value names the scope object it was loaded
+ * for, so a value loaded for another scope (the previous run's, or one a retry
+ * replaced) is never read as the current one.
+ */
+type SwapSourcesState = SwapSourcesIdle | SwapSourcesLoaded
+
+const SOURCES_IDLE: SwapSourcesIdle = { status: 'idle' }
+
+/** No source list could be read, or none is loaded. */
+const NO_FAILED_SOURCES: readonly NamedListRef[] = []
+
 /** The step-indicator caption of each step. */
 const STEP_LABELS = {
   cards: 'ui.swap.step.cards',
@@ -116,44 +170,132 @@ const STEP_LABELS = {
 export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Element {
   const t = useT()
 
-  // ── Run state (reset on every open) ───────────────────────────────────
-  const [ready, setReady] = createSignal(false)
-  const [step, setStep] = createSignal<SwapWizardStep>('cards')
-  const [checked, setChecked] = createSignal<Set<string>>(new Set<string>())
-  const [excluded, setExcluded] = createSignal<Set<ListRefKey>>(new Set<ListRefKey>())
-  const [sources, setSources] = createSignal<SwapSourceList[] | null>(null)
-  /** Source lists the last load could not read; their copies are not on offer. */
-  const [failedSources, setFailedSources] = createSignal<NamedListRef[]>([])
-  const [loading, setLoading] = createSignal(false)
-  const [loadFailed, setLoadFailed] = createSignal(false)
-  const [mode, setMode] = createSignal<SwapMode>('manual')
-  const [unpriced, setUnpriced] = createSignal<UnpricedPolicy>('skip')
-  const [finish, setFinish] = createSignal<FinishFilter>('any')
-  const [displaced, setDisplaced] = createSignal<DisplacedPolicy>({ kind: 'swap' })
-  /** Plans by target key; a missing entry means "untouched" (every copy keeps its printing). */
-  const [plans, setPlans] = createSignal<Map<string, CardSwapPlan>>(new Map())
-  const [pickQueue, setPickQueue] = createSignal<string[]>([])
-  const [pickIndex, setPickIndex] = createSignal(0)
-  const [pickFromReview, setPickFromReview] = createSignal(false)
-  const [pickFinish, setPickFinish] = createSignal<FinishFilter>('any')
-  const [query, setQuery] = createSignal('')
-  const [fallback, setFallback] = createSignal<NamedListRef | undefined>(undefined)
-  /** The "replace taken copies" option: offer a replacement pick per source list and printing taken for a name-only card. */
-  const [replaceTaken, setReplaceTaken] = createSignal(false)
-  /** The replacement chosen per `replacementKey`. */
-  const [picks, setPicks] = createSignal<Map<string, ChosenPrinting>>(new Map())
+  // ── The run ───────────────────────────────────────────────────────────
+  // The open request and the provider, gated on identity: a host that rebuilds
+  // its props (a currency change) re-reads the same objects, which is neither
+  // a new run nor a reason to ask the provider anything again.
+  const request = createMemo(() => props.request)
+  const provider = createMemo(() => props.provider)
+  // The provider never lists the edited list (the swap controller owns that rule).
+  const sourceLists = createMemo<NamedListRef[]>(() => provider().lists())
 
-  let loadController: AbortController | null = null
-  let loadedScope = ''
-  const abortLoad = (): void => {
-    loadController?.abort()
-    loadController = null
+  const readSeed = (opened: SwapWizardRequest): SwapRunSeed => {
+    const keys = opened.targets.map(swapTargetKey)
+    const preselected = opened.preselected
+    const checked = preselected ? keys.filter((key) => preselected.has(key)) : keys
+    const lists = sourceLists()
+    const excluded = defaultSourceExclusion(lists)
+    return {
+      request: opened,
+      checked,
+      excluded,
+      scope: opened.singleCard ? enabledScopeRefs(excluded, lists) : null,
+    }
   }
-  onCleanup(abortLoad)
+  // What this run started from (null while closed): kept while the request is
+  // the same object, read again for a new one.
+  const { seed, perOpening: perRun } = createOpeningSeed(request, readSeed)
+  const ready = (): boolean => seed() !== null
+
+  // ── Run state (afresh on every run) ───────────────────────────────────
+  const [step, setStep] = createSignal(
+    perRun<SwapWizardStep>((start) => (start.request.singleCard ? 'pick' : 'cards'), 'cards'),
+  )
+  const [checked, setChecked] = createSignal(
+    perRun<Set<string>>((start) => new Set(start.checked), new Set()),
+  )
+  const [excluded, setExcluded] = createSignal(
+    perRun<Set<ListRefKey>>((start) => new Set(start.excluded), new Set()),
+  )
+  /**
+   * The source scope asked for; null until the run asks for one, and while
+   * closed. Not kept for the exit animation as the rest is: it is the sources'
+   * key, so a kept scope would keep the request alive after the run closed. A
+   * new object is a new load.
+   */
+  const [scope, setScope] = createSignal<readonly NamedListRef[] | null>(
+    () => seed()?.scope ?? null,
+  )
+  const [mode, setMode] = createSignal(perRun<SwapMode>(() => 'manual', 'manual'))
+  const [unpriced, setUnpriced] = createSignal(perRun<UnpricedPolicy>(() => 'skip', 'skip'))
+  const [finish, setFinish] = createSignal(perRun<FinishFilter>(() => 'any', 'any'))
+  const [displaced, setDisplaced] = createSignal(
+    perRun<DisplacedPolicy>(() => ({ kind: 'swap' }), { kind: 'swap' }),
+  )
+  /** Plans by target key; a missing entry means "untouched" (every copy keeps its printing). */
+  const [plans, setPlans] = createSignal(
+    perRun<Map<string, CardSwapPlan>>(() => new Map(), new Map()),
+  )
+  // The pick queue is always a subset of the checked cards; a single-card run
+  // starts on it.
+  const [pickQueue, setPickQueue] = createSignal(
+    perRun<string[]>((start) => (start.request.singleCard ? [...start.checked] : []), []),
+  )
+  const [pickIndex, setPickIndex] = createSignal(perRun(() => 0, 0))
+  const [pickFromReview, setPickFromReview] = createSignal(perRun(() => false, false))
+  const [pickFinish, setPickFinish] = createSignal(perRun<FinishFilter>(() => 'any', 'any'))
+  const [query, setQuery] = createSignal(perRun(() => '', ''))
+  const [fallback, setFallback] = createSignal(
+    perRun<NamedListRef | undefined>(() => undefined, undefined),
+  )
+  /** The "replace taken copies" option: offer a replacement pick per source list and printing taken for a name-only card. */
+  const [replaceTaken, setReplaceTaken] = createSignal(perRun(() => false, false))
+  /** The replacement chosen per `replacementKey`. */
+  const [picks, setPicks] = createSignal(
+    perRun<Map<string, ChosenPrinting>>(() => new Map(), new Map()),
+  )
+
+  // ── Sources ───────────────────────────────────────────────────────────
+  // Deferred, so asking for a scope holds nothing: the steps read the state
+  // below, which says "loading" until the value for the scope asked for lands.
+  // The loader cannot reject: a failure is a value, retried by asking again.
+  // Its placeholder is idle, which `currentSources` reads as nothing loaded,
+  // so the first value does not depend on the wizard being built closed.
+  // While a run is open, what the provider reads before its first `await` is
+  // tracked here too: on the public site that is the backend connection, so a
+  // backend that degrades mid-run asks for the same scope object again, and
+  // the answer replaces the lists under any plans already made.
+  const sourcesState = createDeferred<SwapSourcesState>(
+    () => {
+      const refs = scope()
+      if (refs === null) return SOURCES_IDLE
+      return provider()
+        .load(refs)
+        .then(
+          (result: SwapSourceLoad): SwapSourcesState => ({
+            status: 'ready',
+            scope: refs,
+            lists: result.lists,
+            failed: result.failed,
+          }),
+          (error: unknown): SwapSourcesState => {
+            console.error(error)
+            return { status: 'failed', scope: refs }
+          },
+        )
+    },
+    { loadingValue: SOURCES_IDLE },
+  )
+  /** The sources loaded for the scope now asked for; null while that scope loads, or before any is asked. */
+  const currentSources = (): SwapSourcesLoaded | null => {
+    const state = sourcesState()
+    return state.status !== 'idle' && state.scope === scope() ? state : null
+  }
+  const loading = (): boolean => scope() !== null && currentSources() === null
+  const sources = (): readonly SwapSourceList[] | null => {
+    const state = currentSources()
+    return state?.status === 'ready' ? state.lists : null
+  }
+  /** Source lists the load could not read; their copies are not on offer. */
+  const failedSources = (): readonly NamedListRef[] => {
+    const state = currentSources()
+    return state?.status === 'ready' ? state.failed : NO_FAILED_SOURCES
+  }
+  const loadFailed = (): boolean => currentSources()?.status === 'failed'
 
   // ── Derived ───────────────────────────────────────────────────────────
-  const singleCard = (): boolean => props.request?.singleCard === true
-  const targets = (): SwapTarget[] => props.request?.targets ?? []
+  const singleCard = (): boolean => request()?.singleCard === true
+  const targets = (): SwapTarget[] => request()?.targets ?? []
   const targetByKey = createMemo<Map<string, SwapTarget>>(
     () => new Map(targets().map((target) => [swapTargetKey(target), target])),
   )
@@ -162,8 +304,6 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
       .map(swapTargetKey)
       .filter((key) => checked().has(key)),
   )
-  // The provider never lists the edited list (the swap controller owns that rule).
-  const sourceLists = createMemo<NamedListRef[]>(() => props.provider.lists())
   const enabledRefs = createMemo<NamedListRef[]>(() => enabledScopeRefs(excluded(), sourceLists()))
   const displacedTargets = createMemo<NamedListRef[]>(() => props.displacedTargets())
 
@@ -204,6 +344,10 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
         ? { ...candidate, price: candidatePrice(candidate, priceOf) }
         : candidate,
     )
+  /** {@link pricedCandidatesFor} by target, as the auto planner asks for them. */
+  function pricedCandidatesOfTarget(target: SwapTarget): SwapCandidate[] {
+    return pricedCandidatesFor(swapTargetKey(target))
+  }
 
   // Every card a price may be asked for — targets, candidates, and the
   // printings chosen for printing-less picks — so Card Kingdom quotes resolve.
@@ -264,12 +408,13 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
       return target !== undefined && !targetPinsPrinting(target)
     }),
   )
-  const pinning = createMemo<SwapMove[]>(() => pinningMoves(planned().moves))
+  const pinning = createMemo<SwapMove[]>(() => pinningMoves(planned().moves), { equals: sameItems })
   const hasReplacements = (): boolean => replaceTaken() && pinning().length > 0
   // Picks made and then switched off (the option unticked on the way back)
   // must not ride out on Apply.
-  const finalMoves = createMemo<SwapMove[]>(() =>
-    attachReplacements(planned().moves, hasReplacements() ? picks() : NO_PICKS),
+  const finalMoves = createMemo<SwapMove[]>(
+    () => attachReplacements(planned().moves, hasReplacements() ? picks() : NO_PICKS),
+    { equals: sameItems },
   )
   const summary = createMemo<SwapSummary>(() => summarize(activePlans(), finalMoves(), priceOf))
   const canApply = (): boolean =>
@@ -279,94 +424,19 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
 
   // ── Loading ───────────────────────────────────────────────────────────
   /**
-   * Load the candidates for `refs` (the enabled sources by default) unless that
-   * scope is already loaded or loading. A caller that has just written the
-   * exclusion passes the refs it computed: a read lags the write until the
-   * flush, so `enabledRefs()` would still name the old scope.
+   * Ask for the candidates of `refs` (the enabled sources by default) unless
+   * that scope is already asked for and has not failed: a failed load is asked
+   * again, as a new scope object. A caller that has just written the exclusion
+   * passes the refs it computed: a read lags the write until the flush, so
+   * `enabledRefs()` would still name the old scope.
    */
-  const ensureLoaded = (refs: NamedListRef[] = enabledRefs()): void => {
-    const key = scopeKey(refs)
-    if (key === loadedScope && (sources() !== null || loading())) return
-    abortLoad()
-    const controller = new AbortController()
-    loadController = controller
-    loadedScope = key
-    setSources(null)
-    setFailedSources([])
-    setLoading(true)
-    setLoadFailed(false)
+  const ensureLoaded = (refs: readonly NamedListRef[] = enabledRefs()): void => {
+    const asked = scope()
+    if (asked !== null && scopeKey(asked) === scopeKey(refs) && !loadFailed()) return
+    setScope([...refs])
     // Plans were built against the previous scope's candidates.
     setPlans(new Map())
-    props.provider
-      .load(refs, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return
-        setSources(result.lists)
-        setFailedSources(result.failed)
-        setLoading(false)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted || isAbortError(error)) return
-        setLoading(false)
-        setLoadFailed(true)
-      })
   }
-
-  // ── Open / close ──────────────────────────────────────────────────────
-  const reset = (): void => {
-    const request = props.request
-    if (!request) return
-    abortLoad()
-    loadedScope = ''
-    const keys = request.targets.map(swapTargetKey)
-    const preselected = request.preselected
-    const active = preselected ? keys.filter((key) => preselected.has(key)) : keys
-    setSources(null)
-    setFailedSources([])
-    setLoading(false)
-    setLoadFailed(false)
-    setChecked(new Set(active))
-    const exclusion = defaultSourceExclusion(props.provider.lists())
-    setExcluded(exclusion)
-    setMode('manual')
-    setUnpriced('skip')
-    setFinish('any')
-    setDisplaced({ kind: 'swap' })
-    setPlans(new Map())
-    setPickQueue([])
-    setPickIndex(0)
-    setPickFromReview(false)
-    setPickFinish('any')
-    setQuery('')
-    setFallback(undefined)
-    setReplaceTaken(false)
-    setPicks(new Map())
-    if (request.singleCard) {
-      // The pick queue is always a subset of the checked cards.
-      setPickQueue(active)
-      setStep('pick')
-    } else {
-      setStep('cards')
-    }
-    setReady(true)
-    if (request.singleCard) ensureLoaded(enabledScopeRefs(exclusion, sourceLists()))
-  }
-  // `Modal.onOpen` resets on closed→open; this covers the rest: a request
-  // replaced while the wizard is already open (reset for the new one), and a
-  // close (abort the load, blank the panel until the next open seeds it).
-  createEffect(
-    () => props.request,
-    (request, previous) => {
-      if (!request) {
-        abortLoad()
-        setReady(false)
-      } else if (previous && previous !== request) {
-        // The same request re-read (the host rebuilt its props, e.g. on a
-        // currency change) is not a new run.
-        reset()
-      }
-    },
-  )
 
   const close = (): void => props.onClose()
 
@@ -394,7 +464,7 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
     })
     const result = autoPlanAll(
       targetsToPlan,
-      (target) => pricedCandidatesFor(swapTargetKey(target)),
+      pricedCandidatesOfTarget,
       swapTargetKey,
       { mode: current, unpriced: unpriced(), finish: finish() },
       priceOf,
@@ -511,7 +581,9 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
     }
   }
 
-  const steps = createMemo<SwapWizardStep[]>(() => visibleSteps(stepContext()))
+  const steps = createMemo<SwapWizardStep[]>(() => visibleSteps(stepContext()), {
+    equals: sameItems,
+  })
   const canGoBack = (): boolean => previousStep(step(), stepContext()) !== null
 
   // The hover preview every step shares. It lives in the Modal's overlay slot
@@ -520,7 +592,9 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
   // Art comes straight from the card object (never the baked `images/<id>.jpg`
   // path) because the picker's grid shows arbitrary Scryfall printings the site
   // never baked — the same rule the add-card printing grid follows.
-  const tip = useTooltip()
+  // A row hovered when the step (or the whole run) changes under the cursor
+  // never gets its mouseleave, so the preview is cleared on every transition.
+  const tip = useTooltip({ resetOn: [step, request] })
   const preview: CardPreviewControl = {
     show: (card) => {
       tip.setTooltip({
@@ -530,21 +604,11 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
     },
     hide: () => tip.setTooltip(null),
   }
-  // A row hovered when the step (or the whole run) changes under the cursor
-  // never gets its mouseleave, so the preview is cleared on every transition.
-  createEffect(
-    () => [step(), props.request] as const,
-    () => {
-      tip.setTooltip(null)
-    },
-    { defer: true },
-  )
 
   return (
     <Modal
-      open={props.request !== null}
+      open={request() !== null}
       onClose={close}
-      onOpen={reset}
       size="lg"
       panelClass="swap-wizard-modal"
       aria-label={t('ui.swap.aria')}
@@ -648,8 +712,8 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
                             setFinish={setPickFinish}
                             query={query}
                             setQuery={setQuery}
-                            active={() => props.request !== null && step() === 'pick'}
-                            printings={props.provider.printings}
+                            active={() => request() !== null && step() === 'pick'}
+                            printings={provider().printings}
                             priceOf={priceOf}
                             currency={props.currency}
                           />
@@ -675,8 +739,8 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
                   onPick={setPick}
                   query={query}
                   setQuery={setQuery}
-                  active={() => props.request !== null && step() === 'replacements'}
-                  printings={props.provider.printings}
+                  active={() => request() !== null && step() === 'replacements'}
+                  printings={provider().printings}
                   priceOf={priceOf}
                   currency={props.currency}
                 />

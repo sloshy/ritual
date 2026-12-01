@@ -231,6 +231,7 @@ release changes a file format or a generated file, it ships the change as a
   adds another copy.
 - Add card: picking a second card before the first card's printings arrive can no longer show
   the first card's printings; a printings lookup that fails says so and offers Try again.
+- Swap Printings: when a card's printings cannot be loaded, the picker offers Try again.
 - Add card: pressing Enter on the printing step while the printings are still loading, or after
   the lookup failed, no longer adds the card with no printing.
 - Change printing on several cards: skipping a card while its printings were still loading could

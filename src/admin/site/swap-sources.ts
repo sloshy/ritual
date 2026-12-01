@@ -5,8 +5,8 @@
 
 import type { ListInfo } from '../../list/list-identity'
 import { listRefKey, type NamedListRef } from '../../list-view/combined-list'
-import { isAbortError } from '../../util/errors'
-import { t } from '../../i18n/t'
+import { appliedLocaleTag } from '../../i18n/runtime'
+import { tIn } from '../../i18n/t'
 import type {
   SwapSourceList,
   SwapSourceLoad,
@@ -54,19 +54,22 @@ export function createAdminSwapSourceProvider(
 ): SwapSourceProvider {
   return {
     lists: () => listInfosToNamedRefs(lists()),
-    load: async (refs, signal): Promise<SwapSourceLoad> => {
+    load: async (refs): Promise<SwapSourceLoad> => {
       const result: SwapSourceLoad = { lists: [], failed: [] }
       const loaded = await Promise.all(
         refs.map(async (ref): Promise<SwapSourceList | null> => {
           try {
             const body = (await fetchAdminJson(
               `/api/${ref.type}/${encodeURIComponent(ref.slug)}`,
-              signal,
             )) as FullLoadResult | ApiErrorResponse
             return toSwapSourceList(ref, body)
           } catch (e) {
-            if (isAbortError(e)) throw e
-            console.error(t('admin.app.swapSourceLoadFailed', { list: listRefKey(ref) }), e)
+            // Worded from the applied locale as plain state: this runs after an
+            // `await` inside the wizard's source, where a reactive read is untracked.
+            console.error(
+              tIn(appliedLocaleTag(), 'admin.app.swapSourceLoadFailed', { list: listRefKey(ref) }),
+              e,
+            )
             return null
           }
         }),

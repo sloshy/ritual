@@ -145,8 +145,8 @@ export type FilterablePrinting = Pick<ScryfallCard, 'set' | 'collector_number'>
  */
 export function filterPrintingsByQuery<T extends FilterablePrinting>(
   input: string,
-  printings: T[],
-): T[] {
+  printings: readonly T[],
+): readonly T[] {
   const query = parseCollectorQuery(input)
   if (query.terms.length === 0) return printings
   return printings.filter((printing) =>

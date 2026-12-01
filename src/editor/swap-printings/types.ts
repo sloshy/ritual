@@ -90,7 +90,13 @@ export type SwapSourceLoad = { lists: SwapSourceList[]; failed: NamedListRef[] }
 /** The seam through which the wizard reads other lists (public site and admin each implement it). */
 export type SwapSourceProvider = {
   lists: () => NamedListRef[]
-  load: (refs: readonly NamedListRef[], signal: AbortSignal) => Promise<SwapSourceLoad>
+  /**
+   * Load `refs`. Called from the wizard's deferred source, which drops an
+   * answer for a scope it no longer asks for, so nothing aborts it. Reads made
+   * before its first `await` are tracked by the wizard's source; it never
+   * throws synchronously.
+   */
+  load: (refs: readonly NamedListRef[]) => Promise<SwapSourceLoad>
   /** Every Scryfall printing of a card — for choosing a printing for a printingless candidate. */
   printings: CardPrintingsLookup
 }

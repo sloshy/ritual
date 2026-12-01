@@ -44,6 +44,7 @@ import { useT, useTKey } from '../../ui/i18n'
 import { appliedLocaleTag } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
 import { settled } from '../../ui/action'
+import { createOpeningSeed } from '../../ui/opening-seed'
 import { useDebounced } from '../../ui/debounce'
 import { searchDebounceMs } from '../../config/search-debounce'
 import { displayLanguage, storedLanguage, type CardLanguage } from '../../card/card-language'
@@ -123,12 +124,10 @@ type OpeningKey = object | true
  * opens, so a defaults change while it is open does not reset a choice.
  */
 type AddCardSeed = {
-  /** The opening this seed was read for (see {@link OpeningKey}). */
-  key: OpeningKey
   /** The change-printing flow's card; null in the add flow. */
-  initialCardName: string | null
-  finish: Finish
-  condition: Condition
+  readonly initialCardName: string | null
+  readonly finish: Finish
+  readonly condition: Condition
 }
 
 type CardSearchModalProps = {
@@ -220,39 +219,19 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // re-evaluated `subject` expression that gives the same answer resets nothing.
   const opening = createMemo((): OpeningKey | null => (isOpen() ? (props.subject ?? true) : null))
 
-  const readSeed = (key: OpeningKey): AddCardSeed => {
+  const readSeed = (): AddCardSeed => {
     const name = props.initialCardName
     return {
-      key,
       initialCardName: name !== undefined && name !== '' ? name : null,
       finish: props.defaults.finish ?? 'nonfoil',
       condition: defaultCondition() ?? 'NM',
     }
   }
-  /**
-   * The props this opening started from; null while closed. Read once per
-   * opening: kept while the opening is the same, read again for a new one.
-   */
-  const seed = createMemo<AddCardSeed | null>((prev) => {
-    const key = opening()
-    if (key === null) return null
-    return prev?.key === key ? prev : readSeed(key)
-  })
+  // The props this opening started from (null while closed), read once per
+  // opening: kept while the opening is the same, read again for a new one.
+  const { seed, perOpening } = createOpeningSeed(opening, readSeed)
 
-  /**
-   * The function of a writable derivation that starts afresh on each opening:
-   * `fromSeed` while open; while closed, the last value, kept for the exit
-   * animation (`closed` before the first opening). A kept `null` or
-   * `undefined` reads as "never opened" and gives `closed`.
-   */
-  const perOpening =
-    <T,>(fromSeed: (start: AddCardSeed) => T, closed: T) =>
-    (prev?: T): T => {
-      const current = seed()
-      return current ? fromSeed(current) : (prev ?? closed)
-    }
-
-  const [step, setStep] = createSignal<CardSearchStep>(
+  const [step, setStep] = createSignal(
     perOpening<CardSearchStep>(
       (start) => (start.initialCardName === null ? 'search' : 'printing'),
       'search',
@@ -261,15 +240,15 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
 
   /** Whether this opening of the dialog is a change-printing flow. See {@link isAddFlow}. */
   const changePrintingMode = createMemo<boolean>(
-    perOpening<boolean>((start) => start.initialCardName !== null, false),
+    perOpening((start) => start.initialCardName !== null, false),
   )
 
   // Step 1: Search. `query` is what the input shows (a highlighted suggestion
   // fills it in), `typedQuery` what was typed, and `searchTerm` the typed text
   // the debounce has committed, which the suggestions are asked for.
-  const [query, setQuery] = createSignal<string>(perOpening<string>(() => '', ''))
-  const [typedQuery, setTypedQuery] = createSignal<string>(perOpening<string>(() => '', ''))
-  const [searchTerm, setSearchTerm] = createSignal<string>(perOpening<string>(() => '', ''))
+  const [query, setQuery] = createSignal<string>(perOpening(() => '', ''))
+  const [typedQuery, setTypedQuery] = createSignal<string>(perOpening(() => '', ''))
+  const [searchTerm, setSearchTerm] = createSignal<string>(perOpening(() => '', ''))
   const term = createMemo(() => searchTerm().trim())
 
   // While closed it keeps what it showed, so the dialog keeps its content as it
@@ -334,7 +313,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // fetched list — one object per language under an `all_cards` cache — for
   // language resolution and for handing to the card-data stores.
   const [selectedCardName, setSelectedCardName] = createSignal<string>(
-    perOpening<string>((start) => start.initialCardName ?? '', ''),
+    perOpening((start) => start.initialCardName ?? '', ''),
   )
   // The fetch source, which the handlers act on: nothing while closed, so a
   // reopen for the same card has nothing to act on until its own answer lands.
@@ -379,7 +358,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // Collector query narrowing the grid (`ds 12`, `mkm:123`) — the sites' twin
   // of the CLI's collector mode. Typed from anywhere in the step; the visible
   // input is never auto-focused so the arrow keys keep driving the grid.
-  const [printingFilter, setPrintingFilter] = createSignal<string>(perOpening<string>(() => '', ''))
+  const [printingFilter, setPrintingFilter] = createSignal<string>(perOpening(() => '', ''))
   // A query edit reshapes the whole grid, so the highlight and page restart at
   // the first remaining cell; so does each opening.
   const [printingHighlightIndex, setPrintingHighlightIndex] = createSignal<number>(() => {
@@ -395,7 +374,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
 
   // Step 2b: language notice — the picked printing does not exist in the
   // configured default language, so the user confirms the stamped language.
-  const [languageNotice, setLanguageNotice] = createSignal<LanguageNotice | null>(
+  const [languageNotice, setLanguageNotice] = createSignal(
     perOpening<LanguageNotice | null>(() => null, null),
   )
 
@@ -446,30 +425,30 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   }
 
   // Step 3: Finish & condition
-  const [selectedPrinting, setSelectedPrinting] = createSignal<ScryfallCard | null>(
+  const [selectedPrinting, setSelectedPrinting] = createSignal(
     perOpening<ScryfallCard | null>(() => null, null),
   )
   const [selectedFinish, setSelectedFinish] = createSignal<Finish>(
-    perOpening<Finish>((start) => start.finish, 'nonfoil'),
+    perOpening((start) => start.finish, 'nonfoil'),
   )
   const [selectedCondition, setSelectedCondition] = createSignal<Condition>(
-    perOpening<Condition>((start) => start.condition, 'NM'),
+    perOpening((start) => start.condition, 'NM'),
   )
   // The language the committed entry will be stamped with (undefined = English,
   // which writes a bare line). Resolved when the printing is picked; adding
   // never asks about language beyond the availability notice step.
-  const [selectedAddLanguage, setSelectedAddLanguage] = createSignal<CardLanguage | undefined>(
+  const [selectedAddLanguage, setSelectedAddLanguage] = createSignal(
     perOpening<CardLanguage | undefined>(() => undefined, undefined),
   )
-  const [quantity, setQuantity] = createSignal<number>(perOpening<number>(() => 1, 1))
+  const [quantity, setQuantity] = createSignal<number>(perOpening(() => 1, 1))
 
   // The per-card add options (see AddCardOptions). Held at dialog level, not per
   // step: the printing grid and the finish/condition step show the same row, and
   // a value typed on one must survive the walk to the other.
-  const [addLabels, setAddLabels] = createSignal<CardLabelTarget>(
+  const [addLabels, setAddLabels] = createSignal(
     perOpening<CardLabelTarget>(() => 'default', 'default'),
   )
-  const [addArt, setAddArt] = createSignal<string>(perOpening<string>(() => '', ''))
+  const [addArt, setAddArt] = createSignal<string>(perOpening(() => '', ''))
 
   /** The typed art, parsed. `invalid` blocks every commit path in the add flow. */
   const addArtInput = createMemo(() => readAddCardArt(addArt()))

@@ -14,11 +14,6 @@
       "count": 1
     }
   },
-  "src/editor/components/SwapPrintingsWizard.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/editor/flat-list-controller.tsx": {
     "solid/reactivity": {
       "count": 2

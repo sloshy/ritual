@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs'
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page } from '@playwright/test'
 import type { ChangeBundle } from '../../../src/changes/change-bundle'
-import { enterEditMode, openSelectionMenu } from '../helpers/list-ui'
+import { failFirst } from '../helpers/fail-first'
+import { holdRoute } from '../helpers/hold'
+import { fulfillJson } from '../helpers/fulfill'
+import { enterEditMode, openHeaderUtility, openSelectionMenu } from '../helpers/list-ui'
 import {
   SWAP_ART,
   SWAP_BOLT_PRINTINGS,
@@ -34,6 +37,12 @@ import {
  * top-level `moves`; giving the name-only Bolt a printing records one pinning move.
  */
 
+/** The printing grid's lookup (the public site asks Scryfall directly). */
+const PICKER_SEARCH = '**/api.scryfall.com/cards/search**'
+/** The binder's detail JSON, the one source list that holds candidates. */
+const BINDER_DETAIL = '**/collections/swap-binder.json'
+/** The other deck's detail JSON, in scope with or without the collections. */
+const OTHER_DECK_DETAIL = '**/decks/swap-other.json'
 const scopeTypeCheckbox = (wizard: Locator, type: string): Locator =>
   wizard.locator('.find-scope-group', { hasText: type }).locator('.find-scope-type input')
 const solRingTile = (page: Page): Locator => page.locator('.card-item[data-name="sol ring"]')
@@ -46,6 +55,41 @@ async function openForWholeList(page: Page): Promise<Locator> {
   const wizard = wizardOf(page)
   await expect(wizard).toBeVisible()
   await expect(currentStep(wizard)).toHaveText('Cards')
+  return wizard
+}
+
+/** The printing grid's tiles. */
+const gridTiles = (wizard: Locator): Locator => wizard.locator('.printing-select-card')
+
+/** Open Sol Ring's picker from its tile's ⋯ menu (a single-card run). */
+async function openSolRingPicker(page: Page): Promise<Locator> {
+  const tile = solRingTile(page)
+  await tile.locator('.card-binder').hover()
+  await tile.locator('.edit-btn-context').click()
+  await page
+    .locator('.card-context-menu .card-context-menu-item', { hasText: 'Swap printing…' })
+    .click()
+  const wizard = wizardOf(page)
+  await expect(currentStep(wizard)).toHaveText('Pick')
+  return wizard
+}
+
+/** On the Pick step: the wanted list's printing-less copy → confirm it → its printing grid. */
+async function openPrintinglessGrid(wizard: Locator): Promise<void> {
+  await candidateRows(wizard)
+    .filter({ hasText: 'Swap Wants' })
+    .locator('.swap-wizard-link', { hasText: 'No printing set' })
+    .click()
+  await wizard.locator('.swap-wizard-row-button', { hasText: 'Swap Wants' }).click()
+  await expect(wizard).toContainText('Choose the printing for Sol Ring')
+}
+
+/** A whole-list run for Sol Ring with the wanted list in scope, up to the wanted copy's grid. */
+async function openWantedGrid(page: Page): Promise<Locator> {
+  const wizard = await openForWholeList(page)
+  await advanceToMode(wizard, { includeWanted: true })
+  await goNext(wizard, 'Pick')
+  await openPrintinglessGrid(wizard)
   return wizard
 }
 
@@ -434,16 +478,7 @@ test.describe('Swap Printings wizard (public deck editor)', () => {
   })
 
   test('the card ⋯ menu jumps straight to that card’s picker', async ({ page }) => {
-    const tile = solRingTile(page)
-    await tile.locator('.card-binder').hover()
-    await tile.locator('.edit-btn-context').click()
-    await page
-      .locator('.card-context-menu .card-context-menu-item', { hasText: 'Swap printing…' })
-      .click()
-
-    const wizard = wizardOf(page)
-    await expect(wizard).toBeVisible()
-    await expect(currentStep(wizard)).toHaveText('Pick')
+    const wizard = await openSolRingPicker(page)
     await expect(wizard.locator('.swap-wizard-step', { hasText: 'Cards' })).toHaveCount(0)
     await expect(wizard).toContainText('Pick printings for Sol Ring')
     await expect(wizard.locator('.swap-wizard-step-tools .swap-wizard-muted')).toHaveText('1 of 1')
@@ -486,5 +521,207 @@ test.describe('Swap Printings wizard (public deck editor)', () => {
     await footerButton(wizard, 'Apply').click()
     await expect(wizard).toBeHidden()
     await expectSwappedToLea(page)
+  })
+
+  test('a sources load that fails is asked again by going back and forward', async ({ page }) => {
+    // The whole load fails only when the planner's mapper throws: a binder body
+    // with no `entries` does that. A 500 would be a partial load (that list in
+    // `failed`, the rest offered), so a mapper hardened against a missing
+    // `entries` voids this setup.
+    await failFirst(page, BINDER_DETAIL, {
+      status: 200,
+      body: { name: 'Swap Binder', cards: {}, printings: {} },
+    })
+    const wizard = await openForWholeList(page)
+    await advanceToMode(wizard)
+    const status = wizard.locator('.swap-wizard-note[role="status"]')
+    await expect(status).toHaveText('Could not load the selected lists. Go back and try again.')
+    await expect(footerButton(wizard, 'Next')).toBeDisabled()
+
+    // Back and forward asks again: loading while the binder is held, then the candidates.
+    const binder = await holdRoute(page, BINDER_DETAIL)
+    await backButton(wizard).click()
+    await goNext(wizard, 'Mode')
+    await binder.arrived
+    await expect(status).toHaveText('Loading the selected lists…')
+    await expect(footerButton(wizard, 'Next')).toBeDisabled()
+    binder.release()
+    await expect(status).toHaveCount(0)
+    await goNext(wizard, 'Pick')
+    await expect(candidateRows(wizard)).toHaveCount(2)
+  })
+
+  test('a run waits for the sources it asked for, after another run and after a change of scope', async ({
+    page,
+  }) => {
+    // The first run loads the decks alone (Collections off): no candidate.
+    const first = await openForWholeList(page)
+    await first.locator('button', { hasText: 'Select none' }).click()
+    await cardRow(first, 'Sol Ring').locator('input').check()
+    await goNext(first, 'Sources')
+    await scopeTypeCheckbox(first, 'Collections').uncheck()
+    await goNext(first, 'Mode')
+    await goNext(first, 'Pick')
+    await expect(candidateRows(first)).toHaveCount(0)
+    await footerButton(first, 'Cancel').click()
+    await expect(first).toBeHidden()
+
+    // The second run asks for the binder too: while it is held, the run reads
+    // as loading rather than offering the first run's lists.
+    const binder = await holdRoute(page, BINDER_DETAIL)
+    const wizard = await openForWholeList(page)
+    await advanceToMode(wizard)
+    await binder.arrived
+    const status = wizard.locator('.swap-wizard-note[role="status"]')
+    await expect(status).toHaveText('Loading the selected lists…')
+    await expect(footerButton(wizard, 'Next')).toBeDisabled()
+    binder.release()
+    await goNext(wizard, 'Pick')
+    await expect(candidateRows(wizard)).toHaveCount(2)
+
+    // Within the run, a changed scope waits for its own lists too, while the
+    // previous scope's are still the source's last answer.
+    const otherDeck = await holdRoute(page, OTHER_DECK_DETAIL)
+    await backButton(wizard).click()
+    await backButton(wizard).click()
+    await expect(currentStep(wizard)).toHaveText('Sources')
+    await scopeTypeCheckbox(wizard, 'Collections').uncheck()
+    await goNext(wizard, 'Mode')
+    await otherDeck.arrived
+    await expect(status).toHaveText('Loading the selected lists…')
+    await expect(footerButton(wizard, 'Next')).toBeDisabled()
+    otherDeck.release()
+    await goNext(wizard, 'Pick')
+    await expect(candidateRows(wizard)).toHaveCount(0)
+  })
+})
+
+test.describe('Swap Printings wizard: a closed run (public deck editor, two price stores)', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockPublicSiteForSwap(page, { priceSources: ['tcgplayer', 'cardmarket'] })
+    await enterEditMode(page, '#/deck/swap-deck')
+  })
+
+  test('switching the price store after a run closed downloads nothing for it', async ({
+    page,
+  }) => {
+    let binderReads = 0
+    page.on('request', (request) => {
+      if (request.url().includes('/collections/swap-binder.json')) binderReads += 1
+    })
+    const wizard = await openSolRingPicker(page)
+    await expect(candidateRows(wizard)).toHaveCount(2)
+    await footerButton(wizard, 'Cancel').click()
+    await expect(wizard).toBeHidden()
+    const readsWhenClosed = binderReads
+
+    const store = page.locator('#price-store')
+    await openHeaderUtility(page, store)
+    await store.selectOption('cardmarket')
+    await expect(store).toHaveValue('cardmarket')
+    await page.waitForLoadState('networkidle')
+    expect(binderReads).toBe(readsWhenClosed)
+  })
+})
+
+test.describe('Swap Printings wizard: printings looked up on the network (public deck editor)', () => {
+  test.beforeEach(async ({ page }) => {
+    // Without baked printings for these two, the grid's lookups reach Scryfall.
+    await mockPublicSiteForSwap(page, { unbakedPrintingsOf: ['Sol Ring', 'Lightning Bolt'] })
+    await fulfillJson(page, PICKER_SEARCH, (route) => {
+      const query = new URL(route.request().url()).searchParams.get('q') ?? ''
+      const data = query.includes('Bolt')
+        ? SWAP_BOLT_PRINTINGS
+        : [SWAP_RING_C21, SWAP_RING_LEA, SWAP_RING_C19]
+      return { object: 'list', total_cards: data.length, has_more: false, data }
+    })
+    await enterEditMode(page, '#/deck/swap-deck')
+  })
+
+  test('a printings lookup that fails in the grid says so, and Try again loads the grid', async ({
+    page,
+  }) => {
+    await failFirst(page, PICKER_SEARCH, { abort: true })
+    const wizard = await openWantedGrid(page)
+
+    const failure = wizard.locator('.load-failed')
+    await expect(failure).toContainText('Could not load the printings for this card.')
+    await expect(gridTiles(wizard)).toHaveCount(0)
+
+    // The retried lookup is held: Try again is disabled meanwhile, and the
+    // failure stays on screen until the answer lands.
+    const retried = await holdRoute(page, PICKER_SEARCH)
+    const retry = failure.getByRole('button', { name: 'Try again' })
+    await retry.click()
+    await retried.arrived
+    await expect(retry).toBeDisabled()
+    retried.release()
+    await expect(gridTiles(wizard).filter({ hasText: 'LEA:270' })).toBeVisible()
+    await expect(failure).toHaveCount(0)
+  })
+
+  test('a filter typed while the printings load applies when they land', async ({ page }) => {
+    const lookup = await holdRoute(page, PICKER_SEARCH)
+    const wizard = await openWantedGrid(page)
+    await lookup.arrived
+    await expect(wizard.locator('.empty-state')).toHaveText('Loading printings…')
+    const filter = wizard.locator('input.printing-filter')
+    await filter.fill('lea')
+    lookup.release()
+    await expect(gridTiles(wizard)).toHaveText([/LEA:270/])
+    await expect(filter).toHaveValue('lea')
+  })
+
+  for (const leave of ['Back to matches', 'Next'] as const) {
+    test(`with a retry out, "${leave}" leaves the grid at once`, async ({ page }) => {
+      await failFirst(page, PICKER_SEARCH, { abort: true })
+      const wizard = await openWantedGrid(page)
+      const failure = wizard.locator('.load-failed')
+      await expect(failure).toBeVisible()
+      await wizard.locator('input.printing-filter').fill('lea')
+
+      const retried = await holdRoute(page, PICKER_SEARCH)
+      await failure.getByRole('button', { name: 'Try again' }).click()
+      await retried.arrived
+      if (leave === 'Next') {
+        await footerButton(wizard, 'Next').click()
+        await expect(currentStep(wizard)).toHaveText('Summary')
+      } else {
+        await wizard.locator('.swap-wizard-step-tools button', { hasText: leave }).click()
+        await expect(candidateRows(wizard)).toHaveCount(3)
+      }
+      await expect(failure).toHaveCount(0)
+      retried.release()
+    })
+  }
+
+  test("another card's grid shows the loading note, not the last card's printings", async ({
+    page,
+  }) => {
+    // Sol Ring's grid first (its wanted copy needs a printing), then Lightning
+    // Bolt's replacement grid with its lookup held.
+    const wizard = await openForWholeList(page)
+    await wizard.locator('button', { hasText: 'Select none' }).click()
+    await cardRow(wizard, 'Sol Ring').locator('input').check()
+    await cardRow(wizard, 'Lightning Bolt').locator('input').check()
+    await goNext(wizard, 'Sources')
+    await scopeTypeCheckbox(wizard, 'Wanted').check()
+    await goNext(wizard, 'Mode')
+    await wizard.locator('input[name="swap-replace-taken"]').check()
+    await goNext(wizard, 'Pick')
+    await openPrintinglessGrid(wizard)
+    await gridTiles(wizard).filter({ hasText: 'LEA:270' }).click()
+    await goNext(wizard, 'Pick')
+    await expect(wizard).toContainText('Pick printings for Lightning Bolt')
+    await takeOneButton(candidateRows(wizard).filter({ hasText: 'LEA:161' })).click()
+    await goNext(wizard, 'Replacements')
+
+    const bolt = await holdRoute(page, /api\.scryfall\.com\/cards\/search\?q=[^&]*Bolt/)
+    await wizard.locator('button', { hasText: 'Choose replacement…' }).click()
+    await bolt.arrived
+    await expect(wizard.locator('.empty-state')).toHaveText('Loading printings…')
+    await expect(gridTiles(wizard)).toHaveCount(0)
+    bolt.release()
+    await expect(gridTiles(wizard).filter({ hasText: 'M10:146' })).toBeVisible()
   })
 })

@@ -58,8 +58,8 @@ export function createPublicSwapSourceProvider(
 ): SwapSourceProvider {
   return {
     lists: () => [...lists()],
-    load: async (refs, signal): Promise<SwapSourceLoad> => {
-      const loaded = await fetchListDetails(connection(), cache, refs, signal)
+    load: async (refs): Promise<SwapSourceLoad> => {
+      const loaded = await fetchListDetails(connection(), cache, refs)
       return { lists: loaded.lists.map(toSwapSourceList), failed: loaded.failed }
     },
     printings: (name) => fetchCardPrintings(connection(), cache, name),
