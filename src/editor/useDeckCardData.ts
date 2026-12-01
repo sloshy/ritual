@@ -1,4 +1,4 @@
-import { createStore, reconcile } from 'solid-js'
+import { type Accessor, createStore } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { type AddCardToStore, seedNameRepresentative } from './card-data-utils'
 import { putCard } from './card-store-put'
@@ -13,7 +13,6 @@ export type DeckCardData = {
 }
 
 export type DeckCardDataActions = {
-  load: (data: DeckCardData) => void
   addCard: AddCardToStore
   setPrices: (
     cardName: string,
@@ -25,20 +24,37 @@ export type DeckCardDataActions = {
   ) => void
 }
 
-export function useDeckCardData(): [DeckCardData, DeckCardDataActions] {
-  // Literal, not a spread of a shared constant: the maps are mutated in place,
-  // so two stores built from one object would share their contents.
-  const [state, setState] = createStore<DeckCardData>({
+/**
+ * No card data. A fresh object per call: the maps are written in place, and
+ * under Solid's server build (unit tests) a derived store writes through to
+ * the object it was derived from, so two stores must never share one.
+ */
+export function emptyDeckCardData(): DeckCardData {
+  return {
     cards: {},
     printings: {},
     lowestPriceCards: {},
     lowestPriceCardsEur: {},
     lowestPriceCardsTix: {},
     symbolMap: {},
-  })
+  }
+}
+
+/**
+ * The deck editor's card display data: derived from the load's (`source`), so
+ * each load replaces it, and written by the cards the session adds and the
+ * prices fetched for them. Pends and throws with `source`: read it under the
+ * editor's boundary, or from a handler through `editor.read`.
+ */
+export function useDeckCardData(
+  source: Accessor<DeckCardData | undefined>,
+): [DeckCardData, DeckCardDataActions] {
+  const [state, setState] = createStore<DeckCardData>(
+    () => source() ?? emptyDeckCardData(),
+    emptyDeckCardData(),
+  )
 
   const actions: DeckCardDataActions = {
-    load: (data) => setState(reconcile(data)),
     addCard: (cardName, card, printings) => {
       setState((draft) => {
         if (printings && printings.length > 0) {

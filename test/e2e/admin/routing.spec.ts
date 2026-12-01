@@ -1,11 +1,12 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { selectList } from '../helpers/editor-nav'
+import { hash, selectList } from '../helpers/editor-nav'
+import { failFirst } from '../helpers/fail-first'
+import { holdRoute } from '../helpers/hold'
 import { SYNTHETIC_COLLECTION_SLUG, SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
-
-/** The hash currently in the address bar, e.g. `#/edit/deck/test-unset-commander`. */
-const hash = (page: Page): Promise<string> => page.evaluate(() => window.location.hash)
+import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { mockCollectionsApi, mockDeckEditorLoad, mockDeckIndex } from '../helpers/mock-admin'
 
 /** Assert on the address bar, retrying — URL writes are not tied to a DOM change. */
 const expectHash = (page: Page, expected: string) => expect.poll(() => hash(page)).toBe(expected)
@@ -118,6 +119,67 @@ test.describe('Admin URLs', () => {
     expect(await hash(page)).toBe(target)
   })
 
+  test('a deep-linked list opens while the list of lists is still out, and when it cannot be read', async ({
+    page,
+  }) => {
+    // The list of lists never arrives (a network failure).
+    const index = await failFirst(page, '**/api/collections', { abort: true })
+
+    const target = `#/edit/collection/${SYNTHETIC_COLLECTION_SLUG}`
+    await gotoAdminDashboard(page, target)
+    await expect(page.locator('.card-item').first()).toBeVisible({ timeout: 15_000 })
+    const failure = page.locator('.deck-selector-container .load-failed')
+    await expect(failure).toBeVisible()
+    expect(await hash(page)).toBe(target)
+
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await expect(failure).toHaveCount(0)
+    await expect(page.locator('#collection-select')).toHaveValue(SYNTHETIC_COLLECTION_SLUG)
+    await expect(page.locator('.card-item').first()).toBeVisible()
+    expect(index.reads()).toBe(2)
+  })
+
+  test('a deep-linked list shows while the list of lists is held, and the picker names it once that lands', async ({
+    page,
+  }) => {
+    const index = await holdRoute(page, '**/api/collections', { method: 'GET' })
+
+    await gotoAdminDashboard(page, `#/edit/collection/${SYNTHETIC_COLLECTION_SLUG}`)
+    await index.arrived
+    await expect(page.locator('.card-item').first()).toBeVisible({ timeout: 15_000 })
+
+    index.release()
+    await expect(page.locator('#collection-select')).toHaveValue(SYNTHETIC_COLLECTION_SLUG)
+    await expect(page.locator('.card-item').first()).toBeVisible()
+  })
+
+  for (const [listType, slug] of [
+    ['deck', SYNTHETIC_DECK_SLUG],
+    ['collection', SYNTHETIC_COLLECTION_SLUG],
+  ] as const) {
+    test(`a deep-linked ${listType} whose first load fails shows the failure, and Try again opens it to edit`, async ({
+      page,
+    }) => {
+      const load = await failFirst(page, `**/api/${listType}/${slug}`)
+
+      await gotoAdminDashboard(page, `#/edit/${listType}/${slug}`)
+      const failed = page.locator('.load-failed')
+      await expect(failed).toBeVisible({ timeout: 15_000 })
+      await expect(page.locator('.card-item')).toHaveCount(0)
+
+      await failed.getByRole('button', { name: 'Try again' }).click()
+      const tile = page.locator('.card-item').first()
+      await expect(tile).toBeVisible({ timeout: 15_000 })
+      await expect(failed).toHaveCount(0)
+      expect(load.reads()).toBe(2)
+
+      // The editor works: an edit lands and is counted.
+      await tile.hover()
+      await tile.locator('.edit-btn-increment').click()
+      await expect(page.locator('.changes-badge')).toHaveText('1')
+    })
+  }
+
   test('the nav item for the page already open leaves it as it is', async ({ page }) => {
     await gotoAdminDashboard(page, `#/edit/deck/${SYNTHETIC_DECK_SLUG}`)
     await expect(page.locator('#deck-select')).toHaveValue(SYNTHETIC_DECK_SLUG)
@@ -166,5 +228,104 @@ test.describe('Admin URLs', () => {
     await expect(page.locator('.section-heading')).toContainText('Dashboard')
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     await expectHash(page, '#/')
+  })
+})
+
+/**
+ * A handler that reaches the editor's session before any list has landed, or
+ * after the list switched to failed: what the page shows and that nothing of
+ * the other list leaks into it.
+ */
+test.describe('Admin editor — a gesture before a list is on screen', () => {
+  const RING = makeMockScryfallCard({ id: 'early-ring', name: 'Sol Ring' })
+  const BOLT = makeMockScryfallCard({ id: 'early-bolt', name: 'Lightning Bolt' })
+  const tile = (page: Page, name: string) => page.locator('.card-item', { hasText: name })
+
+  test.beforeEach(async ({ page }) => {
+    await mockDeckEditorLoad(page, {
+      slug: 'early-a',
+      name: 'Early A',
+      cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+      printings: { 'Sol Ring': [RING] },
+    })
+    await mockDeckEditorLoad(page, {
+      slug: 'early-b',
+      name: 'Early B',
+      cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
+      printings: { 'Lightning Bolt': [BOLT] },
+    })
+    await mockDeckIndex(page, [
+      { slug: 'early-a', name: 'Early A' },
+      { slug: 'early-b', name: 'Early B' },
+    ])
+    await mockCollectionsApi(page)
+  })
+
+  test('a deep link whose first load is out can be left for another deck', async ({ page }) => {
+    const loadA = await holdRoute(page, '**/api/deck/early-a', { method: 'GET' })
+    await gotoAdminDashboard(page, '#/edit/deck/early-a')
+    await loadA.arrived
+    await selectList(page, 'deck', 'early-b')
+    await expect(tile(page, 'Lightning Bolt')).toBeVisible()
+
+    loadA.release()
+    await expect(tile(page, 'Sol Ring')).toHaveCount(0)
+    await tile(page, 'Lightning Bolt').locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+  })
+
+  test('a deep link whose first load is out can be left for another tab', async ({ page }) => {
+    const loadA = await holdRoute(page, '**/api/deck/early-a', { method: 'GET' })
+    await gotoAdminDashboard(page, '#/edit/deck/early-a')
+    await loadA.arrived
+    await page.locator('.list-type-tab:has-text("Collections")').click()
+    await expect(page.locator('#collection-select')).toBeVisible()
+
+    loadA.release()
+    await expect(page.locator('#deck-select')).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(0)
+  })
+
+  test('after a failed switch the picker goes back to the deck that was open', async ({ page }) => {
+    await failFirst(page, '**/api/deck/early-b')
+    await gotoAdminDashboard(page, '#/edit/deck/early-a')
+    await expect(tile(page, 'Sol Ring')).toBeVisible()
+    await page.locator('#deck-select').selectOption('early-b')
+    const failed = page.locator('.load-failed')
+    await expect(failed).toBeVisible()
+    await expect(page.locator('.card-item')).toHaveCount(0)
+
+    const loadA = await holdRoute(page, '**/api/deck/early-a', { method: 'GET' })
+    await page.locator('#deck-select').selectOption('early-a')
+    await loadA.arrived
+    await expect(page.locator('.card-item')).toHaveCount(0)
+    loadA.release()
+    await expect(tile(page, 'Sol Ring')).toBeVisible()
+    await expect(failed).toHaveCount(0)
+    await tile(page, 'Sol Ring').locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+  })
+
+  test('after a failed switch, Try again that fails again keeps the failure, and the next one recovers', async ({
+    page,
+  }) => {
+    await failFirst(page, '**/api/deck/early-b', { times: 2 })
+    await gotoAdminDashboard(page, '#/edit/deck/early-a')
+    await expect(tile(page, 'Sol Ring')).toBeVisible()
+    await page.locator('#deck-select').selectOption('early-b')
+    const failed = page.locator('.load-failed')
+    await expect(failed).toBeVisible()
+
+    const retry = page.waitForResponse('**/api/deck/early-b')
+    await failed.getByRole('button', { name: 'Try again' }).click()
+    await retry
+    await expect(failed).toBeVisible()
+    await expect(page.locator('.card-item')).toHaveCount(0)
+
+    await failed.getByRole('button', { name: 'Try again' }).click()
+    await expect(tile(page, 'Lightning Bolt')).toBeVisible()
+    await expect(failed).toHaveCount(0)
+    await tile(page, 'Lightning Bolt').locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
   })
 })

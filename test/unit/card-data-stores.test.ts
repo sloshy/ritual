@@ -33,8 +33,36 @@ const DECK_NAME_MAPS = [
 ] as const
 
 describe('useDeckCardData', () => {
+  test('a store derived from a load shows its cards', () => {
+    // Its own source object: under the server build a derived store writes
+    // through to the object it was derived from.
+    const [state] = useDeckCardData(() => ({
+      cards: { 'Lightning Bolt': LEA },
+      printings: { 'Lightning Bolt': [LEA] },
+      lowestPriceCards: { 'Lightning Bolt': LEA },
+      lowestPriceCardsEur: {},
+      lowestPriceCardsTix: {},
+      symbolMap: { '{R}': 'r.svg' },
+    }))
+
+    expect(state.cards['Lightning Bolt']).toBe(LEA)
+    expect(state.lowestPriceCards['Lightning Bolt']).toBe(LEA)
+    expect(state.symbolMap['{R}']).toBe('r.svg')
+  })
+
+  test('two stores with no load do not share their contents', () => {
+    const [first, firstActions] = useDeckCardData(() => undefined)
+    const [second] = useDeckCardData(() => undefined)
+
+    firstActions.addCard('Lightning Bolt', LEA, [LEA])
+
+    expect(first.cards['Lightning Bolt']).toBe(LEA)
+    expect(second.cards['Lightning Bolt']).toBeUndefined()
+    expect(second.printings['Lightning Bolt']).toBeUndefined()
+  })
+
   test('a printing learned later never displaces the representative, in any map', () => {
-    const [state, actions] = useDeckCardData()
+    const [state, actions] = useDeckCardData(() => undefined)
     actions.addCard('Lightning Bolt', LEA, [LEA, M10])
 
     actions.addCard('Lightning Bolt', M10, [LEA, M10])
@@ -47,7 +75,7 @@ describe('useDeckCardData', () => {
   })
 
   test('a card handed over with no printing list still lands in `printings`', () => {
-    const [state, actions] = useDeckCardData()
+    const [state, actions] = useDeckCardData(() => undefined)
     // Held onto: the store files the caller's array by reference, so filing the
     // loose card must rebuild the list rather than mutate what the caller (and
     // the site's session cache) still holds.
@@ -63,7 +91,7 @@ describe('useDeckCardData', () => {
   })
 
   test('setPrices replaces the representative — the case the seed rule is not', () => {
-    const [state, actions] = useDeckCardData()
+    const [state, actions] = useDeckCardData(() => undefined)
     actions.addCard('Lightning Bolt', LEA, [LEA, M10])
 
     actions.setPrices('Lightning Bolt', M10, M10, null, M10, [LEA, M10])
@@ -73,7 +101,7 @@ describe('useDeckCardData', () => {
   })
 
   test('setPrices with a re-fetch of the held card merges it into each slot', () => {
-    const [state, actions] = useDeckCardData()
+    const [state, actions] = useDeckCardData(() => undefined)
     // A fresh card, not a shared constant: under the server build a merge
     // writes into the held object itself, which would leak between tests.
     const held = printing('lea', '161')
@@ -92,8 +120,30 @@ describe('useDeckCardData', () => {
 })
 
 describe('useEntryCardData', () => {
+  test('a store derived from a load shows its cards', () => {
+    const [state] = useEntryCardData(() => ({
+      cards: { 'Lightning Bolt': LEA, 'lea:161': LEA },
+      printings: { 'Lightning Bolt': [LEA] },
+      symbolMap: {},
+    }))
+
+    expect(state.cards['lea:161']).toBe(LEA)
+    expect(state.printings['Lightning Bolt']).toEqual([LEA])
+  })
+
+  test('two stores with no load do not share their contents', () => {
+    const [first, firstActions] = useEntryCardData(() => undefined)
+    const [second] = useEntryCardData(() => undefined)
+
+    firstActions.addCard('Lightning Bolt', LEA, [LEA])
+
+    expect(first.cards['lea:161']).toBe(LEA)
+    expect(second.cards['lea:161']).toBeUndefined()
+    expect(second.cards['Lightning Bolt']).toBeUndefined()
+  })
+
   test('a printing learned later keys itself without displacing the representative', () => {
-    const [state, actions] = useEntryCardData()
+    const [state, actions] = useEntryCardData(() => undefined)
     actions.addCard('Lightning Bolt', LEA, [LEA])
 
     actions.addCard('Lightning Bolt', M10, [LEA, M10])
@@ -104,7 +154,7 @@ describe('useEntryCardData', () => {
   })
 
   test('setPrices replaces the representative', () => {
-    const [state, actions] = useEntryCardData()
+    const [state, actions] = useEntryCardData(() => undefined)
     actions.addCard('Lightning Bolt', LEA, [LEA])
 
     actions.setPrices('Lightning Bolt', M10, [LEA, M10])
@@ -113,7 +163,7 @@ describe('useEntryCardData', () => {
   })
 
   test('an English printing reclaims a representative a foreign one seeded', () => {
-    const [state, actions] = useEntryCardData()
+    const [state, actions] = useEntryCardData(() => undefined)
     actions.addCard('Lightning Bolt', STA_JA, [STA_JA])
 
     actions.addCard('Lightning Bolt', LEA, [LEA, STA_JA])
@@ -123,7 +173,7 @@ describe('useEntryCardData', () => {
   })
 
   test('a re-fetched printing list merges into the slots that hold it', () => {
-    const [state, actions] = useEntryCardData()
+    const [state, actions] = useEntryCardData(() => undefined)
     // A fresh card, not a shared constant (see the deck store's merge test).
     const held = printing('lea', '161')
     actions.addCard('Lightning Bolt', held, [held])

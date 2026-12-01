@@ -99,7 +99,9 @@ export function createSwapController<TData, TCardEntry>(
     if (!provider) return
     const targets = editor.read((state) => deps.targetsOf(state.data, state.listLabels))
     if (targets === undefined) return
-    swapTransact = editor.boundTransact()
+    const transact = editor.boundTransact()
+    if (transact === null) return
+    swapTransact = transact
     setSwapRequest(buildSwapRequest(targets, scope))
   }
 
@@ -113,7 +115,7 @@ export function createSwapController<TData, TCardEntry>(
     if (transact === null) return
     const run = transact((tx) => applySwapOps(tx, moves, deps), { keep: (whole) => whole })
     if (run.kind === 'ran' && !run.result) {
-      editor.statusActions.setError(statusMessage('ui.editor.swapNotApplied'))
+      editor.raise(statusMessage('ui.editor.swapNotApplied'))
     }
   }
 

@@ -59,3 +59,8 @@ export async function openDeckWithCards(page: Page, slug: string): Promise<void>
   await selectList(page, 'deck', slug)
   await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
 }
+
+/** The admin's current route, as the URL's hash holds it. */
+export function hash(page: Page): Promise<string> {
+  return page.evaluate(() => window.location.hash)
+}

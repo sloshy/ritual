@@ -53,7 +53,7 @@ async function writeArtNow<TData, TCardEntry>(
     // Shown only while the list that asked is still the one loaded, as the
     // write itself is adopted only into that load.
     const asking = editor.read((state) => state.load === load) === true
-    if (asking) editor.statusActions.setError(flushed.failure)
+    if (asking) editor.raise(flushed.failure)
     return
   }
   void editor.transact((tx) => {
@@ -142,11 +142,17 @@ export function openCardArt<TData, TCardEntry>(
         tx.stageArt(cardId, ref)
         return 'adopted'
       })
-      const answer: ArtAnswer = run.kind === 'ran' ? run.result : 'stale'
+      // Not run: the list is being re-read, or another list is selected. A
+      // staged answer for the same list is reported as for a re-read that
+      // landed; any other is the stale answer it is.
+      const answer: ArtAnswer =
+        run.kind === 'ran'
+          ? run.result
+          : at.staged && editor.slug() === at.load.slug
+            ? 'gone'
+            : 'stale'
       if (answer === 'gone') {
-        editor.statusActions.setError(
-          statusMessage('admin.art.lineGone', { name: target.cardName }),
-        )
+        editor.raise(statusMessage('admin.art.lineGone', { name: target.cardName }))
       } else if (answer === 'write') {
         void writeArtNow(editor, type, at.load, { cardId, stagedId: cardId, art: ref })
       }

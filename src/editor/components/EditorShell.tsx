@@ -29,6 +29,8 @@ import { useEditorShortcuts } from '../useEditorShortcuts'
 import { renderStatus } from '../editor-status'
 import { hasSpecificPrinting } from '../../card/card-printing'
 import { useT, useTDynamic } from '../../ui/i18n'
+import { LoadBoundary } from '../../ui/LoadBoundary'
+import { LoadFailed } from '../../ui/LoadFailed'
 
 type BaseCardData = {
   cards: Record<string, ScryfallCard | null>
@@ -36,7 +38,7 @@ type BaseCardData = {
   symbolMap: Record<string, string>
 }
 
-type EditorShellProps<TData, TCardEntry> = {
+export type EditorShellProps<TData, TCardEntry> = {
   /** Which kind of list is being edited; names it in the loading placeholder. */
   listType: ListType
   selectorId: string
@@ -84,15 +86,105 @@ type EditorShellProps<TData, TCardEntry> = {
   swap?: SwapPrintingsWizardProps
   contextMenu?: JSX.Element
   /**
+   * Host dialogs that read the list (cover image, default labels), rendered
+   * inside the editor's boundary.
+   */
+  overlays?: JSX.Element
+  /**
    * The page, rendered once the list is loaded (an empty list included) with
    * the data it shows — non-null by construction, so no body has to assert it.
    */
   children: (data: Accessor<TData>) => JSX.Element
 }
 
+/**
+ * The list editor's chrome: the list selector, and under one boundary keyed
+ * on the selected list everything that reads the list (the page, its dialogs,
+ * the action bar, the status toasts). A switch shows the boundary's loading
+ * line; a load that fails shows the failure with Try again in place.
+ */
 export function EditorShell<TData, TCardEntry>(
   props: EditorShellProps<TData, TCardEntry>,
 ): JSX.Element {
+  const t = useT()
+  return (
+    <div>
+      {/* Selector dropdown (hidden for the public single-item editor) */}
+      <Show when={props.editor.showSelector}>
+        <ListSelector
+          editor={props.editor}
+          listType={props.listType}
+          selectorId={props.selectorId}
+        />
+      </Show>
+      <LoadBoundary
+        on={props.editor.slug()}
+        fallback={<p class="text-muted">{t('ui.editor.loading', { listType: props.listType })}</p>}
+      >
+        <EditorLoaded {...props} />
+      </LoadBoundary>
+    </div>
+  )
+}
+
+/** What the list selector reads of the editor: the selection, the selector's items, and how to pick. */
+type SelectorEditor = Pick<
+  UseEditorResult<unknown, unknown>,
+  'slug' | 'list' | 'listFailure' | 'listRetrying' | 'retryList' | 'handleSelect'
+>
+
+type ListSelectorProps = {
+  editor: SelectorEditor
+  listType: ListType
+  selectorId: string
+}
+
+/**
+ * The list picker. Outside the editor's boundary: it reads the selection and
+ * the selector's own items, never the list, and shows the items' failure
+ * under itself.
+ */
+function ListSelector(props: ListSelectorProps): JSX.Element {
+  const t = useT()
+  return (
+    <div class="deck-selector-container">
+      <label class="deck-selector-label" for={props.selectorId}>
+        {t('ui.editor.selectorLabel', { listType: props.listType })}
+      </label>
+      <select
+        id={props.selectorId}
+        class="deck-selector"
+        value={props.editor.slug() ?? ''}
+        onChange={(event) => props.editor.handleSelect(event)}
+      >
+        <option value="">
+          — {t('ui.editor.selectorPlaceholder', { listType: props.listType })} —
+        </option>
+        {/* Keyed by slug: a re-asked list keeps its option nodes, so the
+            select's value stays applied. */}
+        <For each={props.editor.list()} keyed={(item: ListItem) => item.slug}>
+          {(item) => <option value={item().slug}>{item().name}</option>}
+        </For>
+      </select>
+      <Show when={props.editor.listFailure()}>
+        {(failure) => (
+          <LoadFailed
+            error={failure().error}
+            retrying={props.editor.listRetrying()}
+            onRetry={() => props.editor.retryList()}
+          />
+        )}
+      </Show>
+    </div>
+  )
+}
+
+/**
+ * Everything that reads the list, under the shell's boundary. Constructed
+ * once with the editor (not per load), so its dialogs keep their state; the
+ * page is keyed on the load and constructed once per load that lands.
+ */
+function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEntry>): JSX.Element {
   const t = useT()
   const tDyn = useTDynamic()
   const listType = (): ListType => props.listType
@@ -126,55 +218,48 @@ export function EditorShell<TData, TCardEntry>(
     enableArt: props.enableAddArt === true,
   }))
 
-  useEditorShortcuts({
-    onAddCard: () => props.editor.dialogs.openSearchModal(),
-    onFocusActionBar: () => focusActionBar(actionBarEl),
-    onShowShortcuts: () => setShowShortcuts(true),
-  })
+  // Live with no list selected (`?` opens the reference) and with a list on
+  // screen; off while a load is out or failed, when the dialogs they open are
+  // not in the document. Each handler also decides for itself, so a listener
+  // that outlives a switch opens nothing: the reference only with no list
+  // selected or a list on screen, the add dialog only with a list on screen.
+  useEditorShortcuts(
+    {
+      onAddCard: () => {
+        if (props.editor.isLoaded()) props.editor.dialogs.openSearchModal()
+      },
+      onFocusActionBar: () => focusActionBar(actionBarEl),
+      onShowShortcuts: () => {
+        if (props.editor.slug() === null || props.editor.isLoaded()) setShowShortcuts(true)
+      },
+    },
+    () => props.editor.slug() === null || props.editor.hasContent(),
+  )
 
   return (
-    <div>
-      {/* Selector dropdown (hidden for the public single-item editor) */}
-      <Show when={props.editor.showSelector}>
-        <div class="deck-selector-container">
-          <label class="deck-selector-label" for={props.selectorId}>
-            {t('ui.editor.selectorLabel', { listType: listType() })}
-          </label>
-          <select
-            id={props.selectorId}
-            class="deck-selector"
-            value={props.editor.slug() ?? ''}
-            onChange={(event) => props.editor.handleSelect(event)}
-          >
-            <option value="">
-              — {t('ui.editor.selectorPlaceholder', { listType: listType() })} —
-            </option>
-            <For each={props.editor.list()} keyed={(item: ListItem) => item.slug}>
-              {(item) => <option value={item().slug}>{item().name}</option>}
-            </For>
-          </select>
-        </div>
-      </Show>
-
+    <>
       {/* Status messages. Floated over the viewport rather than left at the top
           of the page: a list is long, and a save result the reader has to scroll
           up to find is a save result they never see. */}
       <StatusToast
-        error={props.editor.status.error}
-        status={props.editor.status.saveStatus}
+        error={props.editor.error()}
+        status={props.editor.saveStatus()}
+        notice={props.editor.loadWarning()}
         render={(message) => renderStatus(tDyn, message)}
       />
-      <Show when={props.editor.status.loading}>
+      {/* A list being re-read (a discard in place, a renumbering save); a
+          switch shows the boundary's own loading line. */}
+      <Show when={props.editor.shown() === null && props.editor.slug() !== null}>
         <p class="text-muted">{t('ui.editor.loading', { listType: listType() })}</p>
       </Show>
 
-      {/* Content slot */}
-      <Show when={props.editor.isDataReady() ? props.editor.data() : null}>
-        {(data) => props.children(data)}
+      {/* Content slot: the page, constructed once per load. */}
+      <Show when={props.editor.shown()} keyed>
+        <Show when={props.editor.data()}>{(data) => props.children(data)}</Show>
       </Show>
 
-      {/* Context menu slot */}
-      {props.contextMenu}
+      {/* Context menu slot: no menu over a list being re-read. */}
+      <Show when={props.editor.hasContent()}>{props.contextMenu}</Show>
 
       {/* Card search modal */}
       <CardSearchModal
@@ -276,12 +361,15 @@ export function EditorShell<TData, TCardEntry>(
           the same card context menus open */}
       <CategoriesEditDialog />
 
+      {/* The host's own dialogs that read the list */}
+      {props.overlays}
+
       {/* Action bar */}
-      <Show when={props.editor.isDataReady()}>
+      <Show when={props.editor.hasContent()}>
         <EditorActionBar
           changeCount={props.editor.changeCount()}
           canUndo={props.editor.canUndo()}
-          saving={props.editor.status.saving}
+          saving={props.editor.saving()}
           defaults={props.defaults}
           sections={props.editor.sectionInfo()}
           onAddCard={() => props.editor.dialogs.openSearchModal()}
@@ -306,6 +394,6 @@ export function EditorShell<TData, TCardEntry>(
           barRef={(el) => (actionBarEl = el)}
         />
       </Show>
-    </div>
+    </>
   )
 }

@@ -20,14 +20,13 @@ import type {
 } from '../changes/change-event'
 import type { ImportConflict } from './import-changes'
 import type { CardContextInfo } from '../list-view/card-context'
-import type { EditorStatus, EditorStatusActions } from './useEditorStatus'
 import type { EditorStatusMessage } from './editor-status'
 import type { DialogState } from './useDialogState'
 import type {
   CopyModel,
   EditorModelOps,
   EditorState,
-  ListLoad,
+  LoadMarker,
   MetadataAdoption,
   TransactBinding,
 } from './editor-model'
@@ -41,6 +40,19 @@ import type { SwapSourceProvider } from './swap-printings'
 import type { ManagerRow } from './manager-row'
 
 export type ListItem = { slug: string; name: string }
+
+/** Why the selector's items could not be loaded: the request's rejection, whatever its reason. */
+export type SelectorFailure = { readonly error: unknown }
+
+/** Which list the editor edits, owned by the host. */
+export type EditorSelection = {
+  slug: Accessor<string | null>
+  /**
+   * Select another list. Omitted where the list is fixed (the public editor),
+   * and then the editor shows no list selector.
+   */
+  select?: (slug: string | null) => void
+}
 
 /**
  * What a "change printing" action applies: the targeted tile, how many of its
@@ -61,9 +73,6 @@ export type ChangePrintingFlow = {
   step: 'quantity' | 'printing'
   count: number
 }
-
-/** What a host's `processLoadResponse` makes of a load: the model's load, but for the slug the editor knows. */
-export type LoadResult<TData> = Omit<ListLoad<TData>, 'slug'>
 
 /** The model ops the deck / flat-list controller supplies: the reducer, the copy model, the id map and the merge probe. */
 export type ControllerModelKeys =
@@ -126,18 +135,21 @@ export type EditorConfig<TData> = {
   /** See {@link CopyModel}. Supplied by the deck / flat-list controller. */
   copyModel: CopyModel
   /**
-   * Fetch the raw list-of-items payload (passed to {@link EditorConfig.extractListItems}).
-   * Admin hits `/api/decks` etc.; the public site resolves a single preloaded
-   * item without a network call.
+   * The selector's items. Rejects with a `SyncMessageError` (the admin's
+   * `/api/decks` and its siblings); a host with one fixed list returns the
+   * array.
    */
-  fetchList: () => Promise<unknown>
-  /** Extract the list items from the {@link EditorConfig.fetchList} payload. */
-  extractListItems: (response: unknown) => ListItem[]
+  fetchList: () => Promise<readonly ListItem[]> | readonly ListItem[]
   /**
-   * Fetch the raw payload for one item (passed to {@link EditorConfig.processLoadResponse}).
-   * Admin hits `/api/deck/{slug}`; the public site resolves its preloaded data.
+   * The whole pending list to resume when a list is loaded (the public
+   * editor's session memory). A plain, non-reactive read.
    */
-  fetchData: (slug: string, signal: AbortSignal) => Promise<unknown>
+  resume?: (slug: string) => readonly ChangeEvent[] | undefined
+  /**
+   * Called from the handler frame that published a new session, with its
+   * whole pending list and its live changes. Never called from a computation.
+   */
+  remember?: (slug: string, changes: readonly ChangeEvent[], live: readonly ChangeEvent[]) => void
   /**
    * Persist the pending edits. See {@link CommitSink}. Omitted where there is
    * no server (the public editor exports instead).
@@ -147,8 +159,6 @@ export type EditorConfig<TData> = {
   flushArt?: ArtFlushSink
   /** The list type's half of the editor model's ops. See {@link ListModelOps}. */
   model: ListModelOps<TData>
-  /** Whether to render the list selector dropdown. Defaults to true (admin); the public single-item editor hides it. */
-  showSelector?: boolean
   /**
    * Which kind of list this editor edits. Names the entity in status text
    * ("Loading deck…") by selecting a per-type message rather than splicing a
@@ -156,11 +166,6 @@ export type EditorConfig<TData> = {
    */
   listType: ListType
 
-  /** Process the load payload into editor state. Return null on failure. */
-  processLoadResponse: (response: unknown) => LoadResult<TData> | null
-
-  /** Load card display data from the full load payload */
-  loadCardData: (response: unknown) => void
   /** Add a single card's display data after search selection */
   addCardData: (cardName: string, card?: ScryfallCard, printings?: ScryfallCard[]) => void
   /**
@@ -251,7 +256,7 @@ export type TextPromptState = {
 /**
  * What a transaction did: it ran (`published` when the session took its
  * state), or nothing ran (no list loaded, the loaded list not the selected
- * one, or a binding that no longer holds).
+ * one, a list being loaded or re-read, or a binding that no longer holds).
  */
 export type TransactResult<R> = { kind: 'ran'; result: R; published: boolean } | { kind: 'not-run' }
 
@@ -280,9 +285,20 @@ export type ImportResult =
   | { kind: 'saving' }
 
 export type UseEditorResult<TData, TCardEntry> = {
+  /**
+   * The selected list's slug: a memo of the host's selection, so its readers
+   * re-run only when the value changes. The selector reads it; it never pends.
+   */
   slug: Accessor<string | null>
-  list: Accessor<ListItem[]>
-  /** Whether the list selector dropdown should be shown (false for the public single-item editor). */
+  /** The selector's items; empty while they load and when they could not be loaded. Never pends, never throws. */
+  list: Accessor<readonly ListItem[]>
+  /** Why the selector's items could not be loaded, or null. */
+  listFailure: Accessor<SelectorFailure | null>
+  /** A retry of the selector's items is out. */
+  listRetrying: Accessor<boolean>
+  /** Ask for the selector's items again. */
+  retryList: () => void
+  /** Whether the list selector is shown: the host can select another list ({@link EditorSelection.select}). */
   showSelector: boolean
   /**
    * The loaded list as edited (the latest session's data), for rendering. A
@@ -302,7 +318,32 @@ export type UseEditorResult<TData, TCardEntry> = {
   adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) => void
   /** The currency price displays use (the config's accessor, or a USD constant). */
   currency: Accessor<PriceCurrency>
-  isDataReady: () => boolean
+  /**
+   * The load whose content is on screen: null while none has landed, while
+   * the loaded list is not the selected one, and while it is being re-read.
+   * For rendering, under the editor's boundary.
+   */
+  shown: Accessor<LoadMarker | null>
+  /** `shown() !== null`. For rendering, under the editor's boundary. */
+  hasContent: Accessor<boolean>
+  /**
+   * Whether a list is loaded, selected and not being re-read: the handler's
+   * form of `hasContent` (it reads no computation over the load).
+   */
+  isLoaded: () => boolean
+  /** A save's request for the list on screen is out (the model's flag). For rendering. */
+  saving: Accessor<boolean>
+  /**
+   * What a handler raised for the selected list, or null. Reset when another
+   * list is selected, when a gesture re-reads the list and when a save starts.
+   */
+  error: Accessor<EditorStatusMessage | null>
+  /** The last save's result for the selected list, or null. Reset as `error` is. */
+  saveStatus: Accessor<EditorStatusMessage | null>
+  /** What the load itself reported (the categories sidecar's warnings), or null. Under the editor's boundary. */
+  loadWarning: Accessor<EditorStatusMessage | null>
+  /** Show `message` in the editor's error slot. */
+  raise: (message: EditorStatusMessage) => void
 
   /** See {@link Transact}. */
   transact: Transact<TData, TCardEntry>
@@ -331,9 +372,9 @@ export type UseEditorResult<TData, TCardEntry> = {
    * At call time it runs nothing (`not-run`) and shows the editor's error
    * status when the session holds another load, when the selected list is not
    * the loaded one, or when a landed save has renumbered a line since it was
-   * bound. Bound while no list is loaded, it runs nothing and says nothing.
+   * bound. Null while no list is on screen: the caller opens nothing.
    */
-  boundTransact: () => Transact<TData, TCardEntry>
+  boundTransact: () => Transact<TData, TCardEntry> | null
   /**
    * The loaded list's load and renumberings while it is the selected list,
    * null while another is selected (its load not landed yet) or none is
@@ -342,7 +383,12 @@ export type UseEditorResult<TData, TCardEntry> = {
    * menu's state derives from, so a menu opened on the old list closes.
    */
   listEpoch: Accessor<TransactBinding | null>
-  /** The session as the last write left it, for a handler that changes nothing. Undefined as for `transact`. */
+  /**
+   * The session as the last write left it, for a handler that changes nothing.
+   * Undefined as for `transact`. It goes through the session's setter, so it is
+   * for event handlers, `onSettled` and promise continuations only, never a
+   * memo, an effect's compute or a component body.
+   */
   read: <R>(
     fn: (state: EditorState<TData, TCardEntry>, ops: EditorModelOps<TData>) => R,
   ) => R | undefined
@@ -365,8 +411,6 @@ export type UseEditorResult<TData, TCardEntry> = {
   /** Whether the undo stack holds a step. For rendering. */
   canUndo: Accessor<boolean>
 
-  status: EditorStatus
-  statusActions: EditorStatusActions
   dialogs: DialogState
 
   /** Current change-printing flow state (null when inactive). */
@@ -419,8 +463,12 @@ export type UseEditorResult<TData, TCardEntry> = {
   handleDiscard: () => void
   /** Load an imported change file's events as pending edits, re-targeted to current card IDs. */
   importChanges: (changes: readonly ChangeEvent[]) => ImportResult
-  /** Resume an in-memory edit session verbatim (no re-targeting), preserving exact card IDs. */
-  restoreChanges: (changes: readonly ChangeEvent[]) => void
+  /**
+   * How many pending changes {@link UseEditorResult.importChanges} would add
+   * for `changes`, without importing them (what it would load, less the
+   * events it would leave dormant). 0 while no list is on screen.
+   */
+  importableCount: (changes: readonly ChangeEvent[]) => number
 
   /** Current section names in display order, including empty sections. */
   sectionOrder: Accessor<string[]>

@@ -29,34 +29,35 @@ export type FlatEditorShellConfig = {
  * one is either the controller's own wiring or a value forwarded straight to the
  * page underneath.
  */
-export type FlatEditorBodyCommonProps<E extends FlatEntry> = SellModeProps & {
-  ctrl: FlatListController<E>
-  defaults: UseEditorDefaultsResult
-  search: SearchProvider
-  currency: PriceCurrency
-  useScryfallImgUrls: boolean
-  /** Display name for the list page header. */
-  name: string
-  /** Forwarded to the page: the list's front-matter blurb. */
-  description?: string
-  showSave?: boolean
-  showDiscard?: boolean
-  enableImport?: boolean
-  /** Forwarded to the page: the public editor keeps the centered container width. */
-  fullWidth?: boolean
-  /** Forwarded to the page: show the public "Update Prices" toolbar button + staleness. */
-  enablePriceRefresh?: boolean
-  /** Forwarded to the page: offer "Add to Trade" in the multi-select menu (public site only). */
-  enableTrade?: boolean
-  /** The list's custom art, resolved onto the entries the page renders. */
-  customArt?: CardArtRefs
-  /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
-  onSetCustomArt?: (target: CardContextInfo) => void
-  /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
-  onEditImage?: () => void
-  /** Every list, for the toolbar's share filters (the page drops itself). */
-  shareLists?: readonly NamedListRef[]
-}
+export type FlatEditorBodyCommonProps<E extends FlatEntry> = SellModeProps &
+  Pick<FlatListEditorShellProps<E>, 'overlays'> & {
+    ctrl: FlatListController<E>
+    defaults: UseEditorDefaultsResult
+    search: SearchProvider
+    currency: PriceCurrency
+    useScryfallImgUrls: boolean
+    /** Display name for the list page header. */
+    name: string
+    /** Forwarded to the page: the list's front-matter blurb. */
+    description?: string
+    showSave?: boolean
+    showDiscard?: boolean
+    enableImport?: boolean
+    /** Forwarded to the page: the public editor keeps the centered container width. */
+    fullWidth?: boolean
+    /** Forwarded to the page: show the public "Update Prices" toolbar button + staleness. */
+    enablePriceRefresh?: boolean
+    /** Forwarded to the page: offer "Add to Trade" in the multi-select menu (public site only). */
+    enableTrade?: boolean
+    /** The list's custom art, resolved onto the entries the page renders. */
+    customArt?: CardArtRefs
+    /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
+    onSetCustomArt?: (target: CardContextInfo) => void
+    /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
+    onEditImage?: () => void
+    /** Every list, for the toolbar's share filters (the page drops itself). */
+    shareLists?: readonly NamedListRef[]
+  }
 
 /**
  * The collection-only affordances, `Pick`ed off the shell they are forwarded to

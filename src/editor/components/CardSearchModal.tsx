@@ -1,12 +1,10 @@
 import type { Component } from 'solid-js'
 import {
-  affects,
   createDeferred,
   createEffect,
   createMemo,
   createSignal,
   isPending,
-  refresh,
   Show,
   For,
 } from 'solid-js'
@@ -43,7 +41,7 @@ import { stepQuantity } from '../../ui/quantity'
 import { useT, useTKey } from '../../ui/i18n'
 import { appliedLocaleTag } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
-import { settled } from '../../ui/action'
+import { createRetry, settled } from '../../ui/action'
 import { createOpeningSeed } from '../../ui/opening-seed'
 import { useDebounced } from '../../ui/debounce'
 import { searchDebounceMs } from '../../config/search-debounce'
@@ -581,23 +579,14 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
     }
   }
 
-  // Set while a Try again is out, so a second click cannot start a second
-  // wait (a read of `isPending` lags the click that started the retry).
-  let retrying = false
+  // The lookup reads as pending until its answer lands, which disables Try again.
+  const retry = createRetry(printingsLoad)
 
   /** Ask for the selected card's printings again after a failed lookup. */
   const retryPrintings = (): void => {
-    if (retrying) return
-    retrying = true
     const cardName = selectedCardName()
     const start = seed()
-    // A bare `refresh` is quiet; the mark makes the lookup read as pending
-    // until its answer lands, which disables Try again meanwhile.
-    affects(printingsLoad)
-    void refresh(printingsLoad)
-    void autoPickSinglePrinting(cardName, start).finally(() => {
-      retrying = false
-    })
+    if (retry() !== undefined) void autoPickSinglePrinting(cardName, start)
   }
 
   // Select a printing → add directly or move to finish/condition step, via the

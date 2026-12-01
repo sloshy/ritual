@@ -1,4 +1,6 @@
+import type { Accessor } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
+import type { EditorConfig } from '../../editor/editor-config'
 import { t } from '../../i18n/t'
 import type { ListType } from '../../list/list-type'
 
@@ -60,6 +62,21 @@ export function rememberEditSession(
  */
 export function recallEditSession(kind: ListType, slug: string): ChangeEvent[] | undefined {
   return sessions.get(keyOf(kind, slug))?.changes
+}
+
+/** What a public editor's config takes from this memory: how a list resumes, and how its edits are remembered. */
+export type SessionMemory = Required<Pick<EditorConfig<unknown>, 'resume' | 'remember'>>
+
+/**
+ * The session memory of one list type, for an editor's config: `resume`
+ * recalls a list's remembered edits, and `remember` records them under
+ * `name()`, read when they are remembered.
+ */
+export function sessionMemoryFor(kind: ListType, name: Accessor<string>): SessionMemory {
+  return {
+    resume: (slug) => recallEditSession(kind, slug),
+    remember: (slug, changes, live) => rememberEditSession(kind, slug, name(), changes, live),
+  }
 }
 
 /**

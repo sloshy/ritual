@@ -1,15 +1,26 @@
 /**
- * The list editor's reactive adapter. It holds the editor model's state for the
- * loaded list (`editor-model.ts`) in one latest-valued signal and publishes
- * every edit as one write of the next state: the handlers run the model's
- * operations through an edit transaction ({@link UseEditorResult.transact}),
- * and the save runs `beginSave` → commit → art flush → `settleSave` against
- * the state as the last write left it. A callback that answers later than the
- * gesture that opened it (a dialog's confirm) edits through a transaction
- * bound to the list it was opened on ({@link UseEditorResult.boundTransact}).
+ * The list editor's reactive adapter. The host owns which list is selected
+ * and hands in its load as a source (`list-source.ts`); the editor model's
+ * state for that load (`editor-model.ts`) is a writable derivation over it, so
+ * a new load (another list, or the same list re-read) replaces the session
+ * when it lands. Every edit is published as one write of the next state: the
+ * handlers run the model's operations through an edit transaction
+ * ({@link UseEditorResult.transact}), and the save runs `beginSave` → commit →
+ * art flush → `settleSave` against the state as the last write left it. A
+ * callback that answers later than the gesture that opened it (a dialog's
+ * confirm) edits through a transaction bound to the list it was opened on
+ * ({@link UseEditorResult.boundTransact}).
+ *
+ * Handlers never read a computation over the load: during a switch, and after
+ * a failed one, a memo serves the previous list's value, and before a first
+ * value it throws. They reach the session through the setter's updater (the
+ * gated `update`), which sees the state as the last write left it with its
+ * own `load.slug` to compare, and they check `isPending` on the source first:
+ * an identity write of the session while the source is re-read would hold
+ * the handler's whole frame until the load lands.
  */
 
-import { createEffect, createMemo, onSettled, onCleanup } from 'solid-js'
+import { affects, createMemo, createSignal, isPending, onCleanup, onFlush } from 'solid-js'
 import type { CardCategory } from '../card/card-categories'
 import {
   cardCategoriesToJson,
@@ -25,8 +36,6 @@ import { DEFAULT_CURRENCY } from '../pricing/price-currency'
 import type { CardPrintingOptions, ChangeEvent } from '../changes/change-event'
 import type { CardContextInfo } from '../list-view/card-context'
 import { statusMessage, statusText, type EditorStatusMessage } from './editor-status'
-import { useEditorStatus } from './useEditorStatus'
-import type { ListType } from '../list/list-type'
 import { useT } from '../ui/i18n'
 import { useDialogState } from './useDialogState'
 import {
@@ -34,17 +43,19 @@ import {
   bindingIsCurrent,
   bindingOf,
   createEditorState,
-  discard,
   isDirty,
   isLineRefusal,
   liveCategoriesOf,
   liveChangesOf,
   reloadDue,
   replayedCategoriesOf,
+  importableCount as importableCountOf,
+  restoreSession,
   sectionOrderOf,
   type EditorModelOps,
   type EditorState,
   type ListLoad,
+  type LoadMarker,
   type MetadataAdoption,
   type TransactBinding,
 } from './editor-model'
@@ -53,10 +64,16 @@ import {
   beginSave,
   planSaveArtFlush,
   settleSave,
+  type BeginSaveOutcome,
   type SaveTicket,
 } from './editor-save'
 import { NO_ART_FLUSH, artDisplay, type ArtFlush } from './editor-art'
-import { runTransaction, type EditTransaction } from './edit-transaction'
+import {
+  runTransaction,
+  type EditTransaction,
+  type TransactOptions,
+  type TransactionRun,
+} from './edit-transaction'
 import {
   addCopies,
   addSection,
@@ -72,15 +89,18 @@ import type { CardArtRefs } from './card-art-view'
 import { savedStatus } from './commit'
 import { useNavigationGuard } from './navigation-guard'
 import { clampQuantity } from '../ui/quantity'
-import { createLatestSignal } from '../ui/latest-signal'
 import { sameItems } from '../ui/equals'
+import { createRetry, reloaded } from '../ui/action'
+import type { ListSource } from './list-source'
 import type {
   AddCardExtras,
   ChangePrintingFlow,
   EditorConfig,
+  EditorSelection,
   ImportResult,
   ListItem,
   SectionInfo,
+  SelectorFailure,
   TextPromptState,
   Transact,
   TransactResult,
@@ -99,6 +119,21 @@ import { sameManagerRow } from './manager-row'
 
 /** A navigation deferred until the user confirms discarding unsaved changes. */
 type PendingNavigation = { run: () => void; cancel?: () => void }
+
+/** The selector's items, loaded. */
+type SelectorItems = { readonly kind: 'loaded'; readonly items: readonly ListItem[] }
+
+/** The selector's items could not be loaded. */
+type SelectorFailed = { readonly kind: 'failed'; readonly failure: SelectorFailure }
+
+/** The selector's items, or why they could not be loaded: a failure is a value, so only the selector shows it. */
+type SelectorList = SelectorItems | SelectorFailed
+
+/** No selector items. */
+const NO_ITEMS: readonly ListItem[] = Object.freeze([])
+
+/** The selector's items while they load. */
+const NO_LIST: SelectorList = { kind: 'loaded', items: NO_ITEMS }
 
 /** No pending changes: what the editor shows while no list is loaded. */
 const NO_CHANGES: readonly ChangeEvent[] = Object.freeze([])
@@ -120,23 +155,12 @@ const NOT_RUN: TransactResult<never> = { kind: 'not-run' }
 
 export function useEditor<TData, TCardEntry = unknown>(
   config: EditorConfig<TData>,
-  initialSlug?: string | null,
+  source: ListSource<ListLoad<TData>>,
+  selection: EditorSelection,
 ): UseEditorResult<TData, TCardEntry> {
-  const [slug, setSlug] = createLatestSignal<string | null>(null)
-  const [list, setList] = createLatestSignal<ListItem[]>([])
-  // The model's state for the loaded list, replaced by every load. Latest-
-  // valued: a handler that edits reads the state the last write left.
-  const [session, setSession] = createLatestSignal<EditorState<TData, TCardEntry> | null>(null)
-  // The change-printing flow on screen plus its bulk-run queue, as one value so
-  // a transition that touches both (see `change-printing-flow.ts`) is one write.
-  const [printingFlow, setPrintingFlow] = createLatestSignal<PrintingFlowState>(IDLE_PRINTING_FLOW)
-  const changePrinting = (): ChangePrintingFlow | null => printingFlow().flow
-  const [refreshKey, setRefreshKey] = createLatestSignal(0)
-  const [pendingNav, setPendingNav] = createLatestSignal<PendingNavigation | null>(null)
+  type State = EditorState<TData, TCardEntry>
 
-  const [status, statusActions] = useEditorStatus()
   const t = useT()
-  const listType = (): ListType => config.listType
   const dialogs = useDialogState()
   const navigationGuard = useNavigationGuard()
 
@@ -155,15 +179,53 @@ export function useEditor<TData, TCardEntry = unknown>(
     mergeLine: config.mergeLine,
   }
 
-  // `slug` moves the moment another list is picked, so until that list's load
-  // lands (or when it fails) the state is still the previous list's — and
-  // nothing may edit it or save it as the new one.
-  const editsLoaded = (): boolean => {
-    const state = session()
-    return state !== null && state.load.slug === slug()
+  // The one read of the host's selection. Synchronous: it never pends.
+  const selected = createMemo(() => selection.slug())
+
+  // The model's state for the selected list's load, replaced by every load.
+  // A list this session already edited resumes its pending changes on the
+  // first derivation, so the first paint already has them.
+  const [session, setSession] = createSignal<State | null>(() => {
+    const load = source()
+    if (load === null) return null
+    const initial = createEditorState<TData, TCardEntry>(load, ops)
+    const remembered = config.resume?.(load.slug)
+    return remembered !== undefined && remembered.length > 0
+      ? restoreSession(initial, ops, remembered).state
+      : initial
+  })
+
+  // Handler-raised messages and the last save's result, for the selected
+  // list: reset when another list is selected, and taken at once during any
+  // load (a slot derived from the load would lose a message raised while it
+  // is out).
+  const [error, setError] = createSignal<EditorStatusMessage | null>(() => {
+    selected()
+    return null
+  })
+  const [saveStatus, setSaveStatus] = createSignal<EditorStatusMessage | null>(() => {
+    selected()
+    return null
+  })
+  const raise = (message: EditorStatusMessage): void => {
+    setError(message)
   }
 
-  const isDataReady = createMemo(() => editsLoaded() && !status.loading)
+  // The change-printing flow on screen plus its bulk-run queue, as one value so
+  // a transition that touches both (see `change-printing-flow.ts`) is one write.
+  const [printingFlow, setPrintingFlow] = createSignal<PrintingFlowState>(IDLE_PRINTING_FLOW)
+  const changePrinting = (): ChangePrintingFlow | null => printingFlow().flow
+
+  // Only handlers read these: plain closure state.
+  let pendingNav: PendingNavigation | null = null
+  // The load a reload last asked to replace: a session that was re-asked is
+  // never edited again, even when its re-read fails.
+  let reasked: LoadMarker | null = null
+  // A prompt can answer after its editor unmounted; a disposed editor edits nothing.
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
 
   // Set while a transaction callback runs. The callback sees only its `tx`:
   // anything else that wrote the session meanwhile would be overwritten by the
@@ -172,38 +234,110 @@ export function useEditor<TData, TCardEntry = unknown>(
   const insideTransaction = (what: string): Error =>
     new Error(t('errors.invariant.unhandled', { value: what }))
 
-  /** The one writer of the session. Throws inside a transaction callback. */
-  const publish = (next: EditorState<TData, TCardEntry> | null): void => {
-    if (transacting) throw insideTransaction('publish')
-    setSession(next)
+  /** A switch or a re-read is out, from the frame it starts until the load lands. False during a first load. */
+  const inFlight = (): boolean => isPending(() => source())
+
+  /** Whether the session may be touched or reported on: the editor is mounted and nothing is in flight. */
+  const gateOpen = (): boolean => !disposed && !inFlight()
+
+  /** Whether `state` is a landed load of the list `slug` names that has not been re-asked. */
+  const isOnScreen = (state: State, slug: string | null): boolean =>
+    state.load.slug === slug && state.load !== reasked
+
+  /**
+   * The raw door: the session as the last write left it, whatever the source
+   * is doing; null before a first value. For the save's continuation, and
+   * for {@link update} and {@link reload} once they have checked that nothing
+   * is in flight.
+   *
+   * The save's continuation calls it without that check. Its answer can run
+   * during a switch's flight, with nothing in flight, or during a same-slug
+   * re-read of another list the user switched to (save on A, switch to B,
+   * discard B in place: A's answer arrives while B is re-read). An identity
+   * write during a re-read holds the frame it is made in; the continuation's
+   * frames are safe only because they write nothing else then (the settle of
+   * A's answer is stale and returns). Re-check this when the save becomes an
+   * action.
+   */
+  const peek = (): State | null => {
+    let seen = null as State | null
+    setSession((prev) => {
+      // `undefined` before a first value.
+      seen = prev ?? null
+      return prev
+    })
+    return seen
+  }
+
+  /**
+   * The gated door, for gestures. Runs `fn` on the session as the last write
+   * left it and publishes what it returns (outside the setter, so a callback
+   * that throws leaves no half-made write). Runs nothing and touches nothing
+   * when the editor is disposed, when the source is in flight, or when the
+   * state is not the selected list's landed load. Returns whether `fn` ran.
+   */
+  const update = (fn: (prev: State) => State): boolean => {
+    if (transacting) throw insideTransaction('update')
+    if (!gateOpen()) return false
+    const prev = peek()
+    if (prev === null || !isOnScreen(prev, selected())) return false
+    const next = fn(prev)
+    if (next !== prev) {
+      setSession(() => next)
+      config.remember?.(next.load.slug, next.log.changes, liveChangesOf(next, ops))
+    }
+    return true
   }
 
   /**
    * Run one gesture against the session as the last write left it, and publish
-   * what it did in one write. Nothing runs while no list is loaded or the
-   * loaded list is not the selected one. A transaction runs to its end before
-   * the next one starts.
+   * what it did in one write. Nothing runs while no list is loaded, the loaded
+   * list is not the selected one or a load is out. A transaction runs to its
+   * end before the next one starts.
    */
-  const transact: Transact<TData, TCardEntry> = (fn, options) => {
+  const transact: Transact<TData, TCardEntry> = <R>(
+    fn: (tx: EditTransaction<TData, TCardEntry>) => R,
+    options?: TransactOptions<R>,
+  ): TransactResult<R> => {
     if (transacting) throw insideTransaction('transact')
-    const prev = session()
-    if (prev === null || !editsLoaded()) return NOT_RUN
-    transacting = true
-    let run
-    try {
-      run = runTransaction(prev, ops, fn, options)
-    } finally {
-      transacting = false
-    }
-    const published = run.next !== prev
-    if (published) publish(run.next)
+    let run = undefined as TransactionRun<TData, TCardEntry, R> | undefined
+    let published = false
+    const ran = update((prev) => {
+      transacting = true
+      let done: TransactionRun<TData, TCardEntry, R>
+      try {
+        done = runTransaction(prev, ops, fn, options)
+      } finally {
+        transacting = false
+      }
+      run = done
+      published = done.next !== prev
+      return done.next
+    })
+    if (!ran || run === undefined) return NOT_RUN
     return { kind: 'ran', result: run.result, published }
   }
+
+  /**
+   * The session as the last write left it, for a handler that changes nothing.
+   * Throws inside a transaction callback, which reads its `tx` instead.
+   */
+  const read = <R>(fn: (state: State, modelOps: EditorModelOps<TData>) => R): R | undefined => {
+    if (transacting) throw insideTransaction('read')
+    let out = undefined as R | undefined
+    const ran = update((prev) => {
+      out = fn(prev, ops)
+      return prev
+    })
+    return ran ? out : undefined
+  }
+
+  const isLoaded = (): boolean => read(() => true) === true
 
   /** See `UseEditorResult.refusesLineWithoutId`. */
   const refusesLineWithoutId = (cardIds: readonly number[]): boolean => {
     if (cardIds.length > 0) return false
-    statusActions.setError(statusMessage('ui.editor.lineHasNoId'))
+    raise(statusMessage('ui.editor.lineHasNoId'))
     return true
   }
 
@@ -215,7 +349,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (refusesLineWithoutId(cardId === undefined ? [] : [cardId])) return NOT_RUN
     const run = transact(fn)
     if (run.kind === 'ran' && isLineRefusal(run.result)) {
-      statusActions.setError(statusMessage('ui.editor.cardChanged'))
+      raise(statusMessage('ui.editor.cardChanged'))
     }
     return run
   }
@@ -223,25 +357,69 @@ export function useEditor<TData, TCardEntry = unknown>(
   /**
    * A transaction bound to the list as it stands now ({@link TransactBinding}).
    * At call time it runs nothing, and says so in the error status, when the
-   * session holds another load, the selected list is not the loaded one, or a
-   * landed save has renumbered a line since (an id it holds may name another
-   * line now). Bound while no list is loaded, it is inert and says nothing.
+   * session holds another load, the selected list is not the loaded one, a
+   * load is out, or a landed save has renumbered a line since (an id it holds
+   * may name another line now). Null while no list is on screen: the caller
+   * opens nothing.
    */
-  const boundTransact = (): Transact<TData, TCardEntry> => {
-    const at = editsLoaded() ? session() : null
-    if (at === null) return () => NOT_RUN
-    const binding = bindingOf(at)
+  const boundTransact = (): Transact<TData, TCardEntry> | null => {
+    // Taken once, when bound: what the call is checked against.
+    const initialBinding = read((state) => bindingOf(state))
+    if (initialBinding === undefined) return null
     return (fn, options) => {
-      const now = session()
-      if (now === null || !bindingIsCurrent(binding, now) || !editsLoaded()) {
+      if (read((state) => bindingIsCurrent(initialBinding, state)) !== true) {
         // A fresh message each time: the toast is keyed on the value, so a
         // second refusal shows again.
-        statusActions.setError(statusMessage('ui.editor.listChangedWhileOpen'))
+        raise(statusMessage('ui.editor.listChangedWhileOpen'))
         return NOT_RUN
       }
       return transact(fn, options)
     }
   }
+
+  // ── The selector's items ─────────────────────────────────────────────
+  // Asked once per editor mount, re-asked only by its own Try again. Never
+  // rejects, so a handler or a reader inside the content never throws on it.
+  const listLoad = createMemo(
+    (): SelectorList | Promise<SelectorList> => {
+      const asked = config.fetchList()
+      return asked instanceof Promise
+        ? asked.then(
+            (items): SelectorList => ({ kind: 'loaded', items }),
+            (error: unknown): SelectorList => ({ kind: 'failed', failure: { error } }),
+          )
+        : { kind: 'loaded', items: asked }
+    },
+    { loadingValue: NO_LIST },
+  )
+  const list = (): readonly ListItem[] => {
+    const load = listLoad()
+    return load.kind === 'loaded' ? load.items : NO_ITEMS
+  }
+  const listFailure = (): SelectorFailure | null => {
+    const load = listLoad()
+    return load.kind === 'failed' ? load.failure : null
+  }
+  const listRetrying = (): boolean => isPending(() => listLoad())
+  const retryList = createRetry(listLoad)
+
+  // ── For rendering, under the editor's boundary ──────────────────────
+
+  // The load whose content is on screen: null from the frame a switch or a
+  // re-read starts until its load lands.
+  const shown = createMemo((): LoadMarker | null => {
+    const state = session()
+    return state !== null && state.load.slug === selected() && !inFlight() ? state.load : null
+  })
+  const hasContent = (): boolean => shown() !== null
+
+  // What the load itself reported: sidecar trouble the load route found
+  // (unreadable file, entries for cards the list no longer holds), already
+  // rendered server-side. A fresh message per load, so it shows once per load.
+  const loadWarning = createMemo((): EditorStatusMessage | null => {
+    const warnings = source()?.categoryWarnings ?? []
+    return warnings.length > 0 ? statusText(warnings.join(' ')) : null
+  })
 
   // The list's identity for what was opened on it: the load and its
   // renumberings while the loaded list is the selected one, null otherwise;
@@ -249,77 +427,12 @@ export function useEditor<TData, TCardEntry = unknown>(
   const listEpoch = createMemo(
     (): TransactBinding | null => {
       const state = session()
-      return state !== null && state.load.slug === slug() ? bindingOf(state) : null
+      return state !== null && state.load.slug === selected() ? bindingOf(state) : null
     },
     {
       equals: (a, b) =>
         a === b ||
         (a !== null && b !== null && a.load === b.load && a.renumberings === b.renumberings),
-    },
-  )
-
-  /**
-   * The session as the last write left it, for a handler that changes nothing.
-   * Throws inside a transaction callback, which reads its `tx` instead.
-   */
-  const read = <R>(
-    fn: (state: EditorState<TData, TCardEntry>, modelOps: EditorModelOps<TData>) => R,
-  ): R | undefined => {
-    if (transacting) throw insideTransaction('read')
-    const state = session()
-    return state !== null && editsLoaded() ? fn(state, ops) : undefined
-  }
-
-  // Fetch list on mount
-  onSettled(() => {
-    config
-      .fetchList()
-      .then((response: unknown) => {
-        const items = config.extractListItems(response)
-        if (items) setList(items)
-        // A deep-linked selection; the data-fetch effect below then loads it.
-        if (initialSlug) setSlug(initialSlug)
-      })
-      .catch(() =>
-        statusActions.setError(statusMessage('ui.editor.loadListFailed', { listType: listType() })),
-      )
-  })
-
-  // Fetch data when slug changes
-  createEffect(
-    () => [slug(), refreshKey()] as const,
-    ([s]) => {
-      if (!s) return
-      const controller = new AbortController()
-      statusActions.loadStart()
-
-      config
-        .fetchData(s, controller.signal)
-        .then((response: unknown) => {
-          if (controller.signal.aborted) return
-          const result = config.processLoadResponse(response)
-          if (result) {
-            const load: ListLoad<TData> = { slug: s, ...result }
-            publish(createEditorState<TData, TCardEntry>(load, ops))
-            config.loadCardData(response)
-            statusActions.loadSuccess()
-            // Sidecar trouble the load route reported (unreadable file, entries
-            // for cards the list no longer holds), already rendered server-side.
-            // Shown once per load, or the editor would edit a categories record
-            // the server could not fully read with no sign of it.
-            if (load.categoryWarnings.length > 0) {
-              statusActions.setError(statusText(load.categoryWarnings.join(' ')))
-            }
-          } else {
-            statusActions.loadError(statusMessage('ui.editor.loadFailed', { listType: listType() }))
-          }
-        })
-        .catch((err: unknown) => {
-          if (err instanceof Error && err.name === 'AbortError') return
-          statusActions.loadError(statusMessage('ui.editor.loadFailed', { listType: listType() }))
-        })
-
-      return () => controller.abort()
     },
   )
 
@@ -333,8 +446,6 @@ export function useEditor<TData, TCardEntry = unknown>(
   const contentHash = (): string => session()?.contentHash ?? ''
   const sessionChanges = (): readonly ChangeEvent[] => session()?.log.changes ?? NO_CHANGES
 
-  // For rendering. A handler reads the latest session instead (`dirtyNow`):
-  // a memo answers from before a write the handler just made.
   const liveChanges = createMemo(
     (): readonly ChangeEvent[] => {
       const state = session()
@@ -344,12 +455,14 @@ export function useEditor<TData, TCardEntry = unknown>(
   )
   const changeCount = createMemo(() => liveChanges().length)
   const canUndo = createMemo(() => (session()?.log.undoStack.length ?? 0) > 0)
+  // The model's flag: one per list, so another list switched to while a save
+  // is out is not shown as saving.
+  const saving = createMemo(() => session()?.saving ?? false)
 
-  /** Whether the latest session has pending changes: what the navigation guard asks. */
-  const dirtyNow = (): boolean => {
-    const state = session()
-    return state !== null && isDirty(state, ops)
-  }
+  // ── Navigation, the selector, discard and undo (handlers) ──────────
+
+  /** Whether the list on screen has pending changes: what the navigation guard asks. */
+  const dirty = (): boolean => read(isDirty) ?? false
 
   /**
    * Route a navigation through the discard guard. With unsaved changes the
@@ -358,11 +471,11 @@ export function useEditor<TData, TCardEntry = unknown>(
    * otherwise it runs immediately. Returns true when it ran synchronously.
    */
   const guardedNavigate = (proceed: () => void, onCancel?: () => void): boolean => {
-    if (dirtyNow()) {
+    if (dirty()) {
       // A second attempt (e.g. Back pressed twice before answering) supersedes
       // the first, which still has to undo whatever it did to get here.
-      pendingNav()?.cancel?.()
-      setPendingNav({ run: proceed, cancel: onCancel })
+      pendingNav?.cancel?.()
+      pendingNav = { run: proceed, cancel: onCancel }
       dialogs.openDiscard()
       return false
     }
@@ -375,28 +488,93 @@ export function useEditor<TData, TCardEntry = unknown>(
   onCleanup(
     navigationGuard.register({
       attempt: (proceed, onCancel) => void guardedNavigate(proceed, onCancel),
-      isDirty: dirtyNow,
+      isDirty: dirty,
     }),
   )
 
-  const handleSelect = (e: Event) => {
-    const target = e.currentTarget as HTMLSelectElement
+  const handleSelect = (event: Event): void => {
+    const target = event.currentTarget as HTMLSelectElement
     const value = target.value || null
-    if (value === slug()) return
-    // The bound `value` only re-asserts when `slug` actually changes, so revert
-    // the visible selection by hand when the switch is deferred for confirmation.
-    if (!guardedNavigate(() => setSlug(value))) {
-      target.value = slug() ?? ''
-    }
+    const current = selected()
+    if (value === current) return
+    // The bound `value` only re-asserts when the slug actually changes, so
+    // revert the visible selection by hand when the switch is deferred for
+    // confirmation.
+    if (!guardedNavigate(() => selection.select?.(value))) target.value = current ?? ''
   }
 
-  const handleCancelDiscard = () => {
-    const pending = pendingNav()
-    setPendingNav(null)
+  const handleCancelDiscard = (): void => {
+    const nav = pendingNav
+    pendingNav = null
     dialogs.closeDiscard()
     // Let the caller undo whatever it did to start the navigation (the admin
     // router restores the URL a refused Back/Forward already changed).
-    pending?.cancel?.()
+    nav?.cancel?.()
+  }
+
+  /** What a gesture that resets the list clears. */
+  const clearStatus = (): void => {
+    setError(null)
+    setSaveStatus(null)
+  }
+
+  /**
+   * Re-read the selected list from disk: what a discard in place and an owed
+   * reload do. Leaves the status slots alone. The handler's last step: the
+   * re-read starts once the frame's writes have landed, and reads as pending
+   * (`affects`) until the load does.
+   */
+  const reload = (): void => {
+    // Never during a flight: `peek` would be an identity write of the session
+    // while it is re-read, which holds the frame until the load lands.
+    if (!gateOpen()) return
+    reasked = peek()?.load ?? null
+    onFlush(() => {
+      affects(source)
+      void reloaded(source)
+    })
+  }
+
+  const handleDiscard = (): void => {
+    const nav = pendingNav
+    // An in-place discard while a save is out would reload under the request,
+    // and its answer would land on the pre-save list: refused. So is one with
+    // nothing on screen (a load or a re-read out): there is nothing to discard
+    // in place. A discard to leave goes ahead.
+    const saving = read((state) => state.saving)
+    if (nav === null && saving !== false) {
+      dialogs.closeDiscard()
+      return
+    }
+    pendingNav = null
+    // Through `transact`, so the session memory hears that the list has no
+    // edits before the reload re-derives it.
+    void transact((tx) => tx.discard())
+    dialogs.closeDiscard()
+    if (nav) {
+      // Discarding to leave: the deferred navigation's load replaces the session.
+      nav.run()
+    } else {
+      // Discarding in place: reload the current selection from disk.
+      clearStatus()
+      reload()
+    }
+  }
+
+  const handleUndo = (): void => {
+    // Not while a save is in flight: it is sending these changes, and the
+    // staged art its flush is about to write. The model refuses it too.
+    if (read((state) => state.saving) !== false) return
+    // An undo can empty the pending list a renumbering save left owing a
+    // re-read.
+    const run = transact((tx) => {
+      tx.undo()
+      return reloadDue(tx.state, tx.ops)
+    })
+    if (run.kind === 'ran' && run.result) {
+      clearStatus()
+      reload()
+    }
   }
 
   const handleToggleFoil = (cardName: string, cardId: number | undefined) => {
@@ -417,9 +595,8 @@ export function useEditor<TData, TCardEntry = unknown>(
     const printing: CardPrintingOptions = options
       ? { ...options, set: options.set?.toLowerCase() }
       : {}
-    // The search dialog opens from a keyboard shortcut even while another list
-    // is loading: `transact` refuses an add then, which would land on the
-    // previous list's data.
+    // `transact` refuses an add while another list is loading, which would
+    // land on the previous list's data.
     const run = transact((tx) =>
       addCopies(tx, {
         cardName,
@@ -431,7 +608,12 @@ export function useEditor<TData, TCardEntry = unknown>(
         copies: clampQuantity(quantity, 1, MAX_ADD_COPIES),
       }),
     )
-    if (run.kind === 'not-run' || run.result.copies.length === 0) return
+    if (run.kind === 'not-run') {
+      // A search dialog left open across a reload: the add is refused, and says so.
+      if (!disposed && selected() !== null) raise(statusMessage('ui.editor.listChangedWhileOpen'))
+      return
+    }
+    if (run.result.copies.length === 0) return
     config.addCardData(cardName, scryfallCard, allPrintings)
     // A price hook failure doesn't block adding the card.
     void Promise.resolve(config.onCardAdded?.(cardName, scryfallCard)).catch(() => {})
@@ -443,10 +625,16 @@ export function useEditor<TData, TCardEntry = unknown>(
 
   const startChangePrinting = (target: CardContextInfo) => {
     if (!config.applyChangePrinting) return
+    const bound = boundTransact()
+    if (bound === null) return
     // A running bulk queue is kept behind the menu flow (`startPrintingFlow`),
     // so it keeps the binding it started with.
-    if (printingFlow().queue.length === 0) printingTransact = boundTransact()
-    setPrintingFlow((prev) => startPrintingFlow(prev, target))
+    let bindAfresh = false
+    setPrintingFlow((prev) => {
+      bindAfresh = prev.queue.length === 0
+      return startPrintingFlow(prev, target)
+    })
+    if (bindAfresh) printingTransact = bound
   }
 
   const confirmChangePrintingCount = (count: number) => {
@@ -454,19 +642,20 @@ export function useEditor<TData, TCardEntry = unknown>(
   }
 
   /** Begin a sequential change-printing run over many targets (bulk multi-select). */
-  const startBulkChangePrinting = (selected: CardContextInfo[]) => {
+  const startBulkChangePrinting = (targets: CardContextInfo[]) => {
     // A tile without an id is not edited: it gets no turn in the run.
-    const targets = selected.filter((target) => target.cardIds.length > 0)
-    if (!config.applyChangePrinting || targets.length === 0) return
-    printingTransact = boundTransact()
-    setPrintingFlow((prev) => startBulkPrintingFlow(prev, targets))
+    const runTargets = targets.filter((target) => target.cardIds.length > 0)
+    if (!config.applyChangePrinting || runTargets.length === 0) return
+    const bound = boundTransact()
+    if (bound === null) return
+    printingTransact = bound
+    setPrintingFlow((prev) => startBulkPrintingFlow(prev, runTargets))
   }
 
   // The flow's binding goes with it: a flow that is over answers nothing.
   const advanceFlow = (): void => {
-    const next = advancePrintingFlow(printingFlow())
+    const next = setPrintingFlow((prev) => advancePrintingFlow(prev))
     if (next.flow === null) printingTransact = null
-    setPrintingFlow(next)
   }
 
   // Close the flow; while a bulk run is active this opens the next queued card's.
@@ -505,22 +694,22 @@ export function useEditor<TData, TCardEntry = unknown>(
         // its rendered card would not.
         config.addCardData(flow.target.cardName, scryfallCard, allPrintings)
       } else {
-        statusActions.setError(statusMessage('ui.editor.printingChangeNotApplied'))
+        raise(statusMessage('ui.editor.printingChangeNotApplied'))
       }
     }
     advanceFlow()
   }
 
+  // ── Sections and categories ──────────────────────────────────────────
   // Sections live in the data for decks (`sectionsOf`) and in a separate order
-  // for flat lists, replayed against the section changes. Handlers read the
-  // `…Now` functions over the latest-valued session (a memo would answer from
-  // before a write they just made, until the flush), and rendering reads the
-  // memos.
-  const sectionOrderNow = (): readonly string[] => {
-    const state = session()
-    return state === null ? [] : sectionOrderOf(state, ops)
-  }
-  const sectionOrder = createMemo((): string[] => [...sectionOrderNow()], { equals: sameItems })
+  // for flat lists, replayed against the section changes.
+  const sectionOrder = createMemo(
+    (): string[] => {
+      const state = session()
+      return state === null ? [] : [...sectionOrderOf(state, ops)]
+    },
+    { equals: sameItems },
+  )
 
   const sectionInfo = createMemo<SectionInfo[]>(
     () => {
@@ -538,6 +727,17 @@ export function useEditor<TData, TCardEntry = unknown>(
     (): CardCategoriesRecord => {
       const state = session()
       return state === null ? emptyCardCategoriesRecord() : liveCategoriesOf(state, ops)
+    },
+    { equals: sameCategoriesRecord },
+  )
+
+  // The vocabulary the rename gesture validates against: every card's
+  // categories, a gone card's included. Read by the rename prompt's validator,
+  // which runs inside the dialog's memo.
+  const replayedCategories = createMemo(
+    (): CardCategoriesRecord => {
+      const state = session()
+      return state === null ? emptyCardCategoriesRecord() : replayedCategoriesOf(state)
     },
     { equals: sameCategoriesRecord },
   )
@@ -572,12 +772,13 @@ export function useEditor<TData, TCardEntry = unknown>(
     void transact((tx) => moveCardsToSection(tx, targets, section))
   }
 
-  const [textPrompt, setTextPrompt] = createLatestSignal<TextPromptState | null>(null)
+  const [textPrompt, setTextPrompt] = createSignal<TextPromptState | null>(null)
   const closeTextPrompt = () => setTextPrompt(null)
 
-  // Validation shared by the new-section and rename prompts, worded for the dialog.
+  // Validation shared by the new-section and rename prompts, worded for the
+  // dialog. It runs inside the dialog's memo, so it reads the memo.
   const sectionNameMessage = (value: string, allowExisting?: string): string | null => {
-    const error = sectionNameError(sectionOrderNow(), value, allowExisting)
+    const error = sectionNameError(sectionOrder(), value, allowExisting)
     if (error === null) return null
     return error.kind === 'required'
       ? t('ui.editor.sectionNameRequired')
@@ -586,8 +787,14 @@ export function useEditor<TData, TCardEntry = unknown>(
 
   const promptNewSectionForCards = (
     targets: CardContextInfo[],
-    bound: Transact<TData, TCardEntry> = boundTransact(),
+    transact?: Transact<TData, TCardEntry>,
   ) => {
+    const bound = transact ?? boundTransact()
+    if (bound === null) return
+    // Opened from another prompt's answer: not over a list re-read or replaced
+    // since that prompt opened (the binding says so itself, and publishes
+    // nothing for a no-op).
+    if (transact !== undefined && transact(() => true).kind === 'not-run') return
     setTextPrompt({
       title: t('ui.editor.moveToNewSection'),
       label: t('ui.editor.newSectionName'),
@@ -603,6 +810,7 @@ export function useEditor<TData, TCardEntry = unknown>(
 
   const promptRenameSection = (oldName: string) => {
     const bound = boundTransact()
+    if (bound === null) return
     setTextPrompt({
       title: t('ui.editor.renameSection'),
       label: t('ui.editor.sectionName'),
@@ -618,19 +826,15 @@ export function useEditor<TData, TCardEntry = unknown>(
 
   const promptRenameCategory = (oldName: CardCategory) => {
     const bound = boundTransact()
+    if (bound === null) return
     setTextPrompt({
       title: t('ui.editor.renameCategory'),
       label: t('ui.editor.categoriesLabel'),
       initialValue: oldName,
       confirmLabel: t('ui.editor.rename'),
       placeholder: t('ui.editor.newCategoryName'),
-      // The vocabulary the rename gesture validates against: every card's
-      // categories, a gone card's included.
-      validate: (v) => {
-        const state = session()
-        const record = state === null ? emptyCardCategoriesRecord() : replayedCategoriesOf(state)
-        return categoryRenameError(categoryManagerOrder(record), v.trim(), oldName)
-      },
+      validate: (v) =>
+        categoryRenameError(categoryManagerOrder(replayedCategories()), v.trim(), oldName),
       onConfirm: (v) => {
         void bound((tx) => renameCategory(tx, oldName, v.trim()))
         closeTextPrompt()
@@ -638,23 +842,15 @@ export function useEditor<TData, TCardEntry = unknown>(
     })
   }
 
-  /** Re-read the list from disk: what a discard in place and an owed reload do. */
-  const reload = (): void => {
-    setRefreshKey((key) => key + 1)
-  }
+  // ── Save ─────────────────────────────────────────────────────────────
 
-  const handleUndo = () => {
-    // Not while a save is in flight: it is sending these changes, and the
-    // staged art its flush is about to write. The model refuses it too.
-    if (status.saving) return
-    // An undo can empty the pending list a renumbering save left owing a
-    // re-read.
-    const run = transact((tx) => {
-      tx.undo()
-      return reloadDue(tx.state, tx.ops)
-    })
-    if (run.kind === 'ran' && run.result) reload()
-  }
+  /**
+   * Whether a save's answer for `state` is reported: the editor is mounted,
+   * nothing is loading, and the state is the selected list's landed load. A
+   * save that answers after the list was switched (or while the next list is
+   * still loading) shows neither its success nor its failure.
+   */
+  const reportsFor = (state: State): boolean => gateOpen() && isOnScreen(state, selected())
 
   /**
    * Save the pending changes: begin (what to send, frozen until the answer),
@@ -664,23 +860,24 @@ export function useEditor<TData, TCardEntry = unknown>(
    */
   const handleSave = async (): Promise<void> => {
     const commit = config.commit
-    const prev = session()
-    if (!commit || prev === null || !editsLoaded()) return
-    const begun = beginSave(prev, ops)
-    const outcome = begun.outcome
-    if (outcome.kind === 'saving') return
-    if (outcome.kind === 'nothing-to-save') {
-      if (begun.state !== prev) publish(begun.state)
-      if (outcome.refused.length > 0) {
-        statusActions.setError(
-          statusMessage('ui.editor.saveDroppedRefused', { count: outcome.refused.length }),
-        )
+    if (!commit) return
+    let begun = undefined as BeginSaveOutcome<TData> | undefined
+    const ran = update((prev) => {
+      const step = beginSave(prev, ops)
+      begun = step.outcome
+      return step.state
+    })
+    if (!ran || begun === undefined || begun.kind === 'saving') return
+    if (begun.kind === 'nothing-to-save') {
+      if (begun.refused.length > 0) {
+        raise(statusMessage('ui.editor.saveDroppedRefused', { count: begun.refused.length }))
       }
       return
     }
-    const { ticket } = outcome
-    if (begun.state !== prev) publish(begun.state)
-    statusActions.saveStart()
+    const { ticket } = begun
+    // A new attempt invalidates the last one's messages, including one raised
+    // after a save landed (a failed custom-art write).
+    clearStatus()
     let result: CommitResult
     try {
       result = await commit({
@@ -696,13 +893,12 @@ export function useEditor<TData, TCardEntry = unknown>(
       await finishSave(ticket, result)
     } catch {
       // Planning the art flush or settling the answer threw: the save is
-      // given up, so neither saving flag outlives it.
-      const latest = session()
+      // given up, so the saving flag does not outlive it.
+      const latest = peek()
       if (latest !== null && latest.load === ticket.load) {
-        publish(abandonSave(latest, ticket))
-        statusActions.saveError(REQUEST_FAILED_MESSAGE)
-      } else {
-        statusActions.saveAbandoned()
+        const abandoned = abandonSave(latest, ticket)
+        setSession(() => abandoned)
+        if (reportsFor(abandoned)) setError(REQUEST_FAILED_MESSAGE)
       }
     }
   }
@@ -719,7 +915,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (result.kind === 'saved' && flushArt) {
       // The staged art as it stands now, art staged while the request was out
       // included; nothing when the list was replaced meanwhile.
-      const current = session()
+      const current = peek()
       const plan =
         current !== null && current.load === ticket.load
           ? planSaveArtFlush(current, ops, ticket, result.effects)
@@ -736,39 +932,40 @@ export function useEditor<TData, TCardEntry = unknown>(
     }
 
     // The session as the requests left it: settled against the latest write.
-    const latest = session()
+    const latest = peek()
     const settled = latest === null ? null : settleSave(latest, ops, ticket, result, flush)
-    if (settled !== null && settled.state !== latest) publish(settled.state)
+    if (settled !== null && settled.state !== latest) setSession(() => settled.state)
     // A list switch or reload during the request: the answer belongs to a
     // list no longer on screen, which shows neither its success nor its failure.
-    if (settled === null || settled.outcome.kind === 'stale') {
-      statusActions.saveAbandoned()
-      return
-    }
+    if (settled === null || settled.outcome.kind === 'stale' || !reportsFor(settled.state)) return
     if (result.kind === 'failed') {
       // One error slot: the save's own failure is what it shows. The changes
       // refused at begin were dropped by the settle all the same.
-      statusActions.saveError(result.message)
+      setError(result.message)
       return
     }
-    statusActions.saveSuccess(savedStatus(result))
+    setSaveStatus(savedStatus(result))
     if (settled.outcome.kind !== 'saved') return
     // What the model dropped: the changes refused at begin, and those the
     // replay over the saved file refused.
     const dropped = settled.outcome.droppedRefused + settled.outcome.refused.length
-    if (artFailure !== null) statusActions.setError(artFailure)
+    if (artFailure !== null) raise(artFailure)
     else if (dropped > 0) {
-      statusActions.setError(statusMessage('ui.editor.saveDroppedRefused', { count: dropped }))
+      raise(statusMessage('ui.editor.saveDroppedRefused', { count: dropped }))
     }
     // The server renumbered a line and nothing is pending: re-reading the list
-    // is the whole fix for the number the editor's copy still holds — while
-    // the list it settled is still the one selected.
-    if (settled.outcome.needsReload && editsLoaded()) reload()
+    // is the whole fix for the number the editor's copy still holds. The
+    // save's messages stay on screen through it.
+    if (settled.outcome.needsReload) reload()
   }
 
   const importChanges = (imported: readonly ChangeEvent[]): ImportResult => {
     const run = transact((tx) => tx.importChanges(imported))
-    if (run.kind === 'not-run') return { kind: 'imported', loaded: 0, conflicts: [] }
+    if (run.kind === 'not-run') {
+      // The dialog answered after the list it was opened on left the screen.
+      if (!disposed && selected() !== null) raise(statusMessage('ui.editor.listChangedWhileOpen'))
+      return { kind: 'imported', loaded: 0, conflicts: [] }
+    }
     const outcome = run.result
     // The model refuses an import while a save of this list is out.
     if (outcome.kind === 'refused') return { kind: 'saving' }
@@ -785,17 +982,6 @@ export function useEditor<TData, TCardEntry = unknown>(
       loaded: outcome.loaded - outcome.dormant,
       conflicts: outcome.conflicts,
     }
-  }
-
-  /**
-   * Restore a change list verbatim, without re-targeting. Unlike {@link importChanges}
-   * (which re-aims an externally-authored file at the current IDs, allocating fresh
-   * IDs for adds), this resumes an in-memory edit session captured from the *same*
-   * baseline this editor just loaded, so every card ID — including the increments
-   * behind "add a copy" — is preserved exactly rather than split into new entries.
-   */
-  const restoreChanges = (restored: readonly ChangeEvent[]): void => {
-    void transact((tx) => tx.restore(restored))
   }
 
   /**
@@ -819,45 +1005,27 @@ export function useEditor<TData, TCardEntry = unknown>(
     return art === null ? NO_ART : artDisplay(art)
   })
 
-  const handleDiscard = () => {
-    const pending = pendingNav()
-    const prev = session()
-    // An in-place discard while a save is out would reload under the request,
-    // and its answer would land on the pre-save list: refused. A discard to
-    // leave goes ahead.
-    if (pending === null && prev?.saving === true) {
-      dialogs.closeDiscard()
-      return
-    }
-    // Not through `transact`: a discard confirmed for a navigation away from a
-    // list whose successor failed to load still drops the edits on screen.
-    if (prev !== null) {
-      const next = discard(prev, ops)
-      if (next !== prev) publish(next)
-    }
-    dialogs.closeDiscard()
-    if (pending) {
-      // Discarding to leave: drop changes and run the deferred navigation. The
-      // target load replaces the session, so no local refresh is needed.
-      setPendingNav(null)
-      pending.run()
-    } else {
-      // Discarding in place: reload the current selection from disk.
-      reload()
-    }
-  }
-
   return {
-    slug,
+    slug: selected,
     list,
-    showSelector: config.showSelector ?? true,
+    listFailure,
+    listRetrying,
+    retryList: () => void retryList(),
+    showSelector: selection.select !== undefined,
     data,
     contentHash,
     listLabels,
     adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) =>
       void transact((tx) => tx.adoptMetadata(adoption, setsLabels)),
     currency,
-    isDataReady,
+    shown,
+    hasContent,
+    isLoaded,
+    saving,
+    error,
+    saveStatus,
+    loadWarning,
+    raise,
 
     transact,
     transactCard,
@@ -871,8 +1039,6 @@ export function useEditor<TData, TCardEntry = unknown>(
     changeCount,
     canUndo,
 
-    status,
-    statusActions,
     dialogs,
 
     changePrinting,
@@ -892,7 +1058,8 @@ export function useEditor<TData, TCardEntry = unknown>(
     handleSave,
     handleDiscard,
     importChanges,
-    restoreChanges,
+    importableCount: (changes) =>
+      read((state, modelOps) => importableCountOf(state, modelOps, changes)) ?? 0,
 
     sectionOrder,
     categoriesRecord,
@@ -903,7 +1070,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     handleAddSection,
     handleRemoveSection,
     handleMoveCardsToSection,
-    moveTargets: () => config.moveTargets?.(slug()) ?? [],
+    moveTargets: () => config.moveTargets?.(selected()) ?? [],
     swapSources: () => config.swapSources,
 
     textPrompt,

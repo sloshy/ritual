@@ -1,8 +1,11 @@
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor } from '../helpers/editor-nav'
+import { hash, openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { apiMessage } from '../../../src/api/result'
+import type { ListSaveResponse } from '../../../src/admin/api/list-save'
 
 /** Synthetic Lightning Bolt printing shared across the mocked decks. */
 const BOLT = makeMockScryfallCard({
@@ -157,7 +160,7 @@ test.describe('Editor — discard guard on navigation', () => {
     // the prompt was open — the URL is only written once the discard is accepted.
     await dialog.locator('button', { hasText: 'Cancel' }).click()
     await expect(page.locator('.section-heading')).toContainText('Edit Lists')
-    expect(await page.evaluate(() => window.location.hash)).toBe('#/edit/deck/deck-a')
+    expect(await hash(page)).toBe('#/edit/deck/deck-a')
 
     // Confirm leaves for the dashboard.
     await page.locator('.admin-nav-item:has-text("Dashboard")').click()
@@ -182,6 +185,71 @@ test.describe('Editor — discard guard on navigation', () => {
     await logout.click()
     await page.locator(DISCARD_DIALOG).locator('.btn-danger').click()
     await expect(page.locator('.admin-nav-item')).toHaveCount(0)
+  })
+
+  test('the add shortcut does nothing while the list is re-read', async ({ page }) => {
+    await makeChange(page)
+    const reload = await holdRoute(page, '**/api/deck/deck-a', { method: 'GET' })
+    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
+    await page.locator(DISCARD_DIALOG).locator('.btn-danger', { hasText: 'Yes, discard' }).click()
+    await reload.arrived
+
+    await expect(page.locator('p.text-muted', { hasText: 'Loading deck...' })).toBeVisible()
+    await expect(page.locator(DISCARD_DIALOG)).toHaveCount(0)
+    await page.keyboard.press('Control+Enter')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+    reload.release()
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    // The press made during the re-read opened nothing, now that the
+    // dialogs are back in the document either.
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    await page.keyboard.press('Control+Enter')
+    await expect(page.locator('.search-modal input[type="text"]')).toBeVisible()
+  })
+
+  test('a discard confirmed while a renumbering save is re-reading the list does nothing', async ({
+    page,
+  }) => {
+    // The save answers by renumbering Lightning Bolt's line, so the editor
+    // re-reads the deck once it has settled.
+    await fulfillJson(page, '**/api/deck/deck-a/save', (): ListSaveResponse => ({
+      success: true,
+      ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
+      contentHash: 'hash-saved',
+      droppedNotes: [],
+      effects: [
+        { action: 'updated', cardId: 9, previousCardId: 1, name: 'Lightning Bolt', quantity: 2 },
+      ],
+    }))
+    const save = await holdRoute(page, '**/api/deck/deck-a/save', { method: 'POST' })
+    await makeChange(page)
+    await page.locator('.btn-save').click()
+    await save.arrived
+
+    // The Discard dialog is opened while the save is out, and left open.
+    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
+    const dialog = page.locator(DISCARD_DIALOG)
+    await expect(dialog).toBeVisible()
+
+    const reload = await holdRoute(page, '**/api/deck/deck-a', { method: 'GET' })
+    save.release()
+    await reload.arrived
+    const saved = page.locator('.toast-stack .alert-success')
+    await expect(saved).toBeVisible()
+
+    // Confirmed during the re-read: nothing to discard in place. The dialog
+    // closes at once, the save's result stays, and nothing asks again.
+    await dialog.locator('.btn-danger', { hasText: 'Yes, discard' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(saved).toBeVisible()
+    expect(reload.requests()).toBe(1)
+
+    reload.release()
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    expect(reload.requests()).toBe(1)
   })
 
   test('beforeunload is guarded only while changes are pending', async ({ page }) => {

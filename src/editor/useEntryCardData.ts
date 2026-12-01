@@ -1,4 +1,4 @@
-import { createStore, reconcile } from 'solid-js'
+import { type Accessor, createStore } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import { type AddCardToStore, indexPrintingCard, seedNameRepresentative } from './card-data-utils'
 import { putCard, putPrintingKeys } from './card-store-put'
@@ -10,18 +10,34 @@ export type EntryCardData = {
 }
 
 export type EntryCardDataActions = {
-  load: (data: EntryCardData) => void
   addCard: AddCardToStore
   setPrices: (cardName: string, representative?: ScryfallCard, printings?: ScryfallCard[]) => void
 }
 
-export function useEntryCardData(): [EntryCardData, EntryCardDataActions] {
-  // Literal, not a spread of a shared constant: the maps are mutated in place,
-  // so two stores built from one object would share their contents.
-  const [state, setState] = createStore<EntryCardData>({ cards: {}, printings: {}, symbolMap: {} })
+/**
+ * No card data. A fresh object per call: the maps are written in place, and
+ * under Solid's server build (unit tests) a derived store writes through to
+ * the object it was derived from, so two stores must never share one.
+ */
+export function emptyEntryCardData(): EntryCardData {
+  return { cards: {}, printings: {}, symbolMap: {} }
+}
+
+/**
+ * A flat list editor's card display data: derived from the load's
+ * (`source`), so each load replaces it, and written by the cards the session
+ * adds and the prices fetched for them. Pends and throws with `source`: read
+ * it under the editor's boundary, or from a handler through `editor.read`.
+ */
+export function useEntryCardData(
+  source: Accessor<EntryCardData | undefined>,
+): [EntryCardData, EntryCardDataActions] {
+  const [state, setState] = createStore<EntryCardData>(
+    () => source() ?? emptyEntryCardData(),
+    emptyEntryCardData(),
+  )
 
   const actions: EntryCardDataActions = {
-    load: (data) => setState(reconcile(data)),
     addCard: (cardName, card, printings) => {
       setState((draft) => {
         if (card) {

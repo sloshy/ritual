@@ -14,7 +14,7 @@ import {
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
 import { disableSearchDebounce } from '../helpers/search-modal'
-import { enterEditMode, openFindPrintings } from '../helpers/list-ui'
+import { enterEditMode, openFindPrintings, openHeaderUtility } from '../helpers/list-ui'
 
 /**
  * The hosted public site: when index.json carries an `apiBaseUrl`, list data is
@@ -569,6 +569,58 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.site-live-badge')).toHaveText('Offline')
     await expect(page.locator('.card-item')).toHaveCount(1)
     await expect(page.locator('main .load-failed')).toHaveCount(0)
+  })
+
+  test('the original view and a discard keep the deck the editor opened with', async ({ page }) => {
+    // The live deck holds Test Creature; the baked one, In the Trenches. Each
+    // line has its `&N`, so the editor edits it.
+    const withIds = (detail: DeckDetail): DeckDetail => ({
+      ...detail,
+      deck: {
+        ...detail.deck,
+        sections: detail.deck.sections.map((section) => ({
+          ...section,
+          cards: section.cards.map((card, index) => ({ ...card, cardId: index + 1 })),
+        })),
+      },
+    })
+    await mockRemoteSite(page)
+    await fulfillJson(page, '**/decks/hosted-deck.json', (route) =>
+      withIds(
+        route.request().url().startsWith('https://api.test')
+          ? hostedDeckDetail()
+          : deckDetail('Hosted Deck', TRENCHES),
+      ),
+    )
+    await enterEditMode(page, '#/deck/hosted-deck')
+    const creature = page.locator('.card-item', { hasText: 'Test Creature' })
+    await expect(creature).toHaveCount(1)
+    await creature.hover()
+    await creature.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // The backend dies while the editor is open: the route re-reads the baked deck.
+    await page.route('https://api.test/**', (route) => route.abort())
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.edit-banner-toggle-btn', { hasText: 'Original' }).click()
+    await expect(page.locator('.card-item', { hasText: 'Test Creature' })).toHaveCount(1)
+    await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toHaveCount(0)
+    await page.locator('.edit-banner-toggle-btn', { hasText: 'Edited' }).click()
+
+    await page.locator('.edit-banner button', { hasText: 'Discard' }).click()
+    await page.locator('.modal-shell .btn-danger').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(creature).toHaveCount(1)
+    await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toHaveCount(0)
+
+    // Out of edit mode the page shows the deck the route re-read: the baked one.
+    await openHeaderUtility(page, page.locator('.btn-edit'))
+    await page.locator('.btn-edit').click()
+    await expect(page.locator('.edit-banner')).toHaveCount(0)
+    await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toHaveCount(1)
   })
 
   test('a remote backend serves live data and shows the Live badge', async ({ page }) => {

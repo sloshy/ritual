@@ -4,11 +4,14 @@
  * proxies over the objects written into them. Prints what each read answered,
  * as JSON.
  */
-import { createMemo, createRoot, flush } from 'solid-js'
+import { createMemo, createRoot, createSignal, flush } from 'solid-js'
 import type { ScryfallCard } from '../../src/scryfall/types'
-import { useDeckCardData } from '../../src/editor/useDeckCardData'
-import { useEntryCardData } from '../../src/editor/useEntryCardData'
+import { useDeckCardData, type DeckCardData } from '../../src/editor/useDeckCardData'
+import { useEntryCardData, type EntryCardData } from '../../src/editor/useEntryCardData'
 import { makePrintingIn } from './cards'
+
+/** The card names a store's `cards` and `printings` hold. */
+type StoreNames = { cards: string[]; printings: string[] }
 
 /** What the probe read, by name. */
 export type CardStoreProbe = {
@@ -40,6 +43,23 @@ export type CardStoreProbe = {
     afterLater: { lang: string | null | undefined }
     langRuns: number
   }
+  /** The store is derived from its load: what the session adds, and what the next load does to it. */
+  derived: {
+    /** The card the session added is in the store. */
+    added: boolean
+    /** The load the store was derived from gained nothing: its card names. */
+    loadedNames: string[]
+    /** Nor did its printings: their card names. */
+    loadedPrintingNames: string[]
+    /**
+     * After a load that hands back the same `cards` and `printings` maps (the
+     * public editor's discard re-reads its baked detail): the store's card
+     * names and printing names.
+     */
+    afterSameMapsLoad: StoreNames
+    /** After a load with fresh maps: the store's card names (the session's additions are gone). */
+    afterNextLoad: string[]
+  }
 }
 
 /** A fresh copy of `card` with its USD price set: a re-fetch of the same card. */
@@ -49,16 +69,18 @@ function repriced(card: ScryfallCard, usd: string): ScryfallCard {
 
 const probe = createRoot((dispose): CardStoreProbe => {
   // A merge, and a replacement, in the deck store.
-  const [deck, deckActions] = useDeckCardData()
+  const [deckLoad, setDeckLoad] = createSignal<DeckCardData | undefined>(undefined)
+  const [deck, deckActions] = useDeckCardData(deckLoad)
   const loaded = repriced(makePrintingIn('lea', '161'), '1.00')
-  deckActions.load({
+  const firstLoad: DeckCardData = {
     cards: { 'Lightning Bolt': loaded },
     printings: { 'Lightning Bolt': [loaded] },
     lowestPriceCards: {},
     lowestPriceCardsEur: {},
     lowestPriceCardsTix: {},
     symbolMap: {},
-  })
+  }
+  setDeckLoad(firstLoad)
   flush()
   let priceRuns = 0
   let nameRuns = 0
@@ -94,14 +116,39 @@ const probe = createRoot((dispose): CardStoreProbe => {
     set: deck.cards['Lightning Bolt']?.set,
   }
 
+  // The session adds a card; the next load replaces what the store holds.
+  const opt = makePrintingIn('m10', '146')
+  deckActions.addCard('Opt', opt, [opt])
+  flush()
+  const added = deck.cards['Opt'] !== undefined
+  const loadedNames = Object.keys(firstLoad.cards)
+  const loadedPrintingNames = Object.keys(firstLoad.printings)
+  setDeckLoad({ ...firstLoad })
+  flush()
+  const afterSameMapsLoad: StoreNames = {
+    cards: Object.keys(deck.cards),
+    printings: Object.keys(deck.printings),
+  }
+  deckActions.addCard('Opt', opt, [opt])
+  flush()
+  setDeckLoad({ ...firstLoad, cards: { 'Lightning Bolt': loaded } })
+  flush()
+  const derived: CardStoreProbe['derived'] = {
+    added,
+    loadedNames,
+    loadedPrintingNames,
+    afterSameMapsLoad,
+    afterNextLoad: Object.keys(deck.cards),
+  }
+
   // One object under two keys, and two slots of one card, in the entry store.
-  const [entry, entryActions] = useEntryCardData()
   const ja = (usd: string): ScryfallCard => repriced(makePrintingIn('sta', '42', 'ja'), usd)
-  entryActions.load({
+  const [entryLoad] = createSignal<EntryCardData | undefined>({
     cards: { 'sta:42@ja': ja('1'), 'sta:42': ja('1') },
     printings: {},
     symbolMap: {},
   })
+  const [entry, entryActions] = useEntryCardData(entryLoad)
   flush()
   let langRuns = 0
   const lang = createMemo(() => {
@@ -120,13 +167,13 @@ const probe = createRoot((dispose): CardStoreProbe => {
     langRuns,
   }
 
-  const [single, singleActions] = useEntryCardData()
+  const [single, singleActions] = useEntryCardData(() => undefined)
   singleActions.addCard('Lightning Bolt', undefined, [ja('5')])
   flush()
   const oneObjectTwoKeys = single.cards['sta:42@ja'] === single.cards['sta:42']
 
   dispose()
-  return { merge, replace, oneObjectTwoKeys, twoSlots }
+  return { merge, replace, oneObjectTwoKeys, twoSlots, derived }
 })
 
 process.stdout.write(JSON.stringify(probe))

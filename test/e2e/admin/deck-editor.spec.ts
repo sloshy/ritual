@@ -1,8 +1,8 @@
 import type { ListsResponse } from '../../../src/admin/api/lists'
 import { test, expect } from '../helpers/test'
-import { type Page } from '@playwright/test'
+import { type Page, type Request } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor, selectList } from '../helpers/editor-nav'
+import { hash, openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import type { BuylistQuoteRequest, BuylistQuotesResponse } from '../../../src/buylist'
@@ -12,10 +12,14 @@ import {
   captureListSaves,
   mockBuylistApi,
   mockDeckEditorLoad,
+  mockConfigApi,
+  mockDeckIndex,
   type MockEditorDeck,
 } from '../helpers/mock-admin'
 import { disableSearchDebounce } from '../helpers/search-modal'
-import { holdRoute } from '../helpers/hold'
+import { languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
+import { holdRoute, type HeldRoute } from '../helpers/hold'
+import { failFirst } from '../helpers/fail-first'
 import { openSelectionMenu, selectTile } from '../helpers/list-ui'
 import { apiMessage } from '../../../src/api/result'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
@@ -69,6 +73,9 @@ async function openMockedDeck(page: Page, deck: MockEditorDeck): Promise<void> {
   await selectList(page, 'deck', deck.slug)
   await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
 }
+
+/** How a request ended, as Playwright reports it. */
+type RequestEnd = 'failed' | 'finished'
 
 test.describe('Deck Editor Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -384,7 +391,7 @@ test.describe('Deck Editor Page', () => {
   })
 
   test.describe('a list that fails to load', () => {
-    test('the previous list is neither shown nor saved as it', async ({ page }) => {
+    test('the failure is shown in place and Try again loads the list', async ({ page }) => {
       await mockDeckEditorLoad(page, {
         slug: 'load-a',
         name: 'Load A',
@@ -392,49 +399,138 @@ test.describe('Deck Editor Page', () => {
         printings: { 'Lightning Bolt': [BOLT_LEA] },
         extra: { contentHash: 'hash-a' },
       })
-      await fulfillJson(
-        page,
-        '**/api/decks',
-        {
-          decks: [
-            { slug: 'load-a', name: 'Load A' },
-            { slug: 'load-b', name: 'Load B' },
-          ],
-        },
-        { method: 'GET' },
-      )
-      await page.route('**/api/deck/load-b', (route) =>
-        route.fulfill({ status: 500, json: { success: false } }),
-      )
-      const savedToB = await captureDeckSaves(page, 'load-b')
-      const savedToA = await captureDeckSaves(page, 'load-a')
-      await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
-      await fulfillJson(page, '**/api/card-printings*', {
-        success: true,
-        printings: [BOLT_LEA],
-        complete: true,
+      await mockDeckEditorLoad(page, {
+        slug: 'load-b',
+        name: 'Load B',
+        cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+        printings: { 'Sol Ring': [RING_C21] },
+        extra: { contentHash: 'hash-b' },
       })
+      await mockDeckIndex(page, [
+        { slug: 'load-a', name: 'Load A' },
+        { slug: 'load-b', name: 'Load B' },
+      ])
+      const loadB = await failFirst(page, '**/api/deck/load-b')
       await gotoAdminDashboard(page)
       await openListEditor(page, 'deck')
       await selectList(page, 'deck', 'load-a')
-      await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+      await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible({
+        timeout: 15_000,
+      })
+      const openDialogs = page.locator('dialog[open]')
+      /** Press the shortcuts that open something: the reference and the add dialog. */
+      const pressOpeners = async (): Promise<void> => {
+        // Out of the list picker: `?` yields to a focused field.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        await page.keyboard.press('?')
+        await page.keyboard.press('Control+Enter')
+      }
 
-      // Deck B's load fails: deck A's cards must not stay up as deck B's.
+      // Deck B's load fails: the failure replaces deck A's cards, with Try again.
       await page.locator('#deck-select').selectOption('load-b')
+      const failed = page.locator('.load-failed')
+      await expect(failed).toContainText('Failed to load deck')
       await expect(page.locator('.card-item')).toHaveCount(0)
-
-      // The add shortcut still opens the search; the add lands nowhere.
-      await page.keyboard.press('Control+Enter')
-      const searchInput = page.locator('.search-modal input[type="text"]')
-      await expect(searchInput).toBeVisible({ timeout: 5_000 })
-      await searchInput.fill('Lightning Bolt')
-      await expect(page.locator('.search-result-item', { hasText: 'Lightning Bolt' })).toBeVisible()
-      await page.keyboard.press('Enter')
-      await page.locator('.printing-select-card', { hasText: 'LEA #161' }).click()
       await expect(page.locator('.changes-badge')).toHaveCount(0)
       await expect(page.locator('.btn-save')).toHaveCount(0)
-      expect(savedToB()).toBeNull()
-      expect(savedToA()).toBeNull()
+
+      // Nothing opens with no list on screen: neither shortcut does anything.
+      await pressOpeners()
+      await expect(openDialogs).toHaveCount(0)
+
+      // Nor while Try again's load is out.
+      const retryLoad = await holdRoute(page, '**/api/deck/load-b', { method: 'GET' })
+      await failed.getByRole('button', { name: 'Try again' }).click()
+      await retryLoad.arrived
+      await pressOpeners()
+      await expect(openDialogs).toHaveCount(0)
+
+      retryLoad.release()
+      await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+      await expect(page.locator('.load-failed')).toHaveCount(0)
+      // The dialogs are back in the document: one the presses above had opened
+      // would show now.
+      await expect(openDialogs).toHaveCount(0)
+      expect(loadB.reads()).toBe(2)
+    })
+  })
+
+  test.describe('what the edits survive', () => {
+    test('a language switch and a price-store switch keep the edits and the page', async ({
+      page,
+    }) => {
+      await offerLocales(page, ['en', PSEUDO_LOCALE])
+      await mockConfigApi(page)
+      await openMockedDeck(page, {
+        slug: 'survive-deck',
+        name: 'Survive Deck',
+        cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+        printings: { 'Sol Ring': [RING_C21] },
+      })
+      await page.locator('.card-item .edit-btn-increment').first().click()
+      await expect(page.locator('.changes-badge')).toHaveText('1')
+      // A remount of the page would drop this.
+      await page
+        .locator('.page-title')
+        .evaluate((el) => el.setAttribute('data-spec-marker', 'kept'))
+
+      await languageSelect(page).selectOption(PSEUDO_LOCALE)
+      await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+      const store = page.locator('#price-store')
+      await expect(store).toHaveValue('cardmarket')
+      await store.selectOption('tcgplayer')
+      await expect(store).toHaveValue('tcgplayer')
+
+      await expect(page.locator('.changes-badge')).toHaveText('1')
+      await expect(page.locator('.page-title[data-spec-marker="kept"]')).toHaveCount(1)
+    })
+  })
+
+  test.describe('switching lists', () => {
+    test('fast list switching shows the last list picked', async ({ page }) => {
+      await mockDeckEditorLoad(page, {
+        slug: 'fast-a',
+        name: 'Fast A',
+        cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
+        printings: { 'Lightning Bolt': [BOLT_LEA] },
+      })
+      await mockDeckEditorLoad(page, {
+        slug: 'fast-b',
+        name: 'Fast B',
+        cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+        printings: { 'Sol Ring': [RING_C21] },
+      })
+      await mockDeckIndex(page, [
+        { slug: 'fast-a', name: 'Fast A' },
+        { slug: 'fast-b', name: 'Fast B' },
+      ])
+      const loadA = await holdRoute(page, '**/api/deck/fast-a', { method: 'GET' })
+      const loadB = await holdRoute(page, '**/api/deck/fast-b', { method: 'GET' })
+      await gotoAdminDashboard(page)
+      await openListEditor(page, 'deck')
+
+      await selectList(page, 'deck', 'fast-a')
+      await loadA.arrived
+      // How deck A's request ends: the switch away aborts it, so releasing it
+      // delivers nothing.
+      const loadAEnded = new Promise<RequestEnd>((resolve) => {
+        const settle = (end: RequestEnd) => (request: Request) => {
+          if (request.method() === 'GET' && request.url().endsWith('/api/deck/fast-a')) resolve(end)
+        }
+        page.on('requestfailed', settle('failed'))
+        page.on('requestfinished', settle('finished'))
+      })
+      await page.locator('#deck-select').selectOption('fast-b')
+      await loadB.arrived
+      loadB.release()
+      await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+      loadA.release()
+      expect(await loadAEnded).toBe('failed')
+
+      await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+      await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toHaveCount(0)
+      await expect(page.locator('#deck-select')).toHaveValue('fast-b')
+      expect(await hash(page)).toBe('#/edit/deck/fast-b')
     })
   })
 
@@ -663,20 +759,12 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
 })
 
 test.describe('Deck Editor — a save that answers after switching decks', () => {
-  test('shows nothing of it on the deck now open', async ({ page }) => {
-    await disableSearchDebounce(page)
-    await gotoAdminDashboard(page)
-    await fulfillJson(
-      page,
-      '**/api/decks',
-      {
-        decks: [
-          { slug: 'deck-a', name: 'Deck A' },
-          { slug: 'deck-b', name: 'Deck B' },
-        ],
-      },
-      { method: 'GET' },
-    )
+  /** Two decks of two Sol Rings each, both answering their loads. */
+  async function mockTwoDecks(page: Page): Promise<void> {
+    await mockDeckIndex(page, [
+      { slug: 'deck-a', name: 'Deck A' },
+      { slug: 'deck-b', name: 'Deck B' },
+    ])
     for (const slug of ['deck-a', 'deck-b']) {
       await fulfillJson(page, `**/api/deck/${slug}`, {
         success: true,
@@ -712,16 +800,32 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
         frontMatter: {},
       })
     }
-    const saves = await captureListSaves(page, 'deck', 'deck-a')
-    const held = await holdRoute(page, '**/api/deck/deck-a/save', { method: 'POST' })
+  }
 
+  const ringOf = (page: Page) => page.locator('.card-item').filter({ hasText: 'Sol Ring' }).first()
+
+  /** Open deck A, take a copy off, and start its save, held. */
+  async function saveDeckAHeld(page: Page): Promise<HeldRoute> {
+    const held = await holdRoute(page, '**/api/deck/deck-a/save', { method: 'POST' })
     await openListEditor(page, 'deck')
     await selectList(page, 'deck', 'deck-a')
-    const ring = page.locator('.card-item').filter({ hasText: 'Sol Ring' }).first()
-    await ring.waitFor({ state: 'visible', timeout: 15_000 })
-    await ring.locator('.edit-btn-decrement').click()
+    await ringOf(page).waitFor({ state: 'visible', timeout: 15_000 })
+    await ringOf(page).locator('.edit-btn-decrement').click()
     await page.locator('.btn-save').click()
     await held.arrived
+    return held
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await mockTwoDecks(page)
+  })
+
+  test('shows nothing of it on the deck now open', async ({ page }) => {
+    const saves = await captureListSaves(page, 'deck', 'deck-a')
+    const held = await saveDeckAHeld(page)
+    const ring = ringOf(page)
 
     // Away to deck B while A's save is out, discarding what is still pending.
     await page.locator('#deck-select').selectOption('deck-b')
@@ -738,6 +842,169 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
     await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+
+  test('the deck switched to is not shown as saving, and saves and undoes on its own', async ({
+    page,
+  }) => {
+    await captureListSaves(page, 'deck', 'deck-a')
+    const savesOfB = await captureListSaves(page, 'deck', 'deck-b')
+    const held = await saveDeckAHeld(page)
+    await expect(page.locator('.btn-save')).toHaveText('Saving...')
+
+    await page.locator('#deck-select').selectOption('deck-b')
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    await expect(ringOf(page).locator('.qty-badge')).toHaveText('2x')
+    await ringOf(page).locator('.edit-btn-decrement').click()
+
+    // A's save is still out; B's own save is free.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.btn-save')).toHaveText('Save Changes')
+    await expect(page.locator('.btn-save')).toBeEnabled()
+
+    // One Undo takes B's edit back.
+    await page.locator('.btn-undo').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(ringOf(page).locator('.qty-badge')).toHaveText('2x')
+
+    // B's Save sends its own request while A's is still held.
+    await ringOf(page).locator('.edit-btn-decrement').click()
+    const savedB = page.waitForResponse('**/api/deck/deck-b/save')
+    await page.locator('.btn-save').click()
+    await savedB
+    expect(savesOfB()).toHaveLength(1)
+    expect(held.requests()).toBe(1)
+    held.release()
+  })
+
+  test('a save that answers while the next deck is loading shows nothing', async ({ page }) => {
+    await captureListSaves(page, 'deck', 'deck-a')
+    const held = await saveDeckAHeld(page)
+    const loadB = await holdRoute(page, '**/api/deck/deck-b', { method: 'GET' })
+
+    await page.locator('#deck-select').selectOption('deck-b')
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    await loadB.arrived
+    const answered = page.waitForResponse('**/api/deck/deck-a/save')
+    held.release()
+    await answered
+    // The answer's continuation (its JSON, then the settle) runs in page time
+    // after the response arrives: give it that time while B's load is still
+    // held, so it settles during the switch's flight and not after the landing.
+    await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
+    await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
+
+    loadB.release()
+    await expect(ringOf(page).locator('.qty-badge')).toHaveText('2x')
+    await expect(page.locator('#deck-select')).toHaveValue('deck-b')
+    await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
+  })
+})
+
+test.describe('Deck Editor — the status messages', () => {
+  const STATUS_A: MockEditorDeck = {
+    slug: 'status-a',
+    name: 'Status A',
+    cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+    printings: { 'Sol Ring': [RING_C21] },
+    extra: { contentHash: 'hash-a', categoryWarnings: ['The categories file could not be read'] },
+  }
+  const ringTile = (page: Page) => page.locator('.card-item', { hasText: 'Sol Ring' })
+  const saveError = (page: Page) =>
+    page.locator('.toast-stack .alert-error', { hasText: 'Disk is full' })
+  const loadWarning = (page: Page) =>
+    page.locator('.toast-stack .alert-error', { hasText: 'The categories file could not be read' })
+  const saved = (page: Page) => page.locator('.toast-stack .alert-success')
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await mockDeckEditorLoad(page, STATUS_A)
+    await mockDeckEditorLoad(page, {
+      slug: 'status-b',
+      name: 'Status B',
+      cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
+      printings: { 'Lightning Bolt': [BOLT_LEA] },
+    })
+    await mockDeckIndex(page, [
+      { slug: 'status-a', name: 'Status A' },
+      { slug: 'status-b', name: 'Status B' },
+    ])
+    await captureListSaves(page, 'deck', 'status-a')
+    // The first save is refused, in the server's own words.
+    await failFirst(page, '**/api/deck/status-a/save', {
+      method: 'POST',
+      body: { success: false, message: 'Disk is full' },
+    })
+    await gotoAdminDashboard(page)
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', 'status-a')
+    await expect(ringTile(page)).toBeVisible({ timeout: 15_000 })
+  })
+
+  /** Add a copy and save it, the first time refused. */
+  async function editAndSave(page: Page): Promise<void> {
+    await ringTile(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+  }
+
+  test("the load's warning shows once per load, beside an error", async ({ page }) => {
+    await expect(loadWarning(page)).toBeVisible()
+    await editAndSave(page)
+    await expect(saveError(page)).toBeVisible()
+    await expect(loadWarning(page)).toBeVisible()
+
+    // Gone once it has faded, and not brought back by an edit.
+    await expect(loadWarning(page)).toHaveCount(0, { timeout: 10_000 })
+    await ringTile(page).locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(loadWarning(page)).toHaveCount(0)
+
+    // A re-read is a new load: it says so again.
+    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
+    await page.locator('.modal-shell[open] .btn-danger', { hasText: 'Yes, discard' }).click()
+    await expect(loadWarning(page)).toBeVisible()
+  })
+
+  test('a new save clears the last error', async ({ page }) => {
+    await editAndSave(page)
+    await expect(saveError(page)).toBeVisible()
+    await page.locator('.btn-save').click()
+    await expect(saved(page)).toBeVisible()
+    await expect(saveError(page)).toHaveCount(0)
+  })
+
+  test('a discard in place clears the error and the save result', async ({ page }) => {
+    await editAndSave(page)
+    await expect(saveError(page)).toBeVisible()
+    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
+    await page.locator('.modal-shell[open] .btn-danger', { hasText: 'Yes, discard' }).click()
+    await expect(ringTile(page)).toBeVisible()
+    await expect(saveError(page)).toHaveCount(0)
+
+    await editAndSave(page)
+    await expect(saved(page)).toBeVisible()
+    await ringTile(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
+    await page.locator('.modal-shell[open] .btn-danger', { hasText: 'Yes, discard' }).click()
+    await expect(saved(page)).toHaveCount(0)
+  })
+
+  test('a switch clears the error and the save result', async ({ page }) => {
+    // The refused save leaves its change pending: the switch asks first.
+    await editAndSave(page)
+    await expect(saveError(page)).toBeVisible()
+    await page.locator('#deck-select').selectOption('status-b')
+    await page.locator('.modal-shell[open] .btn-danger', { hasText: 'Yes, discard' }).click()
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(saveError(page)).toHaveCount(0)
+
+    await page.locator('#deck-select').selectOption('status-a')
+    await expect(ringTile(page)).toBeVisible()
+    await editAndSave(page)
+    await expect(saved(page)).toBeVisible()
+    await page.locator('#deck-select').selectOption('status-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(saved(page)).toHaveCount(0)
   })
 })
 
@@ -913,6 +1180,42 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     await page.locator('.btn-save').click()
     await expect.poll(() => bodies().length).toBe(3)
     expect(bodies()[2]?.map((change) => change.action)).toEqual(['add'])
+  })
+
+  test('a refusal raised while the owed reload is out is shown at once and stays', async ({
+    page,
+  }) => {
+    await answerSaves(page, () => RENUMBERED)
+    await openMockedDeck(page, DECK_A)
+    const reload = await holdRoute(page, '**/api/deck/renumber-deck', { method: 'GET' })
+
+    await pickerOpenAcrossASave(page)
+    await reload.arrived
+    await page.locator('.move-picker-item', { hasText: 'Japanese' }).click()
+    const refusal = page.locator('.toast-stack .alert-error', {
+      hasText: 'The list changed while the dialog was open',
+    })
+    await expect(refusal).toBeVisible()
+
+    reload.release()
+    await expect(study(page)).toBeVisible()
+    await expect(refusal).toBeVisible()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+
+  test('a save that renumbered a line shows that it saved', async ({ page }) => {
+    await answerSaves(page, () => RENUMBERED)
+    await openMockedDeck(page, DECK_A)
+    const reloaded = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/deck/renumber-deck') && response.request().method() === 'GET',
+    )
+
+    await ring(page).locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await reloaded
+    await expect(study(page)).toBeVisible()
+    await expect(page.locator('.toast-stack .alert-success')).toBeVisible()
   })
 
   test('a save that renumbers nothing leaves the picker’s edit to apply and save', async ({

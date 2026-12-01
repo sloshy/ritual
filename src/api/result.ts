@@ -258,8 +258,8 @@ export function renderApiMessage(t: TranslateDynamicFn, result: ApiMessage): str
  * Held **unrendered**. An alert can sit on screen for minutes, so storing the
  * formatted string would freeze it in the language that was active when the
  * request came back — a locale switch would relabel the page around a stale
- * sentence. This is the same reason `useEditorStatus` stores its status as a
- * key.
+ * sentence. This is the same reason the list editor's status slots hold an
+ * `EditorStatusMessage` (`editor-status.ts`), not the worded text.
  *
  * A {@link SyncMessage} rather than an `ApiMessage`: most responses carry flat
  * params, which a sync message's params include, but a summary built from

@@ -1,3 +1,4 @@
+import type { Accessor } from 'solid-js'
 import { isTypingTarget, useDocumentKeydown } from '../ui/useDocumentKeydown'
 
 export type EditorShortcutHandlers = {
@@ -15,9 +16,13 @@ export type EditorShortcutHandlers = {
  * All bindings are suppressed while any modal is open — every editor dialog is
  * a native `<dialog>`, so an open one is detectable without threading each
  * dialog's signal through here, and its own key handling (arrow navigation,
- * Enter to confirm) stays unambiguous.
+ * Enter to confirm) stays unambiguous. The listener is bound only while
+ * `active()` holds.
  */
-export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
+export function useEditorShortcuts(
+  handlers: EditorShortcutHandlers,
+  active: Accessor<boolean>,
+): void {
   useDocumentKeydown((e) => {
     if (document.querySelector('dialog[open]')) return
     // `?` is unmodified and printable, so unlike the chorded shortcuts below it
@@ -36,5 +41,5 @@ export function useEditorShortcuts(handlers: EditorShortcutHandlers): void {
       e.preventDefault()
       handlers.onFocusActionBar()
     }
-  })
+  }, active)
 }

@@ -1,53 +1,56 @@
 import type { JSX } from '@solidjs/web'
-import { createSignal, untrack, Switch, Match, For } from 'solid-js'
+import { createMemo, Switch, Match, For } from 'solid-js'
 import { type ListType, LIST_TYPES, LIST_TYPE_DISPLAY } from '../../../list/list-type'
 import { useTKey } from '../../../ui/i18n'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
-import { useRouting } from '../routing'
+import { useRouting, type EditorTarget } from '../routing'
 import { useAdminConfigDefaults } from '../hooks/useAdminConfigDefaults'
 import { DeckEditor } from './DeckEditor'
 import { CollectionEditor } from './CollectionEditor'
 import { WantedListEditor } from './WantedListEditor'
 import { PageHeading } from '../components/PageHeading'
 
+/** What every admin list editor takes from its page: the list the URL names, and how to name another. */
+export type EditorSlugProps = {
+  /** The list the URL names, or null when none is selected. */
+  slug: string | null
+  /** Select another list (or none): the page writes it into the URL. */
+  onSelectSlug: (slug: string | null) => void
+}
+
 /**
  * Single "Edit Lists" page hosting all three list editors. A type tab selects
  * which editor mounts; each editor supplies its own type-specific behavior
  * (commander sections, condition tracking, printing requirements, etc.).
  *
- * The open tab and the list being edited come from the page URL
- * (`#/edit/<type>/<slug>`) and are written back to it as they change, so the
+ * The open tab and the list being edited are the page URL's
+ * (`#/edit/<type>/<slug>`): a tab or a list picked here rewrites it, so the
  * address bar always names what is on screen and the link can be shared.
  */
 export function ListEditor(): JSX.Element {
   const tKey = useTKey()
   const routing = useRouting()
-  // A snapshot of where the URL pointed when this page mounted — arriving
-  // anywhere else remounts it, so it never needs to track the route.
-  const initial = untrack(routing.route)
-  const editing = initial.page === 'list-editor' ? initial.editing : undefined
-  const [activeType, setActiveType] = createSignal<ListType>(editing?.listType ?? 'deck')
-  // A deep-linked slug only applies to the editor open on mount; switching tabs
-  // clears it so the newly opened editor starts from its empty selector.
-  const [deepLinkSlug, setDeepLinkSlug] = createSignal<string | null>(editing?.slug ?? null)
   const navigationGuard = useNavigationGuard()
   useAdminConfigDefaults()
+
+  const editing = createMemo((): EditorTarget | undefined => {
+    const route = routing.route()
+    return route.page === 'list-editor' ? route.editing : undefined
+  })
+  const activeType = createMemo((): ListType => editing()?.listType ?? 'deck')
+  const slug = createMemo((): string | null => editing()?.slug ?? null)
 
   // Selections made on this page rewrite the current history entry rather than
   // adding one, so Back leaves the editor instead of stepping through the lists
   // that were opened in it.
-  const trackInUrl = (listType: ListType, slug: string | null) =>
-    routing.replace({ page: 'list-editor', editing: { listType, slug: slug ?? undefined } })
+  const open = (listType: ListType, next: string | null): void =>
+    routing.replace({ page: 'list-editor', editing: { listType, slug: next ?? undefined } })
 
   const selectType = (type: ListType) => {
     if (type === activeType()) return
     // Switching tabs unmounts the active editor; route through the guard so any
     // unsaved changes prompt for confirmation before they are dropped.
-    navigationGuard.attempt(() => {
-      setDeepLinkSlug(null)
-      setActiveType(type)
-      trackInUrl(type, null)
-    })
+    navigationGuard.attempt(() => open(type, null))
   }
 
   return (
@@ -71,22 +74,13 @@ export function ListEditor(): JSX.Element {
 
       <Switch>
         <Match when={activeType() === 'deck'}>
-          <DeckEditor
-            initialSlug={deepLinkSlug()}
-            onSlugChange={(slug) => trackInUrl('deck', slug)}
-          />
+          <DeckEditor slug={slug()} onSelectSlug={(next) => open('deck', next)} />
         </Match>
         <Match when={activeType() === 'collection'}>
-          <CollectionEditor
-            initialSlug={deepLinkSlug()}
-            onSlugChange={(slug) => trackInUrl('collection', slug)}
-          />
+          <CollectionEditor slug={slug()} onSelectSlug={(next) => open('collection', next)} />
         </Match>
         <Match when={activeType() === 'wanted'}>
-          <WantedListEditor
-            initialSlug={deepLinkSlug()}
-            onSlugChange={(slug) => trackInUrl('wanted', slug)}
-          />
+          <WantedListEditor slug={slug()} onSelectSlug={(next) => open('wanted', next)} />
         </Match>
       </Switch>
     </div>

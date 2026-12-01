@@ -34,11 +34,6 @@
       "count": 4
     }
   },
-  "src/site/editor/CollectionEditView.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/editor/CollectionEditorBody.tsx": {
     "solid/reactivity": {
       "count": 1
@@ -49,17 +44,7 @@
       "count": 1
     }
   },
-  "src/site/editor/DeckEditView.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/editor/FlatEditorBody.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/editor/WantedEditView.tsx": {
     "solid/reactivity": {
       "count": 1
     }

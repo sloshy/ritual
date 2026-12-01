@@ -8,6 +8,7 @@ import {
   listEditSessions,
   clearEditSessions,
   needsDiscardConfirm,
+  sessionMemoryFor,
 } from '../../src/site/editor/edit-session-memory'
 
 const add = (id: string, cardId: number): ChangeEvent => ({
@@ -162,6 +163,28 @@ describe('edit-session-memory', () => {
     it('does not ask when another list was opened but left unedited', () => {
       rememberEditSession('collection', 'other', 'Other', [], [])
       expect(needsDiscardConfirm(0)).toBe(false)
+    })
+  })
+
+  describe('sessionMemoryFor', () => {
+    it('remembers under its list type and the name as it reads when remembering', () => {
+      let name = 'Before'
+      const memory = sessionMemoryFor('wanted', () => name)
+      name = 'After'
+      memory.remember('w', [add('1', 5), remove('2', 6)], [add('1', 5)])
+
+      expect(recallEditSession('wanted', 'w')).toEqual([add('1', 5), remove('2', 6)])
+      expect(recallEditSession('deck', 'w')).toBeUndefined()
+      expect(listEditSessions()).toEqual([
+        { kind: 'wanted', slug: 'w', name: 'After', changes: [add('1', 5)] },
+      ])
+    })
+
+    it('resumes what its list type remembered, and nothing for another', () => {
+      rememberEditSession('deck', 'd', 'D', [add('1', 5)], [add('1', 5)])
+
+      expect(sessionMemoryFor('deck', () => 'D').resume('d')).toEqual([add('1', 5)])
+      expect(sessionMemoryFor('collection', () => 'D').resume('d')).toBeUndefined()
     })
   })
 })

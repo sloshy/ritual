@@ -8,7 +8,7 @@ import type { CardStoreProbe } from '../fixtures/card-store-probe'
  * proxies (a merge there writes into the held object itself), so the probe
  * runs in its own Bun process with the `browser` condition.
  */
-test('a re-fetched card merges into its slot and leaves every handed-in object alone', async () => {
+test('a store derived from its load merges re-fetched cards and leaves every handed-in object alone', async () => {
   const probePath = path.join(import.meta.dir, '../fixtures/card-store-probe.ts')
   const proc = Bun.spawn([process.execPath, '--conditions=browser', probePath], {
     stdout: 'pipe',
@@ -33,5 +33,15 @@ test('a re-fetched card merges into its slot and leaves every handed-in object a
     // Each slot shows its own latest write: the later arrival reaches the
     // `set:cn@lang` reader.
     twoSlots: { afterAdd: { lang: '2', plain: '2' }, afterLater: { lang: '3' }, langRuns: 3 },
+    // A card the session adds is the store's own: the load it was derived from
+    // gains nothing (neither its cards nor its printings), and the next load
+    // drops it, even one that hands back the very same maps.
+    derived: {
+      added: true,
+      loadedNames: ['Lightning Bolt'],
+      loadedPrintingNames: ['Lightning Bolt'],
+      afterSameMapsLoad: { cards: ['Lightning Bolt'], printings: ['Lightning Bolt'] },
+      afterNextLoad: ['Lightning Bolt'],
+    },
   })
 })

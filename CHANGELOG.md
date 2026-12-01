@@ -221,6 +221,23 @@ release changes a file format or a generated file, it ships the change as a
 
 - List editors: an empty collection or wanted list shows its page and its action bar, so the last
   card can be removed and the removal saved, and the first card added with the Add card button.
+- Admin list editors: a list that fails to load shows the failure in place of the list, with Try
+  again, instead of a message over an empty page; when the list of lists cannot be read, the
+  failure and its Try again show under the list picker.
+- List editors: the add-card shortcut (Ctrl+Enter) does nothing until a list is on screen,
+  including while a list is being re-read after a discard or a save.
+- Admin list editors: a link to a list opens it at once, without waiting for the list picker's
+  options, and still opens it when those cannot be read.
+- Admin list editors: after switching lists while a save is out, the list switched to is not shown
+  as saving and can be saved and undone, and a save that answers while the next list is still
+  loading shows no "saved" message over it.
+- Admin list editors: a save the server answered by renumbering a line shows that it saved (and a
+  custom-art write that failed after it) while the list is re-read.
+- Public list editors: the offer to restore edits saved to this browser counts the changes
+  restoring would add, and is not made when it would add none.
+- Public editor: the Restore bar for a previously saved session is offered only while the list has
+  no unsaved changes, so restoring can no longer replace edits just made.
+- Admin editors: a list whose file name contains `#`, `?` or `%` opens in the editor.
 - List pages: when a price update fetches nothing, the page says "Could not update prices."
 - Trade page: lists added to or removed from the site are picked up without a reload.
 - Find Other Printings: lists added to or removed from the site are picked up without a reload.

@@ -3,8 +3,15 @@ import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
-import { enterEditMode, gotoList } from '../helpers/list-ui'
-import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
+import { enterEditMode, gotoList, openEditCategories } from '../helpers/list-ui'
+import {
+  makeDeckSummary,
+  makeSiteIndex,
+  mockPublicSiteDeckForFilters,
+  mockPublicSiteDeckWithMultipleSections,
+} from '../helpers/mock-public-site'
+import { pickLanguage, pseudoCatalog, PSEUDO_LOCALE } from '../helpers/i18n'
+import { localeTag } from '../../../src/i18n/locale-tag-message'
 
 test.describe('Public deck editor', () => {
   test.beforeEach(async ({ page }) => {
@@ -198,6 +205,105 @@ test.describe('Public deck editor', () => {
     // it shipped with.
     await restoreBar.getByRole('button', { name: 'Restore' }).click()
     await expect(restoreBar).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(3)
+  })
+
+  /** Take one copy off the first card (a one-copy line), save the session to this browser, and reload into edit mode. */
+  async function saveOneRemovalAndReload(page: Page, beforeReload?: () => Promise<void>) {
+    await page.locator('.btn-edit').click()
+    const firstCard = page.locator('.card-item').first()
+    await firstCard.hover()
+    await firstCard.locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.edit-banner .btn-export').click()
+    await page.locator('.export-panel button', { hasText: 'Save edits to this browser' }).click()
+    await page.locator('.export-panel-close').click()
+    await beforeReload?.()
+    await page.reload()
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    await page.locator('.btn-edit').click()
+    await expect(page.locator('.card-item')).toHaveCount(4)
+  }
+
+  test('the restore bar is offered only while the list has no unsaved changes', async ({
+    page,
+  }) => {
+    await saveOneRemovalAndReload(page)
+    const restoreBar = page.locator('.edit-restore-bar')
+    await expect(restoreBar).toBeVisible()
+
+    // An edit hides the bar: restoring would replace it.
+    const card = page.locator('.card-item').nth(1)
+    await card.hover()
+    await card.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(restoreBar).toHaveCount(0)
+
+    // Undone back to no changes, the bar is offered again.
+    await page.locator('.btn-undo').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(restoreBar).toBeVisible()
+  })
+
+  test('the restore bar is not offered when restoring would add nothing', async ({ page }) => {
+    // The saved removal names a line the deck does not have: importing it
+    // loads nothing.
+    await saveOneRemovalAndReload(page, async () => {
+      const rewritten = await page.evaluate(() => {
+        const retarget = (value: unknown): void => {
+          if (Array.isArray(value)) value.forEach(retarget)
+          else if (typeof value === 'object' && value !== null) {
+            const record = value as Record<string, unknown>
+            if (typeof record.cardName === 'string') {
+              record.cardName = 'No Such Card'
+              record.cardId = 999
+            }
+            Object.values(record).forEach(retarget)
+          }
+        }
+        let count = 0
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith('ritual:site:edits')) continue
+          const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+          retarget(stored)
+          localStorage.setItem(key, JSON.stringify(stored))
+          count++
+        }
+        return count
+      })
+      expect(rewritten).toBe(1)
+    })
+    await expect(page.locator('.edit-banner')).toBeVisible()
+    await expect(page.locator('.edit-restore-bar')).toHaveCount(0)
+  })
+
+  test('the restore prompt counts the changes it will restore', async ({ page }) => {
+    await page.locator('.btn-edit').click()
+
+    // A category edit for the first card, then its only line removed: the
+    // category event is kept with the session but is no pending change.
+    const firstCard = page.locator('.card-item').first()
+    const dialog = await openEditCategories(page, firstCard)
+    await dialog.locator('#categories-prompt-input').fill('Ramp')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await firstCard.hover()
+    await firstCard.locator('.edit-btn-decrement').click()
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.edit-banner .btn-export').click()
+    await page.locator('.export-panel button', { hasText: 'Save edits to this browser' }).click()
+    await page.locator('.export-panel-close').click()
+
+    await page.reload()
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    await page.locator('.btn-edit').click()
+    const restoreBar = page.locator('.edit-restore-bar')
+    await expect(restoreBar).toContainText('(1 change)')
+
+    await restoreBar.getByRole('button', { name: 'Restore' }).click()
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.card-item')).toHaveCount(3)
   })
@@ -524,5 +630,38 @@ test.describe('Public deck editor', () => {
       })
       expect(closing).toEqual({ closing: true, tiles: 1 })
     })
+  })
+})
+
+test.describe('Public deck editor — what the edits survive', () => {
+  test('a language switch and a price-store switch keep the edits and the page', async ({
+    page,
+  }) => {
+    await mockPublicSiteDeckForFilters(page)
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        decks: [makeDeckSummary({ slug: 'test-filter-deck', name: 'Test Filter Deck' })],
+        priceSources: ['tcgplayer', 'cardmarket'],
+        availableLocales: [localeTag('en'), PSEUDO_LOCALE],
+      }),
+    )
+    await fulfillJson(page, `**/locales/${PSEUDO_LOCALE}.json`, pseudoCatalog())
+    await enterEditMode(page, '#/deck/test-filter-deck')
+    const card = page.locator('.card-item').first()
+    await card.hover()
+    await card.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    // A remount of the page would drop this.
+    await page.locator('.page-title').evaluate((el) => el.setAttribute('data-spec-marker', 'kept'))
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+    await expect(page.locator('html')).toHaveAttribute('lang', PSEUDO_LOCALE)
+    await page.locator('#price-store').selectOption('cardmarket')
+    await expect(page.locator('#price-store')).toHaveValue('cardmarket')
+
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.page-title[data-spec-marker="kept"]')).toHaveCount(1)
   })
 })

@@ -7,11 +7,12 @@ import { PromptHostContext } from '../ui/prompt-host'
 import { defaultCategories } from '../config/default-categories'
 import { openCategoriesPrompt } from './card-categories-edit'
 import type { ChangeInput, ListRef, PrintingTuple } from '../changes/change-event'
-import { sectionOrderOf } from './editor-model'
+import { sectionOrderOf, type ListLoad } from './editor-model'
 import type { FlatEntry, FlatPrintingOf } from './flat-entry'
 import type { CardContextInfo, ContextMenuState } from '../list-view/card-context'
 import type { BulkEditBundle } from '../list-view/selection-edit-actions'
-import type { ListPageConfig, Transact, UseEditorResult } from './editor-config'
+import type { EditorSelection, ListPageConfig, Transact, UseEditorResult } from './editor-config'
+import type { ListSource } from './list-source'
 import type { ListType } from '../list/list-type'
 import { bulkMoveToList, printingForMove } from '../list-view/printing-prompt'
 import { printingOf as currentPrintingOf, type PrintingFields } from '../list-view/printing-of'
@@ -26,7 +27,7 @@ import { sectionOfTarget } from './section-helpers'
 import { CardContextMenu } from './components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../card/card-printing'
 import { findEntryByIdOrName } from '../changes/entry-targeting'
-import { EditorShell } from './components/EditorShell'
+import { EditorShell, type EditorShellProps } from './components/EditorShell'
 import type { ApplyChange } from '../changes/apply-batch'
 import type { SwapPrintingsWizardProps } from './components/SwapPrintingsWizard'
 import { createSwapController, type SwapController } from './swap-controller'
@@ -42,6 +43,7 @@ import {
   removeAllOf,
   removeCopyOfEach,
   steppedCopyId,
+  type FlatEntryRef,
   type FlatTileRef,
 } from './flat-gestures'
 import { moveStepOf } from './move-printing'
@@ -90,9 +92,21 @@ export type FlatListController<E extends FlatEntry> = SwapController & {
   bulkEdit: FlatBulkEdit
 }
 
+/** The display data of a flat list's cards, as its load hands them over. */
+export type FlatLoadCards = { cards: EntryCardData }
+
+/** What a flat list's load hands its editor: the model's load and the display data of its cards. */
+export type FlatLoad<E extends FlatEntry> = ListLoad<E[]> & FlatLoadCards
+
 type FlatListControllerParams<E extends FlatEntry> = {
-  buildConfig: (cardActions: EntryCardDataActions) => ListPageConfig<E[]>
-  initialSlug?: string | null
+  /** The selected list's load, created by the host. */
+  source: ListSource<FlatLoad<E>>
+  selection: EditorSelection
+  /**
+   * The host's half of the editor config. It receives the card-data actions
+   * so each host can wire its own commit/search/price strategies.
+   */
+  page: (cardActions: EntryCardDataActions) => ListPageConfig<E[]>
   /** The list type's reducer; the editor hands it the list's default labels. */
   applyChange: ApplyChange<E[], ChangeInput>
   /** Printing fields (set/cn/finish/condition) to log when this entry is added or removed. */
@@ -112,10 +126,10 @@ export function useFlatListEditController<E extends FlatEntry>(
   params: FlatListControllerParams<E>,
 ): FlatListController<E> {
   const prompts = useContext(PromptHostContext)
-  const [cardData, cardActions] = useEntryCardData()
+  const [cardData, cardActions] = useEntryCardData(() => params.source()?.cards)
   const [modalCardKey, setModalCardKey] = createSignal<string | null>(null)
 
-  const pageConfig = params.buildConfig(cardActions)
+  const pageConfig = params.page(cardActions)
   const editor = useEditor<E[], E>(
     {
       ...pageConfig,
@@ -123,7 +137,8 @@ export function useFlatListEditController<E extends FlatEntry>(
       copyModel: 'per-entry',
       cardNamesById,
     },
-    params.initialSlug,
+    params.source,
+    params.selection,
   )
 
   // Derived from the list's epoch: a reload or a renumbering save closes the
@@ -164,19 +179,22 @@ export function useFlatListEditController<E extends FlatEntry>(
 
   // The tile's entry by its `&N`, or, for a grouped tile whose representative
   // has none, its first copy that has one; a tile none of whose copies has an
-  // id is refused.
-  const steppedRef = (entry: E) => ({
-    cardName: entry.name,
-    cardId: editor.read((state) => steppedCopyId(state.data, entry)),
-  })
+  // id is refused. Undefined when no list is on screen (the read did not run).
+  const steppedRef = (entry: E): FlatEntryRef | undefined =>
+    editor.read((state): FlatEntryRef => ({
+      cardName: entry.name,
+      cardId: steppedCopyId(state.data, entry),
+    }))
 
   const handleIncrement = (entry: E) => {
     const ref = steppedRef(entry)
+    if (ref === undefined) return
     void editor.transactCard(ref.cardId, (tx) => incrementFlatCard(tx, ref, params.printingOf))
   }
 
   const handleDecrement = (entry: E) => {
     const ref = steppedRef(entry)
+    if (ref === undefined) return
     void editor.transactCard(ref.cardId, (tx) => decrementFlatCard(tx, ref, params.printingOf))
   }
 
@@ -197,13 +215,16 @@ export function useFlatListEditController<E extends FlatEntry>(
     dest: ListRef,
     transact: Transact<E[], E>,
   ) => {
-    closeContextMenu()
+    // Picked from the move prompt: no printing prompt over a list re-read or
+    // replaced since it opened (the binding says so, and publishes nothing).
+    if (transact(() => true).kind === 'not-run') return
     void printingForMove(
       prompts,
       target.cardName,
       dest,
       livePrintingOf({ name: target.cardName, cardIds: target.cardIds }, target),
-      cardData.printings[target.cardName] ?? [],
+      // Through `read`: the store throws once a load it derives from has failed.
+      editor.read(() => cardData.printings[target.cardName]) ?? [],
     ).then((printing) => {
       if (printing === null) return
       void transact((tx) =>
@@ -255,6 +276,7 @@ export function useFlatListEditController<E extends FlatEntry>(
       }),
     addTags: (cards, onApplied) => {
       const transact = editor.boundTransact()
+      if (transact === null) return
       // One target per copy: each copy is its own entry with its own tags.
       const targets = cards.flatMap((c) =>
         copyTargets({ cardName: c.name, card: null, cardIds: c.cardIds, quantity: 1 }),
@@ -268,6 +290,7 @@ export function useFlatListEditController<E extends FlatEntry>(
     ...sharedBulkEdit(editor),
     moveToList: (cards, dest) => {
       const transact = editor.boundTransact()
+      if (transact === null) return Promise.resolve([])
       return bulkMoveToList(
         prompts,
         cards,
@@ -401,6 +424,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               const suggestions = editor.read((state) => tagSuggestions(state.data)) ?? []
               const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
+              if (transact === null) return
               prompts.open(TAGS_PROMPT, {
                 mode: 'edit',
                 current,
@@ -429,6 +453,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               )
               const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
+              if (transact === null) return
               promptCardLanguage(
                 prompts,
                 current,
@@ -450,6 +475,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               if (at === undefined) return
               const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
+              if (transact === null) return
               promptSectionMove(
                 prompts,
                 at.order.filter((s) => s !== at.current),
@@ -463,6 +489,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               const target = menu()
               const transact = editor.boundTransact()
               props.ctrl.closeContextMenu()
+              if (transact === null) return
               promptListMove(prompts, editor.moveTargets(), (dest) =>
                 props.ctrl.handleMoveCardToList(target, dest, transact),
               )
@@ -474,7 +501,10 @@ export function FlatListContextMenu<E extends FlatEntry>(
   )
 }
 
-export type FlatListEditorShellProps<E extends FlatEntry> = {
+export type FlatListEditorShellProps<E extends FlatEntry> = Pick<
+  EditorShellProps<E[], E>,
+  'overlays'
+> & {
   ctrl: FlatListController<E>
   listType: ListType
   selectorId: string

@@ -23,8 +23,8 @@ type ListLabelsModalProps = {
   type: ListType
   /** Slug of the list whose front matter the save targets. */
   slug: string | null
-  /** The list's current default labels (from the load body). */
-  labels: CardLabel[] | undefined
+  /** The list's current default labels, as the editor's session holds them. */
+  labels: readonly CardLabel[] | undefined
   /** The editor session's content hash — the metadata write's concurrency token. */
   contentHash: string
   /**

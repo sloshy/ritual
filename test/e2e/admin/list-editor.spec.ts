@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor, SELECTOR_ID } from '../helpers/editor-nav'
+import { hash, openListEditor, selectList, SELECTOR_ID } from '../helpers/editor-nav'
+import { SYNTHETIC_COLLECTION_SLUG } from '../helpers/synthetic-workspace'
 import { LIST_TYPES, workspaceListTypeNoun } from '../../../src/list/list-type'
 
 test.describe('Edit Lists page', () => {
@@ -30,6 +31,31 @@ test.describe('Edit Lists page', () => {
     await expect(page.locator('#wanted-list-select')).toBeVisible()
     await expect(page.locator('#collection-select')).toHaveCount(0)
     await expect(page.locator('#deck-select')).toHaveCount(0)
+  })
+
+  test('the tab and the list follow the URL', async ({ page }) => {
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', SYNTHETIC_COLLECTION_SLUG)
+    await expect(page.locator('.card-item').first()).toBeVisible({ timeout: 10_000 })
+
+    // The placeholder selects no list: the URL names the tab alone.
+    await page.locator('#collection-select').selectOption('')
+    await expect.poll(() => hash(page)).toBe('#/edit/collection')
+    await expect(page.locator('.card-item')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toHaveCount(0)
+
+    await page.locator('#collection-select').selectOption(SYNTHETIC_COLLECTION_SLUG)
+    await expect(page.locator('.card-item').first()).toBeVisible({ timeout: 10_000 })
+    await expect.poll(() => hash(page)).toBe(`#/edit/collection/${SYNTHETIC_COLLECTION_SLUG}`)
+
+    // A URL naming another tab switches to it, with no list selected.
+    await page.evaluate(() => {
+      window.location.hash = '#/edit/deck'
+    })
+    await expect(page.locator('.list-type-tab[data-active="true"]:has-text("Decks")')).toBeVisible()
+    await expect(page.locator('#deck-select')).toHaveValue('')
+    await expect(page.locator('#collection-select')).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(0)
   })
 
   for (const type of LIST_TYPES) {

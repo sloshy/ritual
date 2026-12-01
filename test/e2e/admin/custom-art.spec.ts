@@ -387,6 +387,42 @@ test.describe('Collection Editor — art at add time', () => {
     )
   })
 
+  test('art the save could not file is still reported once a renumbering save has re-read the list', async ({
+    page,
+  }) => {
+    await mockAddCardSearch(page)
+    // The save gives the added card its `&N` and renumbers Sol Ring's line:
+    // the editor re-reads the list once the art write has answered.
+    await fulfillJson(page, '**/api/collection/art-binder/save', {
+      success: true,
+      message: 'Saved',
+      contentHash: 'hash-2',
+      effects: [
+        { action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 },
+        { action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 },
+      ],
+    })
+    await recordArtRoute(page, {
+      status: 400,
+      respond: () => ({ success: false, message: 'Card 2 is not in this list' }),
+    })
+    const reload = await holdRoute(page, '**/api/collection/art-binder', { method: 'GET' })
+
+    const options = await addCardToOptionsStep(page, 'Lightning Bolt')
+    await options.locator('#add-card-art').fill(ART_URL)
+    await commitAdd(page)
+    await page.locator('.btn-save').click()
+    await reload.arrived
+
+    const failure = page.locator('.alert-error', {
+      hasText: 'Custom art could not be saved for card 2',
+    })
+    await expect(failure).toBeVisible()
+    reload.release()
+    await expect(page.locator('.card-item').first()).toBeVisible()
+    await expect(failure).toBeVisible()
+  })
+
   test('an unusable reference stops the add where it was typed', async ({ page }) => {
     await mockAddCardSearch(page)
 

@@ -1,13 +1,5 @@
-import {
-  affects,
-  createMemo,
-  For,
-  isPending,
-  refresh,
-  Show,
-  type Accessor,
-  type Component,
-} from 'solid-js'
+import { createMemo, For, isPending, Show, type Accessor, type Component } from 'solid-js'
+import { createRetry } from '../../../ui/action'
 import {
   type Finish,
   defaultPrintingFinish,
@@ -88,22 +80,12 @@ export const PrintingGrid: Component<PrintingGridProps> = (props) => {
     )
   })
 
-  // Set while a Try again is out, so a second click cannot start a second
-  // lookup (a read of `isPending` lags the click that started the retry).
-  let retrying = false
-
-  /** Ask for the card's printings again after a failed lookup. */
-  const retryPrintings = (): void => {
-    if (retrying) return
-    retrying = true
-    const done = (): void => {
-      retrying = false
-    }
-    // A bare `refresh` is quiet; the mark makes the lookup read as pending
-    // until its answer lands, which disables Try again meanwhile.
-    affects(printingsLoad)
-    refresh(printingsLoad).then(done, done)
-  }
+  /**
+   * Ask for the card's printings again after a failed lookup. The lookup
+   * reads as pending until its answer lands, which disables Try again.
+   */
+  const retry = createRetry(printingsLoad)
+  const retryPrintings = (): void => void retry()
 
   return (
     <>

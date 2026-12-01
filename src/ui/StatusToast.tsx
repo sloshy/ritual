@@ -33,6 +33,11 @@ export type StatusToastProps<TMessage> = {
   /** Failure message. */
   error: TMessage | null
   /**
+   * Something the loaded data itself reported. Shown once per value, in the
+   * error chrome, beside the other two.
+   */
+  notice?: TMessage | null
+  /**
    * Renders a message for display. Called from JSX, so a locale-aware renderer
    * relabels a visible toast without re-arming its timer — the timer is keyed on
    * the message *value*, which is what "a new thing happened" actually means.
@@ -90,6 +95,7 @@ function useFadingMessage<TMessage>(
 export function StatusToast<TMessage>(props: StatusToastProps<TMessage>): JSX.Element {
   const status = useFadingMessage(() => props.status)
   const error = useFadingMessage(() => props.error)
+  const notice = useFadingMessage(() => props.notice ?? null)
 
   const toast = (
     tone: ToastTone,
@@ -112,6 +118,7 @@ export function StatusToast<TMessage>(props: StatusToastProps<TMessage>): JSX.El
       <div class="toast-stack" style={{ '--toast-fade-ms': `${FADE_MS}ms` }}>
         {toast('status', status)}
         {toast('error', error)}
+        {toast('error', notice)}
       </div>
     </Portal>
   )

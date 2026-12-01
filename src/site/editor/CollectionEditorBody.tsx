@@ -1,7 +1,6 @@
 import type { JSX } from '@solidjs/web'
 import { useContext } from 'solid-js'
 import type { CollectionCardEntry } from '../../list/site-data'
-import type { CardLabel } from '../../card/card-labels'
 import { CollectionPage } from '../CollectionPage'
 import { promptCardLabels } from '../../list-view/label-prompt'
 import { PromptHostContext } from '../../ui/prompt-host'
@@ -20,10 +19,7 @@ import { FlatEditorBody, type FlatEditorBodyProps } from './FlatEditorBody'
 type CollectionEditorBodyProps = Omit<
   FlatEditorBodyProps<CollectionCardEntry>,
   'shell' | 'page' | 'onSwapPrinting' | 'onSetLabel'
-> & {
-  /** The collection's default card labels; entries without an override inherit these. */
-  listLabels?: CardLabel[]
-}
+>
 
 /**
  * Editor chrome shared by the admin and public collection editors: the flat-list
@@ -64,6 +60,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
       onSetLabel={(target) => {
         const labels = ctrl.editor.read((state) => state.listLabels)
         const transact = ctrl.editor.boundTransact()
+        if (transact === null) return
         promptCardLabels(
           prompts,
           'collection',
@@ -85,7 +82,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
           slug={ctrl.editor.slug() ?? undefined}
           entries={entries()}
           sectionOrder={ctrl.editor.sectionOrder()}
-          listLabels={props.listLabels}
+          listLabels={ctrl.editor.listLabels()}
           cards={ctrl.cardData.cards}
           printings={ctrl.cardData.printings}
           categories={ctrl.editor.categoriesJson()}

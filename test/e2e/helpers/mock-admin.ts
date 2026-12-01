@@ -164,7 +164,16 @@ export const MOCK_CONFIG = {
  * Mock the decks list API endpoint
  */
 export async function mockDecksApi(page: Page): Promise<void> {
-  await fulfillJson(page, '**/api/decks', { decks: MOCK_DECKS }, { method: 'GET' })
+  await mockDeckIndex(page, MOCK_DECKS)
+}
+
+/**
+ * Serve `decks` as the admin's deck list (the editor's list picker). Register
+ * it after any {@link mockDeckEditorLoad}, which serves its one deck as the
+ * list: the handler registered last answers.
+ */
+export async function mockDeckIndex(page: Page, decks: readonly MockDeck[]): Promise<void> {
+  await fulfillJson(page, '**/api/decks', { decks }, { method: 'GET' })
 }
 
 /** A deck line as {@link mockDeckEditorLoad} takes it: `effectiveLabels` defaults to the deck's. */
@@ -190,7 +199,7 @@ export type MockEditorDeck = {
 export async function mockDeckEditorLoad(page: Page, deck: MockEditorDeck): Promise<void> {
   const { slug, name } = deck
   const defaults = deck.extra?.labels ?? []
-  await fulfillJson(page, '**/api/decks', { decks: [{ slug, name }] }, { method: 'GET' })
+  await mockDeckIndex(page, [{ slug, name }])
   const body: DeckFullLoadResult = {
     success: true,
     view: 'full',

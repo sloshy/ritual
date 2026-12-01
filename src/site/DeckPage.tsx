@@ -109,7 +109,7 @@ export interface DeckPageProps extends SellModeProps, ListPageCommonProps {
    * The deck's default card labels from its front matter; a line's own labels
    * override adjusts it (`effectiveLabels`). Decks accept `proxy` alone.
    */
-  listLabels?: CardLabel[]
+  listLabels?: readonly CardLabel[]
   lowestPriceCards?: Record<string, ScryfallCard | null>
   lowestPriceCardsEur?: Record<string, ScryfallCard | null>
   lowestPriceCardsTix?: Record<string, ScryfallCard | null>

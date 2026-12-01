@@ -80,6 +80,7 @@ export function openCategoriesPrompt<TData, TCardEntry>(
   const record = editor.read((state, ops) => liveCategoriesOf(state, ops))
   if (record === undefined) return
   const transact = editor.boundTransact()
+  if (transact === null) return
   prompts.open(CATEGORIES_PROMPT, {
     current: cardCategoriesOf(record, cardName),
     suggestions: categorySuggestions(record, defaultCategories),

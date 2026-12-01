@@ -206,6 +206,69 @@ test.describe('Public wanted-list editor', () => {
   })
 })
 
+test.describe('Public editor — the session memory', () => {
+  const tiles = (page: Page) => page.locator('.card-item')
+
+  test.beforeEach(async ({ page }) => {
+    await mockPublicSiteCollection(page)
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        collections: [makeCollectionSummary()],
+        wantedLists: [makeWantedListSummary({ slug: 'other-wants', name: 'Other Wants' })],
+      }),
+    )
+    await fulfillJson(page, '**/wanted/other-wants.json', makeWantedDetail({ name: 'Other Wants' }))
+    await gotoList(page, '#/collection/test-collection')
+  })
+
+  /** Open the other list and come back to the collection, in the SPA so edit mode stays on. */
+  async function awayAndBack(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      window.location.hash = '#/wanted/other-wants'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Other Wants')
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/test-collection'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Test Collection')
+  }
+
+  test('discarded edits do not come back', async ({ page }) => {
+    const before = await tiles(page).count()
+    await enterEditAndRemoveOne(page)
+    await page.locator('.edit-banner button', { hasText: 'Discard' }).click()
+    await page.locator('.modal-shell .btn-danger').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(tiles(page)).toHaveCount(before)
+
+    await awayAndBack(page)
+    await expect(page.locator('.edit-banner')).toBeVisible()
+    await expect(tiles(page)).toHaveCount(before)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+
+  test('edits resumed on reopening are counted and consolidate with later ones', async ({
+    page,
+  }) => {
+    await enterEditMode(page)
+    const priced = tiles(page).filter({ hasText: 'Priced Card' })
+    await priced.first().hover()
+    await priced.first().locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await awayAndBack(page)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // The resumed add is the one a decrement of the added copy cancels.
+    const resumed = priced.last()
+    await resumed.hover()
+    await resumed.locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+})
+
 test.describe('Public wanted-list editor — an empty list', () => {
   const BOLT = makeMockScryfallCard({ id: 'bolt-lea', name: 'Lightning Bolt', set: 'lea' })
 

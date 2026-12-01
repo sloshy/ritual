@@ -9,28 +9,29 @@ import type { CollectionCardEntry } from '../../../list/site-data'
 import { ListLabelsModal } from '../components/ListLabelsModal'
 import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-import type { ListPageConfig } from '../../../editor/editor-config'
+import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
+import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { createApiCommit } from '../../../editor/commit'
 import { applyChangeToCollection } from '../../../changes/collection-changes'
-import { useFlatListEditController } from '../../../editor/flat-list-controller'
+import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
 import {
   COLLECTION_MODEL_OPS,
   applyCollectionChangePrinting,
   collectionPrintingOf,
 } from '../../../editor/collection-config'
 import { CollectionEditorBody } from '../../../site/editor/CollectionEditorBody'
-import { adminSearch, fetchAdminJson, fetchCardPrice } from '../editor-backend'
+import { adminSearch, fetchCardPrice } from '../editor-backend'
+import * as api from '../api'
+import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
 import { createAdminSwapSourceProvider } from '../swap-sources'
 import { usePriceView } from '../hooks/usePriceView'
-import { type EditorSlugProps, useSlugSync } from '../hooks/useSlugSync'
+import type { EditorSlugProps } from './ListEditor'
 import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { sellModeEnabled } from '../sell-enabled'
-
-type CollectionListResponse = { collections?: { slug: string; name: string }[] }
 
 type CollectionDataResponse = {
   success: boolean
@@ -51,61 +52,66 @@ type CollectionDataResponse = {
   contentHash: string
 }
 
+/** What the admin collection page shows beside the list, from the same load. */
+type AdminCollectionExtras = {
+  image: ListImageRef | undefined
+  imageCards: readonly ListImageCardOption[]
+  description: string | undefined
+}
+
+/** A collection's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
+type AdminCollectionLoad = FlatLoad<CollectionCardEntry> & AdminCollectionExtras
+
 export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('collection', 'admin')
   const lists = useAdminLists().lists
   const { currency: priceCurrency } = usePriceView()
   const prompts = useContext(PromptHostContext)
-  // The list's default labels, seeded from each load and updated by the Labels
-  // modal's save (front matter is not part of the card-change pipeline).
-  const [listLabels, setListLabels] = createSignal<CardLabel[] | undefined>(undefined)
   const [labelsOpen, setLabelsOpen] = createSignal(false)
-  // The list's cover image, seeded from each load and updated by the Cover
-  // Image modal's save. The picker's rows come from the same load body, so a
-  // card added in this session — whose `&N` exists only client-side until the
-  // next save — is never offered as a cover.
-  const [listImage, setListImage] = createSignal<ListImageRef | undefined>(undefined)
-  // The list's blurb, seeded from each load. Read-only here — see the wanted
-  // list editor for why.
-  const [description, setDescription] = createSignal<string | undefined>(undefined)
-  const [imageCards, setImageCards] = createSignal<readonly ListImageCardOption[]>([])
   const [imageOpen, setImageOpen] = createSignal(false)
 
-  const buildConfig = (
-    cardActions: EntryCardDataActions,
-  ): ListPageConfig<CollectionCardEntry[]> => ({
+  const loadCollection: ListLoader<AdminCollectionLoad> = async (slug, signal) => {
+    const r = await api.editorList<CollectionDataResponse>('collection', slug, signal)
+    return {
+      slug,
+      data: r.entries,
+      contentHash: r.contentHash,
+      sectionOrder: r.sectionOrder ?? [],
+      categories: r.categories ?? null,
+      categoryWarnings: r.categoryWarnings ?? [],
+      labels: r.labels,
+      customArt: r.customArt,
+      cards: { cards: r.cards, printings: r.printings, symbolMap: r.symbolMap },
+      image: r.image,
+      imageCards: flatListImageCardOptions(r.entries, r.cards),
+      description: r.description,
+    }
+  }
+
+  const selection: EditorSelection = {
+    slug: () => props.slug,
+    select: (next) => props.onSelectSlug(next),
+  }
+  const source = createListSource(loadCollection, selection.slug)
+  // The list's cover image: reset by each load, and written by the Cover
+  // Image modal's save (front matter is not part of the card-change
+  // pipeline). Its default labels are the session's (`editor.listLabels`).
+  const [listImage, setListImage] = createSignal(() => source()?.image)
+  // The cover picker's rows come from the load body, so a card added in this
+  // session (whose `&N` exists only client-side until the next save) is never
+  // offered as a cover.
+  const imageCards = (): readonly ListImageCardOption[] => source()?.imageCards ?? []
+  // The list's blurb. Read-only here — see the wanted list editor for why.
+  const description = (): string | undefined => source()?.description
+
+  const page = (cardActions: EntryCardDataActions): ListPageConfig<CollectionCardEntry[]> => ({
     currency: priceCurrency,
-    fetchList: () => fetchAdminJson('/api/collections'),
-    extractListItems: (r) => (r as CollectionListResponse).collections ?? [],
-    fetchData: (slug, signal) => fetchAdminJson(`/api/collection/${slug}`, signal),
+    fetchList: () =>
+      api.listsOfType('collection', {
+        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
+      }),
     commit: createApiCommit('collection'),
     listType: 'collection',
-
-    processLoadResponse: (response) => {
-      const r = response as CollectionDataResponse
-      // Adopted before the failure check: both are per-list state, so a failed
-      // load must clear the previous list's labels and cover rather than leave
-      // them decorating whatever is on screen.
-      setListLabels(r.labels)
-      setListImage(r.image)
-      setDescription(r.description)
-      setImageCards(r.success ? flatListImageCardOptions(r.entries, r.cards) : [])
-      if (!r.success) return null
-      return {
-        data: r.entries,
-        contentHash: r.contentHash,
-        sectionOrder: r.sectionOrder ?? [],
-        categories: r.categories ?? null,
-        categoryWarnings: r.categoryWarnings ?? [],
-        labels: r.labels,
-        customArt: r.customArt,
-      }
-    },
-
-    loadCardData: (response) => {
-      const r = response as CollectionDataResponse
-      cardActions.load({ cards: r.cards, printings: r.printings, symbolMap: r.symbolMap })
-    },
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('collection'),
     onCardAdded: async (cardName, scryfallCard) => {
@@ -130,62 +136,62 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
 
   const ctrl = useFlatListEditController<CollectionCardEntry>({
-    buildConfig,
-    initialSlug: props.initialSlug,
+    source,
+    selection,
+    page,
     applyChange: applyChangeToCollection,
     printingOf: collectionPrintingOf,
   })
-  useSlugSync(ctrl.editor.slug, props)
 
   const name = () =>
     ctrl.editor.list().find((c) => c.slug === ctrl.editor.slug())?.name ?? ctrl.editor.slug() ?? ''
 
   return (
-    <>
-      <CollectionEditorBody
-        enableSellMode={sellModeEnabled()}
-        ctrl={ctrl}
-        defaults={defaults}
-        search={adminSearch}
-        currency={ctrl.editor.currency()}
-        useScryfallImgUrls={true}
-        name={name()}
-        description={description()}
-        listLabels={listLabels()}
-        enableImport={true}
-        onEditLabels={() => setLabelsOpen(true)}
-        onEditImage={() => setImageOpen(true)}
-        customArt={ctrl.editor.customArt()}
-        onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'collection', target)}
-        shareLists={shareLists()}
-        swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
-        onSwapPrintings={() => ctrl.openSwapPrintings('all')}
-      />
-      <ListImageModal
-        open={imageOpen()}
-        onClose={() => setImageOpen(false)}
-        type="collection"
-        slug={ctrl.editor.slug()}
-        image={listImage()}
-        cards={imageCards()}
-        contentHash={ctrl.editor.contentHash()}
-        onSaved={(image, contentHash) => {
-          setListImage(image)
-          ctrl.editor.adoptMetadata({ contentHash }, false)
-        }}
-      />
-      <ListLabelsModal
-        open={labelsOpen()}
-        onClose={() => setLabelsOpen(false)}
-        type="collection"
-        slug={ctrl.editor.slug()}
-        labels={listLabels()}
-        contentHash={ctrl.editor.contentHash()}
-        onSaved={(labels, contentHash) => {
-          setListLabels(labels)
-          ctrl.editor.adoptMetadata({ contentHash, labels }, true)
-        }}
-      />
-    </>
+    <CollectionEditorBody
+      enableSellMode={sellModeEnabled()}
+      ctrl={ctrl}
+      defaults={defaults}
+      search={adminSearch}
+      currency={ctrl.editor.currency()}
+      useScryfallImgUrls={true}
+      name={name()}
+      description={description()}
+      enableImport={true}
+      onEditLabels={() => setLabelsOpen(true)}
+      onEditImage={() => setImageOpen(true)}
+      customArt={ctrl.editor.customArt()}
+      onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'collection', target)}
+      shareLists={shareLists()}
+      swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
+      onSwapPrintings={() => ctrl.openSwapPrintings('all')}
+      overlays={
+        <>
+          <ListImageModal
+            open={imageOpen()}
+            onClose={() => setImageOpen(false)}
+            type="collection"
+            slug={ctrl.editor.slug()}
+            image={listImage()}
+            cards={imageCards()}
+            contentHash={ctrl.editor.contentHash()}
+            onSaved={(image, contentHash) => {
+              setListImage(image)
+              ctrl.editor.adoptMetadata({ contentHash }, false)
+            }}
+          />
+          <ListLabelsModal
+            open={labelsOpen()}
+            onClose={() => setLabelsOpen(false)}
+            type="collection"
+            slug={ctrl.editor.slug()}
+            labels={ctrl.editor.listLabels()}
+            contentHash={ctrl.editor.contentHash()}
+            onSaved={(labels, contentHash) =>
+              ctrl.editor.adoptMetadata({ contentHash, labels }, true)
+            }
+          />
+        </>
+      }
+    />
   )
 }

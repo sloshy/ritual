@@ -280,6 +280,17 @@ export function listsOfType(
   }
 }
 
+/**
+ * `GET /api/{type}/{slug}`: one list's full load body, as its editor reads it.
+ * The caller names the body's type (the editor page's own response type).
+ */
+export function editorList<T>(listType: ListType, slug: string, signal?: AbortSignal): Promise<T> {
+  return adminGet<T>(listPath('/api', listType, slug), {
+    signal,
+    fallback: apiMessage('ui.editor.loadFailed', { listType }),
+  })
+}
+
 /** `POST /api/{type}/create`. Resolves the server's success sentence. */
 export function createList(listType: ListType, body: CreateListBody): Promise<SyncMessage | null> {
   return adminSendWorded('POST', `/api/${listType}/create`, body satisfies DeckCreateRequest)

@@ -65,7 +65,7 @@ export const siteEditorMeta = {
   },
   'site.editor.restorePrompt': {
     description:
-      'Offer shown on opening a list the visitor had deliberately saved to this browser earlier. {count} is how many edits were saved.',
+      'Offer shown on opening a list the visitor had deliberately saved to this browser earlier. {count} is how many pending changes restoring them would add to the list (never zero: the offer is not shown then).',
   },
   'site.editor.restore': {
     description: 'Accepts the restore offer, loading the saved edits as pending changes.',

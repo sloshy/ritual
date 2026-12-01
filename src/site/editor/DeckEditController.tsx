@@ -4,7 +4,6 @@ import type { SellModeProps } from '../../list-view/sell-mode'
 import type { CardKingdomCards } from '../../list/site-data'
 import type { DeckData } from '../../list/deck'
 import type { Card } from '../../card/card'
-import type { CardLabel } from '../../card/card-labels'
 import { DeckPage } from '../DeckPage'
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
@@ -25,7 +24,13 @@ import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../editor/
 import type { CardTag } from '../../card/card-tags'
 import { useEditor } from '../../editor/useEditor'
 import { sharedBulkEdit } from '../../editor/shared-bulk-edit'
-import type { ListPageConfig, Transact, UseEditorResult } from '../../editor/editor-config'
+import type {
+  EditorSelection,
+  ListPageConfig,
+  Transact,
+  UseEditorResult,
+} from '../../editor/editor-config'
+import type { ListSource } from '../../editor/list-source'
 import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
 import type { SearchProvider } from '../../editor/search-provider'
 import {
@@ -48,10 +53,10 @@ import {
 } from '../../editor/deck-gestures'
 import { moveStepOf } from '../../editor/move-printing'
 import { moveCardsToSection, setLanguageOn } from '../../editor/edit-gestures'
-import { sectionOrderOf } from '../../editor/editor-model'
+import { sectionOrderOf, type ListLoad } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../../card/card-printing'
-import { EditorShell } from '../../editor/components/EditorShell'
+import { EditorShell, type EditorShellProps } from '../../editor/components/EditorShell'
 import type { SwapPrintingsWizardProps } from '../../editor/components/SwapPrintingsWizard'
 import { createSwapController, type SwapController } from '../../editor/swap-controller'
 import {
@@ -117,22 +122,34 @@ export type DeckEditController = SwapController & {
   bulkEdit: DeckBulkEditBundle
 }
 
-/**
- * Create a {@link DeckEditController}. `buildConfig` receives the freshly created
- * card-data actions so each caller can wire its own load/commit/search/price
- * strategies while sharing the store and interaction logic.
- */
-export function useDeckEditController(
-  buildConfig: (cardActions: DeckCardDataActions) => ListPageConfig<DeckData>,
-  initialSlug: string | null | undefined,
-): DeckEditController {
+/** The display data of a deck's cards, as its load hands them over. */
+export type DeckLoadCards = { cards: DeckCardData }
+
+/** What a deck's load hands the deck editor: the model's load and the display data of its cards. */
+export type DeckLoad = ListLoad<DeckData> & DeckLoadCards
+
+/** What a deck editor's host hands its controller. */
+export type DeckEditControllerParams = {
+  /** The selected deck's load, created by the host. */
+  source: ListSource<DeckLoad>
+  selection: EditorSelection
+  /**
+   * The host's half of the editor config. It receives the card-data actions
+   * so each host can wire its own commit/search/price strategies while
+   * sharing the store and interaction logic.
+   */
+  page: (cardActions: DeckCardDataActions) => ListPageConfig<DeckData>
+}
+
+/** Create a {@link DeckEditController}. */
+export function useDeckEditController(params: DeckEditControllerParams): DeckEditController {
   const prompts = useContext(PromptHostContext)
-  const [cardData, cardActions] = useDeckCardData()
+  const [cardData, cardActions] = useDeckCardData(() => params.source()?.cards)
   const [modalCardName, setModalCardName] = createSignal<string | null>(null)
 
   const editor = useEditor<DeckData, Card>(
     {
-      ...buildConfig(cardActions),
+      ...params.page(cardActions),
       // The deck reducer takes its landing options as required; the model
       // passes the deck's default labels on every apply, and they win.
       applyChange: (deck, change, options) =>
@@ -144,7 +161,8 @@ export function useDeckEditController(
       // add carries has to be aimed at that entry's `&N`.
       mergeLine: deckMergeLine,
     },
-    initialSlug,
+    params.source,
+    params.selection,
   )
 
   // Derived from the list's epoch: a reload or a renumbering save closes the
@@ -212,13 +230,16 @@ export function useDeckEditController(
     dest: ListRef,
     transact: Transact<DeckData, Card>,
   ) => {
-    closeContextMenu()
+    // Picked from the move prompt: no printing prompt over a list re-read or
+    // replaced since it opened (the binding says so, and publishes nothing).
+    if (transact(() => true).kind === 'not-run') return
     void printingForMove(
       prompts,
       target.cardName,
       dest,
       livePrintingOf(target.cardName, target.cardIds[0], target),
-      cardData.printings[target.cardName] ?? [],
+      // Through `read`: the store throws once a load it derives from has failed.
+      editor.read(() => cardData.printings[target.cardName]) ?? [],
     ).then((printing) => {
       if (printing === null) return
       void transact((tx) =>
@@ -297,6 +318,7 @@ export function useDeckEditController(
     labelDefault: () => editor.listLabels(),
     addTags: (cards, onApplied) => {
       const transact = editor.boundTransact()
+      if (transact === null) return
       const targets = cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] }))
       bulkAddTags(prompts, {
         suggestions:
@@ -313,6 +335,7 @@ export function useDeckEditController(
       }),
     moveToList: (cards, dest) => {
       const transact = editor.boundTransact()
+      if (transact === null) return Promise.resolve([])
       return bulkMoveToList(
         prompts,
         cards,
@@ -346,53 +369,52 @@ export function useDeckEditController(
   }
 }
 
-type DeckEditorBodyProps = SellModeProps & {
-  ctrl: DeckEditController
-  defaults: UseEditorDefaultsResult
-  search: SearchProvider
-  currency: PriceCurrency
-  useScryfallImgUrls: boolean
-  /** Hide the action bar's Save button (public editor exports via its banner). */
-  showSave?: boolean
-  /** Hide the action bar's Discard button (public editor discards via its banner). */
-  showDiscard?: boolean
-  /** Enable the admin-only import-changes button + dialog. */
-  enableImport?: boolean
-  /** Forwarded to the page: the public editor keeps the centered container width. */
-  fullWidth?: boolean
-  /** Forwarded to the page: show the public "Update Prices" toolbar button + staleness. */
-  enablePriceRefresh?: boolean
-  /** Forwarded to the page: offer "Add to Trade" in the multi-select menu (public site only). */
-  enableTrade?: boolean
-  /** The deck's default card labels (`proxy`), shown as badges on cards without an override. */
-  listLabels?: CardLabel[]
-  /**
-   * Card Kingdom's baked printing picks for this list, forwarded to the page so
-   * the editing view swaps printings on a source switch exactly as the read
-   * view does. Static for the session — a card added while editing simply has
-   * no CK pick and falls back to its Scryfall one.
-   *
-   * Only the *representative* map is threaded. The page's "Lowest Price" toggle
-   * is disabled while editing (editing acts on the printing each entry actually
-   * names), so its map — CK's or Scryfall's — has no reader on this path; the
-   * read views get theirs from the detail payload directly.
-   */
-  cardsCardKingdom?: CardKingdomCards
-  /** Open the list-default label editor (admin editor only — needs the authed metadata route). */
-  onEditLabels?: () => void
-  /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
-  onEditImage?: () => void
-  /** The deck's custom art, resolved onto the card lines the page renders. */
-  customArt?: CardArtRefs
-  /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
-  onSetCustomArt?: (target: CardContextInfo) => void
-  /** Every list, for the toolbar's share filters (the page drops itself). */
-  shareLists?: readonly NamedListRef[]
-  /** The "Swap Printings" wizard's props (see `DeckEditController.swapWizardProps`). */
-  swap?: SwapPrintingsWizardProps
-  /** Offer the whole-list swap from the action bar (admin editor; the public one uses its edit row). */
-  onSwapPrintings?: () => void
-}
+type DeckEditorBodyProps = SellModeProps &
+  Pick<EditorShellProps<DeckData, Card>, 'overlays'> & {
+    ctrl: DeckEditController
+    defaults: UseEditorDefaultsResult
+    search: SearchProvider
+    currency: PriceCurrency
+    useScryfallImgUrls: boolean
+    /** Hide the action bar's Save button (public editor exports via its banner). */
+    showSave?: boolean
+    /** Hide the action bar's Discard button (public editor discards via its banner). */
+    showDiscard?: boolean
+    /** Enable the admin-only import-changes button + dialog. */
+    enableImport?: boolean
+    /** Forwarded to the page: the public editor keeps the centered container width. */
+    fullWidth?: boolean
+    /** Forwarded to the page: show the public "Update Prices" toolbar button + staleness. */
+    enablePriceRefresh?: boolean
+    /** Forwarded to the page: offer "Add to Trade" in the multi-select menu (public site only). */
+    enableTrade?: boolean
+    /**
+     * Card Kingdom's baked printing picks for this list, forwarded to the page so
+     * the editing view swaps printings on a source switch exactly as the read
+     * view does. Static for the session — a card added while editing simply has
+     * no CK pick and falls back to its Scryfall one.
+     *
+     * Only the *representative* map is threaded. The page's "Lowest Price" toggle
+     * is disabled while editing (editing acts on the printing each entry actually
+     * names), so its map — CK's or Scryfall's — has no reader on this path; the
+     * read views get theirs from the detail payload directly.
+     */
+    cardsCardKingdom?: CardKingdomCards
+    /** Open the list-default label editor (admin editor only — needs the authed metadata route). */
+    onEditLabels?: () => void
+    /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
+    onEditImage?: () => void
+    /** The deck's custom art, resolved onto the card lines the page renders. */
+    customArt?: CardArtRefs
+    /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
+    onSetCustomArt?: (target: CardContextInfo) => void
+    /** Every list, for the toolbar's share filters (the page drops itself). */
+    shareLists?: readonly NamedListRef[]
+    /** The "Swap Printings" wizard's props (see `DeckEditController.swapWizardProps`). */
+    swap?: SwapPrintingsWizardProps
+    /** Offer the whole-list swap from the action bar (admin editor; the public one uses its edit row). */
+    onSwapPrintings?: () => void
+  }
 
 /**
  * The editor chrome shared by both deck editors: the {@link EditorShell} (selector,
@@ -422,6 +444,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
       enableAddArt={props.onSetCustomArt !== undefined}
       swap={props.swap}
       onSwapPrintings={props.onSwapPrintings}
+      overlays={props.overlays}
       contextMenu={
         <Show when={ctrl.deckContextMenu()}>
           {(menu) => {
@@ -474,6 +497,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const target = menu()
                   const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
+                  if (transact === null) return
                   // Deck-only choices: `proxy`, "Not a proxy" and "use list default".
                   const labels = editor.read((state) => state.listLabels)
                   promptCardLabels(
@@ -497,6 +521,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                     ) ?? []
                   const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
+                  if (transact === null) return
                   prompts.open(TAGS_PROMPT, {
                     mode: 'edit',
                     current,
@@ -527,6 +552,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   )
                   const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
+                  if (transact === null) return
                   promptCardLanguage(
                     prompts,
                     current,
@@ -571,6 +597,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   if (at === undefined) return
                   const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
+                  if (transact === null) return
                   promptSectionMove(
                     prompts,
                     at.order.filter((s) => s !== at.current),
@@ -584,6 +611,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const target = menu()
                   const transact = editor.boundTransact()
                   ctrl.closeContextMenu()
+                  if (transact === null) return
                   promptListMove(prompts, editor.moveTargets(), (dest) =>
                     ctrl.handleMoveCardToList(target, dest, transact),
                   )
@@ -602,7 +630,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
         return (
           <DeckPage
             deck={deckWithArt()}
-            listLabels={props.listLabels}
+            listLabels={editor.listLabels()}
             cards={ctrl.cardData.cards}
             printings={ctrl.cardData.printings}
             categories={ctrl.editor.categoriesJson()}

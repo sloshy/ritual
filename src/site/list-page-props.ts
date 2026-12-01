@@ -78,7 +78,7 @@ export type FlatListPageProps<E, B> = ListPageCommonProps &
     /** The list's cover image override, re-emitted by the `.md` download. */
     listImage?: ListImageRef
     /** The list's default card labels; entries without an override inherit these. */
-    listLabels?: CardLabel[]
+    listLabels?: readonly CardLabel[]
     /** Card Kingdom's own printing picks, read while the USD source is Card Kingdom. */
     cardsCardKingdom?: CardKingdomCards
     totalPrice: number
