@@ -15,6 +15,7 @@ import { ManaCost } from '../list-view/symbols'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { DEFAULT_CURRENCY, formatPrice, formatPriceOrNA } from '../pricing/price-currency'
 import { pricesEnabled, sitePrice } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { BUYLIST_CURRENCY, type ViewMode } from '../list-view/card-sorting'
 import { CardSelectionContext, type SelectionState } from '../list-view/useCardSelection'
 import { finishName } from '../list-view/printing-display'
@@ -318,7 +319,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
         // A flippable face exists only for double-faced cards with a resolvable back image.
         const canFlip = () => isDFC() && Boolean(images().backImage)
 
-        const price = () => sitePrice(card(), currency())
+        const price = () => sitePrice(MODULE_PRICE_READS, card(), currency())
         // What the tile shows and sorts by: the list's own figure for the entry
         // when the page passed one, else the printing's.
         const displayPrice = () =>

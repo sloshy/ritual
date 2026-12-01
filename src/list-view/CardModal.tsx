@@ -8,6 +8,7 @@ import { ManaCost, OracleText } from './symbols'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { formatPrice } from '../pricing/price-currency'
 import { pricesEnabled, sitePrice } from './price-view'
+import { MODULE_PRICE_READS } from './module-price-reads'
 import { PriceSourceSelect } from './PriceSourceSelect'
 import { PrintingPrices } from './PrintingPrices'
 import { printingSortPrice } from './printing-prices'
@@ -141,7 +142,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
         hasCustomArt: props.hasCustomArt,
       })
       if (pricesEnabled()) {
-        const price = sitePrice(props.card, props.currency)
+        const price = sitePrice(MODULE_PRICE_READS, props.card, props.currency)
         if (marker !== undefined) parts.push({ label: 'price', value: marker })
         else if (price > 0) {
           parts.push({ label: 'price', value: formatPrice(price, props.currency) })
@@ -177,7 +178,10 @@ export const CardModal: Component<CardModalProps> = (props) => {
       // TCGplayer while the grid shows Card Kingdom money would order the rows
       // by numbers that are not on screen.
       return props.printings
-        .map((printing) => ({ printing, price: printingSortPrice(printing, props.currency) }))
+        .map((printing) => ({
+          printing,
+          price: printingSortPrice(MODULE_PRICE_READS, printing, props.currency),
+        }))
         .sort((a, b) => dir * (b.price - a.price))
         .map((entry) => entry.printing)
     }

@@ -20,7 +20,8 @@ import {
   seedBuylistQuotes,
 } from '../list-view/buylist-quotes'
 import type { BakedBuylist } from '../list/site-data'
-import { activeStore } from '../list-view/price-view'
+import { activeStore, type QuoteReads } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { syncRef } from '../sync/message'
 import { isPricelessCard } from '../list-view/priceless'
 import type { CardData, SortBy, SortLayer } from '../list-view/card-sorting'
@@ -242,7 +243,7 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
     },
   )
 
-  const summary = createSellSummary(active, input.selected)
+  const summary = createSellSummary(MODULE_PRICE_READS, active, input.selected)
 
   // Leaving sell mode must not strand the state its controls set. The buylist
   // chips, the buylist groupings and the buylist sort all disappear with the
@@ -292,10 +293,11 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
  * arrow would reach the accessor before it exists.
  */
 export function createSellSummary(
+  reads: QuoteReads,
   active: Accessor<boolean>,
   cards: Accessor<readonly SellableCard[]>,
 ): Accessor<SellValueSummary> {
-  return createMemo(() => summarizeSellValue(active() ? cards() : []))
+  return createMemo(() => summarizeSellValue(reads, active() ? cards() : []))
 }
 
 /** Whether a grouping is one sell mode contributes (and therefore hides on exit). */

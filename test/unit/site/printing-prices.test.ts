@@ -1,19 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { resetBuylistQuotes, seedBuylistQuotes } from '../../../src/list-view/buylist-quotes'
+import { describe, expect, test } from 'bun:test'
 import {
   printingFinishPrices,
   printingPriceText,
   printingSortPrice,
 } from '../../../src/list-view/printing-prices'
 import { printingQuoteRequests } from '../../../src/list-view/printing-quotes'
-import { resetPriceView, seedPriceView, selectStore } from '../../../src/list-view/price-view'
 import { t } from '../../../src/i18n/t'
-import { makeBuylistQuote, makeScryfallCard } from '../../test-utils'
+import { cardKingdomRetailReads, makePriceReads, makeScryfallCard } from '../../test-utils'
 
-afterEach(() => {
-  resetPriceView()
-  resetBuylistQuotes()
-})
+/** The default reads: TCGplayer, so Scryfall prices. */
+const scryfall = makePriceReads()
 
 const dual = makeScryfallCard({
   set: 'tst',
@@ -41,38 +37,23 @@ const foilOnly = makeScryfallCard({
   prices: { usd: null, usd_foil: '9.00' },
 })
 
-function seedRetail(quotes: Record<string, number>): void {
-  seedBuylistQuotes({
-    cardkingdom: {
-      quotes: Object.fromEntries(
-        Object.entries(quotes).map(([key, priceRetail]) => [
-          key,
-          makeBuylistQuote({ priceRetail, qtyRetail: 1 }),
-        ]),
-      ),
-      feedCreatedAt: '2026-08-04 06:06:09',
-      feedRetrievedAt: 1,
-    },
-  })
-}
-
 describe('printingFinishPrices', () => {
   test('leads with the finish the printing is read at, then its alternates', () => {
-    expect(printingFinishPrices(dual, 'usd')).toEqual([
+    expect(printingFinishPrices(scryfall, dual, 'usd')).toEqual([
       { finish: 'nonfoil', price: 2 },
       { finish: 'foil', price: 5 },
     ])
   })
 
   test('the read-at finish leads however the printing declares its finishes', () => {
-    expect(printingFinishPrices(foilFirst, 'usd')).toEqual([
+    expect(printingFinishPrices(scryfall, foilFirst, 'usd')).toEqual([
       { finish: 'nonfoil', price: 2 },
       { finish: 'foil', price: 5 },
     ])
   })
 
   test('a foil-only printing leads with foil rather than an absent nonfoil', () => {
-    expect(printingFinishPrices(foilOnly, 'usd')).toEqual([{ finish: 'foil', price: 9 }])
+    expect(printingFinishPrices(scryfall, foilOnly, 'usd')).toEqual([{ finish: 'foil', price: 9 }])
   })
 
   test('follows the selected source, quoting Card Kingdom retail per finish', () => {
@@ -80,10 +61,8 @@ describe('printingFinishPrices', () => {
     // rules — no TCGplayer fallback for an unquoted finish, EUR untouched by the
     // USD source — are pinned in price-view.test.ts. The unquoted foil below is
     // asserted for the *row*: a finish the store cannot price still gets one.
-    seedPriceView({ stores: ['tcgplayer', 'cardkingdom'], defaultSource: 'tcgplayer' })
-    selectStore('cardkingdom')
-    seedRetail({ 'tst:7:nonfoil': 3.5 })
-    expect(printingFinishPrices(dual, 'usd')).toEqual([
+    const reads = cardKingdomRetailReads({ 'tst:7:nonfoil': 3.5 })
+    expect(printingFinishPrices(reads, dual, 'usd')).toEqual([
       { finish: 'nonfoil', price: 3.5 },
       { finish: 'foil', price: 0 },
     ])
@@ -101,18 +80,16 @@ describe('printingPriceText', () => {
 
 describe('printingSortPrice', () => {
   test('is the price at the finish the printing is read at', () => {
-    expect(printingSortPrice(dual, 'usd')).toBe(2)
-    expect(printingSortPrice(foilOnly, 'usd')).toBe(9)
+    expect(printingSortPrice(scryfall, dual, 'usd')).toBe(2)
+    expect(printingSortPrice(scryfall, foilOnly, 'usd')).toBe(9)
   })
 
   test('follows the selected source, so a grid sorts by the money it displays', () => {
-    seedPriceView({ stores: ['tcgplayer', 'cardkingdom'], defaultSource: 'tcgplayer' })
-    selectStore('cardkingdom')
-    seedRetail({ 'tst:7:nonfoil': 3.5 })
-    expect(printingSortPrice(dual, 'usd')).toBe(3.5)
+    const reads = cardKingdomRetailReads({ 'tst:7:nonfoil': 3.5 })
+    expect(printingSortPrice(reads, dual, 'usd')).toBe(3.5)
     // A printing the store has no product for sorts as unpriced, not as its
     // TCGplayer price.
-    expect(printingSortPrice(foilOnly, 'usd')).toBe(0)
+    expect(printingSortPrice(reads, foilOnly, 'usd')).toBe(0)
   })
 })
 

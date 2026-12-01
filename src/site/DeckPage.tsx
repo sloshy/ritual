@@ -35,6 +35,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import { formatPrice } from '../pricing/price-currency'
 import { TotalPriceMessage } from './TotalPrice'
 import { pricesEnabled, sitePriceForEntry, type PricedEntryTokens } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import {
   type GroupBy,
   type SortBy,
@@ -261,6 +262,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           cards: props.lowestPriceCards,
           cardKingdom: props.lowestPriceCardsCardKingdom,
           currency: props.currency,
+          usdSource: MODULE_PRICE_READS.usdSource(),
         })
       }
     }
@@ -268,6 +270,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       cards: props.cards,
       cardKingdom: props.cardsCardKingdom,
       currency: props.currency,
+      usdSource: MODULE_PRICE_READS.usdSource(),
     })
   })
 
@@ -358,7 +361,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           // currency — the same rule the bake and the price report apply.
           price:
             card && !isPricelessCard(pricelessFacts(entry, labels))
-              ? sitePriceForEntry(card, pricedTokens(entry), props.currency)
+              ? sitePriceForEntry(MODULE_PRICE_READS, card, pricedTokens(entry), props.currency)
               : 0,
           type: card?.type_line ?? '',
           section: section.name,
@@ -378,7 +381,13 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           hasCustomArt: entry.hasCustomArt,
           finish: entry.finish,
           language: storedLanguage(entry.language),
-          ...buylistFieldsFor(card, entry.finish, entry.language, pricelessFacts(entry, labels)),
+          ...buylistFieldsFor(
+            MODULE_PRICE_READS,
+            card,
+            entry.finish,
+            entry.language,
+            pricelessFacts(entry, labels),
+          ),
           card,
         })
       }
@@ -483,7 +492,9 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     const labels = entryLabels(entry)
     const marker = pricelessMarkerText(t, cardPricelessReason(pricelessFacts(entry, labels)))
     const price =
-      marker === undefined ? sitePriceForEntry(card, pricedTokens(entry), props.currency) : 0
+      marker === undefined
+        ? sitePriceForEntry(MODULE_PRICE_READS, card, pricedTokens(entry), props.currency)
+        : 0
     const parts: MetaEntry[] = []
     if (pricesEnabled()) {
       if (marker !== undefined) parts.push({ label: 'price', value: marker })

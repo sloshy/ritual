@@ -29,6 +29,7 @@ import { cartBuyer } from '../list-view/sell-mode'
 import { BUYLIST_CURRENCY } from '../list-view/card-sorting'
 import { sellShortfallNote } from './sell-value'
 import { createSellSummary } from './useSellMode'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { DEFAULT_CURRENCY, formatPrice, type PriceCurrency } from '../pricing/price-currency'
 
 type GroupMode = 'order' | 'source'
@@ -111,6 +112,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
   // cross-list selection does not run on every selection change while the figure
   // is hidden — a memo stays hot whether or not anything reads it.
   const sellSummary = createSellSummary(
+    MODULE_PRICE_READS,
     () => cartBuyer() !== undefined,
     () => selection().selected(),
   )

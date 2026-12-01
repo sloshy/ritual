@@ -14,6 +14,7 @@ import {
 } from '../list-view/combined-list'
 import { SiteSessionContext } from './site-session'
 import { useI18n } from '../ui/i18n'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 
 interface SearchResultsPageProps {
   currency: PriceCurrency
@@ -48,6 +49,7 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
     const data = searchResults()
     if (!data) return []
     return buildCombinedCards(
+      MODULE_PRICE_READS,
       sessionCache.overlaid(),
       data.loaded,
       props.currency,

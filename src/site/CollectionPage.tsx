@@ -22,6 +22,7 @@ import {
 } from '../card/card-labels'
 import { cardPriceText, cardPricelessReason, pricelessFacts } from '../list-view/priceless'
 import { pricesEnabled, sitePriceForFinish } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import type { CardData, SortBy } from '../list-view/card-sorting'
 import { collectionTradeMaxQty, collectionTradeQtyMap } from '../list-view/trade-qty'
 import { CardModal } from '../list-view/CardModal'
@@ -190,7 +191,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       const price =
         entryPricelessReason(entry) !== undefined
           ? 0
-          : sitePriceForFinish(card, entry.finish, props.currency)
+          : sitePriceForFinish(MODULE_PRICE_READS, card, entry.finish, props.currency)
       return { ...entry, price }
     })
   })
@@ -234,7 +235,13 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
       language: entryLanguage(entry),
-      ...buylistFieldsFor(card, entry.finish, entry.language, pricelessFacts(entry, labels)),
+      ...buylistFieldsFor(
+        MODULE_PRICE_READS,
+        card,
+        entry.finish,
+        entry.language,
+        pricelessFacts(entry, labels),
+      ),
       card,
     }
   }

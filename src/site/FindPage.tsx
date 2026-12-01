@@ -15,6 +15,7 @@ import {
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
 import { activeStore, pricesEnabled } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { seedBuylistQuotes } from '../list-view/buylist-quotes'
 import { sellModeActive } from '../list-view/sell-mode'
 import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
@@ -151,6 +152,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   // the scope: earlier results must survive a list being excluded afterwards.
   const allCards = createMemo<CombinedCardData[]>(() => {
     return buildCombinedCards(
+      MODULE_PRICE_READS,
       sessionCache.overlaid(),
       loaded(),
       props.currency,

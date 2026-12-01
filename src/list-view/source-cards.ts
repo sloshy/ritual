@@ -17,23 +17,30 @@
  * is a *USD* store, so its picks apply only while USD is the displayed currency
  * — a reader who chose Card Kingdom and then switched to EUR is looking at
  * Cardmarket prices, with no source selector even on screen to undo a CK
- * printing pick with. Every function reads {@link activeUsdSource}, so a memo
- * calling one re-runs when the reader flips the header's store picker.
+ * printing pick with. Every function decides from the USD store in force that
+ * the caller passes in ({@link SourceCardMaps.usdSource}), so a memo building
+ * the maps re-runs when the reader flips the header's store picker.
  */
 
 import type { PriceCurrency } from '../pricing/price-currency'
 import type { CardKingdomCards } from '../list/site-data'
-import { activeUsdSource } from './price-view'
+import type { UsdPriceSource } from './price-view'
 import type { ScryfallCard } from '../scryfall/types'
 
 /**
- * A Scryfall-picked card map, the Card Kingdom overrides for it, and the
- * currency on screen — everything needed to answer "which printing".
+ * A Scryfall-picked card map, the Card Kingdom overrides for it, the currency
+ * on screen and the USD store in force — everything needed to answer "which
+ * printing".
  */
 export type SourceCardMaps = {
   cards: Record<string, ScryfallCard | null>
   cardKingdom?: CardKingdomCards
   currency: PriceCurrency
+  /**
+   * The USD store in force. A value, not the whole price reads: which printing
+   * a name displays never depends on the quotes.
+   */
+  usdSource: UsdPriceSource
 }
 
 /**
@@ -44,8 +51,9 @@ export type SourceCardMaps = {
 export function usingCardKingdomPrintings(
   overrides: CardKingdomCards | undefined,
   currency: PriceCurrency,
+  usdSource: UsdPriceSource,
 ): overrides is CardKingdomCards {
-  return overrides !== undefined && currency === 'usd' && activeUsdSource() === 'cardkingdom'
+  return overrides !== undefined && currency === 'usd' && usdSource === 'cardkingdom'
 }
 
 /**
@@ -53,7 +61,7 @@ export function usingCardKingdomPrintings(
  * preferring the active source's own pick.
  */
 export function sourceCard(maps: SourceCardMaps, key: string): ScryfallCard | null {
-  if (usingCardKingdomPrintings(maps.cardKingdom, maps.currency)) {
+  if (usingCardKingdomPrintings(maps.cardKingdom, maps.currency, maps.usdSource)) {
     const override = maps.cardKingdom[key]
     if (override) return override
   }
@@ -62,14 +70,13 @@ export function sourceCard(maps: SourceCardMaps, key: string): ScryfallCard | nu
 
 /**
  * {@link sourceCard} as a whole map, for the callers that hand a card map to
- * something else (the deck page's tile resolver, the session-cache seed).
+ * something else (the deck page's tile resolver).
  *
  * Returns the Scryfall map *by identity* whenever CK's picks are not in force,
  * so a deployment without them pays nothing. When they are, it materializes a
- * merged object: keep the call inside a `createMemo`, and note that a memo over
- * an editor's card *store* then re-merges on every write to that store.
+ * merged object: keep the call inside a `createMemo`.
  */
 export function sourceCards(maps: SourceCardMaps): Record<string, ScryfallCard | null> {
-  if (!usingCardKingdomPrintings(maps.cardKingdom, maps.currency)) return maps.cards
+  if (!usingCardKingdomPrintings(maps.cardKingdom, maps.currency, maps.usdSource)) return maps.cards
   return { ...maps.cards, ...maps.cardKingdom }
 }

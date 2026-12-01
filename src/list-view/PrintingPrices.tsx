@@ -21,6 +21,7 @@ import { For, Show, createMemo, type Component } from 'solid-js'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { useT } from '../ui/i18n'
 import { pricesEnabled } from './price-view'
+import { MODULE_PRICE_READS } from './module-price-reads'
 import { finishChipName } from './printing-display'
 import { printingFinishPrices, printingPriceText } from './printing-prices'
 import type { ScryfallCard } from '../scryfall/types'
@@ -34,7 +35,9 @@ export type PrintingPricesProps = {
 
 export const PrintingPrices: Component<PrintingPricesProps> = (props) => {
   const t = useT()
-  const prices = createMemo(() => printingFinishPrices(props.printing, props.currency))
+  const prices = createMemo(() =>
+    printingFinishPrices(MODULE_PRICE_READS, props.printing, props.currency),
+  )
   // The leading entry is the finish the printing is read at; the rest are its
   // alternates. Split here so the main line is static markup rather than a
   // per-row `i() > 0` branch.

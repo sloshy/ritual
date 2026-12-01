@@ -96,6 +96,7 @@ import {
 } from './useSellMode'
 import { useToolbarState, type UseToolbarStateResult } from './useToolbarState'
 import type { PriceRefresh } from './usePriceRefresh'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 
 /**
  * The one list a page shows: its type, its current name and its slug. The page
@@ -451,7 +452,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // The header's buylist total and the cart export both read it, so the figure
   // always covers exactly the cards the export ships.
   const filteredSellables = (): SellableCard[] => valuedCards().map(sellableFromCardData)
-  const filteredSellSummary = createSellSummary(sell.active, filteredSellables)
+  const filteredSellSummary = createSellSummary(MODULE_PRICE_READS, sell.active, filteredSellables)
 
   // The buyer's cart for the *visible* list: the filter is part of what the user
   // is looking at, so a filtered view exports the filtered cards.
@@ -464,7 +465,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
         extension: 'csv',
         mime: 'text/csv',
         serialize: () => {
-          const cart = selectionToCartCsv(filteredSellables())
+          const cart = selectionToCartCsv(MODULE_PRICE_READS, filteredSellables())
           return { content: cart.csv, warnings: cart.warnings.map(cartWarningRef) }
         },
       },

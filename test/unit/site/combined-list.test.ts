@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   encodeCombinedHash,
   listRefKey,
@@ -13,10 +13,10 @@ import {
   seedFromDetails,
   type LoadedListDetail,
   type NamedListRef,
+  type CombinedCardData,
 } from '../../../src/list-view/combined-list'
 import { groupAndSortCards } from '../../../src/list-view/card-sorting'
 import { createSessionCache } from '../../../src/list-view/session-cache'
-import { resetPriceView, seedPriceView, selectStore } from '../../../src/list-view/price-view'
 import type {
   BakedBuylist,
   BakedBuylistQuotes,
@@ -25,7 +25,10 @@ import type {
   WantedListDetail,
 } from '../../../src/list/site-data'
 import type { ScryfallCard } from '../../../src/scryfall/types'
-import { makeBuylistQuote, makeScryfallCard, noOverlay } from '../../test-utils'
+import { makeBuylistQuote, makePriceReads, makeScryfallCard, noOverlay } from '../../test-utils'
+
+/** TCGplayer prices, sell mode off. */
+const reads = makePriceReads()
 
 const solRing = makeScryfallCard({
   id: 'sol',
@@ -217,7 +220,7 @@ describe('parseCombinedQuery / encodeCombinedHash', () => {
 
 describe('buildCombinedCards', () => {
   const loaded = [deckDetail(), collectionDetail(), wantedDetail()]
-  const cards = buildCombinedCards(noOverlay, loaded, 'usd', false)
+  const cards = buildCombinedCards(reads, noOverlay, loaded, 'usd', false)
 
   test('flattens every entry from every list, never combining across lists', () => {
     // 2 deck entries + 1 collection + 1 wanted = 4 tiles (the deck quantity-2 line is one tile).
@@ -300,7 +303,7 @@ describe('buildCombinedCards', () => {
       } as unknown as WantedListDetail,
     } satisfies Extract<LoadedListDetail, { kind: 'wanted' }>
 
-    expect(buildCombinedCards(noOverlay, [wanted], 'usd', false)[0]!.price).toBe(12)
+    expect(buildCombinedCards(reads, noOverlay, [wanted], 'usd', false)[0]!.price).toBe(12)
   })
 
   test("runs every card through the overlay, so the session cache's fresher price wins", () => {
@@ -309,17 +312,52 @@ describe('buildCombinedCards', () => {
       [solRing, bolt].map((card) => ({ ...card, prices: { ...card.prices, usd: '42.00' } })),
       1,
     )
-    const overlaid = buildCombinedCards(cache.overlay, loaded, 'usd', false)
+    const overlaid = buildCombinedCards(reads, cache.overlay, loaded, 'usd', false)
     expect(overlaid.map((c) => c.card?.prices.usd)).toEqual(['42.00', '42.00', '42.00', '42.00'])
     expect(overlaid.map((c) => c.price)).toEqual([42, 42, 42, 42])
   })
 
+  test('prices and quotes every tile through the reads it is given', () => {
+    const quote = (priceRetail: number, priceBuy: number) =>
+      makeBuylistQuote({ priceRetail, qtyRetail: 1, priceBuy, qtyBuying: 4 })
+    const cardKingdom = makePriceReads({
+      usdSource: 'cardkingdom',
+      sellActive: true,
+      quotes: { 'c21:263:nonfoil': quote(3, 1.5), 'lea:161:nonfoil': quote(9, 5) },
+    })
+
+    const tiles = buildCombinedCards(cardKingdom, noOverlay, loaded, 'usd', false)
+
+    // Deck Sol Ring, deck Lightning Bolt, collection Sol Ring, wanted Lightning Bolt:
+    // Card Kingdom retail, never the Scryfall price, and the offer beside it.
+    expect(tiles.map((tile) => tile.sourceKind)).toEqual(['deck', 'deck', 'collection', 'wanted'])
+    expect(tiles.map((tile) => tile.price)).toEqual([3, 9, 3, 9])
+    expect(tiles.map((tile) => tile.buylistPrice)).toEqual([1.5, 5, 1.5, 5])
+    expect(tiles.map((tile) => tile.buylistSpread)).toEqual([-1.5, -4, -1.5, -4])
+    expect(tiles.every((tile) => tile.onBuylist)).toBe(true)
+  })
+
   describe('under Card Kingdom printings', () => {
-    afterEach(() => resetPriceView())
+    test("a name-only deck line takes the store's own printing pick, and only under that store", () => {
+      const ckBolt = makeScryfallCard({
+        id: 'bolt-ck',
+        name: 'Lightning Bolt',
+        set: 'm10',
+        collector_number: '146',
+      })
+      const deck = deckDetail()
+      deck.detail.cardsCardKingdom = { 'Lightning Bolt': ckBolt }
+      const boltOf = (tiles: CombinedCardData[]) =>
+        tiles.find((tile) => tile.name === 'Lightning Bolt')?.card?.id
+
+      const cardKingdom = makePriceReads({ usdSource: 'cardkingdom' })
+      expect(boltOf(buildCombinedCards(cardKingdom, noOverlay, [deck], 'usd', false))).toBe(
+        'bolt-ck',
+      )
+      expect(boltOf(buildCombinedCards(reads, noOverlay, [deck], 'usd', false))).toBe('bolt')
+    })
 
     test("a name-only wanted entry overlays the store's own printing pick", () => {
-      seedPriceView({ stores: ['tcgplayer', 'cardkingdom'], defaultSource: 'tcgplayer' })
-      selectStore('cardkingdom')
       const ckBolt = makeScryfallCard({
         id: 'bolt-ck',
         name: 'Lightning Bolt',
@@ -332,7 +370,13 @@ describe('buildCombinedCards', () => {
       const cache = createSessionCache()
       cache.putFetchedCards([{ ...ckBolt, prices: { ...ckBolt.prices, usd: '7.00' } }], 1)
 
-      const [tile] = buildCombinedCards(cache.overlay, [wanted], 'usd', false)
+      const [tile] = buildCombinedCards(
+        makePriceReads({ usdSource: 'cardkingdom' }),
+        cache.overlay,
+        [wanted],
+        'usd',
+        false,
+      )
       expect(tile!.card?.id).toBe('bolt-ck')
       expect(tile!.card?.prices.usd).toBe('7.00')
     })
@@ -342,6 +386,7 @@ describe('buildCombinedCards', () => {
 describe('source grouping over combined cards', () => {
   test('groups by source list in selection order', () => {
     const cards = buildCombinedCards(
+      reads,
       noOverlay,
       [deckDetail(), collectionDetail(), wantedDetail()],
       'usd',
@@ -465,7 +510,7 @@ describe('buildCombinedCards — labels', () => {
       labels: ['keep'],
     })
 
-    const cards = buildCombinedCards(noOverlay, [base], 'usd', false)
+    const cards = buildCombinedCards(reads, noOverlay, [base], 'usd', false)
     expect(cards[0]!.labels).toEqual(['sale', 'trade'])
     expect(cards[1]!.labels).toEqual(['keep'])
     // The selection tile carries the same resolution for the trade keep-guard.
@@ -479,7 +524,7 @@ describe('buildCombinedCards — labels', () => {
     }
     detail.deck.sections[0]!.cards[0]!.labels = ['proxy']
 
-    const cards = buildCombinedCards(noOverlay, [deck, wantedDetail()], 'usd', false)
+    const cards = buildCombinedCards(reads, noOverlay, [deck, wantedDetail()], 'usd', false)
     expect(cards[0]!.labels).toEqual(['proxy'])
     expect(cards[0]!.selectedTile.labels).toEqual(['proxy'])
     // A line with no override on a deck with no default stays unlabeled, as do
@@ -545,11 +590,11 @@ describe('buildCombinedCards — proxies and custom art', () => {
    * The two by-rule priceless entries. They differ only in which field of the
    * same collection entry is overridden, so the pricing pin is one table.
    *
-   * Deliberately no buylist assertion here: `buildCombinedCards` runs with sell
-   * mode off and no quotes seeded, so `buylistPrice: 0` / `onBuylist: false`
-   * would hold for every card in the file and pin nothing. The priceless
-   * short-circuit in `buylistFieldsFor` is pinned against a live quote in
-   * `test/unit/sell-value.test.ts`.
+   * No buylist assertion here: these cases run over the default reads (sell
+   * mode off, no quotes). The priceless short-circuit in `buylistFieldsFor` is
+   * pinned against a live quote in `test/unit/sell-value.test.ts`, and the
+   * buylist fields each builder fills from its reads in "prices and quotes
+   * every tile through the reads it is given" above.
    */
   const PRICELESS_ENTRY_CASES: [string, PricelessEntryOverride][] = [
     ['a proxy', { labels: ['proxy'] }],
@@ -562,6 +607,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
     // fixture is worth nothing on its own, which would make the priceless rule
     // untestable through it.
     const cards = buildCombinedCards(
+      reads,
       noOverlay,
       [pricedCollection(), pricedDeck(), pricedWanted()],
       'usd',
@@ -584,7 +630,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
     detail.printings['Sol Ring'] = [foilRing]
     detail.deck.sections[0]!.cards[0]!.finish = 'foil'
 
-    const [card] = buildCombinedCards(noOverlay, [deck], 'usd', false)
+    const [card] = buildCombinedCards(reads, noOverlay, [deck], 'usd', false)
     expect(card!.price).toBe(20)
   })
 
@@ -597,7 +643,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
       }
       Object.assign(detail.entries[0]!, override)
 
-      const [card] = buildCombinedCards(noOverlay, [collection], 'usd', false)
+      const [card] = buildCombinedCards(reads, noOverlay, [collection], 'usd', false)
       expect(card!.price).toBe(0)
       expect(card!.selectedTile.price).toBe(0)
       expect(card!.selectedTile.customArt).toBe(override.customArt)
@@ -621,7 +667,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
       wanted.detail as unknown as { entries: { hasCustomArt?: boolean }[] }
     ).entries[0]!.hasCustomArt = true
 
-    const cards = buildCombinedCards(noOverlay, [deck, wanted], 'usd', false)
+    const cards = buildCombinedCards(reads, noOverlay, [deck, wanted], 'usd', false)
     // No display URL anywhere — the tiles show the printings' own art — and yet
     // neither card is worth anything.
     expect(cards[0]!.customArt).toBeUndefined()
@@ -638,7 +684,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
     // the collection page does.
     ;(collection.detail as unknown as { labels?: string[] }).labels = ['proxy']
 
-    const [card] = buildCombinedCards(noOverlay, [collection], 'usd', false)
+    const [card] = buildCombinedCards(reads, noOverlay, [collection], 'usd', false)
     expect(card!.labels).toEqual(['proxy'])
     expect(card!.price).toBe(0)
     expect(card!.selectedTile.price).toBe(0)
@@ -659,7 +705,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
       prices: { usd: '9.99' },
     })
 
-    const cards = buildCombinedCards(noOverlay, [deck], 'usd', false)
+    const cards = buildCombinedCards(reads, noOverlay, [deck], 'usd', false)
     for (const card of cards) {
       expect(card.labels).toEqual(['proxy'])
       expect(card.price).toBe(0)
@@ -676,7 +722,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
       .entries
     wantedEntries[0]!.customArt = 'https://example.com/bolt.png'
 
-    const cards = buildCombinedCards(noOverlay, [collection, wanted], 'usd', true)
+    const cards = buildCombinedCards(reads, noOverlay, [collection, wanted], 'usd', true)
     expect(cards[0]!.customArt).toBe('art/proxies/sol-ring.jpg')
     expect(cards[0]!.selectedTile.image).toBe('art/proxies/sol-ring.jpg')
     expect(cards[1]!.customArt).toBe('https://example.com/bolt.png')
@@ -694,7 +740,7 @@ describe('buildCombinedCards — proxies and custom art', () => {
     ;(wanted.detail as unknown as { entries: { customArt?: string }[] }).entries[0]!.customArt =
       'https://example.com/bolt.png'
 
-    const cards = buildCombinedCards(noOverlay, [deck, wanted], 'usd', false)
+    const cards = buildCombinedCards(reads, noOverlay, [deck, wanted], 'usd', false)
     expect(cards[0]!.price).toBe(0)
     expect(cards.at(-1)!.price).toBe(0)
   })

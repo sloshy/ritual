@@ -21,6 +21,7 @@ import {
   mergeSymbolMaps,
   sameListRefs,
 } from '../list-view/combined-list'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 
 /**
  * One piece of the "Combining:" line: a source list (rendered as a link to it)
@@ -124,6 +125,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
 
   const combinedCards = createMemo((): CombinedCardData[] =>
     buildCombinedCards(
+      MODULE_PRICE_READS,
       sessionCache.overlaid(),
       load().lists,
       props.currency,

@@ -13,6 +13,7 @@ import { KeyChips } from '../../../ui/KeyHints'
 import { ADD_ANOTHER_KEYS, CONFIRM_KEYS } from '../../card-search/key-hints'
 import { QuantityStepper } from '../../../ui/QuantityStepper'
 import { pricesEnabled } from '../../../list-view/price-view'
+import { MODULE_PRICE_READS } from '../../../list-view/module-price-reads'
 import { finishPrice } from '../../card-search/add-resolution'
 import { AddOptionsRow, type AddOptionsRowProps } from '../AddCardOptions'
 import { StepHeader } from './StepHeader'
@@ -95,7 +96,7 @@ export const FinishConditionStep: Component<FinishConditionStepProps> = (props) 
                       {finishName(t, finish)}
                       <Show when={pricesEnabled()}>
                         <span class="radio-option-price">
-                          {finishPrice(t, props.printing, finish)}
+                          {finishPrice(MODULE_PRICE_READS, t, props.printing, finish)}
                         </span>
                       </Show>
                     </label>

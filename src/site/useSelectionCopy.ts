@@ -2,6 +2,7 @@ import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { SelectedCard } from '../list-view/useCardSelection'
 import { selectionToText, selectionToCsv } from '../list-view/selection-export'
 import { selectionToCartCsv } from './sell-value'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { useT } from '../ui/i18n'
 import { buyerName, cartWarningRef } from '../buylist'
 import type { SyncMessageRef } from '../sync/message'
@@ -132,7 +133,7 @@ export function useSelectionCopy(
   // Set only once the file is on the clipboard: a failed copy handed nothing
   // over for them to describe.
   const copyCart = async (): Promise<void> => {
-    const cart = selectionToCartCsv(getCards())
+    const cart = selectionToCartCsv(MODULE_PRICE_READS, getCards())
     const copied = await write('cart', cart.csv)
     setCartWarnings(copied ? cart.warnings.map(cartWarningRef) : [])
   }

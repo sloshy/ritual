@@ -19,6 +19,8 @@ import { cardCache, streamFromBatchResults } from '../src/cache'
 import { MemoryLogger, resetLogger, setLogger } from '../src/util/logger'
 import { quoteKey, type BuylistQuote } from '../src/buylist'
 import { setBuylistFetcher } from '../src/list-view/buylist-quotes'
+import type { PriceReads, UsdPriceSource } from '../src/list-view/price-view'
+import { isFinish } from '../src/card/finish-condition'
 import { HttpStatusError } from '../src/list-view/fetch-json'
 import type { ScryfallCard } from '../src/scryfall/types'
 import type { TradeSearchEntry } from '../src/site/trade-entries'
@@ -576,4 +578,51 @@ export function stubBuylistFetcher(priceBuy: number): StubBuylistFetcher {
       broken = true
     },
   }
+}
+
+/** What {@link makePriceReads} answers; every field optional. */
+export type PriceReadsFixture = {
+  /** The USD store in force; TCGplayer by default. */
+  usdSource?: UsdPriceSource
+  /** Whether sell mode is on; off by default. */
+  sellActive?: boolean
+  /** The quotes, keyed by `quoteKey`; none by default. */
+  quotes?: Readonly<Record<string, BuylistQuote>>
+}
+
+/**
+ * Fixed price reads for the pure price and quote helpers. `quoteFor` looks the
+ * printing up through `quoteKey`, the key the quote store uses.
+ *
+ * Throws on a fixture key `quoteKey` would not produce, so a mistyped key
+ * cannot pass as "no quote".
+ */
+export function makePriceReads(overrides: PriceReadsFixture = {}): PriceReads {
+  const usdSource = overrides.usdSource ?? 'tcgplayer'
+  const sellActive = overrides.sellActive ?? false
+  const quotes = overrides.quotes ?? {}
+  for (const key of Object.keys(quotes)) {
+    const [set = '', collectorNumber = '', finish = ''] = key.split(':')
+    if (!isFinish(finish) || quoteKey(set, collectorNumber, finish) !== key) {
+      throw new Error(`makePriceReads: ${key} is not a canonical quote key`)
+    }
+  }
+  return {
+    usdSource: () => usdSource,
+    sellActive: () => sellActive,
+    quoteFor: (set, collectorNumber, finish) => quotes[quoteKey(set, collectorNumber, finish)],
+  }
+}
+
+/** Card Kingdom as the USD store, with these quote keys' retail prices quoted. */
+export function cardKingdomRetailReads(retail: Record<string, number>): PriceReads {
+  return makePriceReads({
+    usdSource: 'cardkingdom',
+    quotes: Object.fromEntries(
+      Object.entries(retail).map(([key, priceRetail]) => [
+        key,
+        makeBuylistQuote({ priceRetail, qtyRetail: 1 }),
+      ]),
+    ),
+  })
 }

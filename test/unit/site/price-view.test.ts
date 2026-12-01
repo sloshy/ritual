@@ -1,30 +1,20 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { resetBuylistQuotes, seedBuylistQuotes } from '../../../src/list-view/buylist-quotes'
+import { describe, expect, test } from 'bun:test'
 import {
-  activeCurrency,
-  activeStore,
-  activeUsdSource,
+  offeredPick,
   offeredPriceSources,
-  offersUsdSourceChoice,
-  pricesEnabled,
-  resetPriceView,
-  seedPriceView,
-  selectStore,
+  offersUsdSourceChoiceFor,
+  pricesEnabledFor,
+  resolveActiveStore,
+  resolveUsdSource,
+  samePriceViewConfig,
   sitePrice,
-  sitePriceForFinish,
   sitePriceForEntry,
+  sitePriceForFinish,
   usdSourceChoices,
-  storeIsExplicit,
+  type PriceViewConfig,
 } from '../../../src/list-view/price-view'
 import type { PriceSource } from '../../../src/pricing/price-source'
-import { resetSellMode, setSellModeActive } from '../../../src/list-view/sell-mode'
-import { makeBuylistQuote, makeScryfallCard } from '../../test-utils'
-
-afterEach(() => {
-  resetPriceView()
-  resetSellMode()
-  resetBuylistQuotes()
-})
+import { cardKingdomRetailReads, makePriceReads, makeScryfallCard } from '../../test-utils'
 
 const card = makeScryfallCard({
   set: 'tst',
@@ -33,165 +23,223 @@ const card = makeScryfallCard({
   prices: { usd: '2.00', usd_foil: '5.00', eur: '1.50' },
 })
 
-function seedRetail(key: string, priceRetail: number): void {
-  seedBuylistQuotes({
-    cardkingdom: {
-      quotes: { [key]: makeBuylistQuote({ priceRetail, qtyRetail: 1 }) },
-      feedCreatedAt: '2026-08-04 06:06:09',
-      feedRetrievedAt: 1,
-    },
-  })
-}
-
-/** Seed a deployment the way both SPAs do. */
-function seed(stores: PriceSource[], defaultSource: PriceSource = stores[0] ?? 'tcgplayer'): void {
-  seedPriceView({ stores, defaultSource })
+/** A deployment's config, its default the first store unless named. */
+function config(
+  stores: PriceSource[],
+  defaultSource: PriceSource = stores[0] ?? 'tcgplayer',
+): PriceViewConfig {
+  return { stores, defaultSource }
 }
 
 describe('offered stores', () => {
-  test('an empty store list disables prices entirely', () => {
-    seed([], 'tcgplayer')
-    expect(pricesEnabled()).toBe(false)
-    expect(offeredPriceSources()).toEqual([])
+  test('an empty store list offers nothing to price in', () => {
+    const empty = config([], 'tcgplayer')
+    expect(offeredPriceSources(empty)).toEqual([])
+    expect(usdSourceChoices(empty)).toEqual([])
   })
 
   test('offers every store in picker order, the USD stores together', () => {
-    seed(['cardmarket', 'tcgplayer', 'cardkingdom'])
-    expect(offeredPriceSources()).toEqual(['tcgplayer', 'cardkingdom', 'cardmarket'])
+    expect(offeredPriceSources(config(['cardmarket', 'tcgplayer', 'cardkingdom']))).toEqual([
+      'tcgplayer',
+      'cardkingdom',
+      'cardmarket',
+    ])
   })
 
-  test('a dialog offers a USD-store choice only in USD with both USD stores enabled', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    expect(offersUsdSourceChoice('usd')).toBe(true)
-    expect(offersUsdSourceChoice('eur')).toBe(false)
-    expect(usdSourceChoices()).toEqual(['tcgplayer', 'cardkingdom'])
-    seed(['tcgplayer'])
-    expect(offersUsdSourceChoice('usd')).toBe(false)
+  test('a dialog offers the enabled USD stores, in canonical order', () => {
+    expect(usdSourceChoices(config(['cardkingdom', 'cardmarket', 'tcgplayer']))).toEqual([
+      'tcgplayer',
+      'cardkingdom',
+    ])
+    expect(usdSourceChoices(config(['tcgplayer']))).toEqual(['tcgplayer'])
+  })
+
+  test('prices are enabled by any store, and disabled by an empty list', () => {
+    expect(pricesEnabledFor(config([], 'tcgplayer'))).toBe(false)
+    expect(pricesEnabledFor(config(['cardmarket']))).toBe(true)
+  })
+
+  test('a dialog offers a USD-store choice only in USD with two USD stores enabled', () => {
+    const twoUsd = config(['tcgplayer', 'cardkingdom'])
+    expect(offersUsdSourceChoiceFor(twoUsd, 'usd')).toBe(true)
+    expect(offersUsdSourceChoiceFor(twoUsd, 'eur')).toBe(false)
+    expect(offersUsdSourceChoiceFor(config(['tcgplayer', 'cardmarket']), 'usd')).toBe(false)
+  })
+})
+
+describe('samePriceViewConfig', () => {
+  test('equal content in fresh arrays is equal', () => {
+    expect(
+      samePriceViewConfig(
+        config(['tcgplayer', 'cardmarket'], 'cardmarket'),
+        config(['tcgplayer', 'cardmarket'], 'cardmarket'),
+      ),
+    ).toBe(true)
+  })
+
+  test('a reordered list, or another default, is not', () => {
+    expect(
+      samePriceViewConfig(config(['tcgplayer', 'cardmarket']), config(['cardmarket', 'tcgplayer'])),
+    ).toBe(false)
+    expect(
+      samePriceViewConfig(
+        config(['tcgplayer', 'cardmarket'], 'tcgplayer'),
+        config(['tcgplayer', 'cardmarket'], 'cardmarket'),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('offeredPick', () => {
+  const offered: PriceSource[] = ['tcgplayer', 'cardmarket']
+
+  test('is the pick while it is offered, and null with no pick', () => {
+    expect(offeredPick(offered, 'cardmarket')).toBe('cardmarket')
+    expect(offeredPick(offered, null)).toBeNull()
+  })
+
+  test('a pick no longer offered settles on an offered store of its currency', () => {
+    expect(offeredPick(offered, 'cardkingdom')).toBe('tcgplayer')
+  })
+
+  test('a pick with no offered sibling is no pick at all', () => {
+    expect(offeredPick(offered, 'cardhoarder')).toBeNull()
   })
 })
 
 describe('the store in view', () => {
-  test('opens on the configured default, and its currency follows', () => {
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardmarket')
-    expect(activeStore()).toBe('cardmarket')
-    expect(activeCurrency()).toBe('eur')
-    expect(storeIsExplicit()).toBe(false)
+  test('opens on the configured default', () => {
+    expect(
+      resolveActiveStore(
+        config(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardmarket'),
+        null,
+        false,
+      ),
+    ).toBe('cardmarket')
+  })
+
+  test('with no store offered, is the configured default', () => {
+    expect(resolveActiveStore(config([], 'cardmarket'), null, false)).toBe('cardmarket')
   })
 
   test('a default the deployment does not offer opens on the first offered store', () => {
-    seed(['cardmarket'], 'tcgplayer')
-    expect(activeStore()).toBe('cardmarket')
+    expect(resolveActiveStore(config(['cardmarket'], 'tcgplayer'), null, false)).toBe('cardmarket')
   })
 
-  test('a pick outlives every re-seed, and marks the choice explicit', () => {
-    seed(['tcgplayer', 'cardmarket'])
-    selectStore('cardmarket')
-    seed(['tcgplayer', 'cardmarket'], 'tcgplayer')
-    expect(activeStore()).toBe('cardmarket')
-    expect(storeIsExplicit()).toBe(true)
+  test('a pick wins over the configured default', () => {
+    expect(
+      resolveActiveStore(config(['tcgplayer', 'cardmarket'], 'tcgplayer'), 'cardmarket', false),
+    ).toBe('cardmarket')
   })
 
   test('a pick the store list took away settles on a store of the same currency', () => {
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'])
-    selectStore('cardkingdom')
-    seed(['tcgplayer', 'cardmarket'], 'cardmarket')
-    expect(activeStore()).toBe('tcgplayer')
+    const twoCurrencies = config(['tcgplayer', 'cardmarket'], 'cardmarket')
+    expect(resolveActiveStore(twoCurrencies, 'cardkingdom', false)).toBe('tcgplayer')
     // …and on the default when nothing shares its currency.
-    selectStore('cardhoarder')
-    expect(activeStore()).toBe('cardmarket')
+    expect(resolveActiveStore(twoCurrencies, 'cardhoarder', false)).toBe('cardmarket')
   })
 
   test('a Card Kingdom-only deployment reads Card Kingdom without any pick', () => {
-    seed(['cardkingdom'])
-    expect(activeStore()).toBe('cardkingdom')
-    expect(activeUsdSource()).toBe('cardkingdom')
+    const onlyCardKingdom = config(['cardkingdom'])
+    const store = resolveActiveStore(onlyCardKingdom, null, false)
+    expect(store).toBe('cardkingdom')
+    expect(resolveUsdSource(onlyCardKingdom, store)).toBe('cardkingdom')
   })
 })
 
 describe("sell mode's courtesy Card Kingdom default", () => {
+  const usd = config(['tcgplayer', 'cardkingdom'])
+
   test('switches a USD default to Card Kingdom, and leaving restores it', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    setSellModeActive(true)
-    expect(activeStore()).toBe('cardkingdom')
-    // A courtesy, not a pick: the URL sync must not write it into a link.
-    expect(storeIsExplicit()).toBe(false)
-    setSellModeActive(false)
-    expect(activeStore()).toBe('tcgplayer')
+    expect(resolveActiveStore(usd, null, true)).toBe('cardkingdom')
+    expect(resolveActiveStore(usd, null, false)).toBe('tcgplayer')
+  })
+
+  test('makes Card Kingdom the USD store a dollar comparison reads', () => {
+    expect(resolveUsdSource(usd, resolveActiveStore(usd, null, true))).toBe('cardkingdom')
   })
 
   test('never overrides a pick', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    selectStore('tcgplayer')
-    setSellModeActive(true)
-    expect(activeStore()).toBe('tcgplayer')
+    expect(resolveActiveStore(usd, 'tcgplayer', true)).toBe('tcgplayer')
   })
 
   test('a pick this deployment cannot honour is no pick: the courtesy still applies', () => {
     // A link built for another deployment names a store with no offered sibling.
-    seed(['tcgplayer', 'cardkingdom'])
-    selectStore('cardmarket')
-    expect(storeIsExplicit()).toBe(false)
-    setSellModeActive(true)
-    expect(activeStore()).toBe('cardkingdom')
+    expect(offeredPick(offeredPriceSources(usd), 'cardmarket')).toBeNull()
+    expect(resolveActiveStore(usd, 'cardmarket', true)).toBe('cardkingdom')
   })
 
-  test('leaves a non-USD view — and its currency — alone', () => {
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardmarket')
-    setSellModeActive(true)
-    expect(activeStore()).toBe('cardmarket')
-    expect(activeCurrency()).toBe('eur')
+  test('leaves a non-USD view alone', () => {
+    expect(
+      resolveActiveStore(
+        config(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardmarket'),
+        null,
+        true,
+      ),
+    ).toBe('cardmarket')
   })
 
   test('does nothing when Card Kingdom is not offered', () => {
-    seed(['tcgplayer'])
-    setSellModeActive(true)
-    expect(activeStore()).toBe('tcgplayer')
-  })
-
-  test('survives a re-seed: the admin re-seeds on every page mount', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    setSellModeActive(true)
-    seed(['tcgplayer', 'cardkingdom'])
-    expect(activeStore()).toBe('cardkingdom')
+    expect(resolveActiveStore(config(['tcgplayer']), null, true)).toBe('tcgplayer')
   })
 })
 
-describe('activeUsdSource', () => {
+describe('resolveUsdSource', () => {
   test('is the store in view when it is a USD one', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    selectStore('cardkingdom')
-    expect(activeUsdSource()).toBe('cardkingdom')
+    expect(resolveUsdSource(config(['tcgplayer', 'cardkingdom']), 'cardkingdom')).toBe(
+      'cardkingdom',
+    )
   })
 
   test('with EUR in view, is the USD store a dollar comparison reads', () => {
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardkingdom')
-    selectStore('cardmarket')
-    expect(activeUsdSource()).toBe('cardkingdom')
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardmarket')
-    expect(activeUsdSource()).toBe('tcgplayer')
+    // The configured default when it is an offered USD store…
+    expect(
+      resolveUsdSource(
+        config(['tcgplayer', 'cardkingdom', 'cardmarket'], 'cardkingdom'),
+        'cardmarket',
+      ),
+    ).toBe('cardkingdom')
+    // …else the first offered USD store…
+    expect(
+      resolveUsdSource(
+        config(['cardkingdom', 'tcgplayer', 'cardmarket'], 'cardmarket'),
+        'cardmarket',
+      ),
+    ).toBe('tcgplayer')
+    // …else TCGplayer.
+    expect(resolveUsdSource(config(['cardmarket']), 'cardmarket')).toBe('tcgplayer')
+  })
+
+  test('a configured USD default the deployment does not enable is passed over', () => {
+    expect(resolveUsdSource(config(['tcgplayer', 'cardmarket'], 'cardkingdom'), 'cardmarket')).toBe(
+      'tcgplayer',
+    )
   })
 })
 
 describe('sitePriceForFinish', () => {
   test('reads Scryfall under the default source, in every currency', () => {
-    seed(['tcgplayer', 'cardkingdom', 'cardmarket'])
-    expect(sitePriceForFinish(card, 'foil', 'usd')).toBe(5)
-    expect(sitePriceForFinish(card, 'nonfoil', 'eur')).toBe(1.5)
-    expect(sitePrice(card, 'usd')).toBe(2)
+    const reads = makePriceReads()
+    expect(sitePriceForFinish(reads, card, 'foil', 'usd')).toBe(5)
+    expect(sitePriceForFinish(reads, card, 'nonfoil', 'eur')).toBe(1.5)
+    expect(sitePrice(reads, card, 'usd')).toBe(2)
   })
 
-  test('reads CK retail from the quote store under the cardkingdom source — no fallback', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    selectStore('cardkingdom')
-    seedRetail('tst:7:nonfoil', 3.75)
-    expect(sitePriceForFinish(card, 'nonfoil', 'usd')).toBe(3.75)
+  test('reads CK retail from the quotes under the cardkingdom source — no fallback', () => {
+    const reads = cardKingdomRetailReads({ 'tst:7:nonfoil': 3.75 })
+    expect(sitePriceForFinish(reads, card, 'nonfoil', 'usd')).toBe(3.75)
     // The no-finish read resolves the printing's default finish (nonfoil here)
     // — the same key the bake requested for the entry.
-    expect(sitePrice(card, 'usd')).toBe(3.75)
+    expect(sitePrice(reads, card, 'usd')).toBe(3.75)
     // The foil has no CK product: honestly unpriced, never the Scryfall $5.
-    expect(sitePriceForFinish(card, 'foil', 'usd')).toBe(0)
+    expect(sitePriceForFinish(reads, card, 'foil', 'usd')).toBe(0)
     // EUR is untouched by the USD source choice.
-    expect(sitePriceForFinish(card, 'nonfoil', 'eur')).toBe(1.5)
+    expect(sitePriceForFinish(reads, card, 'nonfoil', 'eur')).toBe(1.5)
+  })
+
+  test('never prices a non-English printing at its English twin’s quote', () => {
+    const reads = cardKingdomRetailReads({ 'tst:7:nonfoil': 3.75 })
+    expect(sitePriceForFinish(reads, { ...card, lang: 'ja' }, 'nonfoil', 'usd')).toBe(0)
   })
 })
 
@@ -208,17 +256,14 @@ describe('sitePriceForEntry', () => {
     ['a bare entry reads the default finish', card, {}, 2],
     ['a foil-only printing with no token reads its only finish', foilOnly, {}, 12],
   ])('%s under a Scryfall store', (_label, printing, entry, expected) => {
-    seed(['tcgplayer'])
-    expect(sitePriceForEntry(printing, entry, 'usd')).toBe(expected)
+    expect(sitePriceForEntry(makePriceReads(), printing, entry, 'usd')).toBe(expected)
   })
 
   test('under Card Kingdom it reads the entry finish’s quote, and nothing for a non-English copy', () => {
-    seed(['tcgplayer', 'cardkingdom'])
-    selectStore('cardkingdom')
-    seedRetail('tst:7:foil', 9)
-    expect(sitePriceForEntry(card, { finish: 'foil' }, 'usd')).toBe(9)
+    const reads = cardKingdomRetailReads({ 'tst:7:foil': 9 })
+    expect(sitePriceForEntry(reads, card, { finish: 'foil' }, 'usd')).toBe(9)
     // The `[ja]` line resolves to the English object, but the buyer quotes
     // English copies only.
-    expect(sitePriceForEntry(card, { finish: 'foil', language: 'ja' }, 'usd')).toBe(0)
+    expect(sitePriceForEntry(reads, card, { finish: 'foil', language: 'ja' }, 'usd')).toBe(0)
   })
 })

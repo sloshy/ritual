@@ -20,7 +20,7 @@
 import { defaultPrintingFinish, printingFinishes, type Finish } from '../card/finish-condition'
 import type { TranslateFn } from '../i18n/t'
 import { formatPrice, type PriceCurrency } from '../pricing/price-currency'
-import { sitePriceForFinish } from './price-view'
+import { sitePriceForFinish, type PriceReads } from './price-view'
 import type { ScryfallCard } from '../scryfall/types'
 
 /**
@@ -54,6 +54,7 @@ export type PrintingFinishPrice = {
  * unavailable rather than unpriced.
  */
 export function printingFinishPrices(
+  reads: PriceReads,
   printing: ScryfallCard,
   currency: PriceCurrency,
 ): PrintingFinishPrice[] {
@@ -61,7 +62,7 @@ export function printingFinishPrices(
   const ordered: Finish[] = [primary, ...printingFinishes(printing).filter((f) => f !== primary)]
   return ordered.map((finish) => ({
     finish,
-    price: sitePriceForFinish(printing, finish, currency),
+    price: sitePriceForFinish(reads, printing, finish, currency),
   }))
 }
 
@@ -71,6 +72,10 @@ export function printingFinishPrices(
  * flow's cheapest-printing preselection, so both follow the chosen source
  * rather than ranking by a store the user is not looking at.
  */
-export function printingSortPrice(printing: ScryfallCard, currency: PriceCurrency): number {
-  return sitePriceForFinish(printing, defaultPrintingFinish(printing), currency)
+export function printingSortPrice(
+  reads: PriceReads,
+  printing: ScryfallCard,
+  currency: PriceCurrency,
+): number {
+  return sitePriceForFinish(reads, printing, defaultPrintingFinish(printing), currency)
 }

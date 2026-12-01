@@ -14,6 +14,7 @@ import type { ScryfallCard } from '../scryfall/types'
 import type { CardContextInfo } from '../list-view/card-context'
 import type { WantedListCardEntry } from '../list/site-data'
 import { pricesEnabled, sitePriceForEntry } from '../list-view/price-view'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 import { type CardData, type GroupBy, type SortBy } from '../list-view/card-sorting'
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
@@ -164,12 +165,14 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
 
   /**
    * The card maps every entry resolves against — one object, rebuilt only when
-   * the currency or the baked maps change, rather than per entry per pass.
+   * the currency, the USD store in force or the baked maps change, rather than
+   * per entry per pass.
    */
   const cardMaps = createMemo((): SourceCardMaps => ({
     cards: props.cards,
     cardKingdom: props.cardsCardKingdom,
     currency: props.currency,
+    usdSource: MODULE_PRICE_READS.usdSource(),
   }))
 
   const currencyEntries = createMemo((): WantedListCardEntry[] => {
@@ -186,7 +189,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
       // not flatly as nonfoil: a foil-only printing has no nonfoil price to quote.
       const price = isPricelessCard(pricelessFacts(entry))
         ? 0
-        : sitePriceForEntry(card, entry, props.currency)
+        : sitePriceForEntry(MODULE_PRICE_READS, card, entry, props.currency)
       return { ...entry, price }
     })
   })
@@ -230,7 +233,13 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         language: storedLanguage(entry.language),
         // Wanted lines carry no labels, so their art is the only way one can be
         // priceless — and the sidecar fact, not the display URL, is what says so.
-        ...buylistFieldsFor(card, entry.finish, entry.language, pricelessFacts(entry)),
+        ...buylistFieldsFor(
+          MODULE_PRICE_READS,
+          card,
+          entry.finish,
+          entry.language,
+          pricelessFacts(entry),
+        ),
         card,
       }
     })

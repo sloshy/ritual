@@ -29,6 +29,7 @@ import {
   listHref,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
+import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 
 /** How the found copies are displayed: card-art grid or compact text rows. */
 type FindPrintingsViewMode = 'binder' | 'list'
@@ -81,6 +82,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   const allCards = createMemo(
     () =>
       buildCombinedCards(
+        MODULE_PRICE_READS,
         sessionCache.overlaid(),
         loaded(),
         props.currency,

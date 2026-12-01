@@ -19,7 +19,7 @@ import {
 import type { BuylistQuote } from '../buylist'
 import { type Finish, displayFinish } from '../card/finish-condition'
 import type { ScryfallCard } from '../scryfall/types'
-import { isNonEnglishCard, quoteFor } from '../list-view/buylist-quotes'
+import { isNonEnglishCard, type QuoteReads } from '../list-view/price-view'
 import { displayLanguage, type CardLanguage } from '../card/card-language'
 import type { CardData } from '../list-view/card-sorting'
 import type { CardLabel } from '../card/card-labels'
@@ -116,7 +116,7 @@ export type SellAllocation = {
  * number is quoted through its resolved Scryfall card, which is the printing the
  * tile displays — the same rule `buylistFieldsFor` uses.
  */
-function quoteForSelection(card: SellableCard): BuylistQuote | undefined {
+function quoteForSelection(reads: QuoteReads, card: SellableCard): BuylistQuote | undefined {
   // Never quote a non-English copy: its `set:cn` is shared with the English
   // printing, so the store *would* answer — with the English offer. A proxy and
   // a custom-art copy share their printing's key for the same reason and are
@@ -130,7 +130,7 @@ function quoteForSelection(card: SellableCard): BuylistQuote | undefined {
   const set = card.scryfallCard?.set ?? card.set
   const collectorNumber = card.scryfallCard?.collector_number ?? card.collectorNumber
   if (set === undefined || collectorNumber === undefined) return undefined
-  return quoteFor(set, collectorNumber, displayFinish(card.scryfallCard, card.finish))
+  return reads.quoteFor(set, collectorNumber, displayFinish(card.scryfallCard, card.finish))
 }
 
 /**
@@ -138,10 +138,13 @@ function quoteForSelection(card: SellableCard): BuylistQuote | undefined {
  * selection order, and price the copies that fit. Tiles sharing a product draw
  * down one budget, so the totals never promise more than the buyer will take.
  */
-export function allocateSellQuantities(cards: readonly SellableCard[]): SellAllocation[] {
+export function allocateSellQuantities(
+  reads: QuoteReads,
+  cards: readonly SellableCard[],
+): SellAllocation[] {
   const budgets = new Map<number, number>()
   return cards.map((card): SellAllocation => {
-    const quote = quoteForSelection(card)
+    const quote = quoteForSelection(reads, card)
     if (!isActiveOffer(quote)) return { card, quote, sellableQuantity: 0, value: 0 }
     const remaining = budgets.get(quote.productId) ?? quote.qtyBuying
     const sellableQuantity = Math.min(card.quantity, remaining)
@@ -186,7 +189,10 @@ export function isEmptySellSummary(summary: SellValueSummary): boolean {
 }
 
 /** Summarize {@link allocateSellQuantities} into the header/dialog figures. */
-export function summarizeSellValue(cards: readonly SellableCard[]): SellValueSummary {
+export function summarizeSellValue(
+  reads: QuoteReads,
+  cards: readonly SellableCard[],
+): SellValueSummary {
   const summary: SellValueSummary = {
     value: 0,
     sellableCount: 0,
@@ -194,7 +200,7 @@ export function summarizeSellValue(cards: readonly SellableCard[]): SellValueSum
     overLimitCount: 0,
     nonEnglishCount: 0,
   }
-  for (const allocation of allocateSellQuantities(cards)) {
+  for (const allocation of allocateSellQuantities(reads, cards)) {
     summary.value = roundCents(summary.value + allocation.value)
     summary.sellableCount += allocation.sellableQuantity
     const leftover = allocation.card.quantity - allocation.sellableQuantity
@@ -234,23 +240,24 @@ export function sellShortfallNote(summary: SellValueSummary): string | null {
  * budget-capped quantities — the same rows
  * `ritual sell --output csv` writes for the same cards.
  */
-export function selectionToCartCsv(cards: readonly SellableCard[]): SellCartCsv {
-  const items = allocateSellQuantities(cards).flatMap(({ quote, sellableQuantity }): CkCartItem[] =>
-    // `isActiveOffer` rather than a truthiness check: a cart row is a promise
-    // to sell, so it must come from an offer the buyer will honor — today
-    // that is implied by `sellableQuantity > 0`, but only because the
-    // allocator zeroes paused quotes, which is not visible from here.
-    isActiveOffer(quote) && sellableQuantity > 0
-      ? [
-          {
-            name: quote.name,
-            edition: quote.edition,
-            variation: quote.variation,
-            finish: quote.finish,
-            quantity: sellableQuantity,
-          },
-        ]
-      : [],
+export function selectionToCartCsv(reads: QuoteReads, cards: readonly SellableCard[]): SellCartCsv {
+  const items = allocateSellQuantities(reads, cards).flatMap(
+    ({ quote, sellableQuantity }): CkCartItem[] =>
+      // `isActiveOffer` rather than a truthiness check: a cart row is a promise
+      // to sell, so it must come from an offer the buyer will honor — today
+      // that is implied by `sellableQuantity > 0`, but only because the
+      // allocator zeroes paused quotes, which is not visible from here.
+      isActiveOffer(quote) && sellableQuantity > 0
+        ? [
+            {
+              name: quote.name,
+              edition: quote.edition,
+              variation: quote.variation,
+              finish: quote.finish,
+              quantity: sellableQuantity,
+            },
+          ]
+        : [],
   )
   return buildCkCartCsv(items)
 }

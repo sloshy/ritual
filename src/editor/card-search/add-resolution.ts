@@ -15,7 +15,7 @@ import { getCardPriceForFinish, type PriceCurrency } from '../../pricing/price-c
 import { selectCheapestPrinting } from '../../card/printing-select'
 import type { TranslateFn } from '../../i18n/t'
 import { printingPriceText } from '../../list-view/printing-prices'
-import { sitePriceForFinish } from '../../list-view/price-view'
+import { sitePriceForFinish, type PriceReads } from '../../list-view/price-view'
 
 /**
  * The currency this dialog quotes in. Every price it renders — the grid tiles and
@@ -72,10 +72,15 @@ export function getCheapestPrinting(printings: readonly ScryfallCard[]): Scryfal
  * finish's radio so the choice is priced before it is made. Source-aware, and
  * written the same way `PrintingPrices` writes the tiles' figures.
  */
-export function finishPrice(t: TranslateFn, printing: ScryfallCard, finish: Finish): string {
+export function finishPrice(
+  reads: PriceReads,
+  t: TranslateFn,
+  printing: ScryfallCard,
+  finish: Finish,
+): string {
   return printingPriceText(
     t,
-    sitePriceForFinish(printing, finish, PICKER_CURRENCY),
+    sitePriceForFinish(reads, printing, finish, PICKER_CURRENCY),
     PICKER_CURRENCY,
   )
 }

@@ -2,7 +2,7 @@ import { BUYERS } from '../buylist'
 import { buylistFieldsFor } from './buylist-quotes'
 import type { ScryfallCard } from '../scryfall/types'
 import type { PriceCurrency } from '../pricing/price-currency'
-import { sitePriceForEntry, sitePriceForFinish } from './price-view'
+import { sitePriceForEntry, sitePriceForFinish, type PriceReads } from './price-view'
 import { type ListType, isListType } from '../list/list-type'
 import { hasSpecificPrinting, findPrinting } from '../card/card-printing'
 import { effectiveLabels } from '../card/card-labels'
@@ -213,6 +213,7 @@ function entryLanguage(language: CardLanguage | undefined): CardLanguage | undef
 }
 
 function buildDeckCards(
+  reads: PriceReads,
   overlay: CardOverlay,
   loaded: LoadedDeckDetail,
   currency: PriceCurrency,
@@ -227,6 +228,7 @@ function buildDeckCards(
     cards: detail.cards,
     cardKingdom: detail.cardsCardKingdom,
     currency,
+    usdSource: reads.usdSource(),
   }
   for (const section of detail.deck.sections) {
     for (const entry of section.cards) {
@@ -252,7 +254,7 @@ function buildDeckCards(
       // build could not deploy shows the real printing and still prices at 0.
       const facts = pricelessFacts(entry, labels)
       const priceless = isPricelessCard(facts)
-      const price = priceless ? 0 : card ? sitePriceForEntry(card, entry, currency) : 0
+      const price = priceless ? 0 : card ? sitePriceForEntry(reads, card, entry, currency) : 0
       const localKey = localOrder++
       const key = selectKeyFor('deck', name, localKey)
       const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
@@ -305,7 +307,7 @@ function buildDeckCards(
         // From the ENTRY, not the resolved card: under the default `en` cache no
         // `@lang` object is baked, so the card object cannot say (see CardData).
         language: entryLanguage(entry.language),
-        ...buylistFieldsFor(card, entry.finish, entry.language, facts),
+        ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
         card,
         sourceName: name,
         sourceKind: 'deck',
@@ -321,6 +323,7 @@ function buildDeckCards(
 }
 
 function buildCollectionCards(
+  reads: PriceReads,
   overlay: CardOverlay,
   loaded: LoadedCollectionDetail,
   currency: PriceCurrency,
@@ -346,7 +349,7 @@ function buildCollectionCards(
     const price = isPricelessCard(facts)
       ? 0
       : card
-        ? sitePriceForFinish(card, entry.finish, currency)
+        ? sitePriceForFinish(reads, card, entry.finish, currency)
         : entry.price
     const key = selectKeyFor('collection', name, index)
     const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
@@ -397,7 +400,7 @@ function buildCollectionCards(
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
       language: entryLanguage(entry.language),
-      ...buylistFieldsFor(card, entry.finish, entry.language, facts),
+      ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
       card,
       sourceName: name,
       sourceKind: 'collection',
@@ -411,6 +414,7 @@ function buildCollectionCards(
 }
 
 function buildWantedCards(
+  reads: PriceReads,
   overlay: CardOverlay,
   loaded: LoadedWantedDetail,
   currency: PriceCurrency,
@@ -418,13 +422,16 @@ function buildWantedCards(
   baseOrder: number,
 ): CombinedCardData[] {
   const { detail, ref, name } = loaded
+  // Hoisted: one maps object for the whole list, not one per card line.
+  const cardMaps: SourceCardMaps = {
+    cards: detail.cards,
+    cardKingdom: detail.cardsCardKingdom,
+    currency,
+    usdSource: reads.usdSource(),
+  }
   return detail.entries.map((entry: WantedListCardEntry, index): CombinedCardData => {
     const specific = hasSpecificPrinting(entry)
-    const card = resolveWantedCardEntry(overlay, entry, {
-      cards: detail.cards,
-      cardKingdom: detail.cardsCardKingdom,
-      currency,
-    })
+    const card = resolveWantedCardEntry(overlay, entry, cardMaps)
     // A copy wearing custom art carries no price at all (wanted lines have no
     // labels, so that is the only way one can be priceless). Otherwise: an entry
     // with no finish token is read at the printing's default finish, not flatly
@@ -434,7 +441,7 @@ function buildWantedCards(
     const price = isPricelessCard(facts)
       ? 0
       : card
-        ? sitePriceForEntry(card, entry, currency)
+        ? sitePriceForEntry(reads, card, entry, currency)
         : entry.price
     const key = selectKeyFor('wanted', name, index)
     const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
@@ -484,7 +491,7 @@ function buildWantedCards(
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
       language: entryLanguage(entry.language),
-      ...buylistFieldsFor(card, entry.finish, entry.language, facts),
+      ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
       card,
       sourceName: name,
       sourceKind: 'wanted',
@@ -507,6 +514,7 @@ function buildWantedCards(
  * in-session price refresh reads the cache's `version` in its memo.
  */
 export function buildCombinedCards(
+  reads: PriceReads,
   overlay: CardOverlay,
   loaded: readonly LoadedListDetail[],
   currency: PriceCurrency,
@@ -516,10 +524,10 @@ export function buildCombinedCards(
   for (const list of loaded) {
     const base = out.length
     if (list.kind === 'deck')
-      out.push(...buildDeckCards(overlay, list, currency, useScryfallImgUrls, base))
+      out.push(...buildDeckCards(reads, overlay, list, currency, useScryfallImgUrls, base))
     else if (list.kind === 'collection')
-      out.push(...buildCollectionCards(overlay, list, currency, useScryfallImgUrls, base))
-    else out.push(...buildWantedCards(overlay, list, currency, useScryfallImgUrls, base))
+      out.push(...buildCollectionCards(reads, overlay, list, currency, useScryfallImgUrls, base))
+    else out.push(...buildWantedCards(reads, overlay, list, currency, useScryfallImgUrls, base))
   }
   return out
 }

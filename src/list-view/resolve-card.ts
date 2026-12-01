@@ -25,7 +25,7 @@ export function resolveWantedCardEntry(
   maps: SourceCardMaps,
 ): ScryfallCard | null {
   if (!entry.set || !entry.collectorNumber) {
-    if (usingCardKingdomPrintings(maps.cardKingdom, maps.currency)) {
+    if (usingCardKingdomPrintings(maps.cardKingdom, maps.currency, maps.usdSource)) {
       const override = maps.cardKingdom[entry.name]
       if (override) return overlay(override)
     }

@@ -7,7 +7,7 @@ import {
   type AutoOptionsContext,
 } from '../../../src/editor/card-search/add-resolution'
 import type { TranslateFn } from '../../../src/i18n/t'
-import { makeScryfallCard } from '../../test-utils'
+import { cardKingdomRetailReads, makePriceReads, makeScryfallCard } from '../../test-utils'
 
 const lea = makeScryfallCard({
   set: 'lea',
@@ -65,14 +65,20 @@ describe('getCheapestPrinting', () => {
 
 describe('finishPrice', () => {
   const tKey: TranslateFn = (key, ..._args) => key
+  const reads = makePriceReads()
 
   test('quotes the picked finish in the picker currency', () => {
-    expect(finishPrice(tKey, m21, 'foil')).toBe('$1.00')
-    expect(finishPrice(tKey, m21, 'nonfoil')).toBe('$0.25')
+    expect(finishPrice(reads, tKey, m21, 'foil')).toBe('$1.00')
+    expect(finishPrice(reads, tKey, m21, 'nonfoil')).toBe('$0.25')
   })
 
   test('an unpriced finish shows the not-available label', () => {
-    expect(finishPrice(tKey, unpriced, 'nonfoil')).toBe('site.printingPrice.na')
+    expect(finishPrice(reads, tKey, unpriced, 'nonfoil')).toBe('site.printingPrice.na')
+  })
+
+  test('under Card Kingdom, quotes its retail for the printing and finish', () => {
+    const cardKingdom = cardKingdomRetailReads({ 'm21:199:foil': 2.5 })
+    expect(finishPrice(cardKingdom, tKey, m21, 'foil')).toBe('$2.50')
   })
 })
 

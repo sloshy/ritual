@@ -38,23 +38,11 @@ import type { BakedBuylist } from '../list/site-data'
 import { apiUrl } from './api-base'
 import { displayFinish, type Finish } from '../card/finish-condition'
 import { isPricelessCard, type PricelessCard } from './priceless'
-import { scryfallCardLanguage, type CardLanguage } from '../card/card-language'
-import { sitePriceForFinish } from './price-view'
-import { sellModeActive } from './sell-mode'
+import type { CardLanguage } from '../card/card-language'
+import { sitePriceForFinish, type PriceReads } from './price-view'
 import type { ScryfallCard } from '../scryfall/types'
 import { syncRef, type SyncMessageRef } from '../sync/message'
 import { HttpStatusError } from './fetch-json'
-
-/**
- * Whether a displayed card object is a non-English printing. The buyer's feed
- * is English-only and keyed by `set:cn`, which an alternate-language object
- * *shares* with its English twin — so quoting it would silently price a
- * Japanese card at the English offer. Non-English cards are therefore never
- * requested or priced; they surface as "non-English — not quotable".
- */
-export function isNonEnglishCard(card: ScryfallCard | null): boolean {
-  return card !== null && scryfallCardLanguage(card) !== 'en'
-}
 
 /** Printings per request; the server caps a batch at 500. */
 const QUOTE_BATCH_SIZE = 400
@@ -266,10 +254,11 @@ const NO_BUYLIST_FIELDS: Readonly<BuylistCardFields> = Object.freeze({
  * arguments so a caller cannot pass the display URL and forget the
  * `hasCustomArt` fact beside it (an undeployed file has only the latter).
  *
- * Reads the quote store, so calling this inside a memo makes that memo re-run
- * when quotes arrive.
+ * Reads sell mode and the quotes through `reads`, so calling this inside a memo
+ * makes that memo re-run when the mode flips or quotes arrive.
  */
 export function buylistFieldsFor(
+  reads: PriceReads,
   card: ScryfallCard | null,
   finish: Finish | undefined,
   language: CardLanguage | undefined,
@@ -278,7 +267,7 @@ export function buylistFieldsFor(
   // Gated on the mode, not just on the store: quotes outlive a toggle-off (they
   // are only cleared by a buyer switch), so without this a card would keep its
   // buylist price — and its on-buylist grouping — after sell mode was turned off.
-  if (!sellModeActive()) return NO_BUYLIST_FIELDS
+  if (!reads.sellActive()) return NO_BUYLIST_FIELDS
   if (isPricelessCard(priceless)) return NO_BUYLIST_FIELDS
   // The entry's own language token as well as the resolved object's: under the
   // default `en` cache a `[ja]` line resolves to the English card, whose key an
@@ -286,13 +275,13 @@ export function buylistFieldsFor(
   // rule the bake applies too.
   if (!isQuotableCard(card, language)) return NO_BUYLIST_FIELDS
   const resolvedFinish = displayFinish(card, finish)
-  const quote = quoteFor(card.set, card.collector_number, resolvedFinish)
+  const quote = reads.quoteFor(card.set, card.collector_number, resolvedFinish)
   // Retail read in the buyer's currency, not the page's: subtracting a EUR
   // price from a USD offer would produce a number that means nothing. Source-
   // aware: under the Card Kingdom price view the spread is CK-buy vs CK-retail
   // (apples to apples for selling to CK), and switching the view to TCGplayer
   // compares the offer against the market price instead.
-  const retail = sitePriceForFinish(card, resolvedFinish, BUYLIST_CURRENCY)
+  const retail = sitePriceForFinish(reads, card, resolvedFinish, BUYLIST_CURRENCY)
   // Both sides fall back to 0 when missing, so the spread is always a number: a
   // card with no offer is simply the worst possible deal on its retail price,
   // and one with no USD retail is measured against the offer alone.

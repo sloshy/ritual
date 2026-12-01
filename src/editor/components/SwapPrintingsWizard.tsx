@@ -8,6 +8,7 @@ import { getCardImageUrl } from '../../card/card-image'
 import { enabledScopeRefs } from '../../list-view/find-scope'
 import type { ListRefKey, NamedListRef } from '../../list-view/combined-list'
 import { activeStore, sitePriceForFinish } from '../../list-view/price-view'
+import { MODULE_PRICE_READS } from '../../list-view/module-price-reads'
 import { buylistLoading } from '../../list-view/buylist-quotes'
 import { usePrintingQuotes } from '../../list-view/printing-quotes'
 import { isCardSideways } from '../../card/image-sources'
@@ -316,7 +317,10 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
   const priceOf: PriceOf = (card, finishOf, language) => {
     if (!card) return null
     if (displayLanguage(language) !== 'en' && scryfallCardLanguage(card) === 'en') return null
-    return sitePriceForFinish(card, displayFinish(card, finishOf), props.currency) || null
+    return (
+      sitePriceForFinish(MODULE_PRICE_READS, card, displayFinish(card, finishOf), props.currency) ||
+      null
+    )
   }
   /** Structural collection — prices are read live by the rows and stamped on at plan time. */
   const noPrice: PriceOf = () => null
