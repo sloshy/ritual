@@ -110,7 +110,7 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
       countRestorable={ctrl.editor.importableCount}
       bulkEdit={ctrl.bulkEdit}
       changes={ctrl.editor.liveChanges()}
-      sessionChanges={ctrl.editor.sessionChanges()}
+      remembered={ctrl.editor.remembered()}
       fileExports={[
         {
           label: () => t('site.editor.downloadWanted'),

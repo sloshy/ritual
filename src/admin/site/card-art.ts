@@ -15,8 +15,8 @@ import { apiMessage, type ApiActionMessage } from '../../api/result'
 import type { CardContextInfo } from '../../list-view/card-context'
 import type { ListType } from '../../list/list-type'
 import type { CardArtRef } from '../../list/card-art'
-import type { LoadMarker } from '../../editor/editor-model'
-import { artDisplay, artLineIsSaved } from '../../editor/editor-art'
+import { lineIsInFile, type LoadMarker } from '../../editor/editor-model'
+import { artDisplay } from '../../editor/editor-art'
 import type { ArtFlushSink, UseEditorResult } from '../../editor/editor-config'
 import type { PendingArt } from '../../editor/pending-art'
 import type { PromptHost } from '../../ui/prompt-host'
@@ -109,12 +109,14 @@ export function openCardArt<TData, TCardEntry>(
 ): void {
   const cardId = target.cardIds[0]
   if (cardId === undefined) return
-  const at = editor.read((state): ArtTarget => ({
+  const at = editor.read((state, modelOps): ArtTarget => ({
     load: state.load,
     // A line the saved file does not have yet cannot be written to: the art
-    // route refuses an id the list does not hold. The dialog says so and the
-    // edit joins the staged ones instead.
-    staged: !artLineIsSaved(state.art, cardId),
+    // route refuses an id the list does not hold, and a number the file still
+    // holds for a removed line would file the art under that line, which the
+    // save then deletes. The dialog says so and the edit joins the staged
+    // ones instead.
+    staged: !lineIsInFile(state, modelOps, cardId),
     current: artDisplay(state.art).get(cardId) ?? null,
   }))
   if (at === undefined) return
@@ -139,7 +141,7 @@ export function openCardArt<TData, TCardEntry>(
         // A reload of the same list (owed by a renumbering save) may have
         // moved the line to another number: reported, not dropped silently.
         if (!sameLoad || !namesCard) return 'gone'
-        if (artLineIsSaved(tx.state.art, cardId)) return 'write'
+        if (lineIsInFile(tx.state, tx.ops, cardId)) return 'write'
         tx.stageArt(cardId, ref)
         return 'adopted'
       })

@@ -145,7 +145,6 @@ export type DeckEditControllerParams = {
 export function useDeckEditController(params: DeckEditControllerParams): DeckEditController {
   const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useDeckCardData(() => params.source()?.cards)
-  const [modalCardName, setModalCardName] = createSignal<string | null>(null)
 
   const editor = useEditor<DeckData, Card>(
     {
@@ -164,6 +163,10 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
     params.source,
     params.selection,
   )
+  const [modalCardName, setModalCardName] = createSignal<string | null>(() => {
+    editor.slug()
+    return null
+  })
 
   // Derived from the list's epoch: a reload or a renumbering save closes the
   // menu, so no item acts on the new load with the old tile's id.

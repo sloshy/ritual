@@ -140,14 +140,23 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
         onSelect: () => setCategoriesOpen(true),
       },
     ]
+    // The last column: locked while a save is out. The list's metadata
+    // dialogs are, so no re-read of the list is out while their answer is
+    // written.
     const optional = [
-      ['labels', 'ui.editor.labels', props.onEditLabels],
-      ['cover-image', 'ui.editor.coverImage', props.onEditImage],
-      ['import', 'ui.editor.import', props.onImport],
-      ['swap-printings', 'ui.editor.swapPrintings', props.onSwapPrintings],
+      ['labels', 'ui.editor.labels', props.onEditLabels, true],
+      ['cover-image', 'ui.editor.coverImage', props.onEditImage, true],
+      ['import', 'ui.editor.import', props.onImport, false],
+      ['swap-printings', 'ui.editor.swapPrintings', props.onSwapPrintings, false],
     ] as const
-    for (const [action, label, onSelect] of optional) {
-      if (onSelect) actions.push({ action, label: t(label), onSelect })
+    for (const [action, label, onSelect, lockedWhileSaving] of optional) {
+      if (!onSelect) continue
+      actions.push({
+        action,
+        label: t(label),
+        onSelect,
+        disabled: lockedWhileSaving && props.saving,
+      })
     }
     return actions
   }
@@ -241,14 +250,17 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           >
             {defaultsLabel(true)}
           </button>
-          <For each={secondaryActions()}>
+          {/* Keyed by action: a save that locks or unlocks a row keeps its
+              button, and the keyboard focus on it. */}
+          <For each={secondaryActions()} keyed={(item: DockItem) => item.action}>
             {(action) => (
               <button
                 type="button"
-                class={`btn-${action.action}`}
-                onClick={() => action.onSelect()}
+                class={`btn-${action().action}`}
+                disabled={action().disabled}
+                onClick={() => action().onSelect()}
               >
-                {action.label}
+                {action().label}
               </button>
             )}
           </For>
@@ -281,7 +293,7 @@ export const EditorActionBar: Component<EditorActionBarProps> = (props) => {
           <button
             type="button"
             class="btn btn-danger"
-            disabled={props.changeCount === 0}
+            disabled={props.changeCount === 0 || props.saving}
             onClick={() => props.onDiscard()}
           >
             {t('ui.editor.discardChanges')}

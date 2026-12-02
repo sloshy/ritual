@@ -131,6 +131,11 @@ export const uiMessages = {
     one: '{count} change no longer applied to the list and was dropped before saving.',
     other: '{count} changes no longer applied to the list and were dropped before saving.',
   },
+  'ui.editor.resumeDropped': {
+    $plural: 'count',
+    one: '{count} earlier edit no longer fits this list and was not restored.',
+    other: '{count} earlier edits no longer fit this list and were not restored.',
+  },
 
   // ── Action bar ────────────────────────────────────────────────────────
   'ui.editor.addCard': '+ Add Card',

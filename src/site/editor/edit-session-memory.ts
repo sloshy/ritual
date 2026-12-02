@@ -1,20 +1,32 @@
 import type { Accessor } from 'solid-js'
 import type { ChangeEvent } from '../../changes/change-event'
 import type { EditorConfig } from '../../editor/editor-config'
+import type { RememberedSession } from '../../editor/editor-model'
 import { t } from '../../i18n/t'
+import type { DeckData } from '../../list/deck'
 import type { ListType } from '../../list/list-type'
+import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-data'
+
+/** The data each list type's editor holds: what its remembered baseline is. */
+export type EditorDataByType = {
+  deck: DeckData
+  collection: CollectionCardEntry[]
+  wanted: WantedListCardEntry[]
+}
 
 /**
  * One list's remembered edits (plus its display name, for export labels): the
- * whole pending list, which a restore replays, and the live changes, which are
+ * whole pending list, which a resume replays, and the live changes, which are
  * what an export writes and what counts as work to lose. They differ by the
  * dormant category events (a `set-categories` whose card has no line), which
- * a restore keeps and nothing exports.
+ * a resume keeps and nothing exports. Beside them, the list the changes were
+ * recorded against (its baseline, held untyped here and typed again by the
+ * list type in {@link sessionMemoryFor}) and its default labels; a null
+ * baseline for edits appended to a list that was not open.
  */
-type EditSession = {
-  name: string
-  changes: ChangeEvent[]
-  live: ChangeEvent[]
+type EditSession = RememberedSession<unknown> & {
+  readonly name: string
+  readonly live: readonly ChangeEvent[]
 }
 
 /** A list's remembered live changes, as surfaced by {@link listEditSessions}. */
@@ -31,51 +43,71 @@ export type EditSessionSnapshot = {
  * Where {@link './edit-session-storage'} is opt-in localStorage that survives a
  * reload, this is plain module state that lives only as long as the page. It backs
  * persistent edit mode: a visitor's edits to one list survive navigating to another
- * list and back while edit mode stays on. The open editor mirrors its live changes
- * here and restores them on remount; the cross-list "Remove all selected" and "Move
- * all to list" append to lists that are not currently open in an editor. Turning edit mode off clears every
- * session, and a reload drops them all (edit mode itself does not survive a reload).
+ * list and back while edit mode stays on. The open editor remembers its whole
+ * session here, with the list it stands on, and resumes it on remount; the
+ * cross-list "Remove all selected" and "Move all to list" append to lists that are
+ * not currently open in an editor. Turning edit mode off clears every session, and a
+ * reload drops them all (edit mode itself does not survive a reload).
  */
 const sessions = new Map<string, EditSession>()
 
 const keyOf = (kind: ListType, slug: string): string => `${kind}:${slug}`
 
 /**
- * Replace a list's remembered edits: `changes` the whole pending list, `live`
- * the pending changes without the dormant ones.
+ * Replace a list's remembered edits: `session` the whole pending list with
+ * the list it stands on, `live` the pending changes without the dormant ones.
  */
-export function rememberEditSession(
-  kind: ListType,
+export function rememberEditSession<K extends ListType>(
+  kind: K,
   slug: string,
   name: string,
-  changes: readonly ChangeEvent[],
+  session: RememberedSession<EditorDataByType[K]>,
   live: readonly ChangeEvent[],
 ): void {
-  sessions.set(keyOf(kind, slug), { name, changes: [...changes], live: [...live] })
+  sessions.set(keyOf(kind, slug), {
+    name,
+    changes: [...session.changes],
+    live: [...live],
+    baseline: session.baseline,
+    listLabels: session.listLabels,
+  })
 }
 
 /**
- * The whole pending list remembered for a list this session (what a restore
- * replays), or undefined if the list
- * has not been opened in an editor (nor targeted by a cross-list removal) yet. An
- * empty array means the list was opened but currently has no edits.
+ * Whether a list has a remembered session: it was opened in an editor (or
+ * targeted by a cross-list removal) this session, with or without edits.
  */
-export function recallEditSession(kind: ListType, slug: string): ChangeEvent[] | undefined {
-  return sessions.get(keyOf(kind, slug))?.changes
+export function hasRememberedSession(kind: ListType, slug: string): boolean {
+  return sessions.has(keyOf(kind, slug))
 }
 
 /** What a public editor's config takes from this memory: how a list resumes, and how its edits are remembered. */
-export type SessionMemory = Required<Pick<EditorConfig<unknown>, 'resume' | 'remember'>>
+export type SessionMemory<K extends ListType> = Required<
+  Pick<EditorConfig<EditorDataByType[K]>, 'resume' | 'remember'>
+>
 
 /**
  * The session memory of one list type, for an editor's config: `resume`
- * recalls a list's remembered edits, and `remember` records them under
- * `name()`, read when they are remembered.
+ * recalls a list's remembered session (what a resume replays), and
+ * `remember` records it under `name()`, read when it is remembered.
  */
-export function sessionMemoryFor(kind: ListType, name: Accessor<string>): SessionMemory {
+export function sessionMemoryFor<K extends ListType>(
+  kind: K,
+  name: Accessor<string>,
+): SessionMemory<K> {
   return {
-    resume: (slug) => recallEditSession(kind, slug),
-    remember: (slug, changes, live) => rememberEditSession(kind, slug, name(), changes, live),
+    resume: (slug) => {
+      const session = sessions.get(keyOf(kind, slug))
+      if (session === undefined) return undefined
+      const { changes, baseline, listLabels } = session
+      // The one place the stored baseline is typed again. Sound because the
+      // key's list type fixes the data type: only `rememberEditSession` with
+      // the same `K` writes under it (an append writes a null baseline). A
+      // baseline of another shape would make `sameLines` throw, not answer
+      // false.
+      return { changes, baseline: baseline as EditorDataByType[K] | null, listLabels }
+    },
+    remember: (slug, session, live) => rememberEditSession(kind, slug, name(), session, live),
   }
 }
 
@@ -93,10 +125,14 @@ export function appendEditSession(
 ): void {
   if (changes.length === 0) return
   const existing = sessions.get(keyOf(kind, slug))
+  // An existing entry keeps the list its changes were recorded against; a
+  // new one has none, so its changes are re-aimed by card name when resumed.
   sessions.set(keyOf(kind, slug), {
     name,
     changes: [...(existing?.changes ?? []), ...changes],
     live: [...(existing?.live ?? []), ...changes],
+    baseline: existing?.baseline ?? null,
+    listLabels: existing?.listLabels,
   })
 }
 

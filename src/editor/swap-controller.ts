@@ -60,7 +60,11 @@ export function createSwapController<TData, TCardEntry>(
   deps: SwapControllerDeps<TData, TCardEntry>,
 ): SwapController {
   const { editor } = deps
-  const [swapRequest, setSwapRequest] = createSignal<SwapWizardRequest | null>(null)
+  // Closed whenever another list is selected.
+  const [swapRequest, setSwapRequest] = createSignal<SwapWizardRequest | null>(() => {
+    editor.slug()
+    return null
+  })
   // The wizard's apply answers long after it opened: bound to the list it
   // opened on.
   let swapTransact: Transact<TData, TCardEntry> | null = null

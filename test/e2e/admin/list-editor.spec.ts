@@ -1,6 +1,9 @@
 import { test, expect } from '../helpers/test'
+import type { Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { hash, openListEditor, selectList, SELECTOR_ID } from '../helpers/editor-nav'
+import { mockDeckEditorLoad, mockDeckIndex } from '../helpers/mock-admin'
+import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { SYNTHETIC_COLLECTION_SLUG } from '../helpers/synthetic-workspace'
 import { LIST_TYPES, workspaceListTypeNoun } from '../../../src/list/list-type'
 
@@ -78,4 +81,64 @@ test.describe('Edit Lists page', () => {
       expect((await firstCard.textContent())?.trim().length ?? 0).toBeGreaterThan(0)
     })
   }
+})
+
+test.describe('Edit Lists page — another list selected', () => {
+  test.beforeEach(async ({ page }) => {
+    const ring = makeMockScryfallCard({ id: 'ring', name: 'Sol Ring', set: 'c21' })
+    const bolt = makeMockScryfallCard({ id: 'bolt', name: 'Lightning Bolt', set: 'lea' })
+    await mockDeckEditorLoad(page, {
+      slug: 'deck-a',
+      name: 'Deck A',
+      cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+      printings: { 'Sol Ring': [ring] },
+    })
+    await mockDeckEditorLoad(page, {
+      slug: 'deck-b',
+      name: 'Deck B',
+      cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
+      printings: { 'Lightning Bolt': [bolt] },
+    })
+    await mockDeckIndex(page, [
+      { slug: 'deck-a', name: 'Deck A' },
+      { slug: 'deck-b', name: 'Deck B' },
+    ])
+    await gotoAdminDashboard(page)
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', 'deck-a')
+    await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+  })
+
+  /**
+   * Select deck B from the page itself. A user cannot reach the selector under
+   * a modal dialog; this is what a route that changes the selection without a
+   * remount does. Returns once B's tiles show.
+   */
+  async function selectDeckBFromThePage(page: Page): Promise<void> {
+    await page.evaluate((id) => {
+      const select = document.querySelector<HTMLSelectElement>(id)!
+      select.value = 'deck-b'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }, SELECTOR_ID.deck)
+    await expect.poll(() => hash(page)).toBe('#/edit/deck/deck-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+  }
+
+  test('a dialog open on one list is closed when another list is selected', async ({ page }) => {
+    await page.locator('.btn-add').click()
+    const search = page.locator('.search-modal input[type="text"]')
+    await expect(search).toBeVisible()
+
+    await selectDeckBFromThePage(page)
+    await expect(search).toBeHidden()
+  })
+
+  test('the shortcuts reference is closed when another list is selected', async ({ page }) => {
+    await page.keyboard.press('?')
+    const shortcuts = page.locator('.shortcuts-dialog')
+    await expect(shortcuts).toBeVisible()
+
+    await selectDeckBFromThePage(page)
+    await expect(shortcuts).toBeHidden()
+  })
 })

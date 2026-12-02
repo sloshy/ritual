@@ -899,6 +899,90 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
     await expect(page.locator('#deck-select')).toHaveValue('deck-b')
     await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
   })
+
+  test('Discard, Labels and Cover Image are disabled while a save is out', async ({ page }) => {
+    await captureListSaves(page, 'deck', 'deck-a')
+    const held = await saveDeckAHeld(page)
+    const locked = [
+      page.locator('.editor-action-bar .btn-danger'),
+      page.locator('.btn-labels'),
+      page.locator('.btn-cover-image'),
+    ]
+    // An edit made while the request is out: still pending once it has landed.
+    await ringOf(page).locator('.edit-btn-decrement').click()
+    for (const button of locked) await expect(button).toBeDisabled()
+
+    // At phone width the same actions sit behind "⋯", locked as well.
+    const desktop = page.viewportSize()!
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('.editor-action-bar .btn-editor-more').click()
+    for (const action of ['labels', 'cover-image']) {
+      await expect(page.locator(`.selection-menu-item[data-action="${action}"]`)).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      )
+    }
+    await page.keyboard.press('Escape')
+    await page.setViewportSize(desktop)
+    await expect(locked[1]!).toBeVisible()
+
+    held.release()
+    await expect(page.locator('.toast-stack .alert-success')).toBeVisible()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    for (const button of locked) await expect(button).toBeEnabled()
+  })
+
+  test('keyboard focus on an action bar button survives a save', async ({ page }) => {
+    await captureListSaves(page, 'deck', 'deck-a')
+    const held = await saveDeckAHeld(page)
+    const bar = page.locator('.editor-action-bar')
+    await page.keyboard.press('Control+b')
+    await expect(bar.locator('.btn-add')).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await expect(bar.locator('.btn-sections')).toBeFocused()
+
+    // The save settling unlocks Labels and Cover Image beside it.
+    held.release()
+    await expect(page.locator('.toast-stack .alert-success')).toBeVisible()
+    await expect(bar.locator('.btn-labels')).toBeEnabled()
+    await expect(bar.locator('.btn-sections')).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(bar.locator('.btn-categories')).toBeFocused()
+  })
+
+  test('a renumbering save re-reads the list once and keeps its result', async ({ page }) => {
+    // The save answers by renumbering Sol Ring's line, so the editor re-reads
+    // the deck once it has settled.
+    await fulfillJson(page, '**/api/deck/deck-a/save', (): ListSaveResponse => ({
+      success: true,
+      ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
+      contentHash: 'hash-saved',
+      droppedNotes: [],
+      effects: [{ action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 }],
+    }))
+    const held = await saveDeckAHeld(page)
+    const discard = page.locator('.editor-action-bar .btn-danger')
+    await expect(discard).toBeDisabled()
+
+    const reload = await holdRoute(page, '**/api/deck/deck-a', { method: 'GET' })
+    held.release()
+    await reload.arrived
+    const saved = page.locator('.toast-stack .alert-success')
+    await expect(saved).toBeVisible()
+    // While the list is re-read the action bar is not rendered: there is no
+    // Discard to reach.
+    await expect(page.locator('p.text-muted', { hasText: 'Loading deck...' })).toBeVisible()
+    await expect(discard).toHaveCount(0)
+
+    reload.release()
+    await expect(ringOf(page)).toBeVisible()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    // Nothing is pending: still nothing to discard.
+    await expect(discard).toBeDisabled()
+    await expect(saved).toBeVisible()
+    expect(reload.requests()).toBe(1)
+  })
 })
 
 test.describe('Deck Editor — the status messages', () => {

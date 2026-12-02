@@ -11,6 +11,7 @@ import {
 } from '../../changes/change-bundle'
 import type { ListType } from '../../list/list-type'
 import type { ImportResult } from '../../editor/editor-config'
+import type { RememberedSession } from '../../editor/editor-model'
 import { ImportChangesDialog } from '../../editor/components/ImportChangesDialog'
 import type { BulkEditBundle } from '../../list-view/selection-edit-actions'
 import { type EditView, useEditChrome } from './edit-chrome'
@@ -31,17 +32,18 @@ import {
   listEditSessions,
   needsDiscardConfirm,
   rememberEditSession,
-  recallEditSession,
+  hasRememberedSession,
+  type EditorDataByType,
 } from './edit-session-memory'
 
-type EditViewFrameProps = {
+type EditViewFrameProps<K extends ListType> = {
   changeCount: number
   onDiscard: () => void
   onExit: () => void
   /** Filename for the downloaded change JSON when exporting just this list. */
   jsonFilename: string
   /** The list's kind, keying its sessions and change-bundle entries. */
-  kind: ListType
+  kind: K
   slug: string
   /** Display name of the list, labelling its edits in exports and sessions. */
   listName: string
@@ -61,11 +63,12 @@ type EditViewFrameProps = {
   /** The editor's pending changes: what the export writes. */
   changes: readonly ChangeEvent[]
   /**
-   * The editor's whole pending list, dormant category events included,
-   * written into the in-memory session and saved to the browser so a restore
-   * brings every edit back.
+   * The editor's session as its memory takes it: the whole pending list,
+   * dormant category events included, with the list it stands on. Written
+   * into the in-memory session; its changes are what a save to the browser
+   * keeps, so a restore brings every edit back.
    */
-  sessionChanges: readonly ChangeEvent[]
+  remembered: RememberedSession<EditorDataByType[K]>
   fileExports?: ListFileExport[]
   /**
    * Open the "Swap Printings" wizard over the whole list, published to the
@@ -89,7 +92,7 @@ type RestorableSession = { list: ChangeBundleList; count: number }
  * and clears them on unmount. The editor's state lives here (in the caller's
  * controller), so toggling to Original and back preserves pending edits.
  */
-export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
+export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>): JSX.Element {
   const [view, setView] = createSignal<EditView>('edited')
   // The export panel's view of the edits, taken by the click that opens it.
   const [exportSnapshot, setExportSnapshot] = createSignal<ExportSnapshot | null>(null)
@@ -138,7 +141,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
     })
 
     setSavedExists(hasEditSession(props.kind, props.slug))
-    if (recallEditSession(props.kind, props.slug) === undefined) {
+    if (!hasRememberedSession(props.kind, props.slug)) {
       // First time opening this list this session: offer to restore a session
       // previously saved to the browser (opt-in localStorage), if restoring it
       // would add anything.
@@ -149,7 +152,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
     // The list is open: its memory is what the editor resumed. Unmounting
     // (navigation) leaves the last write in place; exiting edit mode clears
     // every session (see app's exitEditMode).
-    rememberEditSession(props.kind, props.slug, props.listName, props.sessionChanges, props.changes)
+    rememberEditSession(props.kind, props.slug, props.listName, props.remembered, props.changes)
 
     return () => {
       editChrome.setCurrent(null)
@@ -190,7 +193,7 @@ export function EditViewFrame(props: EditViewFrameProps): JSX.Element {
 
   const handleSaveToBrowser = (): void => {
     saveEditSession(
-      { ...currentGroup(), changes: [...props.sessionChanges] },
+      { ...currentGroup(), changes: [...props.remembered.changes] },
       new Date().toISOString(),
       session.resolveListSlug,
     )

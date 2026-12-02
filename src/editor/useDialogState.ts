@@ -15,11 +15,20 @@ export type DialogState = {
   closeImport: () => void
 }
 
-export function useDialogState(): DialogState {
-  const [showChanges, setShowChanges] = createSignal(false)
-  const [showDiscard, setShowDiscard] = createSignal(false)
-  const [showSearchModal, setShowSearchModal] = createSignal(false)
-  const [showImport, setShowImport] = createSignal(false)
+/**
+ * The editor's own dialogs, each closed whenever `scope` (the selected list)
+ * changes: another list starts with every dialog closed, whether or not its
+ * host remounts the editor.
+ */
+export function useDialogState(scope: Accessor<unknown>): DialogState {
+  const closed = (): boolean => {
+    scope()
+    return false
+  }
+  const [showChanges, setShowChanges] = createSignal(closed)
+  const [showDiscard, setShowDiscard] = createSignal(closed)
+  const [showSearchModal, setShowSearchModal] = createSignal(closed)
+  const [showImport, setShowImport] = createSignal(closed)
 
   const openChanges = () => setShowChanges(true)
   const closeChanges = () => setShowChanges(false)

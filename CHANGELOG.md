@@ -256,6 +256,17 @@ release changes a file format or a generated file, it ships the change as a
   (unless that save had to renumber a line, or the edits made meanwhile changed custom art).
 - Admin editors: after a save numbered a hand-added line, re-adding a copy removed during that save
   no longer leaves two cards under one `&N`.
+- Admin editors: switching to another list while a save is in flight no longer skips writing the
+  custom art of the cards that save added.
+- Admin editors: custom art set while a save is finishing is written by that save instead of being
+  left unsaved.
+- Admin editors: custom art set on a card added in place of a removed card is kept when the list is
+  saved.
+- Admin editors: Discard, Labels and Cover Image are disabled while a save is in flight (Discard
+  opened a dialog whose confirmation did nothing).
+- Public site: edits resumed on a list that has changed since they were made are matched to its
+  cards by name, and no longer applied to whichever card took a line's number; edits that no
+  longer fit the list are left out, and a message says how many.
 - Public list editors: the offer to restore edits saved to this browser counts the changes
   restoring would add, and is not made when it would add none.
 - Public editor: the Restore bar for a previously saved session is offered only while the list has

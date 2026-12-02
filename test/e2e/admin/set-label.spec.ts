@@ -192,6 +192,68 @@ test.describe('Collection Editor — card labels', () => {
   })
 })
 
+test.describe('Collection Editor — a labels save that answers after Back', () => {
+  test('is not adopted by the list Back returned to', async ({ page }) => {
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      {
+        collections: [
+          { slug: 'binder-a', name: 'Binder A' },
+          { slug: 'binder-b', name: 'Binder B' },
+        ],
+      },
+      { method: 'GET' },
+    )
+    await fulfillJson(
+      page,
+      '**/api/collection/binder-a',
+      collectionLoadBody('binder-a', 'hash-a', RING),
+    )
+    await fulfillJson(page, '**/api/collection/binder-b', {
+      ...(collectionLoadBody('binder-b', 'hash-b', RING) as Record<string, unknown>),
+      labels: ['keep'],
+    })
+    await fulfillJson(page, '**/api/metadata/collection/binder-a', {
+      success: true,
+      slug: 'binder-a',
+      frontMatter: { labels: ['sale', 'trade'] },
+      contentHash: 'hash-a2',
+    })
+    const held = await holdRoute(page, '**/api/metadata/collection/binder-a', { method: 'PUT' })
+
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'binder-b')
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+    // A navigation, not a selector pick: Back returns to binder B.
+    await page.evaluate(() => {
+      window.location.hash = '#/edit/collection/binder-a'
+    })
+    await expect(page.locator('#collection-select')).toHaveValue('binder-a')
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+
+    await page.locator('.btn-labels').click()
+    const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
+    await modal.locator('label', { hasText: 'For sale + trade' }).click()
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await held.arrived
+
+    await page.goBack()
+    await expect(page.locator('#collection-select')).toHaveValue('binder-b')
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+    const answered = page.waitForResponse('**/api/metadata/collection/binder-a')
+    held.release()
+    await answered
+
+    // B's session is B's: its next save carries B's hash, and its labels are B's.
+    expect(await contentHashOfNextSave(page, 'collection', 'binder-b', 'Proxy')).toBe('hash-b')
+    await page.locator('.btn-labels').click()
+    await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+  })
+})
+
 async function openLabelDeck(page: Page, frontMatter: { labels?: 'proxy'[] } = {}): Promise<void> {
   await disableSearchDebounce(page)
   await gotoAdminDashboard(page)

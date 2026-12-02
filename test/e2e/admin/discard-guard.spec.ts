@@ -2,10 +2,10 @@ import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { hash, openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
-import { holdRoute } from '../helpers/hold'
-import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { holdRoute, type HeldRoute } from '../helpers/hold'
 import { apiMessage } from '../../../src/api/result'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
+import { makeMockScryfallCard } from '../helpers/mock-cards'
 
 /** Synthetic Lightning Bolt printing shared across the mocked decks. */
 const BOLT = makeMockScryfallCard({
@@ -209,11 +209,15 @@ test.describe('Editor — discard guard on navigation', () => {
     await expect(page.locator('.search-modal input[type="text"]')).toBeVisible()
   })
 
-  test('a discard confirmed while a renumbering save is re-reading the list does nothing', async ({
-    page,
-  }) => {
-    // The save answers by renumbering Lightning Bolt's line, so the editor
-    // re-reads the deck once it has settled.
+  /**
+   * Start a save of deck A whose answer renumbers its line (so the editor owes
+   * a re-read), pick deck B while it is out (the leave confirmation opens),
+   * then let the save answer while A's re-read is held. Returns the held
+   * re-read; the confirmation is open.
+   */
+  async function leaveWhileRenumberingSaveRereads(
+    page: import('@playwright/test').Page,
+  ): Promise<HeldRoute> {
     await fulfillJson(page, '**/api/deck/deck-a/save', (): ListSaveResponse => ({
       success: true,
       ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
@@ -228,28 +232,48 @@ test.describe('Editor — discard guard on navigation', () => {
     await page.locator('.btn-save').click()
     await save.arrived
 
-    // The Discard dialog is opened while the save is out, and left open.
-    await page.locator('.btn.btn-danger', { hasText: 'Discard Changes' }).click()
-    const dialog = page.locator(DISCARD_DIALOG)
-    await expect(dialog).toBeVisible()
+    await page.locator('#deck-select').selectOption('deck-b')
+    await expect(page.locator(DISCARD_DIALOG)).toBeVisible()
 
-    const reload = await holdRoute(page, '**/api/deck/deck-a', { method: 'GET' })
+    const reread = await holdRoute(page, '**/api/deck/deck-a', { method: 'GET' })
     save.release()
-    await reload.arrived
+    await reread.arrived
+    return reread
+  }
+
+  test('leaving while a renumbering save re-reads the list goes to the other deck', async ({
+    page,
+  }) => {
+    const reread = await leaveWhileRenumberingSaveRereads(page)
+    const dialog = page.locator(DISCARD_DIALOG)
+    await dialog.locator('.btn-danger').click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('#deck-select')).toHaveValue('deck-b')
+    await expect.poll(() => hash(page)).toBe('#/edit/deck/deck-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+
+    reread.release()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    // A's result belongs to A: deck B shows no save toast.
+    await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
+    expect(reread.requests()).toBeLessThanOrEqual(1)
+  })
+
+  test('staying while a renumbering save re-reads the list keeps its result', async ({ page }) => {
+    const reread = await leaveWhileRenumberingSaveRereads(page)
+    const dialog = page.locator(DISCARD_DIALOG)
+    await dialog.locator('button', { hasText: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('#deck-select')).toHaveValue('deck-a')
     const saved = page.locator('.toast-stack .alert-success')
     await expect(saved).toBeVisible()
 
-    // Confirmed during the re-read: nothing to discard in place. The dialog
-    // closes at once, the save's result stays, and nothing asks again.
-    await dialog.locator('.btn-danger', { hasText: 'Yes, discard' }).click()
-    await expect(dialog).toHaveCount(0)
-    await expect(saved).toBeVisible()
-    expect(reload.requests()).toBe(1)
-
-    reload.release()
+    reread.release()
     await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
     await expect(page.locator('.changes-badge')).toHaveCount(0)
-    expect(reload.requests()).toBe(1)
+    await expect(saved).toBeVisible()
+    await expect(page.locator('#deck-select')).toHaveValue('deck-a')
+    expect(reread.requests()).toBe(1)
   })
 
   test('beforeunload is guarded only while changes are pending', async ({ page }) => {

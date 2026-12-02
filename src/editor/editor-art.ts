@@ -55,11 +55,6 @@ export function stagedArtOf(art: EditorArtState, cardId: number): StagedArt {
   return art.staged.has(cardId) ? (art.staged.get(cardId) ?? null) : undefined
 }
 
-/** Whether an art edit for this id can be written now (its line is on disk). */
-export function artLineIsSaved(art: EditorArtState, cardId: number): boolean {
-  return art.savedIds.has(cardId)
-}
-
 /**
  * Stage a reference or a clear. A clear with nothing to clear is not an edit:
  * staging it would send the save a write that changes nothing, for every card

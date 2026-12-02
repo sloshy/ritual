@@ -5,7 +5,7 @@ import type { BulkEditBundle } from '../../../src/list-view/selection-edit-actio
 import { selectionMoveCarry, type SelectedCard } from '../../../src/list-view/useCardSelection'
 import { moveAllSelectedPublic, removeAllSelectedPublic } from '../../../src/site/remove-selected'
 import type { ActiveEditSession } from '../../../src/site/site-session'
-import { clearEditSessions, recallEditSession } from '../../../src/site/editor/edit-session-memory'
+import { clearEditSessions, sessionMemoryFor } from '../../../src/site/editor/edit-session-memory'
 import { makeScryfallCard, makeSelectedCard } from '../../test-utils'
 import { fakePromptHost, settlePrompts, type FakePromptHost } from '../../helpers/fake-prompt-host'
 
@@ -41,7 +41,9 @@ const unsaved = (): SelectedCard =>
 
 /** The `move-from` events recorded for `kind`/`slug`. */
 const recordedMoves = (kind: SelectedCard['sourceKind'], slug: string): MoveFromChange[] =>
-  (recallEditSession(kind, slug) ?? []).filter((c): c is MoveFromChange => c.action === 'move-from')
+  (sessionMemoryFor(kind, () => '').resume(slug)?.changes ?? []).filter(
+    (c): c is MoveFromChange => c.action === 'move-from',
+  )
 
 /** The printing, line and destination a recorded move names. */
 type MoveFields = Pick<
@@ -245,7 +247,7 @@ describe('moveAllSelectedPublic', () => {
     )
     expect(sent).toEqual([[inEditor, refused]])
     expect(result).toEqual([inEditor, offEditor])
-    expect(recallEditSession('deck', 'blue')).toBeUndefined()
+    expect(sessionMemoryFor('deck', () => '').resume('blue')).toBeUndefined()
     expect(recordedMoves('deck', 'mono').map((m) => m.cardName)).toEqual(['Island'])
   })
 })
@@ -261,7 +263,7 @@ describe('removeAllSelectedPublic', () => {
       cardIds: [],
     })
     expect(removeAllSelectedPublic(null, [removed, unsaved(), noIds])).toEqual([removed])
-    expect(recallEditSession('wanted', 'wants')).toEqual([
+    expect(sessionMemoryFor('wanted', () => '').resume('wants')?.changes).toEqual([
       expect.objectContaining({ action: 'remove', cardName: 'Counterspell', cardId: 3 }),
     ])
   })

@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { type Accessor, Show, For, createMemo, createSignal } from 'solid-js'
+import { type Accessor, Show, For, createMemo, createSignal, onSettled } from 'solid-js'
 import type { ScryfallCard } from '../../scryfall/types'
 import type { UseEditorResult, ListItem } from '../editor-config'
 import type { UseEditorDefaultsResult } from '../useEditorDefaults'
@@ -189,7 +189,11 @@ function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEnt
   const tDyn = useTDynamic()
   const listType = (): ListType => props.listType
   let actionBarEl: HTMLDivElement | undefined
-  const [showShortcuts, setShowShortcuts] = createSignal(false)
+  // Closed whenever another list is selected, as the editor's own dialogs are.
+  const [showShortcuts, setShowShortcuts] = createSignal(() => {
+    props.editor.slug()
+    return false
+  })
 
   /** The Manage-categories rows: the list's vocabulary with each name's usage count. */
   const categoryRows = createMemo(
@@ -217,6 +221,10 @@ function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEnt
     listDefault: props.listLabels,
     enableArt: props.enableAddArt === true,
   }))
+
+  // The session has been derived by now (the content below reads it): say
+  // what its resume could not place.
+  onSettled(() => props.editor.reportResume())
 
   // Live with no list selected (`?` opens the reference) and with a list on
   // screen; off while a load is out or failed, when the dialogs they open are

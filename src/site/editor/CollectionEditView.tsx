@@ -116,7 +116,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
       countRestorable={ctrl.editor.importableCount}
       bulkEdit={ctrl.bulkEdit}
       changes={ctrl.editor.liveChanges()}
-      sessionChanges={ctrl.editor.sessionChanges()}
+      remembered={ctrl.editor.remembered()}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       fileExports={[
         {

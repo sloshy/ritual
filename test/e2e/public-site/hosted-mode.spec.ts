@@ -15,12 +15,13 @@ import {
   mockPublicSiteCollectionForSell,
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
-import { disableSearchDebounce } from '../helpers/search-modal'
+import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import {
   enterEditMode,
   gotoList,
   openFindPrintings,
   openHeaderUtility,
+  selectTile,
   switchToListView,
 } from '../helpers/list-ui'
 
@@ -676,6 +677,168 @@ test.describe('Hosted public site', () => {
     await page.locator('.btn-edit').click()
     await expect(page.locator('.edit-banner')).toHaveCount(0)
     await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toHaveCount(1)
+  })
+
+  /**
+   * Serve the live deck: Test Creature `&1` and, under `&2`, In the Trenches on
+   * the first visit and `later` after it (an edit elsewhere between visits).
+   * Returns how many times the deck was fetched.
+   */
+  async function mockDeckChangingAfterFirstVisit(
+    page: Page,
+    later: ScryfallCard,
+  ): Promise<() => number> {
+    let visits = 0
+    await fulfillJson(page, '**/index.json', HOSTED_INDEX)
+    await fulfillJson(page, '**/decks/hosted-deck.json', (): DeckDetail => {
+      visits += 1
+      const second = visits === 1 ? TRENCHES : later
+      return {
+        deck: {
+          name: 'Hosted Deck',
+          sections: [
+            {
+              name: 'Main',
+              cards: [
+                { quantity: 1, name: CREATURE.name, cardId: 1 },
+                { quantity: 1, name: second.name, cardId: 2 },
+              ],
+            },
+          ],
+        },
+        cards: { [CREATURE.name]: CREATURE, [second.name]: second },
+        printings: { [CREATURE.name]: [CREATURE], [second.name]: [second] },
+        symbolMap: {},
+        useScryfallImgUrls: false,
+      }
+    })
+    return () => visits
+  }
+
+  /** Leave the deck and return to it in-SPA, in edit mode: its edits are remembered. */
+  async function leaveAndReturn(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      window.location.hash = '#/'
+    })
+    await expect(page.locator('.deck-cover')).toBeVisible()
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+  }
+
+  /** The notice a resume that left `count` edits out shows. */
+  const resumeNotice = (page: Page, text: string) => page.locator('.alert-error', { hasText: text })
+
+  test('edits resumed on a list that changed are not applied to another card', async ({ page }) => {
+    const visits = await mockDeckChangingAfterFirstVisit(page, MANA_VAULT)
+    await enterEditMode(page, '#/deck/hosted-deck')
+    const creature = page.locator('.card-item', { hasText: CREATURE.name })
+    const trenches = page.locator('.card-item', { hasText: TRENCHES.name })
+    await creature.hover()
+    await creature.locator('.edit-btn-increment').click()
+    await trenches.hover()
+    await trenches.locator('.edit-btn-decrement').click()
+    await expect(trenches).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+
+    await leaveAndReturn(page)
+
+    // Trenches is gone from the list: its removal names no card there, and
+    // the card that took its number is left alone. The copy added to Test
+    // Creature still finds its card.
+    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    await expect(creature.locator('.qty-badge')).toHaveText('2x')
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(
+      resumeNotice(page, '1 earlier edit no longer fits this list and was not restored.'),
+    ).toBeVisible()
+    expect(visits()).toBe(2)
+  })
+
+  test('a removal appended to a remembered session that already reused its number is reported', async ({
+    page,
+  }) => {
+    await disableSearchDebounce(page)
+    const otherIndex = makeSiteIndex({
+      decks: [
+        makeDeckSummary({ slug: 'hosted-deck', name: 'Hosted Deck' }),
+        makeDeckSummary({ slug: 'other-deck', name: 'Other Deck' }),
+      ],
+      apiBaseUrl: '',
+    })
+    await fulfillJson(page, '**/index.json', otherIndex)
+    await fulfillJson(page, '**/decks/hosted-deck.json', (): DeckDetail => ({
+      ...deckDetail('Hosted Deck', CREATURE),
+      deck: {
+        name: 'Hosted Deck',
+        sections: [
+          {
+            name: 'Main',
+            cards: [
+              { quantity: 1, name: CREATURE.name, cardId: 1 },
+              { quantity: 1, name: TRENCHES.name, cardId: 2 },
+            ],
+          },
+        ],
+      },
+      cards: { [CREATURE.name]: CREATURE, [TRENCHES.name]: TRENCHES },
+      printings: { [CREATURE.name]: [CREATURE], [TRENCHES.name]: [TRENCHES] },
+    }))
+    await fulfillJson(page, '**/decks/other-deck.json', deckDetail('Other Deck', MANA_VAULT))
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: [MANA_VAULT.name] })
+    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [MANA_VAULT] })
+
+    await enterEditMode(page, '#/deck/hosted-deck')
+    // Selected, then removed through its own stepper: the selection keeps
+    // Trenches' `&2`, and the next card added takes that number.
+    const trenches = page.locator('.card-item', { hasText: TRENCHES.name })
+    await selectTile(trenches)
+    await trenches.hover()
+    await trenches.locator('.edit-btn-decrement').click()
+    await expect(trenches).toHaveCount(0)
+    await addCardFromSearch(page, MANA_VAULT.name, { finishStep: false })
+    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+
+    // From another deck, remove every selected card: Trenches' removal is
+    // appended to the hosted deck's remembered session.
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/other-deck'
+    })
+    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page.locator('.selection-menu-item', { hasText: 'Remove all selected' }).click()
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    // The removal was appended: nothing is selected any more.
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
+
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/hosted-deck'
+    })
+    // The appended removal names `&2`, which Mana Vault holds now: refused, and said.
+    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(
+      resumeNotice(page, '1 earlier edit no longer fits this list and was not restored.'),
+    ).toBeVisible()
+  })
+
+  test('edits resumed on a list that changed elsewhere all find their cards', async ({ page }) => {
+    const visits = await mockDeckChangingAfterFirstVisit(page, MANA_VAULT)
+    await enterEditMode(page, '#/deck/hosted-deck')
+    const creature = page.locator('.card-item', { hasText: CREATURE.name })
+    await creature.hover()
+    await creature.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await leaveAndReturn(page)
+
+    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    await expect(creature.locator('.qty-badge')).toHaveText('2x')
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(resumeNotice(page, 'no longer fit')).toHaveCount(0)
+    expect(visits()).toBe(2)
   })
 
   test('a remote backend serves live data and shows the Live badge', async ({ page }) => {

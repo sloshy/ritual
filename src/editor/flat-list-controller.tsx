@@ -127,7 +127,6 @@ export function useFlatListEditController<E extends FlatEntry>(
 ): FlatListController<E> {
   const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useEntryCardData(() => params.source()?.cards)
-  const [modalCardKey, setModalCardKey] = createSignal<string | null>(null)
 
   const pageConfig = params.page(cardActions)
   const editor = useEditor<E[], E>(
@@ -140,6 +139,10 @@ export function useFlatListEditController<E extends FlatEntry>(
     params.source,
     params.selection,
   )
+  const [modalCardKey, setModalCardKey] = createSignal<string | null>(() => {
+    editor.slug()
+    return null
+  })
 
   // Derived from the list's epoch: a reload or a renumbering save closes the
   // menu, so no item acts on the new load with the old tile's ids.

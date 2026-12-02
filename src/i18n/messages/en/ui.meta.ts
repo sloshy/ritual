@@ -130,6 +130,10 @@ export const uiMeta = {
     description:
       'Shown when the user saves and some pending edits no longer make sense against the list as loaded (for example, an edit to a card a later edit removed). Those edits were taken out of the pending list and the rest were saved. {count} is how many were dropped.',
   },
+  'ui.editor.resumeDropped': {
+    description:
+      'Shown on the public site when the user, in edit mode, returns to a list whose contents changed on the server since they last edited it there. Their earlier unsaved edits were matched to the changed list card by card; {count} of them name cards the list no longer holds (or no longer fit it) and were left out. The rest are back as pending edits.',
+  },
   'ui.editor.saveRequestFailed': {
     description: 'Error when the save request never reached the server (offline, dropped network).',
   },

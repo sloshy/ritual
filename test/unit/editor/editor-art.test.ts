@@ -4,7 +4,6 @@ import {
   NO_STAGED_ART,
   applyArtActions,
   artDisplay,
-  artLineIsSaved,
   artStateFromLoad,
   artWritten,
   planArtFlush,
@@ -45,8 +44,8 @@ describe('artStateFromLoad', () => {
 
     expect(artDisplay(art).get(3)).toEqual(RING)
     expect(art.staged.size).toBe(0)
-    expect(artLineIsSaved(art, 1)).toBe(true)
-    expect(artLineIsSaved(art, 7)).toBe(false)
+    expect(art.savedIds.has(1)).toBe(true)
+    expect(art.savedIds.has(7)).toBe(false)
   })
 })
 
@@ -188,7 +187,7 @@ describe('settleArtAfterSave', () => {
 
     expect(settled.staged.size).toBe(0)
     expect(settled.saved.get(7)).toEqual(RING)
-    expect(artLineIsSaved(settled, 7)).toBe(true)
+    expect(settled.savedIds.has(7)).toBe(true)
   })
 
   test('keeps an id re-staged while the write was in flight, and the entries it never wrote', () => {
@@ -239,7 +238,7 @@ describe('settleArtAfterSave', () => {
     const settled = settleArtAfterSave(art, [saveEffect('removed', 3)], NO_ART_FLUSH)
 
     expect(settled.saved.has(3)).toBe(false)
-    expect(artLineIsSaved(settled, 3)).toBe(false)
+    expect(settled.savedIds.has(3)).toBe(false)
     expect([...settled.staged]).toEqual([[9, BOLT]])
   })
 })

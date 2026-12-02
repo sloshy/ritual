@@ -28,6 +28,7 @@ import type {
   EditorState,
   LoadMarker,
   MetadataAdoption,
+  RememberedSession,
   TransactBinding,
 } from './editor-model'
 import type { EditTransaction, TransactOptions } from './edit-transaction'
@@ -141,15 +142,15 @@ export type EditorConfig<TData> = {
    */
   fetchList: () => Promise<readonly ListItem[]> | readonly ListItem[]
   /**
-   * The whole pending list to resume when a list is loaded (the public
-   * editor's session memory). A plain, non-reactive read.
+   * The session remembered for a list, to resume when it is loaded (the
+   * public editor's session memory). A plain, non-reactive read.
    */
-  resume?: (slug: string) => readonly ChangeEvent[] | undefined
+  resume?: (slug: string) => RememberedSession<TData> | undefined
   /**
-   * Called from the handler frame that published a new session, with its
-   * whole pending list and its live changes. Never called from a computation.
+   * Called from the handler frame that published a new session, with what a
+   * resume needs and its live changes. Never called from a computation.
    */
-  remember?: (slug: string, changes: readonly ChangeEvent[], live: readonly ChangeEvent[]) => void
+  remember?: (slug: string, session: RememberedSession<TData>, live: readonly ChangeEvent[]) => void
   /**
    * Persist the pending edits. See {@link CommitSink}. Omitted where there is
    * no server (the public editor exports instead).
@@ -344,6 +345,12 @@ export type UseEditorResult<TData, TCardEntry> = {
   loadWarning: Accessor<EditorStatusMessage | null>
   /** Show `message` in the editor's error slot. */
   raise: (message: EditorStatusMessage) => void
+  /**
+   * Raise what the resume of the list on screen could not place, once. For
+   * the shell's settled frame under the editor's boundary: a handler-like
+   * frame after the session's derivation ran, never a computation.
+   */
+  reportResume: () => void
 
   /** See {@link Transact}. */
   transact: Transact<TData, TCardEntry>
@@ -395,11 +402,14 @@ export type UseEditorResult<TData, TCardEntry> = {
   /** The custom art to render: the sidecar's, with the session's staged edits over it. */
   customArt: Accessor<CardArtRefs>
   /**
-   * The whole pending list, dormant category events included: what a session
-   * restore needs, so a dormant event survives a reload. Everything that means
-   * "the pending changes" reads {@link UseEditorResult.liveChanges} instead.
+   * What `remember` would be told of the session now: the whole pending list
+   * (dormant category events included, so one survives a reload), the
+   * baseline it stands on and the list's default labels. For rendering; a
+   * host that marks a list as opened hands it to its memory. Everything that
+   * means "the pending changes" reads {@link UseEditorResult.liveChanges}
+   * instead.
    */
-  sessionChanges: Accessor<readonly ChangeEvent[]>
+  remembered: Accessor<RememberedSession<TData>>
   /**
    * The pending changes: the pending list without its dormant category
    * events. What the badge counts, the Changes dialog lists, an export
