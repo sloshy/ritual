@@ -21,8 +21,8 @@ import {
   type PricelessReason,
 } from '../card/card-labels'
 import { cardPriceText, cardPricelessReason, pricelessFacts } from '../list-view/priceless'
-import { pricesEnabled, sitePriceForFinish } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { sitePriceForFinish } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import type { CardData, SortBy } from '../list-view/card-sorting'
 import { collectionTradeMaxQty, collectionTradeQtyMap } from '../list-view/trade-qty'
 import { CardModal } from '../list-view/CardModal'
@@ -84,6 +84,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const t = useT()
   const tradeBoard = useContext(TradeBoardContext)
   const { locale } = useI18n()
+  const pricing = usePricing()
 
   // Section order, including any empty sections from the build/save payload; falls back to the
   // sections discovered in the entries (in file order) when not provided.
@@ -191,7 +192,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       const price =
         entryPricelessReason(entry) !== undefined
           ? 0
-          : sitePriceForFinish(MODULE_PRICE_READS, card, entry.finish, props.currency)
+          : sitePriceForFinish(pricing.reads, card, entry.finish, props.currency)
       return { ...entry, price }
     })
   })
@@ -236,7 +237,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       finish: entry.finish,
       language: entryLanguage(entry),
       ...buylistFieldsFor(
-        MODULE_PRICE_READS,
+        pricing.reads,
         card,
         entry.finish,
         entry.language,
@@ -459,7 +460,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     const entry = modalEntry()!
     const card = modalCard()!
     const parts: MetaEntry[] = []
-    if (pricesEnabled()) parts.push({ label: 'price', value: entryPriceText(entry) })
+    if (pricing.view.enabled()) parts.push({ label: 'price', value: entryPriceText(entry) })
     parts.push({
       label: 'set',
       value: `${entry.set.toUpperCase()}:${entry.collectorNumber}`,

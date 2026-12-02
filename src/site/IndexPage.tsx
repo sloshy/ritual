@@ -4,7 +4,7 @@ import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import type { DeckSummary, CollectionSummary, WantedListSummary } from '../list/site-data'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
-import { activeStore, pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { getDeckCountLabel } from '../list/deck-format'
 import {
   getSummaryEstimatedPriceCount,
@@ -161,9 +161,12 @@ interface DeckCoverLinkProps {
 
 const DeckCoverLink: Component<DeckCoverLinkProps> = (props) => {
   const { t, locale } = useI18n()
-  const total = createMemo(() => getSummaryTotalPrice(props.deck, activeStore()))
-  const missing = createMemo(() => getSummaryMissingPriceCount(props.deck, activeStore()))
-  const estimated = createMemo(() => getSummaryEstimatedPriceCount(props.deck, activeStore()) > 0)
+  const pricing = usePricing()
+  const total = createMemo(() => getSummaryTotalPrice(props.deck, pricing.view.store()))
+  const missing = createMemo(() => getSummaryMissingPriceCount(props.deck, pricing.view.store()))
+  const estimated = createMemo(
+    () => getSummaryEstimatedPriceCount(props.deck, pricing.view.store()) > 0,
+  )
   // `getDeckCountLabel` renders through the module-level (non-reactive) `t`, so
   // the locale signal is read here to re-derive the label on a language switch.
   const countLabel = createMemo(() => {
@@ -183,7 +186,7 @@ const DeckCoverLink: Component<DeckCoverLinkProps> = (props) => {
         label={countLabel().primary}
         labelSuffix={countLabel().suffix}
         priceLabel={
-          pricesEnabled() ? (
+          pricing.view.enabled() ? (
             <TotalPrice
               amount={total()}
               currency={props.currency}
@@ -203,11 +206,13 @@ type ListCoverLinkProps =
 
 const ListCoverLink: Component<ListCoverLinkProps> = (props) => {
   const t = useT()
-  const total = createMemo(() => getSummaryTotalPrice(props.item, activeStore()))
-  const missing = createMemo(() => getSummaryMissingPriceCount(props.item, activeStore()))
+  const pricing = usePricing()
+  const total = createMemo(() => getSummaryTotalPrice(props.item, pricing.view.store()))
+  const missing = createMemo(() => getSummaryMissingPriceCount(props.item, pricing.view.store()))
   const estimated = createMemo(
     () =>
-      props.basePath === 'wanted' && getSummaryEstimatedPriceCount(props.item, activeStore()) > 0,
+      props.basePath === 'wanted' &&
+      getSummaryEstimatedPriceCount(props.item, pricing.view.store()) > 0,
   )
   return (
     <a href={`#/${props.basePath}/${props.item.slug}`} class="card-grid-link">
@@ -216,7 +221,7 @@ const ListCoverLink: Component<ListCoverLinkProps> = (props) => {
         image={props.item.featuredCardImage || null}
         label={t('domain.count.cards', { count: props.item.cardCount })}
         priceLabel={
-          pricesEnabled() ? (
+          pricing.view.enabled() ? (
             <TotalPrice
               amount={total()}
               currency={props.currency}
@@ -232,12 +237,13 @@ const ListCoverLink: Component<ListCoverLinkProps> = (props) => {
 
 export const IndexPage: Component<IndexPageProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   // Decks support both sorting and grouping by format.
   const [deckSort, setDeckSort] = createSignal<IndexSort>(DEFAULT_INDEX_SORT)
   const [deckGroup, setDeckGroup] = createSignal<IndexGroup>(DEFAULT_INDEX_GROUP)
   const [deckReverse, setDeckReverse] = createSignal(false)
   const sortedDecks = createMemo(() =>
-    sortSummaries(props.decks, deckSort(), activeStore(), deckReverse()),
+    sortSummaries(props.decks, deckSort(), pricing.view.store(), deckReverse()),
   )
   const deckGroups = createMemo(() =>
     deckGroup() === 'format' ? groupDecksByFormat(sortedDecks()) : [],
@@ -247,13 +253,13 @@ export const IndexPage: Component<IndexPageProps> = (props) => {
   const [collectionSort, setCollectionSort] = createSignal<IndexSort>(DEFAULT_INDEX_SORT)
   const [collectionReverse, setCollectionReverse] = createSignal(false)
   const sortedCollections = createMemo(() =>
-    sortSummaries(props.collections, collectionSort(), activeStore(), collectionReverse()),
+    sortSummaries(props.collections, collectionSort(), pricing.view.store(), collectionReverse()),
   )
 
   const [wantedSort, setWantedSort] = createSignal<IndexSort>(DEFAULT_INDEX_SORT)
   const [wantedReverse, setWantedReverse] = createSignal(false)
   const sortedWanted = createMemo(() =>
-    sortSummaries(props.wantedLists, wantedSort(), activeStore(), wantedReverse()),
+    sortSummaries(props.wantedLists, wantedSort(), pricing.view.store(), wantedReverse()),
   )
 
   return (
@@ -278,8 +284,8 @@ export const IndexPage: Component<IndexPageProps> = (props) => {
               when={deckGroup() === 'format'}
               fallback={
                 <div class="card-grid-responsive">
-                  <For each={sortedDecks()}>
-                    {(deck) => <DeckCoverLink deck={deck} currency={props.currency} />}
+                  <For each={sortedDecks()} keyed={(deck) => deck.slug}>
+                    {(deck) => <DeckCoverLink deck={deck()} currency={props.currency} />}
                   </For>
                 </div>
               }
@@ -289,8 +295,8 @@ export const IndexPage: Component<IndexPageProps> = (props) => {
                   <section class="deck-index-group">
                     <h2 class="deck-index-group-title">{t(group.labelKey)}</h2>
                     <div class="card-grid-responsive">
-                      <For each={group.decks}>
-                        {(deck) => <DeckCoverLink deck={deck} currency={props.currency} />}
+                      <For each={group.decks} keyed={(deck) => deck.slug}>
+                        {(deck) => <DeckCoverLink deck={deck()} currency={props.currency} />}
                       </For>
                     </div>
                   </section>
@@ -313,9 +319,9 @@ export const IndexPage: Component<IndexPageProps> = (props) => {
             onReverseToggle={() => setCollectionReverse((v) => !v)}
           />
           <div class="card-grid-responsive">
-            <For each={sortedCollections()}>
+            <For each={sortedCollections()} keyed={(col) => col.slug}>
               {(col) => (
-                <ListCoverLink item={col} basePath="collection" currency={props.currency} />
+                <ListCoverLink item={col()} basePath="collection" currency={props.currency} />
               )}
             </For>
           </div>
@@ -333,8 +339,8 @@ export const IndexPage: Component<IndexPageProps> = (props) => {
             onReverseToggle={() => setWantedReverse((v) => !v)}
           />
           <div class="card-grid-responsive">
-            <For each={sortedWanted()}>
-              {(wl) => <ListCoverLink item={wl} basePath="wanted" currency={props.currency} />}
+            <For each={sortedWanted()} keyed={(wl) => wl.slug}>
+              {(wl) => <ListCoverLink item={wl()} basePath="wanted" currency={props.currency} />}
             </For>
           </div>
         </Match>

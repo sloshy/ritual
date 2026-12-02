@@ -23,7 +23,7 @@ import {
 } from './card-filters'
 import { CARD_LABEL_DISPLAY_NAMES, type CardLabelSelection } from '../card/card-labels'
 import { type PriceCurrency, getCurrencySymbol } from '../pricing/price-currency'
-import { pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { useI18n, useT } from '../ui/i18n'
 import type { ParameterlessKey, TranslateFn } from '../i18n/t'
 import { formatCardTypeForDisplay, parseCardTypesInput, scanCardTypeInput } from './card-types'
@@ -715,6 +715,7 @@ export const FilterMenu: Component<FilterMenuProps> = (props) => {
 
 const FilterPanelBody: Component<FilterMenuProps> = (props) => {
   const { t, locale } = useI18n()
+  const pricing = usePricing()
   /** A swatch's name — the color identity's own, as its group heading spells it. */
   const colorName = (colors: readonly string[]): string =>
     renderSyncMessage(colorIdentityHeading(colors), locale())
@@ -836,7 +837,7 @@ const FilterPanelBody: Component<FilterMenuProps> = (props) => {
         >
           {t('site.filter.hideLands')}
         </button>
-        <Show when={pricesEnabled()}>
+        <Show when={pricing.view.enabled()}>
           <button
             type="button"
             class={['toolbar-toggle', { active: props.filters.filters.hideUnpriced }]}
@@ -1164,7 +1165,7 @@ const FilterPanelBody: Component<FilterMenuProps> = (props) => {
         step="1"
         inputMode="numeric"
       />
-      <Show when={pricesEnabled()}>
+      <Show when={pricing.view.enabled()}>
         <NumericFilterRow
           label={priceLabel()}
           inputId="filter-price"

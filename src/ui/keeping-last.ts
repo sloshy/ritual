@@ -8,7 +8,7 @@ import { isAbortError } from '../util/errors'
  * first load throws into the boundary. A failure the request layer did not
  * word (anything but a `SyncMessageError` or an abort) is a bug and is logged.
  */
-export function keepingLast<T>(load: () => Promise<T>): (prev?: T) => Promise<T> {
+export function keepingLast<T>(load: () => Promise<T>): (prev?: NoInfer<T>) => Promise<T> {
   return async (prev) => {
     try {
       return await load()

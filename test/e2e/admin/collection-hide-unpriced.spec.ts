@@ -1,6 +1,8 @@
 import { test, expect } from '../helpers/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor } from '../helpers/editor-nav'
+import { openDeckWithCards, openListEditor, selectList } from '../helpers/editor-nav'
+import { holdRoute } from '../helpers/hold'
+import { SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
 import {
   mockAdminCollectionLoadApi,
   mockCollectionsApi,
@@ -172,5 +174,34 @@ test.describe('Collection Editor – share filters', () => {
       .getByRole('option', { name: 'Share Deck' })
       .click()
     await expectVisibleCards(page, ['Priced Card'])
+  })
+})
+
+test.describe('Collection Editor – a config re-read in flight', () => {
+  test('an editor opened while /api/config is re-read renders its prices without waiting', async ({
+    page,
+  }) => {
+    // MOCK_CONFIG opens on Cardmarket.
+    await mockConfigApi(page)
+    await mockCollectionsApi(page)
+    await mockAdminCollectionLoadApi(page)
+    await gotoAdminDashboard(page)
+
+    // Every navigation re-reads the config; this one stays out.
+    const config = await holdRoute(page, '**/api/config', { method: 'GET' })
+    await openDeckWithCards(page, SYNTHETIC_DECK_SLUG)
+    await config.arrived
+    await page.locator('.list-type-tab:has-text("Collections")').click()
+    await selectList(page, 'collection', 'test-collection')
+    await page.locator('[data-view="list"]').click()
+    const pricedRow = page
+      .locator('.card-list')
+      .filter({ has: page.getByText('Priced Card', { exact: true }) })
+    await expect(pricedRow.locator('.list-price')).toHaveText('€2.75')
+    expect(config.requests()).toBeGreaterThan(0)
+
+    const answered = page.waitForResponse((r) => r.url().includes('/api/config'))
+    config.release()
+    await (await answered).finished()
   })
 })

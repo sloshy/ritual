@@ -5,8 +5,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import { formatPrice } from '../pricing/price-currency'
 import { TotalPrice, TotalPriceMessage } from './TotalPrice'
 import { BUYLIST_CURRENCY } from '../buylist'
-import { buylistError } from '../list-view/buylist-quotes'
-import { activeStore, pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { isEmptySellSummary, sellShortfallNote, type SellValueSummary } from './sell-value'
 import type { CardFiltersControl } from './useCardFilters'
 import { useI18n, useT, useTSegments } from '../ui/i18n'
@@ -46,9 +45,10 @@ type FilteredPriceStatProps = {
 /** The "· Filtered: $X" stat shown next to a list's Total, while a filter narrows it. */
 const FilteredPriceStat: Component<FilteredPriceStatProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   return (
     <PageStat
-      when={pricesEnabled() && props.filters.narrowingCount() > 0}
+      when={pricing.view.enabled() && props.filters.narrowingCount() > 0}
       label={t('site.stats.filtered')}
     >
       <TotalPrice amount={props.amount} currency={props.currency} estimated={props.estimated} />
@@ -69,8 +69,9 @@ type SelectedPriceStatProps = {
  */
 const SelectedPriceStat: Component<SelectedPriceStatProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   return (
-    <PageStat when={pricesEnabled() && props.count > 0} label={t('site.stats.selected')}>
+    <PageStat when={pricing.view.enabled() && props.count > 0} label={t('site.stats.selected')}>
       {formatPrice(props.amount, props.currency)}
     </PageStat>
   )
@@ -173,9 +174,10 @@ type PageCountAndTotalProps = {
  */
 export const PageCountAndTotal: Component<PageCountAndTotalProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   const tSegments = useTSegments()
   return (
-    <Show when={pricesEnabled()} fallback={t('domain.count.cards', { count: props.count })}>
+    <Show when={pricing.view.enabled()} fallback={t('domain.count.cards', { count: props.count })}>
       {/* `amount` is a placeholder: TotalPriceMessage renders that segment itself. */}
       <TotalPriceMessage
         segments={tSegments('site.stats.cardsAndTotal', { count: props.count, amount: '' })}
@@ -201,8 +203,13 @@ type SellModeNoticeProps = {
  */
 export const SellModeNotice: Component<SellModeNoticeProps> = (props) => {
   const { t, locale } = useI18n()
+  const pricing = usePricing()
   return (
-    <Show when={props.sellMode || activeStore() === 'cardkingdom' ? buylistError() : null}>
+    <Show
+      when={
+        props.sellMode || pricing.view.store() === 'cardkingdom' ? pricing.quotes.error() : null
+      }
+    >
       {(reason) => (
         <p class="page-stats-warning" role="status">
           {t('site.stats.buylistUnavailable', { reason: renderSyncMessage(reason(), locale()) })}

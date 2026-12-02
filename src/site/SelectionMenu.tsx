@@ -22,7 +22,7 @@ import { TradeBoardContext } from './trade-store'
 import { supportsAnyLabels, type CardLabel, type CardLabelTarget } from '../card/card-labels'
 import type { ListType } from '../list/list-type'
 import { displayLanguage, type CardLanguage } from '../card/card-language'
-import { cartBuyer } from '../list-view/sell-mode'
+import { usePricing } from '../list-view/pricing'
 import { useT } from '../ui/i18n'
 import { SyncMessageLines } from '../ui/SyncMessageLines'
 
@@ -177,6 +177,7 @@ type LabelAction = {
 
 const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   const store = useContext(CardSelectionContext)
   const prompts = useContext(PromptHostContext)
   const tradeBoard = useContext(TradeBoardContext)
@@ -432,7 +433,7 @@ const SelectionMenuItems: Component<SelectionMenuItemsProps> = (props) => {
       >
         {copy.label('csv')}
       </button>
-      <Show when={cartBuyer()}>
+      <Show when={pricing.sell.cartBuyer()}>
         <button
           type="button"
           role="menuitem"

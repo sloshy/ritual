@@ -3,16 +3,22 @@ import { type Page, type Route } from '@playwright/test'
 import type { RitualConfig } from '../../../src/config/ritual-config'
 import type { ConfigResponse } from '../../../src/admin/site/config-api'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
-import { gotoAdminDashboard } from '../helpers/auth-helper'
+import { quoteKey, type BuylistQuotesResponse } from '../../../src/buylist'
+import type { BuylistQuoteBody } from '../../../src/api/buylist'
+import { makeBuylistQuote } from '../../fixtures/cards'
+import { gotoAdminDashboard, TEST_PASS, TEST_USER } from '../helpers/auth-helper'
 import { openAdminPage, openDeckWithCards } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
 import {
   mockBuylistApi,
+  mockConfigApi,
   mockMoveCardsApi,
   mockStatusApi,
   mockStatusResponse,
   mockTotpApi,
   MOCK_CONFIG,
+  serveConfigApi,
 } from '../helpers/mock-admin'
 
 /**
@@ -217,5 +223,146 @@ test.describe('Admin Settings — the Offer sell mode checkbox', () => {
 
     await openSyntheticDeck(page)
     await expect(page.locator(SELL_TOGGLE)).toHaveCount(1)
+  })
+})
+
+/**
+ * Answer every quote request with an active offer for each printing asked
+ * about, so the editor's tiles carry a buylist label while sell mode is on.
+ */
+async function offerOnEveryPrinting(page: Page): Promise<void> {
+  await fulfillJson(
+    page,
+    '**/api/buylist/quotes',
+    (route): BuylistQuotesResponse => {
+      const body = route.request().postDataJSON() as BuylistQuoteBody
+      return {
+        success: true,
+        buyer: 'cardkingdom',
+        quotes: Object.fromEntries(
+          body.printings.map((asked) => [
+            quoteKey(asked.set, asked.collectorNumber, asked.finish),
+            makeBuylistQuote({ finish: asked.finish }),
+          ]),
+        ),
+        feedCreatedAt: '2026-08-04 06:06:09',
+        feedRetrievedAt: 1785850800000,
+        stale: false,
+        productCount: 149978,
+      }
+    },
+    { method: 'POST' },
+  )
+}
+
+test.describe('Admin sell mode across the session', () => {
+  test('a withdrawn offer turns sell mode off, and a returning one leaves it off', async ({
+    page,
+  }) => {
+    await mockSellModeServer(page, true)
+    await mockBuylistApi(page)
+    await offerOnEveryPrinting(page)
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+    await page.locator(SELL_TOGGLE).click()
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect(page.locator('.card-label-buylist').first()).toBeVisible()
+
+    // A save that leaves the box alone re-reads the same offer: the mode stays on.
+    await openSettings(page)
+    await saveSettings(page)
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.card-label-buylist').first()).toBeVisible()
+
+    await openSettings(page)
+    await page.locator('main input[name="sellMode"]').uncheck()
+    await saveSettings(page)
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveCount(0)
+    await expect(page.locator('.card-label-buylist')).toHaveCount(0)
+
+    await openSettings(page)
+    await page.locator('main input[name="sellMode"]').check()
+    await saveSettings(page)
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.card-label-buylist')).toHaveCount(0)
+  })
+
+  test('an editor opened while a save re-reads the status renders its sell toggle and prices', async ({
+    page,
+  }) => {
+    await mockSellModeServer(page, true)
+    await mockBuylistApi(page)
+    await offerOnEveryPrinting(page)
+    await gotoAdminDashboard(page)
+
+    // The save's status re-read stays out while the editor is opened.
+    const status = await holdRoute(page, '**/api/status', { method: 'GET' })
+    await openSettings(page)
+    await page.locator('main button:has-text("Save")').click()
+    await status.arrived
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveCount(1)
+    await expect(page.locator('.card-label-price').first()).toBeVisible()
+    expect(status.requests()).toBe(1)
+    status.release()
+  })
+
+  test('sell mode and a picked store outlive a sign-out and sign-in', async ({ page }) => {
+    // MOCK_CONFIG offers TCGplayer and Cardmarket and opens on Cardmarket.
+    await mockConfigApi(page)
+    await mockStatusApi(page, true)
+    await offerOnEveryPrinting(page)
+    // Answered here, so the shared session the other specs use stays signed in.
+    await fulfillJson(page, '**/api/logout', {}, { method: 'POST' })
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+    await page.locator(SELL_TOGGLE).click()
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await page.locator('#price-store').selectOption('tcgplayer')
+
+    await page.locator('button:has-text("Logout")').first().click()
+    await expect(page.locator('text=Sign in to continue')).toBeVisible()
+    await page.fill('#auth-username', TEST_USER)
+    await page.fill('#auth-password', TEST_PASS)
+    await page.click('button[type="submit"]')
+    await expect(page.locator('.admin-sidebar')).toBeVisible()
+
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect(page.locator('#price-store')).toHaveValue('tcgplayer')
+  })
+
+  test('sell mode’s Card Kingdom default survives a navigation that re-reads a changed config', async ({
+    page,
+  }) => {
+    const served = await serveConfigApi(page, {
+      defaultPriceSource: 'tcgplayer',
+      priceSources: ['tcgplayer', 'cardkingdom'],
+    })
+    await mockStatusApi(page, true)
+    await offerOnEveryPrinting(page)
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+    await expect(page.locator('#price-store')).toHaveValue('tcgplayer')
+    await page.locator(SELL_TOGGLE).click()
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    // No store picked: sell mode puts the offer beside what Card Kingdom charges.
+    await expect(page.locator('#price-store')).toHaveValue('cardkingdom')
+
+    // Changed outside the admin; every navigation re-reads the config.
+    served.set({ priceSources: ['tcgplayer', 'cardkingdom', 'cardmarket'] })
+    const reread = page.waitForResponse(
+      (r) => r.url().includes('/api/config') && r.request().method() === 'GET',
+    )
+    await openAdminPage(page, 'Move Cards')
+    await (await reread).finished()
+    await expect(page.locator('#price-store option')).toHaveCount(3)
+    await openSyntheticDeck(page)
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('#price-store')).toHaveValue('cardkingdom')
   })
 })

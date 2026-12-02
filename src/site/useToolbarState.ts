@@ -8,15 +8,6 @@ import type {
   PriceGroupStrategy,
 } from '../list-view/card-sorting'
 import { usePointerCoarse } from '../ui/useMediaQuery'
-import type { BuyerId } from '../buylist'
-import {
-  engageSellMode,
-  sellModeActive,
-  sellModeBuyer,
-  sellModeEngaging,
-  setSellModeActive,
-  setSellModeBuyer,
-} from '../list-view/sell-mode'
 
 export type UseToolbarStateDefaults<G extends string> = {
   groupBy?: G
@@ -47,23 +38,6 @@ export type UseToolbarStateResult<G extends string> = {
   setReverseGroups: Setter<boolean>
   priceGroupStrategy: Accessor<PriceGroupStrategy>
   setPriceGroupStrategy: Setter<PriceGroupStrategy>
-  /**
-   * Whether the page is in sell mode: buylist prices on tiles, the on-buylist
-   * filter, buylist grouping/sorting, and the sell-cart export. Always false on
-   * pages that do not offer it (`showSellMode`), so reading it is safe anywhere.
-   */
-  sellMode: Accessor<boolean>
-  setSellMode: (next: boolean) => void
-  /**
-   * Whether a click is still waiting to turn sell mode on, and the click itself.
-   * Both go through the toolbar rather than being imported from the store, so
-   * every read and write of the mode crosses the same seam.
-   */
-  sellModeEngaging: Accessor<boolean>
-  engageSellMode: () => void
-  /** Which buyer sell mode quotes against. */
-  buyer: Accessor<BuyerId>
-  setBuyer: (next: BuyerId) => void
 }
 
 /** Shared toolbar state for DeckPage and CollectionPage. */
@@ -105,13 +79,5 @@ export function useToolbarState<G extends string>(
     setReverseGroups,
     priceGroupStrategy,
     setPriceGroupStrategy,
-    // Backed by the global store, so the mode survives navigation and the
-    // cross-list selection dialog can read it without a page to ask.
-    sellMode: sellModeActive,
-    setSellMode: setSellModeActive,
-    sellModeEngaging,
-    engageSellMode,
-    buyer: sellModeBuyer,
-    setBuyer: setSellModeBuyer,
   }
 }

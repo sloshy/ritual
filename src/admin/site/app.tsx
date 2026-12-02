@@ -3,7 +3,6 @@ import { dynamic, render } from '@solidjs/web'
 import {
   action,
   type Component,
-  createEffect,
   createMemo,
   createOptimistic,
   onSettled,
@@ -38,9 +37,6 @@ import { ListEditor } from './pages/ListEditor'
 import { ListManager } from './pages/ListManager'
 import { MoveCards } from './pages/MoveCards'
 import { History } from './pages/History'
-import { setBuylistFetcher, setBuylistQuotesOnline } from '../../list-view/buylist-quotes'
-import { adminBuylistFetcher } from './editor-backend'
-import { setSellModeEnabled } from './sell-enabled'
 import * as api from './api'
 import { AdminApiError } from './api-client'
 import { reloaded } from '../../ui/action'
@@ -56,14 +52,6 @@ import { AdminConfigProviders, AdminProviders } from './providers'
 // this is what keeps the CLI's `cli.*` / `help.*` inventory —
 // half the catalog — out of this bundle. Module scope, before anything renders.
 registerAdminMessages()
-
-// The shared list pages fetch buylist quotes through a module-level transport;
-// on admin that transport must carry the session cookie. Installed once, at
-// module load, before any page mounts.
-setBuylistFetcher(adminBuylistFetcher)
-// Admin always has its own API behind it, so the printing pickers may quote
-// printings on demand rather than waiting for a list to carry them baked.
-setBuylistQuotesOnline(true)
 
 /** The component each page renders. Typed by {@link Page}, so a new page cannot be forgotten. */
 const PAGE_COMPONENTS: Record<Page, Component> = {
@@ -89,14 +77,6 @@ function App() {
 
   const session = useContext(AdminSessionContext)
   const admin = useContext(AdminConfigContext)
-
-  // Feeds `sell-enabled.ts`, the module flag every sell surface reads, from the
-  // server's status; the pricing store replaces both. The compute waits while
-  // the status is pending, and a failed status is shown by the boot boundary.
-  createEffect(() => session.status().sellMode, {
-    effect: (enabled) => setSellModeEnabled(enabled),
-    error: () => {},
-  })
 
   const navigationGuard = createNavigationGuard()
   // Every navigation — link, dashboard card, or the browser's Back/Forward —

@@ -4,7 +4,7 @@ import type { CardData, GroupHeading, GroupKey } from '../list-view/card-sorting
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
 import { groupTotalPrice } from '../list-view/card-sorting'
-import { pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { foldCardCategory, primaryCardCategory, type CardCategory } from '../card/card-categories'
 import { useI18n } from '../ui/i18n'
 import { renderSyncMessage } from '../sync/message'
@@ -39,6 +39,7 @@ export function CardSection<T extends CardData = CardData>(
   props: CardSectionProps<T>,
 ): JSX.Element {
   const { t, locale } = useI18n()
+  const pricing = usePricing()
   const anchorId = () => sectionId(props.sectionKey)
   const sectionTotal = () => groupTotalPrice(props.cards)
   const sectionEstimated = () => props.priceEstimated(props.cards)
@@ -71,7 +72,7 @@ export function CardSection<T extends CardData = CardData>(
           <Show when={props.secondaryOf !== undefined && props.cards.some(isSecondary)}>
             <span class="section-note">{t('site.cardSection.secondaryCountNote')}</span>
           </Show>
-          <Show when={pricesEnabled()}>
+          <Show when={pricing.view.enabled()}>
             <span class="section-price">
               <TotalPrice
                 amount={sectionTotal()}

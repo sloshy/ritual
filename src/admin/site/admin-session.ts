@@ -23,6 +23,14 @@ export type AdminSession = {
    * status, so the signed-in shell stays up.
    */
   status: SourceAccessor<StatusResponse>
+  /**
+   * Whether the server offers sell mode, as the status last read said: false
+   * until the first status of this page session. Plain state, never pending and
+   * never failed, for the pricing store above the signed-in gate: the status is
+   * re-asked after a save, and a page built during that flight must not wait
+   * for it.
+   */
+  sellOffered: Accessor<boolean>
   /** Whether there is a session. Pends until the probe answers, unless a sign-in or sign-out has decided it. */
   signedIn: Accessor<boolean>
   /** Record a sign-in or sign-out. Takes a value only, not an updater. */
@@ -37,11 +45,20 @@ export type AdminSession = {
  * must not undo it.
  */
 export function createAdminSession(): AdminSession {
-  const status = createMemo(keepingLast(() => api.status()))
+  const [sellOffered, setSellOffered] = createSignal(false)
+  const status = createMemo(
+    keepingLast(() =>
+      api.status().then((answer) => {
+        setSellOffered(answer.sellMode)
+        return answer
+      }),
+    ),
+  )
   const probed = createMemo(() => api.hasSession())
   const [decided, setDecided] = createSignal<boolean | undefined>(undefined)
   return {
     status,
+    sellOffered,
     signedIn: (): boolean => decided() ?? probed(),
     setSignedIn: (next) => {
       setDecided(next)

@@ -7,9 +7,8 @@ import { displayFinish } from '../../card/finish-condition'
 import { getCardImageUrl } from '../../card/card-image'
 import { enabledScopeRefs } from '../../list-view/find-scope'
 import type { ListRefKey, NamedListRef } from '../../list-view/combined-list'
-import { activeStore, sitePriceForFinish } from '../../list-view/price-view'
-import { MODULE_PRICE_READS } from '../../list-view/module-price-reads'
-import { buylistLoading } from '../../list-view/buylist-quotes'
+import { sitePriceForFinish } from '../../list-view/price-view'
+import { usePricing } from '../../list-view/pricing'
 import { usePrintingQuotes } from '../../list-view/printing-quotes'
 import { isCardSideways } from '../../card/image-sources'
 import { TooltipOverlay } from '../../ui/TooltipOverlay'
@@ -170,6 +169,7 @@ const STEP_LABELS = {
  */
 export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Element {
   const t = useT()
+  const pricing = usePricing()
 
   // ── The run ───────────────────────────────────────────────────────────
   // The open request and the provider, gated on identity: a host that rebuilds
@@ -318,8 +318,7 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
     if (!card) return null
     if (displayLanguage(language) !== 'en' && scryfallCardLanguage(card) === 'en') return null
     return (
-      sitePriceForFinish(MODULE_PRICE_READS, card, displayFinish(card, finishOf), props.currency) ||
-      null
+      sitePriceForFinish(pricing.reads, card, displayFinish(card, finishOf), props.currency) || null
     )
   }
   /** Structural collection — prices are read live by the rows and stamped on at plan time. */
@@ -377,7 +376,8 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
    * snapshotted before they land would flag every card unpriced. The Mode
    * step's Next (the only place auto plans are built) waits for them.
    */
-  const quotesSettling = (): boolean => activeStore() === 'cardkingdom' && buylistLoading()
+  const quotesSettling = (): boolean =>
+    pricing.view.store() === 'cardkingdom' && pricing.quotes.loading()
 
   const planFor = (key: string): CardSwapPlan | undefined => {
     const existing = plans().get(key)

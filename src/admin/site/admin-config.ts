@@ -17,6 +17,13 @@ import {
 import type { RitualConfig } from '../../config/ritual-config'
 import { t } from '../../i18n/t'
 import { keepingLast } from '../../ui/keeping-last'
+import { resolveSiteStores } from '../../pricing/price-source'
+import {
+  DEFAULT_PRICE_VIEW,
+  priceViewConfigOf,
+  samePriceViewConfig,
+  type PriceViewConfig,
+} from '../../list-view/price-view'
 import * as api from './api'
 
 export type AdminConfig = {
@@ -31,6 +38,14 @@ export type AdminConfig = {
    * pending and never failed, for the i18n store above the signed-in gate.
    */
   configuredLocale: Accessor<string | undefined>
+  /**
+   * The price stores of the config as last read (`resolveSiteStores` over its
+   * `priceSources` and `defaultPriceSource`), kept across a sign-out; the
+   * shipped defaults until the first read of this page session. Plain state for
+   * the pricing store: the config is re-asked on every navigation, exactly when
+   * the next page is built.
+   */
+  priceConfig: Accessor<PriceViewConfig>
   /** Re-read `/api/config`. Quiet. */
   reload: () => void
 }
@@ -38,11 +53,20 @@ export type AdminConfig = {
 /** `signedIn`: whether there is a session (`/api/config` requires one). */
 export function createAdminConfig(signedIn: Accessor<boolean>): AdminConfig {
   const [configuredLocale, setConfiguredLocale] = createSignal<string | undefined>(undefined)
+  const [priceConfig, setPriceConfig] = createSignal<PriceViewConfig>(DEFAULT_PRICE_VIEW, {
+    equals: samePriceViewConfig,
+  })
   // Re-asked on every navigation, so a failed re-ask keeps the config on
-  // screen; only the first load after signing in fails.
+  // screen; only the first load after signing in fails. Two reads can be out
+  // at once (a navigation's and a save's): the memo keeps the last one asked,
+  // while these writes are the last one answered's; they go away when the
+  // config becomes a value in force.
   const load = keepingLast(() =>
     api.config().then((config) => {
       setConfiguredLocale(config.uiLocale)
+      setPriceConfig(
+        priceViewConfigOf(resolveSiteStores(config.priceSources, config.defaultPriceSource)),
+      )
       return config
     }),
   )
@@ -58,6 +82,7 @@ export function createAdminConfig(signedIn: Accessor<boolean>): AdminConfig {
     config,
     source: loaded,
     configuredLocale,
+    priceConfig,
     reload: () => void refresh(loaded),
   }
 }

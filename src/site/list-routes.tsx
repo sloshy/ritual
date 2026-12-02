@@ -14,7 +14,7 @@ import type { ListRef } from '../changes/change-event'
 import type { ListType } from '../list/list-type'
 import type { DataConnection } from '../list-view/api-base'
 import { fetchCollectionDetail, fetchDeckDetail, fetchWantedDetail } from '../list-view/list-detail'
-import { activeCurrency } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { LoadBoundary } from '../ui/LoadBoundary'
 import { CollectionPage } from './CollectionPage'
 import { DeckPage } from './DeckPage'
@@ -115,6 +115,7 @@ function ListRouteFrame<T>(props: ListRouteFrameProps<T>): JSX.Element {
 
 export function DeckRoute(props: DeckRouteProps): JSX.Element {
   const site = useContext(SiteDataContext)
+  const pricing = usePricing()
   const detail = createListDetail(fetchDeckDetail, () => props.slug)
   const moveTargets = createMoveTargets(site, 'deck', () => props.slug)
   return (
@@ -139,7 +140,7 @@ export function DeckRoute(props: DeckRouteProps): JSX.Element {
           modalCardName={props.modalCard}
           onOpenModal={props.onOpenModal}
           onCloseModal={props.onCloseModal}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           missingCards={loaded().missingCards}
           pricesDate={loaded().pricesDate}
           slug={props.slug}
@@ -160,7 +161,7 @@ export function DeckRoute(props: DeckRouteProps): JSX.Element {
           enableSellMode={site.sellMode()}
           detail={loaded()}
           slug={props.slug}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           onExit={props.onExitEdit}
           moveTargets={moveTargets}
           shareLists={site.lists()}
@@ -172,6 +173,7 @@ export function DeckRoute(props: DeckRouteProps): JSX.Element {
 
 export function CollectionRoute(props: ListRouteProps): JSX.Element {
   const site = useContext(SiteDataContext)
+  const pricing = usePricing()
   const detail = createListDetail(fetchCollectionDetail, () => props.slug)
   const moveTargets = createMoveTargets(site, 'collection', () => props.slug)
   return (
@@ -198,7 +200,7 @@ export function CollectionRoute(props: ListRouteProps): JSX.Element {
           modalCardKey={props.modalCard}
           onOpenModal={props.onOpenModal}
           onCloseModal={props.onCloseModal}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           changelog={loaded().changelog}
           enablePriceRefresh={true}
           enableTrade={true}
@@ -214,7 +216,7 @@ export function CollectionRoute(props: ListRouteProps): JSX.Element {
           enableSellMode={site.sellMode()}
           detail={loaded()}
           slug={props.slug}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           onExit={props.onExitEdit}
           moveTargets={moveTargets}
           shareLists={site.lists()}
@@ -226,6 +228,7 @@ export function CollectionRoute(props: ListRouteProps): JSX.Element {
 
 export function WantedRoute(props: ListRouteProps): JSX.Element {
   const site = useContext(SiteDataContext)
+  const pricing = usePricing()
   const detail = createListDetail(fetchWantedDetail, () => props.slug)
   const moveTargets = createMoveTargets(site, 'wanted', () => props.slug)
   return (
@@ -252,7 +255,7 @@ export function WantedRoute(props: ListRouteProps): JSX.Element {
           modalCardKey={props.modalCard}
           onOpenModal={props.onOpenModal}
           onCloseModal={props.onCloseModal}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           changelog={loaded().changelog}
           enablePriceRefresh={true}
           enableTrade={true}
@@ -268,7 +271,7 @@ export function WantedRoute(props: ListRouteProps): JSX.Element {
           enableSellMode={site.sellMode()}
           detail={loaded()}
           slug={props.slug}
-          currency={activeCurrency()}
+          currency={pricing.view.currency()}
           onExit={props.onExitEdit}
           moveTargets={moveTargets}
           shareLists={site.lists()}

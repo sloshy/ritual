@@ -20,20 +20,13 @@ import type {
   WantedListSummary,
 } from '../list/site-data'
 import {
-  apiUrl,
   dataUrl,
   isApiActive,
   isRemoteBase,
   normalizeApiBase,
   type DataConnection,
 } from '../list-view/api-base'
-import {
-  createBuylistFetcher,
-  setBuylistFetcher,
-  setBuylistQuotesOnline,
-} from '../list-view/buylist-quotes'
 import { sameListRefs, type NamedListRef } from '../list-view/combined-list'
-import { seedPriceView } from '../list-view/price-view'
 import { sameItems } from '../ui/equals'
 import type { LocaleConfig } from '../ui/i18n'
 import { createSiteBackend, type SiteBackend } from './site-backend'
@@ -84,7 +77,7 @@ export type SiteData = {
 }
 
 /**
- * The index's config, pushed into the module state the price view, the search
+ * The index's config, pushed into the module state the search
  * debounce and the editor's default language and categories read it from,
  * every value each time, so no earlier index's value outlives it. Runs in the
  * continuation of each boot load (before the value is returned, so everything
@@ -98,9 +91,6 @@ function applyIndexConfig(index: SiteIndex): void {
   // Absent on sites built before categories existed, which reads as "no
   // configured suggestions", never as the shipped default vocabulary.
   setDefaultCategories(index.defaultCategories ?? NO_CATEGORIES)
-  // The stores and the one to open on; the currency in view follows the store
-  // (a pick outlives every refetch). An empty list hides all price UI.
-  seedPriceView({ stores: index.priceSources, defaultSource: index.defaultPriceSource })
 }
 
 /** Pushed for an index without configured categories: none. */
@@ -226,22 +216,6 @@ export function createSiteData(): SiteData {
   const pricesDate = createMemo<string | null>((prev) => index().pricesDate ?? prev ?? null)
   const availableLocales = createMemo(() => index().availableLocales, { equals: sameItems })
   const about = createMemo(() => index().about, { equals: sameSourceOffer })
-
-  // Resolved per call, from the base in force when the request starts.
-  setBuylistFetcher((buyer, printings) =>
-    createBuylistFetcher({ url: apiUrl(backend.connection().base, 'api/buylist/quotes') })(
-      buyer,
-      printings,
-    ),
-  )
-  // Relays whether a live backend answers into the quote module's state, which
-  // the printing pickers read: they quote on demand exactly while one does, so
-  // a backend that degrades takes them back to the baked quotes.
-  createEffect(() => backend.active(), {
-    effect: (online) => setBuylistQuotesOnline(online),
-    // A first index load that fails is the boot boundary's to show.
-    error: () => {},
-  })
 
   return {
     index,

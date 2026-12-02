@@ -4,7 +4,7 @@ import { Modal } from '../ui/Modal'
 import { compareDisplay } from '../i18n/collate'
 import type { DeckSummary, CollectionSummary, WantedListSummary } from '../list/site-data'
 import type { PriceCurrency } from '../pricing/price-currency'
-import { activeStore, pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { TotalPrice } from './TotalPrice'
 import {
   getSummaryEstimatedPriceCount,
@@ -85,6 +85,7 @@ interface CombineListModalProps {
 
 export const CombineListModal: Component<CombineListModalProps> = (props) => {
   const { t, tSegments } = useI18n()
+  const pricing = usePricing()
   // Each resets when the modal opens, so it never carries stale picks; closing
   // keeps them.
   const [selected, setSelected] = createSignal<Set<string>>((prev) =>
@@ -99,7 +100,7 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
   const choices = createMemo<ListChoice[]>(
     () => {
       const cur = props.current
-      const source = activeStore()
+      const source = pricing.view.store()
       const out: ListChoice[] = []
       const add = (
         ref: NamedListRef,
@@ -261,7 +262,7 @@ export const CombineListModal: Component<CombineListModalProps> = (props) => {
                 <span class="combine-modal-row-count">
                   {t('domain.count.cards', { count: choice().cardCount })}
                 </span>
-                <Show when={pricesEnabled()}>
+                <Show when={pricing.view.enabled()}>
                   <span class="combine-modal-row-price">
                     <TotalPrice
                       amount={choice().total}

@@ -9,29 +9,21 @@
  * store (or none — `priceSources: []`) shows no dropdown.
  */
 
-import { For, Show, createMemo, type Component } from 'solid-js'
+import { For, Show, type Component } from 'solid-js'
 import { useT } from '../ui/i18n'
-import { PRICE_SOURCE_LABELS, isPriceSource, type PriceSource } from '../pricing/price-source'
-import { notifyCurrencyChanged } from './currency-epoch'
-import { activeStore, offeredPriceSources, selectStore } from './price-view'
+import { PRICE_SOURCE_LABELS, isPriceSource } from '../pricing/price-source'
+import { usePricing } from './pricing'
 
 /**
- * Switch the whole app to a store (and so to its currency) as an explicit
- * pick, which neither a config re-seed nor sell mode's courtesy default
- * overrides. Batched with the currency epoch so price filters pinned to the
- * old figures clear in the same pass.
+ * A pick is an explicit choice, which neither a config change nor sell mode's
+ * courtesy default overrides; it clears price filters pinned to the old
+ * figures (`PriceView.pick`).
  */
-export function pickPriceStore(source: PriceSource): void {
-  selectStore(source)
-  notifyCurrencyChanged()
-}
-
 export const PriceStoreSelect: Component = () => {
   const t = useT()
-  const offered = createMemo(() => offeredPriceSources())
-  const selected = activeStore
+  const pricing = usePricing()
   return (
-    <Show when={offered().length > 1}>
+    <Show when={pricing.view.offered().length > 1}>
       <div class="currency-selector price-store-selector">
         <label class="currency-label" for="price-store">
           {t('site.header.pricesLabel')}
@@ -39,21 +31,21 @@ export const PriceStoreSelect: Component = () => {
         <select
           id="price-store"
           class="currency-select"
-          value={selected()}
+          value={pricing.view.store()}
           onChange={(e) => {
             // The options below are the only values this can produce, but go
             // through the guard rather than asserting the union onto a string.
+            // A change event means the user moved the value: no comparison with
+            // the store in view, which can lag a pick that is still held.
             const next = e.currentTarget.value
-            if (isPriceSource(next) && next !== selected()) pickPriceStore(next)
+            if (isPriceSource(next)) pricing.view.pick(next)
           }}
         >
-          {/* `selected` markers, not just the select's `value` binding: the
-              offered set changes when the async config seed lands, and a value
-              bound before its option existed would strand the control on the
-              browser's first-option fallback. */}
-          <For each={offered()}>
+          {/* The ids themselves: an option keeps its node while its store
+              stays offered, so the select's value survives a changed list. */}
+          <For each={pricing.view.offered()}>
             {(source) => (
-              <option value={source} selected={source === selected()}>
+              <option value={source}>
                 {/* The store name alone: its currency shows on every price, and
                     the header has no width to spare for a longer label. */}
                 {t(PRICE_SOURCE_LABELS[source])}

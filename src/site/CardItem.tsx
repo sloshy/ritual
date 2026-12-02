@@ -14,8 +14,8 @@ import { isCardSideways, isDoubleFacedCard, resolveCardImageSources } from '../c
 import { ManaCost } from '../list-view/symbols'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { DEFAULT_CURRENCY, formatPrice, formatPriceOrNA } from '../pricing/price-currency'
-import { pricesEnabled, sitePrice } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { sitePrice } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { BUYLIST_CURRENCY, type ViewMode } from '../list-view/card-sorting'
 import { CardSelectionContext, type SelectionState } from '../list-view/useCardSelection'
 import { finishName } from '../list-view/printing-display'
@@ -243,6 +243,7 @@ const EmptyCardFace: Component<EmptyCardFaceProps> = (props) => (
 
 export const CardItem: Component<CardItemProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   const selection = useContext(CardSelectionContext)
   // Memoized because each view mode reads it twice (the `disabled` binding and
   // the tooltip's ternary) and the callers compute it by scanning the trade
@@ -319,7 +320,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
         // A flippable face exists only for double-faced cards with a resolvable back image.
         const canFlip = () => isDFC() && Boolean(images().backImage)
 
-        const price = () => sitePrice(MODULE_PRICE_READS, card(), currency())
+        const price = () => sitePrice(pricing.reads, card(), currency())
         // What the tile shows and sorts by: the list's own figure for the entry
         // when the page passed one, else the printing's.
         const displayPrice = () =>
@@ -427,7 +428,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
         // the refusal to quote one.
         const pricelessMarker = () => pricelessMarkerText(t, props.priceless)
         const showPrice = () =>
-          pricesEnabled() && (pricelessMarker() !== undefined || displayPrice() > 0)
+          pricing.view.enabled() && (pricelessMarker() !== undefined || displayPrice() > 0)
         const buylistPrice = () => props.buylistPrice ?? 0
         const showBuylist = () => buylistPrice() > 0
         // One source for both view modes: the label had to be corrected twice
@@ -666,7 +667,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                     {t('site.card.tradeButton')}
                   </button>
                 </Show>
-                <Show when={pricesEnabled()}>
+                <Show when={pricing.view.enabled()}>
                   <span class="list-price">
                     {pricelessMarker() ?? formatPriceOrNA(displayPrice(), currency())}
                   </span>

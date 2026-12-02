@@ -14,7 +14,7 @@ import {
 } from '../list-view/combined-list'
 import { SiteSessionContext } from './site-session'
 import { useI18n } from '../ui/i18n'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 
 interface SearchResultsPageProps {
   currency: PriceCurrency
@@ -43,13 +43,14 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const { searchResults } = useContext(SiteSessionContext)
   const { t, tSegments } = useI18n()
+  const pricing = usePricing()
   const symbolMap = createMemo(() => mergeSymbolMaps(searchResults()?.loaded ?? []))
 
   const cards = createMemo((): CombinedCardData[] => {
     const data = searchResults()
     if (!data) return []
     return buildCombinedCards(
-      MODULE_PRICE_READS,
+      pricing.reads,
       sessionCache.overlaid(),
       data.loaded,
       props.currency,

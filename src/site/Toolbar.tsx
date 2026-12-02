@@ -20,8 +20,7 @@ import { useMobileLayout, usePointerCoarse } from '../ui/useMediaQuery'
 import { BottomSheet } from '../ui/BottomSheet'
 import { CardSelectionContext } from '../list-view/useCardSelection'
 import type { SellModeControl } from '../list-view/sell-mode'
-import { buylistLoading } from '../list-view/buylist-quotes'
-import { pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { BUYERS, buyerName, parseBuyerId, type BuyerId } from '../buylist'
 import type { MessageKey } from '../i18n/messages/en'
 import { useI18n } from '../ui/i18n'
@@ -193,6 +192,7 @@ function ToolbarSelect<T extends string>(props: ToolbarSelectProps<T>): JSX.Elem
  */
 export const Toolbar: Component<ToolbarProps> = (props) => {
   const { t, locale } = useI18n()
+  const pricing = usePricing()
   const selection = useContext(CardSelectionContext)
   const { stuck, sentinelRef } = useStuck()
   const mobile = useMobileLayout()
@@ -286,14 +286,14 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
   const sellControls = (
     <Show when={props.sell}>
       {(sell) => {
-        // Sell mode turns on a frame after the click (see `engageSellMode`), and
+        // Sell mode turns on a frame after the click (see `SellMode.engage`), and
         // the button is what shows that the click registered — so it reads the
         // engaging flag as well as the mode itself.
         const pressed = (): boolean => sell().active || sell().engaging()
         // Gated on the mode, not just the global store: quotes keep loading
         // after a toggle-off, and a button spinning for work whose result is no
         // longer displayed is worse than no spinner.
-        const busy = (): boolean => pressed() && buylistLoading()
+        const busy = (): boolean => pressed() && pricing.quotes.loading()
         return (
           <>
             <button
@@ -345,9 +345,13 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
   // rest of the price UI. The buylist (sell mode) options are money the buyer
   // pays and deliberately stay.
   const groupByOptions = () =>
-    pricesEnabled() ? props.groupByOptions : props.groupByOptions.filter((o) => o.value !== 'price')
+    pricing.view.enabled()
+      ? props.groupByOptions
+      : props.groupByOptions.filter((o) => o.value !== 'price')
   const sortByOptions = () =>
-    pricesEnabled() ? props.sortByOptions : props.sortByOptions.filter((o) => o.value !== 'price')
+    pricing.view.enabled()
+      ? props.sortByOptions
+      : props.sortByOptions.filter((o) => o.value !== 'price')
 
   const groupSelect = () => (
     <ToolbarSelect

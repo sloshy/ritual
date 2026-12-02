@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { useContext, type ParentProps } from 'solid-js'
+import { createMemo, useContext, type ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../list-view/useCardSelection'
 import { inertNavigationGuard, NavigationGuardContext } from '../editor/navigation-guard'
 import { createSessionCache, SessionCacheContext } from '../list-view/session-cache'
@@ -19,6 +19,10 @@ import { SiteBackendContext } from './site-backend'
 import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
 import { createSiteSession, SiteSessionContext } from './site-session'
 import { createTradeBoard, TradeBoardContext } from './trade-store'
+import { apiUrl } from '../list-view/api-base'
+import { createBuylistFetcher, type BuylistFetcher } from '../list-view/buylist-quotes'
+import { samePriceViewConfig, type PriceViewConfig } from '../list-view/price-view'
+import { createPricing, PricingContext } from '../list-view/pricing'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -82,10 +86,34 @@ export function SiteProviders(props: ParentProps): JSX.Element {
 
 /**
  * The stores that need the site's index, created inside the boot gate, where
- * it reads settled at setup. The site session names the index's lists.
+ * it reads settled at setup. The site session names the index's lists; the
+ * pricing store reads the index's price stores and sell offer, and quotes on
+ * demand while a live backend answers.
  */
 export function SiteConfigProviders(props: ParentProps): JSX.Element {
   const site = useContext(SiteDataContext)
   const session = createSiteSession({ lists: site.lists })
-  return <SiteSessionContext value={session}>{props.children}</SiteSessionContext>
+  // The index in force is settled below the gate and is written, never
+  // re-asked, so these derive from it.
+  const priceConfig = createMemo<PriceViewConfig>(
+    () => ({ stores: site.index().priceSources, defaultSource: site.index().defaultPriceSource }),
+    { equals: samePriceViewConfig },
+  )
+  // A quote transport only while a live backend answers; a degrade takes it away.
+  const transport = createMemo<BuylistFetcher | null>(() =>
+    site.backend.active()
+      ? createBuylistFetcher({ url: apiUrl(site.backend.base(), 'api/buylist/quotes') })
+      : null,
+  )
+  const pricing = createPricing({
+    config: priceConfig,
+    sellOffered: site.sellMode,
+    transport,
+    quoteSource: 'baked',
+  })
+  return (
+    <SiteSessionContext value={session}>
+      <PricingContext value={pricing}>{props.children}</PricingContext>
+    </SiteSessionContext>
+  )
 }

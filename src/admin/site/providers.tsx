@@ -16,6 +16,8 @@ import { createListShareCache, ListShareContext } from '../../site/list-shares'
 import { adminListShareSource } from './share-source'
 import { createSiteSession, SiteSessionContext } from '../../site/site-session'
 import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
+import { createPricing, PricingContext } from '../../list-view/pricing'
+import { adminBuylistFetcher } from './editor-backend'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -37,6 +39,11 @@ import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
  * The session store answers whether there is a session, and the admin config
  * follows it: the config loads on sign-in, and the signed-in shell is built
  * once it has.
+ *
+ * The pricing store sits here, above the signed-in gate, so sell mode and a
+ * store picked in the header outlive a sign-out. It is handed the plain state
+ * the status and config loads write (`sellOffered`, `priceConfig`), never the
+ * sources themselves: both are re-asked while pages are being built.
  */
 export function AdminProviders(props: ParentProps): JSX.Element {
   const session = createAdminSession()
@@ -56,6 +63,13 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   // The shared list pages read the public site's session; the admin never fills it.
   const siteSession = createSiteSession({ lists: () => [] })
   const tradeBoard = createTradeBoard(prompts)
+  const pricing = createPricing({
+    config: admin.priceConfig,
+    sellOffered: session.sellOffered,
+    // The admin always has its own API behind it.
+    transport: () => adminBuylistFetcher,
+    quoteSource: 'live',
+  })
   return (
     <AdminSessionContext value={session}>
       <AdminConfigContext value={admin}>
@@ -68,7 +82,9 @@ export function AdminProviders(props: ParentProps): JSX.Element {
                   <ListShareContext value={shares}>
                     <SiteSessionContext value={siteSession}>
                       {/* The shared list pages read the trade board at setup; the admin never offers trade. */}
-                      <TradeBoardContext value={tradeBoard}>{props.children}</TradeBoardContext>
+                      <TradeBoardContext value={tradeBoard}>
+                        <PricingContext value={pricing}>{props.children}</PricingContext>
+                      </TradeBoardContext>
                     </SiteSessionContext>
                   </ListShareContext>
                 </SiteBackendContext>
@@ -82,8 +98,10 @@ export function AdminProviders(props: ParentProps): JSX.Element {
 }
 
 /**
- * The stores that need the saved config, created inside the signed-in gate,
- * where `useContext(AdminConfigContext).config()` never pends.
+ * The place for stores that need the saved config, inside the signed-in gate,
+ * where `useContext(AdminConfigContext).config()` never pends. It creates none:
+ * the admin's pricing store sits above the gate, in {@link AdminProviders},
+ * over the plain state the config and status loads write.
  */
 export function AdminConfigProviders(props: ParentProps): JSX.Element {
   return <>{props.children}</>

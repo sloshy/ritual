@@ -29,7 +29,7 @@ import {
   listHref,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 
 /** How the found copies are displayed: card-art grid or compact text rows. */
 type FindPrintingsViewMode = 'binder' | 'list'
@@ -59,6 +59,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   // chosen view across closing and reopening it.
   const [viewMode, setViewMode] = createSignal<FindPrintingsViewMode>('binder')
   const t = useT()
+  const pricing = usePricing()
   const { pending: request, close } = usePrompt(FIND_PRINTINGS_PROMPT)
 
   // Every list's detail, downloaded on the first lookup and kept: the
@@ -82,7 +83,7 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   const allCards = createMemo(
     () =>
       buildCombinedCards(
-        MODULE_PRICE_READS,
+        pricing.reads,
         sessionCache.overlaid(),
         loaded(),
         props.currency,

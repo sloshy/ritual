@@ -2,7 +2,7 @@ import type { JSX } from '@solidjs/web'
 import type { ParentComponent } from 'solid-js'
 import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
-import { usePriceView } from '../hooks/usePriceView'
+import { usePricing } from '../../../list-view/pricing'
 import { PriceStoreSelect } from '../../../list-view/PriceStoreSelect'
 import { useDefaultLanguage } from '../hooks/useDefaultLanguage'
 import {
@@ -155,9 +155,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   const tKey = useTKey()
   const i18n = useI18n()
   const [menuOpen, setMenuOpen] = createSignal(false)
-  // The header's store picker and the navbar selection surfaces share the
-  // admin's one price view, seeded from the configured default store.
-  const priceView = usePriceView()
+  const pricing = usePricing()
   // Deliberately wired here rather than per page: Layout is the logged-in shell
   // (`/api/config` requires auth, so the app root would fetch too early), it
   // mounts before any editor page, and the editors' shared add/printing dialogs
@@ -448,7 +446,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       </div>
       <SelectionModal
         selection={allSelections}
-        currency={priceView.currency()}
+        currency={pricing.view.currency()}
         bulk={bulkActions}
       />
       {/* `!== null` rather than a truthiness test: a zero count is a real state. */}

@@ -42,7 +42,7 @@ import {
 } from '../list-view/card-sorting'
 import { listTypeEstimatesPrices } from '../pricing/price-summary'
 import { listRefKey, type CombinedListRef, type NamedListRef } from '../list-view/combined-list'
-import { cartBuyer } from '../list-view/sell-mode'
+import { usePricing } from '../list-view/pricing'
 import { tagSuggestions } from '../editor/card-tags-edit'
 import {
   buildSelectionEditActions,
@@ -96,7 +96,6 @@ import {
 } from './useSellMode'
 import { useToolbarState, type UseToolbarStateResult } from './useToolbarState'
 import type { PriceRefresh } from './usePriceRefresh'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
 
 /**
  * The one list a page shows: its type, its current name and its slug. The page
@@ -292,6 +291,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   config: ListPageConfig<G, C>,
 ): ListPageState<C> {
   const t = useT()
+  const pricing = usePricing()
   const selectionStore = useContext(CardSelectionContext)
   const selection = config.selection
   // Offer this page's selection as the "Selected Cards" dialog's current-list scope.
@@ -452,12 +452,12 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // The header's buylist total and the cart export both read it, so the figure
   // always covers exactly the cards the export ships.
   const filteredSellables = (): SellableCard[] => valuedCards().map(sellableFromCardData)
-  const filteredSellSummary = createSellSummary(MODULE_PRICE_READS, sell.active, filteredSellables)
+  const filteredSellSummary = createSellSummary(pricing.reads, sell.active, filteredSellables)
 
   // The buyer's cart for the *visible* list: the filter is part of what the user
   // is looking at, so a filtered view exports the filtered cards.
   const cartExportFormats = createMemo((): ExtraExportFormat[] => {
-    const buyer = cartBuyer()
+    const buyer = pricing.sell.cartBuyer()
     if (!buyer) return []
     return [
       {
@@ -465,7 +465,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
         extension: 'csv',
         mime: 'text/csv',
         serialize: () => {
-          const cart = selectionToCartCsv(MODULE_PRICE_READS, filteredSellables())
+          const cart = selectionToCartCsv(pricing.reads, filteredSellables())
           return { content: cart.csv, warnings: cart.warnings.map(cartWarningRef) }
         },
       },

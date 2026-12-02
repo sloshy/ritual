@@ -23,14 +23,13 @@ import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
 import { createAdminSwapSourceProvider } from '../swap-sources'
-import { usePriceView } from '../hooks/usePriceView'
+import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
 import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListLabelsModal } from '../components/ListLabelsModal'
 import { ListImageModal } from '../components/ListImageModal'
 import { deckImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-import { sellModeEnabled } from '../sell-enabled'
 
 type DeckDataResponse = {
   success: boolean
@@ -66,7 +65,7 @@ type AdminDeckLoad = DeckLoad & AdminDeckExtras
 export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('deck', 'admin')
   const lists = useAdminLists().lists
-  const { currency: priceCurrency } = usePriceView()
+  const pricing = usePricing()
   const prompts = useContext(PromptHostContext)
   const [labelsOpen, setLabelsOpen] = createSignal(false)
   const [imageOpen, setImageOpen] = createSignal(false)
@@ -117,7 +116,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
 
   const page = (cardActions: DeckCardDataActions): ListPageConfig<DeckData> => ({
-    currency: priceCurrency,
+    currency: pricing.view.currency,
     fetchList: () =>
       api.listsOfType('deck', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'deck' }),
@@ -157,7 +156,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
 
   return (
     <DeckEditorBody
-      enableSellMode={sellModeEnabled()}
+      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}

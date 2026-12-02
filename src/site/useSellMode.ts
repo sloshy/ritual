@@ -20,8 +20,8 @@ import {
   seedBuylistQuotes,
 } from '../list-view/buylist-quotes'
 import type { BakedBuylist } from '../list/site-data'
-import { activeStore, type QuoteReads } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import type { QuoteReads } from '../list-view/price-view'
+import { usePricing, type QuoteSourceKind } from '../list-view/pricing'
 import { syncRef } from '../sync/message'
 import { isPricelessCard } from '../list-view/priceless'
 import type { CardData, SortBy, SortLayer } from '../list-view/card-sorting'
@@ -41,16 +41,7 @@ import type { UseToolbarStateResult } from './useToolbarState'
  */
 type SellToolbarState<G extends string> = Pick<
   UseToolbarStateResult<G>,
-  | 'sellMode'
-  | 'setSellMode'
-  | 'sellModeEngaging'
-  | 'engageSellMode'
-  | 'buyer'
-  | 'setBuyer'
-  | 'sortLayers'
-  | 'setSortLayers'
-  | 'groupBy'
-  | 'setGroupBy'
+  'sortLayers' | 'setSortLayers' | 'groupBy' | 'setGroupBy'
 >
 
 /** What grouping and sorting revert to when a buylist choice is abandoned. */
@@ -64,7 +55,7 @@ export type SellModeDefaults<G extends string> = {
  *
  * The quote API is never called on this path, and an accessor that resolves to
  * `undefined` (a list built or served without a buyer feed) reports through
- * `buylistError` rather than falling back to a request.
+ * `usePricing().quotes.error` rather than falling back to a request.
  *
  * A card *added* during a public edit session is a known consequence of that:
  * the build never quoted its printing, so it has no baked key and reads as
@@ -73,13 +64,13 @@ export type SellModeDefaults<G extends string> = {
  * with no backend at all.
  */
 export type BakedQuoteSource = {
-  kind: 'baked'
+  kind: Extract<QuoteSourceKind, 'baked'>
   quotes: Accessor<BakedBuylist | undefined>
 }
 
 /** Quote on demand against the server's API — the admin editors' path. */
 export type LiveQuoteSource = {
-  kind: 'live'
+  kind: Extract<QuoteSourceKind, 'live'>
 }
 
 /**
@@ -93,8 +84,10 @@ export type QuoteSource = BakedQuoteSource | LiveQuoteSource
 export type UseSellModeInput<G extends string> = {
   toolbar: SellToolbarState<G>
   /**
-   * Whether this page can offer sell mode: the site was built with it enabled.
-   * Reactive, since it resolves from `index.json` after the page mounts.
+   * Whether this page can offer sell mode: the deployment offers it. Settled
+   * when the page mounts (below the boot gate), and reactive because it changes
+   * under a mounted page when a live index re-ask or an admin Settings save
+   * withdraws or restores the offer.
    */
   supported: Accessor<boolean>
   /** Baked (public site) or live (admin) quotes; see {@link QuoteSource}. */
@@ -147,10 +140,11 @@ type SellModeLoad = { buyer: BuyerId; baked: BakedBuylist | undefined; cards: Ca
 const NOT_BAKED = syncRef('site.sell.notBaked')
 
 export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSellModeResult {
+  const pricing = usePricing()
   // Sell mode can be left on in the toolbar (or arrive via a shared URL) on a
   // page that turns out not to support it; gating the read here means no
   // consumer has to remember to check both.
-  const active = createMemo(() => input.supported() && input.toolbar.sellMode())
+  const active = createMemo(() => input.supported() && pricing.sell.active())
 
   /**
    * Ensure the store holds this page's quotes.
@@ -185,38 +179,38 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
 
   // Turning sell mode on is the expensive direction, so the click does the two
   // things that must not wait on the rebuild: it starts the fetch, and it hands
-  // the flip to `engageSellMode` so the button paints first.
+  // the flip to `pricing.sell.engage` so the button paints first.
   const toggle = (): void => {
     // Reads the engaging flag too, so a second click during the deferral turns
     // the mode back off — matching the pressed button the user is clicking,
-    // rather than the mode that has not landed yet. `setSellMode` cancels the
-    // pending flip.
-    if (input.toolbar.sellMode() || input.toolbar.sellModeEngaging()) {
-      input.toolbar.setSellMode(false)
+    // rather than the mode that has not landed yet. `set` cancels the pending
+    // flip.
+    if (pricing.sell.active() || pricing.sell.engaging()) {
+      pricing.sell.set(false)
       return
     }
     // Engage first so a throw from the card walk below cannot leave the mode
     // permanently unreachable; both run in this same task either way, so the
     // paint the deferral waits for is unaffected by the order.
-    input.toolbar.engageSellMode()
+    pricing.sell.engage()
     // Loaded before the flip rather than from the effect below, which only runs
     // once the whole page has rebuilt — that is the slowest possible moment to
     // start a network request the rebuilt page is waiting on. Requesting here
-    // also raises `buylistLoading` in time for the toggle's first paint. On the
+    // also raises `quotes.loading` in time for the toggle's first paint. On the
     // baked path this is free: `buylistFieldsFor` short-circuits while the mode
     // is off, so nothing on the page depends on the quote map yet and seeding
     // it now costs one rebuild instead of two.
-    loadQuotes(input.toolbar.buyer(), bakedQuotes(), input.cards())
+    loadQuotes(pricing.sell.buyer(), bakedQuotes(), input.cards())
   }
 
   const control = createMemo((): SellModeControl | undefined =>
     input.supported()
       ? {
-          active: input.toolbar.sellMode(),
-          engaging: input.toolbar.sellModeEngaging,
+          active: pricing.sell.active(),
+          engaging: pricing.sell.engaging,
           onToggle: toggle,
-          buyer: input.toolbar.buyer(),
-          onBuyerChange: (buyer: BuyerId) => input.toolbar.setBuyer(buyer),
+          buyer: pricing.sell.buyer(),
+          onBuyerChange: pricing.sell.setBuyer,
         }
       : undefined,
   )
@@ -235,15 +229,15 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
     // are wanted, so switching buyers, a detail that arrives (or is refetched
     // from a live backend), or a card added in an editor re-seeds the store.
     (): SellModeLoad | null =>
-      active() || activeStore() === 'cardkingdom'
-        ? { buyer: input.toolbar.buyer(), baked: bakedQuotes(), cards: input.cards() }
+      active() || pricing.view.store() === 'cardkingdom'
+        ? { buyer: pricing.sell.buyer(), baked: bakedQuotes(), cards: input.cards() }
         : null,
     (load) => {
       if (load) loadQuotes(load.buyer, load.baked, load.cards)
     },
   )
 
-  const summary = createSellSummary(MODULE_PRICE_READS, active, input.selected)
+  const summary = createSellSummary(pricing.reads, active, input.selected)
 
   // Leaving sell mode must not strand the state its controls set. The buylist
   // chips, the buylist groupings and the buylist sort all disappear with the

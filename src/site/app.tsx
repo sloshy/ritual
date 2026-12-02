@@ -85,7 +85,7 @@ import { SiteConfigProviders, SiteProviders } from './providers'
 import { registerSiteMessages } from '../i18n/register/site'
 import { useMobileLayout } from '../ui/useMediaQuery'
 import { useHeaderFit } from './useHeaderFit'
-import { activeCurrency, offeredPriceSources } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { useHideOnScroll } from './useHideOnScroll'
 
 // The English catalog is registered per surface, not imported by the runtime:
@@ -101,6 +101,7 @@ function App() {
   const site = useContext(SiteDataContext)
   const backend = useContext(SiteBackendContext)
   const tradeBoard = useContext(TradeBoardContext)
+  const pricing = usePricing()
 
   // The transient dialogs below reset whenever the *view* changes.
   //
@@ -410,7 +411,7 @@ function App() {
     invalidate: () => [
       i18n.locale(),
       editMode(),
-      offeredPriceSources().length,
+      pricing.view.offered().length,
       site.availableLocales().length,
       theme.editorOpen(),
       theme.theme(),
@@ -617,7 +618,7 @@ function App() {
                   wantedLists={site.wantedLists()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                   activeTab={activeTab() ?? 'decks'}
-                  currency={activeCurrency()}
+                  currency={pricing.view.currency()}
                 />
               </Match>
               <Match when={wantedListSlug()} keyed>
@@ -666,7 +667,7 @@ function App() {
                   all={combinedAll()}
                   allType={combinedAllType()}
                   lists={combinedLists()}
-                  currency={activeCurrency()}
+                  currency={pricing.view.currency()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                   enableTrade
                   enableSellMode={site.sellMode()}
@@ -676,18 +677,18 @@ function App() {
               <Match when={route().page === 'trade'}>
                 <TradePage
                   useScryfallImgUrls={site.useScryfallImgUrls()}
-                  currency={activeCurrency()}
+                  currency={pricing.view.currency()}
                 />
               </Match>
               <Match when={route().page === 'find'}>
                 <FindPage
-                  currency={activeCurrency()}
+                  currency={pricing.view.currency()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                 />
               </Match>
               <Match when={route().page === 'search-results'}>
                 <SearchResultsPage
-                  currency={activeCurrency()}
+                  currency={pricing.view.currency()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                   shareLists={site.lists()}
                 />
@@ -724,7 +725,7 @@ function App() {
         decks={site.decks()}
         collections={site.collections()}
         wantedLists={site.wantedLists()}
-        currency={activeCurrency()}
+        currency={pricing.view.currency()}
         onView={handleCombineView}
       />
 
@@ -741,7 +742,7 @@ function App() {
       {/* Cross-list "view all selections" modal. */}
       <SelectionModal
         selection={allSelections}
-        currency={activeCurrency()}
+        currency={pricing.view.currency()}
         bulk={editMode() ? bulkActions : undefined}
       />
 
@@ -749,7 +750,7 @@ function App() {
           the editor context menu. */}
       <FindPrintingsModal
         current={currentListRef()}
-        currency={activeCurrency()}
+        currency={pricing.view.currency()}
         useScryfallImgUrls={site.useScryfallImgUrls()}
       />
 
@@ -766,7 +767,7 @@ function App() {
             printings={prompt.printings}
             loading={false}
             useScryfallImgUrls={site.useScryfallImgUrls()}
-            currency={activeCurrency()}
+            currency={pricing.view.currency()}
             onSelect={(printing, finish) => prompt.onSelect(printing, finish)}
             onClose={() => prompt.onSkip()}
           />

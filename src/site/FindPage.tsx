@@ -14,10 +14,8 @@ import {
 } from 'solid-js'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
-import { activeStore, pricesEnabled } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 import { seedBuylistQuotes } from '../list-view/buylist-quotes'
-import { sellModeActive } from '../list-view/sell-mode'
 import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
 import { useT } from '../ui/i18n'
 import { LIST_TYPE_DISPLAY, listTypeTitle, type ListType } from '../list/list-type'
@@ -86,6 +84,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const prompts = useContext(PromptHostContext)
   const session = useContext(SiteSessionContext)
   const tradeBoard = useContext(TradeBoardContext)
+  const pricing = usePricing()
   const [text, setText] = createSignal('')
   const [searched, setSearched] = createSignal(false)
   const [matchedKeys, setMatchedKeys] = createSignal<Set<string>>(new Set<string>())
@@ -139,7 +138,9 @@ export const FindPage: Component<FindPageProps> = (props) => {
   // sell-mode hook. Idempotent: `seedBuylistQuotes` skips what the store holds.
   createEffect(
     () =>
-      activeStore() === 'cardkingdom' || sellModeActive() ? mergeBakedBuylists(loaded()) : null,
+      pricing.view.store() === 'cardkingdom' || pricing.sell.active()
+        ? mergeBakedBuylists(loaded())
+        : null,
     (baked) => {
       if (baked) seedBuylistQuotes(baked)
     },
@@ -152,7 +153,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
   // the scope: earlier results must survive a list being excluded afterwards.
   const allCards = createMemo<CombinedCardData[]>(() => {
     return buildCombinedCards(
-      MODULE_PRICE_READS,
+      pricing.reads,
       sessionCache.overlaid(),
       loaded(),
       props.currency,
@@ -316,7 +317,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
     if (!card) return undefined
     const tile = card.selectedTile
     const parts: MetaEntry[] = [
-      ...(pricesEnabled()
+      ...(pricing.view.enabled()
         ? [{ label: 'price', value: cardPriceText(t, card, card.price, props.currency) }]
         : []),
       { label: 'list', value: card.sourceName },
@@ -517,7 +518,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
                         <span class="section-count">
                           {group.cards.reduce((sum, c) => sum + c.quantity, 0)}
                         </span>
-                        <Show when={pricesEnabled()}>
+                        <Show when={pricing.view.enabled()}>
                           <span class="section-price">
                             <TotalPrice
                               amount={groupTotalPrice(group.cards)}

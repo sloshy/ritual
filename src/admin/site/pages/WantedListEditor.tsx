@@ -22,13 +22,12 @@ import { adminSearch, fetchCardPrice } from '../editor-backend'
 import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
-import { usePriceView } from '../hooks/usePriceView'
+import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
 import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-import { sellModeEnabled } from '../sell-enabled'
 
 type WantedListDataResponse = {
   success: boolean
@@ -63,7 +62,7 @@ type AdminWantedLoad = FlatLoad<WantedListCardEntry> & AdminWantedExtras
 export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('wanted', 'admin')
   const lists = useAdminLists().lists
-  const { currency: priceCurrency } = usePriceView()
+  const pricing = usePricing()
   const prompts = useContext(PromptHostContext)
   const [imageOpen, setImageOpen] = createSignal(false)
 
@@ -107,7 +106,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
 
   const page = (cardActions: EntryCardDataActions): ListPageConfig<WantedListCardEntry[]> => ({
-    currency: priceCurrency,
+    currency: pricing.view.currency,
     fetchList: () =>
       api.listsOfType('wanted', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'wanted' }),
@@ -149,7 +148,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
 
   return (
     <WantedEditorBody
-      enableSellMode={sellModeEnabled()}
+      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}

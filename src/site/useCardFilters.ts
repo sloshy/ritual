@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createStore } from 'solid-js'
+import { createMemo, createSignal, createStore, onSettled } from 'solid-js'
 import type { Accessor } from 'solid-js'
 import {
   type CardFilters,
@@ -6,7 +6,7 @@ import {
   countNarrowingFilters,
   createDefaultCardFilters,
 } from './card-filters'
-import { currencyEpoch } from '../list-view/currency-epoch'
+import { usePricing } from '../list-view/pricing'
 
 export type CardFiltersControl = {
   /** Reactive filter values (SolidJS store proxy). */
@@ -35,6 +35,7 @@ export type CardFiltersControl = {
  * `seed` overrides the defaults it starts from (a shared URL's filters).
  */
 export function useCardFilters(seed?: Partial<CardFilters>): CardFiltersControl {
+  const pricing = usePricing()
   const [filters, setFilters] = createStore<CardFilters>({
     ...createDefaultCardFilters(),
     ...seed,
@@ -43,21 +44,19 @@ export function useCardFilters(seed?: Partial<CardFilters>): CardFiltersControl 
   const activeCount = createMemo(() => countActiveFilters(filters))
   const narrowingCount = createMemo(() => countNarrowingFilters(filters))
 
-  // The price filter is a threshold in the active currency, so a switch to a
-  // different currency makes it meaningless — clear it. `defer` skips the initial
-  // run so a price filter restored from a shared URL survives page load.
+  // A price filter is a threshold in the store's currency, so a deliberate pick
+  // of another store clears it, in the pick's own frame. Not a link's store: a
+  // shared link's price filter belongs with its store.
   //
   // `buylistPrice` is deliberately NOT cleared here: a buyer's offer is always
-  // USD whatever the page displays, so switching currency leaves that threshold
+  // USD whatever the page displays, so switching store leaves that threshold
   // meaning exactly what it did before.
-  createEffect(
-    currencyEpoch,
-    () => {
+  onSettled(() =>
+    pricing.view.onPicked(() =>
       setFilters((draft) => {
         draft.price = null
-      })
-    },
-    { defer: true },
+      }),
+    ),
   )
 
   return {

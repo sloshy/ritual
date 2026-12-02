@@ -3,26 +3,25 @@
  * from, offered inside the card modal's other-printings grid and the printing
  * pickers (the header's `PriceStoreSelect` is the page-level control).
  *
- * One component rather than one control per dialog, because the choice is one
- * module-level pick (`price-view`'s `selectStore`, an explicit store pick): switching it in a dialog
- * switches the header and the page too — which is exactly the "the picker
- * follows the page" behaviour a second, local copy of the state would break.
+ * One component rather than one control per dialog, because the choice is the
+ * app's one store pick (`PriceView.pick`): switching it in a dialog switches
+ * the header and the page too — which is exactly the "the picker follows the
+ * page" behaviour a second, local copy of the state would break.
  *
- * Renders nothing unless there is a real choice to make ({@link
- * offersUsdSourceChoice}: the USD view with more than one USD store enabled),
- * so a deployment with a single store never shows a one-option dropdown.
+ * Renders nothing unless there is a real choice to make
+ * (`PriceView.offersUsdChoice`: the USD view with more than one USD store
+ * enabled), so a deployment with a single store never shows a one-option
+ * dropdown.
  *
- * Switching bumps the currency epoch exactly as a currency switch does: every
- * price on the page just changed, so price filters pinned to the old figures
- * must be cleared whether the change came from the header or from a dialog.
+ * A pick here is a pick like the header's: it clears price filters pinned to
+ * the old figures (`PriceView.pick`).
  */
 
 import { For, Show, type Component } from 'solid-js'
 import { useT } from '../ui/i18n'
 import type { PriceCurrency } from '../pricing/price-currency'
-import { pickPriceStore } from './PriceStoreSelect'
 import { PRICE_SOURCE_LABELS } from '../pricing/price-source'
-import { activeUsdSource, offersUsdSourceChoice, usdSourceChoices } from './price-view'
+import { usePricing } from './pricing'
 
 /**
  * The mounted instances, enumerated so a duplicate id is a compile error rather
@@ -46,9 +45,10 @@ export type PriceSourceSelectProps = {
 
 export const PriceSourceSelect: Component<PriceSourceSelectProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
 
   return (
-    <Show when={offersUsdSourceChoice(props.currency)}>
+    <Show when={pricing.view.offersUsdChoice(props.currency)}>
       <div class={['price-source-control', props.groupClass]}>
         <label class={['price-source-label', props.labelClass]} for={props.id}>
           {t('site.priceSource.label')}
@@ -56,20 +56,18 @@ export const PriceSourceSelect: Component<PriceSourceSelectProps> = (props) => {
         <select
           id={props.id}
           class={['price-source-select', props.selectClass]}
-          value={activeUsdSource()}
+          value={pricing.view.usdSource()}
           onChange={(e) => {
             const raw = e.currentTarget.value
-            const choice = usdSourceChoices().find((source) => source === raw)
-            if (!choice || choice === activeUsdSource()) return
-            pickPriceStore(choice)
+            const choice = pricing.view.usdChoices().find((source) => source === raw)
+            // A change event means the user moved the value: no comparison with
+            // the store in view, which can lag a pick that is still held.
+            if (choice) pricing.view.pick(choice)
           }}
         >
-          <For each={usdSourceChoices()}>
-            {(source) => (
-              <option value={source} selected={source === activeUsdSource()}>
-                {t(PRICE_SOURCE_LABELS[source])}
-              </option>
-            )}
+          {/* The ids themselves, so the select's value survives a changed list. */}
+          <For each={pricing.view.usdChoices()}>
+            {(source) => <option value={source}>{t(PRICE_SOURCE_LABELS[source])}</option>}
           </For>
         </select>
       </div>

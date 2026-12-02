@@ -2,11 +2,13 @@ import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { SelectedCard } from '../list-view/useCardSelection'
 import { selectionToText, selectionToCsv } from '../list-view/selection-export'
 import { selectionToCartCsv } from './sell-value'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 import { useT } from '../ui/i18n'
 import { buyerName, cartWarningRef } from '../buylist'
 import type { SyncMessageRef } from '../sync/message'
-import { cartBuyer } from '../list-view/sell-mode'
+
+/** No cart warnings: one shared array, so an unchanged answer notifies nobody. */
+const NO_WARNINGS: readonly SyncMessageRef[] = Object.freeze([])
 
 /** Which copy button was pressed — the feedback lands on that button. */
 export type SelectionCopyKind = 'text' | 'csv' | 'cart'
@@ -67,15 +69,16 @@ export function useSelectionCopy(
   options?: SelectionCopyOptions,
 ): SelectionCopy {
   const t = useT()
+  const pricing = usePricing()
   const [outcome, setOutcome] = createSignal<SelectionCopyOutcome | null>(null)
   // The warnings describe the cart the buyer was last named for; a different
   // buyer (or none, sell mode off) makes them about a file this surface no
   // longer offers. A surface that closes (`resetOn`) forgets them too: reopened
   // later they would describe a copy the reader no longer has in mind.
   const [cartWarnings, setCartWarnings] = createSignal<readonly SyncMessageRef[]>(() => {
-    cartBuyer()
+    pricing.sell.cartBuyer()
     options?.resetOn?.()
-    return []
+    return NO_WARNINGS
   })
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -108,7 +111,7 @@ export function useSelectionCopy(
     build: (cards: SelectedCard[]) => string,
   ): Promise<void> => {
     // Another format replaces the cart on the clipboard, so its warnings go too.
-    setCartWarnings([])
+    setCartWarnings(NO_WARNINGS)
     await write(kind, build(getCards()))
   }
 
@@ -118,7 +121,7 @@ export function useSelectionCopy(
   const idle = (kind: SelectionCopyKind): string => {
     if (kind === 'text') return t('site.selection.copyText')
     if (kind === 'csv') return t('site.selection.copyCsv')
-    const buyer = cartBuyer()
+    const buyer = pricing.sell.cartBuyer()
     return t('site.selection.copyCart', { buyer: buyer ? buyerName(buyer) : '' })
   }
 
@@ -133,9 +136,9 @@ export function useSelectionCopy(
   // Set only once the file is on the clipboard: a failed copy handed nothing
   // over for them to describe.
   const copyCart = async (): Promise<void> => {
-    const cart = selectionToCartCsv(MODULE_PRICE_READS, getCards())
+    const cart = selectionToCartCsv(pricing.reads, getCards())
     const copied = await write('cart', cart.csv)
-    setCartWarnings(copied ? cart.warnings.map(cartWarningRef) : [])
+    setCartWarnings(copied ? cart.warnings.map(cartWarningRef) : NO_WARNINGS)
   }
 
   return {

@@ -1,7 +1,7 @@
 import type { JSX } from '@solidjs/web'
 import { action, createMemo, createOptimistic, createSignal, For, Show } from 'solid-js'
 import type { SellRefreshResponse } from '../../api/sell'
-import { resetBuylistQuotes } from '../../../list-view/buylist-quotes'
+import { usePricing } from '../../../list-view/pricing'
 import { formatDateTime, formatNumber } from '../../../ui/format'
 import { useT, useTSegments } from '../../../ui/i18n'
 import { call, reloaded } from '../../../ui/action'
@@ -55,6 +55,7 @@ export function BuylistRefreshCard(): JSX.Element {
   const t = useT()
   const tSegments = useTSegments()
   const heldText = useApiText()
+  const pricing = usePricing()
   // `null` is a workspace with no feed downloaded yet: an empty state offering
   // the button, not an error.
   const feed = createMemo(() => api.buylistStatus())
@@ -104,7 +105,7 @@ export function BuylistRefreshCard(): JSX.Element {
     // clearing it would only buy a pointless round of re-requests.
     //
     // Last, after the final yield: earlier, the write would wait for the status re-read.
-    if (data.refreshed) resetBuylistQuotes()
+    if (data.refreshed) pricing.quotes.invalidate()
   })
 
   return (

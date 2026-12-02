@@ -7,8 +7,8 @@ import { isCardSideways, isDoubleFacedCard, resolveCardImageSources } from '../c
 import { ManaCost, OracleText } from './symbols'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { formatPrice } from '../pricing/price-currency'
-import { pricesEnabled, sitePrice } from './price-view'
-import { MODULE_PRICE_READS } from './module-price-reads'
+import { sitePrice } from './price-view'
+import { usePricing } from './pricing'
 import { PriceSourceSelect } from './PriceSourceSelect'
 import { PrintingPrices } from './PrintingPrices'
 import { printingSortPrice } from './printing-prices'
@@ -69,6 +69,7 @@ interface CardModalProps {
 
 export const CardModal: Component<CardModalProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   const prompts = useContext(PromptHostContext)
 
   // Sub-view state lives in this (always-mounted) scope, so it persists across
@@ -141,8 +142,8 @@ export const CardModal: Component<CardModalProps> = (props) => {
         customArt: props.customArt,
         hasCustomArt: props.hasCustomArt,
       })
-      if (pricesEnabled()) {
-        const price = sitePrice(MODULE_PRICE_READS, props.card, props.currency)
+      if (pricing.view.enabled()) {
+        const price = sitePrice(pricing.reads, props.card, props.currency)
         if (marker !== undefined) parts.push({ label: 'price', value: marker })
         else if (price > 0) {
           parts.push({ label: 'price', value: formatPrice(price, props.currency) })
@@ -180,7 +181,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
       return props.printings
         .map((printing) => ({
           printing,
-          price: printingSortPrice(MODULE_PRICE_READS, printing, props.currency),
+          price: printingSortPrice(pricing.reads, printing, props.currency),
         }))
         .sort((a, b) => dir * (b.price - a.price))
         .map((entry) => entry.printing)
@@ -284,7 +285,7 @@ export const CardModal: Component<CardModalProps> = (props) => {
                     {p.set.toUpperCase()}:{p.collector_number}
                     <Show when={pLang}> · {pLang}</Show>
                   </span>
-                  <Show when={pricesEnabled()}>
+                  <Show when={pricing.view.enabled()}>
                     {' '}
                     <PrintingPrices
                       printing={p}

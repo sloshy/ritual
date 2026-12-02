@@ -3,14 +3,28 @@ import { type Page, type Route } from '@playwright/test'
 import type { ConfigResponse } from '../../../src/admin/api/config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openAdminPage, openDeckWithCards } from '../helpers/editor-nav'
+import { openAdminPage, openDeckWithCards, openListEditor, selectList } from '../helpers/editor-nav'
 import { apiMessage } from '../../../src/api/result'
 import { failFirst } from '../helpers/fail-first'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
-import { offerLocales, PSEUDO_LOCALE, setLocale } from '../helpers/i18n'
+import {
+  expectNotReloaded,
+  markPage,
+  offerLocales,
+  PSEUDO_LOCALE,
+  setLocale,
+} from '../helpers/i18n'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
-import { mockConfigApi, mockStatusApi, mockTotpApi, MOCK_CONFIG } from '../helpers/mock-admin'
+import {
+  mockAdminCollectionLoadApi,
+  mockCollectionsApi,
+  mockConfigApi,
+  mockStatusApi,
+  mockTotpApi,
+  MOCK_CONFIG,
+  serveConfigApi,
+} from '../helpers/mock-admin'
 
 type ConfigPutBody = {
   defaultLanguage?: string
@@ -647,6 +661,38 @@ test.describe('Settings Page — interface language', () => {
     const select = page.locator('main select[name="uiLocale"]')
     await expect(select.locator('option')).toHaveCount(2)
     await expect(select).toHaveValue(PSEUDO_LOCALE)
+  })
+})
+
+test.describe('Settings Page — the default price store', () => {
+  test('saving another default store moves the header picker and the next editor, with no reload', async ({
+    page,
+  }) => {
+    // MOCK_CONFIG offers TCGplayer and Cardmarket and opens on Cardmarket.
+    await serveConfigApi(page)
+    await mockTotpApi(page)
+    await mockStatusApi(page)
+    await mockCollectionsApi(page)
+    await mockAdminCollectionLoadApi(page)
+    await gotoAdminDashboard(page)
+    const picker = page.locator('#price-store')
+    await expect(picker).toHaveValue('cardmarket')
+
+    await openAdminPage(page, 'Settings')
+    await page.locator('main select[name="defaultPriceSource"]').selectOption('tcgplayer')
+    await markPage(page)
+    await page.locator('main button:has-text("Save")').click()
+    await expect(page.locator('main .alert-success')).toHaveText('Settings saved')
+    await expect(picker).toHaveValue('tcgplayer')
+    await expectNotReloaded(page)
+
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'test-collection')
+    await page.locator('[data-view="list"]').click()
+    const pricedRow = page
+      .locator('.card-list')
+      .filter({ has: page.getByText('Priced Card', { exact: true }) })
+    await expect(pricedRow.locator('.list-price')).toHaveText('$3.50')
   })
 })
 

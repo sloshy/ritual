@@ -1367,9 +1367,6 @@ async function stubBuylistApiUnreachable(page: Page, watch?: BuylistApiWatch): P
   )
 }
 
-// `sellMode: true` is the capability flag the build stamps.
-const MOCK_SITE_INDEX_FOR_SELL = makeSellBinderIndex({ sellMode: true })
-
 /** Index knobs for the price-source mocks: the stores the site offers. */
 export type PriceSourceMockOptions = {
   priceSources?: SiteIndex['priceSources']
@@ -1571,17 +1568,28 @@ export type SellMockOptions = {
   etched?: boolean
   /** The UI languages the site publishes; English only when absent. */
   locales?: LocaleTag[]
+  /**
+   * Index fields over the binder's, read on every `index.json` request, so a
+   * test can change what a live site's re-asked index says. They win over the
+   * fixture's own fields, its `sellMode: true` included.
+   */
+  indexOverrides?: () => Partial<SiteIndex>
+  /** A second collection holding the same cards, served under this slug. */
+  twinSlug?: string
 }
 
 /**
- * Mock a static, sell-mode-enabled site whose one collection carries baked
- * quotes.
+ * Mock a sell-mode-enabled site whose one collection carries baked quotes:
+ * static by default, live when {@link SellMockOptions.indexOverrides} gives the
+ * index an `apiBaseUrl`.
  *
  * Every buylist route is intercepted and failed rather than answered: the
- * public site reads its offers from the detail payload, so a request reaching
- * here at all is the regression this fixture exists to catch — the returned
- * watch is what a test asserts on, and the 500 makes the page visibly wrong if
- * one is ever issued.
+ * public site reads its list offers from the detail payload, so on a static
+ * site a request reaching here at all is the regression this fixture exists to
+ * catch — the returned watch is what a test asserts on, and the 500 makes the
+ * page visibly wrong if one is ever issued. A live site may quote printings no
+ * list displays on demand; its tests assert on the watch only where that
+ * cannot happen.
  */
 export async function mockPublicSiteCollectionForSell(
   page: Page,
@@ -1595,14 +1603,22 @@ export async function mockPublicSiteCollectionForSell(
   // Absent, not empty: an empty `quotes` map means the buyer declined every
   // card, which is a different thing to say.
   if (options.baked === false) delete detail.buylist
-  await fulfillJson(
-    page,
-    '**/index.json',
-    options.locales
-      ? makeSellBinderIndex({ sellMode: true, availableLocales: options.locales })
-      : MOCK_SITE_INDEX_FOR_SELL,
-  )
+  const twinSlug = options.twinSlug
+  await fulfillJson(page, '**/index.json', (): SiteIndex => {
+    // `sellMode: true` is the capability flag the build stamps.
+    const index = makeSellBinderIndex({
+      sellMode: true,
+      ...(options.locales ? { availableLocales: options.locales } : {}),
+      ...options.indexOverrides?.(),
+    })
+    if (twinSlug === undefined) return index
+    const twin = makeCollectionSummary({ slug: twinSlug, name: 'Sell Twin', cardCount: 3 })
+    return { ...index, collections: [...index.collections, twin] }
+  })
   await fulfillJson(page, '**/collections/sell-binder.json', detail)
+  if (twinSlug !== undefined) {
+    await fulfillJson(page, `**/collections/${twinSlug}.json`, { ...detail, name: 'Sell Twin' })
+  }
   await stubBuylistApiUnreachable(page, watch)
   return watch
 }

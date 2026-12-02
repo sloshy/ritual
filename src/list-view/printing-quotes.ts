@@ -22,9 +22,9 @@
  */
 
 import { createEffect, type Accessor } from 'solid-js'
-import { buylistQuotesOnline, buylistRequestFor, requestBuylistQuotes } from './buylist-quotes'
+import { buylistRequestFor, requestBuylistQuotes } from './buylist-quotes'
 import { printingFinishPairs } from '../card/card-printing'
-import { activeStore } from './price-view'
+import { usePricing } from './pricing'
 import type { BuylistQuoteRequest } from '../buylist'
 import type { ScryfallCard } from '../scryfall/types'
 
@@ -53,9 +53,10 @@ export function printingQuoteRequests(printings: readonly ScryfallCard[]): Buyli
  * the keys it has already answered for.
  */
 export function usePrintingQuotes(printings: Accessor<readonly ScryfallCard[]>): void {
+  const pricing = usePricing()
   createEffect(
     (): BuylistQuoteRequest[] =>
-      activeStore() === 'cardkingdom' && buylistQuotesOnline()
+      pricing.view.store() === 'cardkingdom' && pricing.quotes.online()
         ? printingQuoteRequests(printings())
         : [],
     // The apply phase is untracked: `requestBuylistQuotes` reads the quote map

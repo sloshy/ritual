@@ -27,11 +27,10 @@ import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
 import { createAdminSwapSourceProvider } from '../swap-sources'
-import { usePriceView } from '../hooks/usePriceView'
+import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
 import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
-import { sellModeEnabled } from '../sell-enabled'
 
 type CollectionDataResponse = {
   success: boolean
@@ -65,7 +64,7 @@ type AdminCollectionLoad = FlatLoad<CollectionCardEntry> & AdminCollectionExtras
 export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const defaults = useEditorDefaults('collection', 'admin')
   const lists = useAdminLists().lists
-  const { currency: priceCurrency } = usePriceView()
+  const pricing = usePricing()
   const prompts = useContext(PromptHostContext)
   const [labelsOpen, setLabelsOpen] = createSignal(false)
   const [imageOpen, setImageOpen] = createSignal(false)
@@ -105,7 +104,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const description = (): string | undefined => source()?.description
 
   const page = (cardActions: EntryCardDataActions): ListPageConfig<CollectionCardEntry[]> => ({
-    currency: priceCurrency,
+    currency: pricing.view.currency,
     fetchList: () =>
       api.listsOfType('collection', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
@@ -148,7 +147,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
 
   return (
     <CollectionEditorBody
-      enableSellMode={sellModeEnabled()}
+      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}

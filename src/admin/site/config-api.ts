@@ -21,9 +21,10 @@ let inflight: Promise<RitualConfig | null> | null = null
  * success, or `null` when the request fails or the response is unsuccessful —
  * callers decide how to surface the failure.
  *
- * Concurrent callers share one in-flight request: several page-level hooks
- * (`usePriceView`, `useAdminConfigDefaults`) each fetch on the same page
- * mount, and without coalescing every one would issue its own identical GET.
+ * Concurrent callers share one in-flight request: `useDefaultLanguage` fetches
+ * once when the signed-in shell mounts and `useAdminConfigDefaults` on every
+ * page mount, so the two can ask at the same time, and without coalescing each
+ * would issue its own identical GET.
  * Once the request settles, the next call fetches fresh — the per-page-mount
  * refresh semantics are unchanged.
  */

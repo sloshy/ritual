@@ -17,7 +17,6 @@ import {
   isPriceSource,
   withPriceSource,
 } from '../../../pricing/price-source'
-import { applyPriceConfig } from '../hooks/usePriceView'
 import { formatCardCategories, parseCardCategoriesInput } from '../../../card/card-categories'
 import { setDefaultCategories } from '../../../config/default-categories'
 import {
@@ -151,10 +150,6 @@ export function Settings(): JSX.Element {
     // re-fetch), so a saved change must be pushed for an already-mounted
     // editor page to stamp the new language without a reload.
     applyDefaultLanguage(saved.defaultLanguage)
-    // Same again for the price stores: the shared price-view store is
-    // seeded at page mount, so a save must push the new list for already-
-    // mounted editors to update their store picker and price reads.
-    applyPriceConfig(saved.defaultPriceSource, saved.priceSources)
     // Same again for the category vocabulary: `useAdminConfigDefaults` primes
     // the module signal once per page mount, so without this push an
     // already-open editor keeps offering the stale suggestions.
@@ -181,19 +176,19 @@ export function Settings(): JSX.Element {
     }
     // Sell mode is the one setting the client cannot compute for itself: a
     // server started with `--sell-mode` stays on whatever was just stored, so
-    // the effective value comes from the re-read status, which the app root
-    // feeds to every sell surface.
+    // the effective value comes from the re-read status, which writes the
+    // session's sell offer when it answers. The re-read config writes the
+    // price stores the same way.
     yield reloaded(session.status, admin.source)
     publishSavedConfig(submitted)
     // The field shows the submitted vocabulary in its canonical spelling.
     setCategoriesDraft(null)
-    // Last: the alert lands in the same update as the re-read status, and the
-    // root effect feeds the sell flag from that status in the update's
-    // continuation, so the "Settings saved" alert is the point at which every
-    // pushed change has landed: the editors' sell toggle, the Move Cards sell
-    // controls and the Cache page's buylist card have appeared (or gone) by the
-    // time it shows. Anything waiting on the save, a person or the e2e helper,
-    // can synchronize on the alert alone.
+    // Last: both re-reads have answered, and written the sell offer and the
+    // price stores, before the alert lands, so the "Settings saved" alert is
+    // the point at which every change has landed: the editors' sell toggle, the
+    // Move Cards sell controls, the Cache page's buylist card and the header's
+    // store picker have followed it by the time it shows. Anything waiting on
+    // the save, a person or the e2e helper, can synchronize on the alert alone.
     notice.succeed(apiMessage('admin.settings.saved'))
   })
 

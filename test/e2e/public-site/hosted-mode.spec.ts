@@ -3,6 +3,7 @@ import { type Page } from '@playwright/test'
 import type { DeckDetail, SiteIndex } from '../../../src/list/site-data'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { failFirst } from '../helpers/fail-first'
+import { holdFrames, releaseFrames } from '../helpers/frames'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
@@ -11,10 +12,17 @@ import {
   makeCollectionSummary,
   makeDeckSummary,
   makeSiteIndex,
+  mockPublicSiteCollectionForSell,
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
 import { disableSearchDebounce } from '../helpers/search-modal'
-import { enterEditMode, openFindPrintings, openHeaderUtility } from '../helpers/list-ui'
+import {
+  enterEditMode,
+  gotoList,
+  openFindPrintings,
+  openHeaderUtility,
+  switchToListView,
+} from '../helpers/list-ui'
 
 /**
  * The hosted public site: when index.json carries an `apiBaseUrl`, list data is
@@ -555,6 +563,53 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.site-live-badge')).toHaveText('Offline')
     // The baked index offers one store, so the picker hides.
     await expect(page.locator('#price-store')).toHaveCount(0)
+  })
+
+  test('a re-asked index that stops offering sell mode turns it off, prices and all', async ({
+    page,
+  }) => {
+    let offered = true
+    // Same-origin live, as `ritual serve --api` emits it.
+    await mockPublicSiteCollectionForSell(page, {
+      indexOverrides: () => ({ apiBaseUrl: '', sellMode: offered }),
+    })
+    await gotoList(page, '#/collection/sell-binder')
+    await switchToListView(page)
+    await page.locator('.toolbar-sell-toggle').click()
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect(page.locator('.list-buylist-price')).toHaveCount(1)
+
+    offered = false
+    await reaskIndex(page)
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveCount(0)
+    // No control is left to switch the buyer's offers off, so none may stay.
+    await expect(page.locator('.list-buylist-price')).toHaveCount(0)
+  })
+
+  test('an offer withdrawn while sell mode is engaging leaves it off when the offer returns', async ({
+    page,
+  }) => {
+    let offered = true
+    await mockPublicSiteCollectionForSell(page, {
+      indexOverrides: () => ({ apiBaseUrl: '', sellMode: offered }),
+    })
+    await holdFrames(page)
+    await gotoList(page, '#/collection/sell-binder')
+    await switchToListView(page)
+    await page.locator('.toolbar-sell-toggle').click()
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveAttribute('aria-pressed', 'true')
+
+    // Withdrawn while the flip waits for its paint.
+    offered = false
+    await reaskIndex(page)
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveCount(0)
+    await releaseFrames(page)
+
+    offered = true
+    await reaskIndex(page)
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('#buylist-buyer')).toHaveCount(0)
+    await expect(page.locator('.list-buylist-price')).toHaveCount(0)
   })
 
   test('a degrade while a list is on screen keeps the page and shows Offline', async ({ page }) => {

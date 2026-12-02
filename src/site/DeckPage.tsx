@@ -34,8 +34,8 @@ import { ListDescription } from './ListDescription'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { formatPrice } from '../pricing/price-currency'
 import { TotalPriceMessage } from './TotalPrice'
-import { pricesEnabled, sitePriceForEntry, type PricedEntryTokens } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { sitePriceForEntry, type PricedEntryTokens } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import {
   type GroupBy,
   type SortBy,
@@ -139,6 +139,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   const t = useT()
   const tSegments = useTSegments()
   const { locale } = useI18n()
+  const pricing = usePricing()
 
   const [lowestPriceRequested, setLowestPriceRequested] = createSignal(false)
   /**
@@ -262,7 +263,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           cards: props.lowestPriceCards,
           cardKingdom: props.lowestPriceCardsCardKingdom,
           currency: props.currency,
-          usdSource: MODULE_PRICE_READS.usdSource(),
+          usdSource: pricing.reads.usdSource(),
         })
       }
     }
@@ -270,7 +271,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       cards: props.cards,
       cardKingdom: props.cardsCardKingdom,
       currency: props.currency,
-      usdSource: MODULE_PRICE_READS.usdSource(),
+      usdSource: pricing.reads.usdSource(),
     })
   })
 
@@ -361,7 +362,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           // currency — the same rule the bake and the price report apply.
           price:
             card && !isPricelessCard(pricelessFacts(entry, labels))
-              ? sitePriceForEntry(MODULE_PRICE_READS, card, pricedTokens(entry), props.currency)
+              ? sitePriceForEntry(pricing.reads, card, pricedTokens(entry), props.currency)
               : 0,
           type: card?.type_line ?? '',
           section: section.name,
@@ -382,7 +383,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           finish: entry.finish,
           language: storedLanguage(entry.language),
           ...buylistFieldsFor(
-            MODULE_PRICE_READS,
+            pricing.reads,
             card,
             entry.finish,
             entry.language,
@@ -493,10 +494,10 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     const marker = pricelessMarkerText(t, cardPricelessReason(pricelessFacts(entry, labels)))
     const price =
       marker === undefined
-        ? sitePriceForEntry(MODULE_PRICE_READS, card, pricedTokens(entry), props.currency)
+        ? sitePriceForEntry(pricing.reads, card, pricedTokens(entry), props.currency)
         : 0
     const parts: MetaEntry[] = []
-    if (pricesEnabled()) {
+    if (pricing.view.enabled()) {
       if (marker !== undefined) parts.push({ label: 'price', value: marker })
       else if (price > 0) {
         parts.push({ label: 'price', value: formatPrice(price, props.currency) })
@@ -733,7 +734,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       }
       statsLead={
         <>
-          <Show when={pricesEnabled()}>
+          <Show when={pricing.view.enabled()}>
             {/* `amount` is a placeholder: TotalPriceMessage renders that segment itself. */}
             <TotalPriceMessage
               segments={tSegments('site.stats.total', { amount: '' })}
@@ -744,7 +745,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           </Show>
           <Show
             when={
-              pricesEnabled() &&
+              pricing.view.enabled() &&
               !page.filters.filters.hideExtras &&
               partitioned().extraCards.length > 0
             }

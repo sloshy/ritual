@@ -10,7 +10,7 @@ import {
   Switch,
   useContext,
 } from 'solid-js'
-import { activeCurrency, activeStore, pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { TotalPrice } from './TotalPrice'
 import { resolveCardThumbnailUrl } from '../card/image-sources'
 import { scoreMatch } from './quick-switch-search'
@@ -206,6 +206,7 @@ function printingCardName(entry: QuickSwitchEntry): string | undefined {
 /** One result row. */
 const QuickSwitchRow: Component<QuickSwitchRowProps> = (props) => {
   const { t } = useI18n()
+  const pricing = usePricing()
   return (
     <button
       type="button"
@@ -242,11 +243,11 @@ const QuickSwitchRow: Component<QuickSwitchRowProps> = (props) => {
                   {(suffix) => <span class="quick-switch-row-count-suffix">{suffix()}</span>}
                 </Show>
               </span>
-              <Show when={pricesEnabled()}>
+              <Show when={pricing.view.enabled()}>
                 <span class="quick-switch-row-price">
                   <TotalPrice
                     amount={list().total}
-                    currency={activeCurrency()}
+                    currency={pricing.view.currency()}
                     missing={list().missing}
                     estimated={list().estimated}
                   />
@@ -271,6 +272,7 @@ const QuickSwitchRow: Component<QuickSwitchRowProps> = (props) => {
 
 export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   const { t, locale } = useI18n()
+  const pricing = usePricing()
   const site = useContext(SiteDataContext)
   const opened = createMemo(() => props.open)
   // Opening the dialog starts a fresh query.
@@ -291,7 +293,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   })
 
   const listEntries = createMemo<ListEntry[]>(() => {
-    const source = activeStore()
+    const source = pricing.view.store()
     // `getDeckCountLabel` and `t('domain.count.cards')` below both render text,
     // so this memo tracks the locale and re-derives every row on a switch.
     locale()

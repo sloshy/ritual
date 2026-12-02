@@ -4,7 +4,7 @@ import { useT, useTKey } from '../../../ui/i18n'
 import { StatusAlerts } from '../components/StatusAlerts'
 import { PageHeading } from '../components/PageHeading'
 import { BuylistRefreshCard } from '../components/BuylistRefreshCard'
-import { sellModeEnabled } from '../sell-enabled'
+import { usePricing } from '../../../list-view/pricing'
 import * as api from '../api'
 import { failureMessage } from '../api-client'
 import { createNotice } from '../notice'
@@ -70,6 +70,7 @@ export function CacheRefresh(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
   const heldText = useApiText()
+  const pricing = usePricing()
   // The alerts hold what the server said unrendered: a keyed message — a lock
   // time-out, the refreshed notice — renders in the reader's language and
   // relabels when it switches. Written by the stream callbacks and the
@@ -207,7 +208,7 @@ export function CacheRefresh(): JSX.Element {
 
       {/* Only when this server offers sell mode: with it off the buylist
           routes 404, so the card could only ever report a failure. */}
-      <Show when={sellModeEnabled()}>
+      <Show when={pricing.sell.offered()}>
         <BuylistRefreshCard />
       </Show>
     </div>

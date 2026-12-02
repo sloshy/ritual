@@ -25,11 +25,10 @@ import { useT } from '../ui/i18n'
 import { SyncMessageLines } from '../ui/SyncMessageLines'
 import type { TranslateFn } from '../i18n/t'
 import type { MessageKey } from '../i18n/messages/en'
-import { cartBuyer } from '../list-view/sell-mode'
 import { BUYLIST_CURRENCY } from '../list-view/card-sorting'
 import { sellShortfallNote } from './sell-value'
 import { createSellSummary } from './useSellMode'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 import { DEFAULT_CURRENCY, formatPrice, type PriceCurrency } from '../pricing/price-currency'
 
 type GroupMode = 'order' | 'source'
@@ -87,6 +86,7 @@ export interface SelectionModalProps {
  */
 export const SelectionModal: Component<SelectionModalProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
   const store = useContext(CardSelectionContext)
   const prompts = useContext(PromptHostContext)
   const [groupMode, setGroupMode] = createSignal<GroupMode>('order')
@@ -112,8 +112,8 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
   // cross-list selection does not run on every selection change while the figure
   // is hidden — a memo stays hot whether or not anything reads it.
   const sellSummary = createSellSummary(
-    MODULE_PRICE_READS,
-    () => cartBuyer() !== undefined,
+    pricing.reads,
+    () => pricing.sell.cartBuyer() !== null,
     () => selection().selected(),
   )
   // Equal content keeps the previous array, so its readers do not re-run. The
@@ -167,7 +167,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
             selection().value(props.currency ?? DEFAULT_CURRENCY),
             props.currency ?? DEFAULT_CURRENCY,
           )}
-          <Show when={cartBuyer()}>
+          <Show when={pricing.sell.cartBuyer()}>
             {' · '}
             {t('site.selection.sell')} {formatPrice(sellSummary().value, BUYLIST_CURRENCY)}
             <Show when={sellShortfallNote(sellSummary())}>
@@ -295,7 +295,7 @@ export const SelectionModal: Component<SelectionModalProps> = (props) => {
             >
               {copy.label('csv')}
             </button>
-            <Show when={cartBuyer()}>
+            <Show when={pricing.sell.cartBuyer()}>
               <button
                 type="button"
                 class={['btn', 'btn-secondary', copy.stateClass('cart')]}

@@ -12,8 +12,7 @@ import { finishName } from '../../../list-view/printing-display'
 import { KeyChips } from '../../../ui/KeyHints'
 import { ADD_ANOTHER_KEYS, CONFIRM_KEYS } from '../../card-search/key-hints'
 import { QuantityStepper } from '../../../ui/QuantityStepper'
-import { pricesEnabled } from '../../../list-view/price-view'
-import { MODULE_PRICE_READS } from '../../../list-view/module-price-reads'
+import { usePricing } from '../../../list-view/pricing'
 import { finishPrice } from '../../card-search/add-resolution'
 import { AddOptionsRow, type AddOptionsRowProps } from '../AddCardOptions'
 import { StepHeader } from './StepHeader'
@@ -46,6 +45,7 @@ export type FinishConditionStepProps = AddOptionsRowProps & {
 /** Step 3: confirm finish, condition and count for the picked printing. */
 export const FinishConditionStep: Component<FinishConditionStepProps> = (props) => {
   const t = useT()
+  const pricing = usePricing()
 
   /** The `×N` multiplier both commit buttons carry once more than one copy is queued. */
   const quantityBadge = () => (
@@ -94,9 +94,9 @@ export const FinishConditionStep: Component<FinishConditionStepProps> = (props) 
                         onChange={() => props.onFinish(finish)}
                       />
                       {finishName(t, finish)}
-                      <Show when={pricesEnabled()}>
+                      <Show when={pricing.view.enabled()}>
                         <span class="radio-option-price">
-                          {finishPrice(MODULE_PRICE_READS, t, props.printing, finish)}
+                          {finishPrice(pricing.reads, t, props.printing, finish)}
                         </span>
                       </Show>
                     </label>

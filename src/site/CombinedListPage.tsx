@@ -21,7 +21,7 @@ import {
   mergeSymbolMaps,
   sameListRefs,
 } from '../list-view/combined-list'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { usePricing } from '../list-view/pricing'
 
 /**
  * One piece of the "Combining:" line: a source list (rendered as a link to it)
@@ -56,6 +56,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
   const { t, locale } = useI18n()
+  const pricing = usePricing()
 
   // The selection by content: a new array naming the same lists is no change.
   const refs = createMemo(() => props.lists, { equals: sameListRefs })
@@ -125,7 +126,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
 
   const combinedCards = createMemo((): CombinedCardData[] =>
     buildCombinedCards(
-      MODULE_PRICE_READS,
+      pricing.reads,
       sessionCache.overlaid(),
       load().lists,
       props.currency,

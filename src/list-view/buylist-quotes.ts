@@ -47,7 +47,11 @@ import { HttpStatusError } from './fetch-json'
 /** Printings per request; the server caps a batch at 500. */
 const QUOTE_BATCH_SIZE = 400
 
-/** How a quote request is issued — swapped for the admin site's credentialed fetch. */
+/**
+ * How a quote request is issued. The pricing store installs one
+ * ({@link setBuylistFetcher}) that asks the transport in force: the admin's
+ * credentialed fetch, or a public backend's endpoint.
+ */
 export type BuylistFetcher = (
   buyer: BuyerId,
   printings: BuylistQuoteRequest[],
@@ -86,9 +90,9 @@ const defaultFetcher: BuylistFetcher = createBuylistFetcher({
 let fetcher: BuylistFetcher = defaultFetcher
 
 /**
- * Install the transport used for quote requests, once at boot: the admin site
- * installs a same-origin credentialed fetch, the public site one that builds
- * its URL from the backend's base in force when each request starts.
+ * Install the transport used for quote requests. Installed by the pricing
+ * store (`pricing.ts`), which resolves each request against the transport in
+ * force when it starts.
  */
 export function setBuylistFetcher(next: BuylistFetcher): void {
   fetcher = next
@@ -102,31 +106,6 @@ export function setBuylistFetcher(next: BuylistFetcher): void {
  */
 export function resetBuylistFetcher(): void {
   fetcher = defaultFetcher
-  setOnline(false)
-}
-
-/**
- * Whether {@link requestBuylistQuotes} has a backend to ask.
- *
- * A *deployment* fact, not a data one, so it survives {@link
- * resetBuylistQuotes} (a buyer switch must not convince the app it went
- * offline) and is cleared only with the transport itself. The admin app sets it
- * beside its credentialed fetcher; the public site relays whether its backend
- * is live — a fully static build (or a degraded one) has only the quotes its
- * details carry baked.
- *
- * What it gates is on-demand quoting of printings *no list displays* — the
- * other-printings grid and the printing pickers. On a static site those fall
- * back to the baked quotes and nothing is requested, so a build without a Card
- * Kingdom feed shows N/A rather than a failed request's error banner.
- */
-const [online, setOnline] = createSignal(false)
-
-export const buylistQuotesOnline: Accessor<boolean> = online
-
-/** Declare whether a quote backend is reachable. See {@link buylistQuotesOnline}. */
-export function setBuylistQuotesOnline(next: boolean): void {
-  setOnline(next)
 }
 
 /** How fresh the loaded quotes are; null before any successful response. */

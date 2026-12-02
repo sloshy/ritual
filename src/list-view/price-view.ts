@@ -7,19 +7,10 @@
  * user's pick and the sell mode ({@link resolveActiveStore},
  * {@link resolveUsdSource}); the price helpers take the reactive reads they
  * need as a {@link PriceReads}, so a memo calling one tracks only what it
- * calls.
- *
- * Module-level (like `sell-mode` and `buylist-quotes`) rather than per-page:
- * the same printing must price the same everywhere, and the chosen store
- * survives in-SPA navigation. Both SPAs share it — the public site seeds it
- * from `index.json`, the admin site from `/api/config` ({@link seedPriceView}).
- *
- * The store is the one choice: every store has exactly one currency, so the
- * currency in view is always derived ({@link activeCurrency}), never held.
+ * calls. The pricing store (`pricing.ts`) holds the state they are applied
+ * to.
  */
 
-import { type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
 import { sameFields, sameItems } from '../ui/equals'
 import { displayFinish, type Finish } from '../card/finish-condition'
 import {
@@ -36,10 +27,10 @@ import {
   orderedPriceSources,
   sourceCurrency,
   type PriceSource,
+  type SiteStores,
   type UsdPriceSource,
 } from '../pricing/price-source'
 import type { BuylistQuote } from '../buylist'
-import { sellModeActive } from './sell-mode'
 import type { ScryfallCard } from '../scryfall/types'
 
 // Re-exported so the site modules keep one import home for the choice axis.
@@ -56,6 +47,11 @@ export const DEFAULT_PRICE_VIEW: Readonly<PriceViewConfig> = Object.freeze({
   stores: DEFAULT_PRICE_SOURCES,
   defaultSource: DEFAULT_PRICE_SOURCE,
 })
+
+/** A deployment's resolved stores as the price view takes them. */
+export function priceViewConfigOf(stores: SiteStores): PriceViewConfig {
+  return { stores: stores.stores, defaultSource: stores.defaultSource }
+}
 
 /** Equal stores in equal order, and the same store to open on. */
 export const samePriceViewConfig: (a: PriceViewConfig, b: PriceViewConfig) => boolean =
@@ -84,10 +80,7 @@ export type PriceReads = {
 export type QuoteReads = Pick<PriceReads, 'quoteFor'>
 
 /** The stores the header's picker offers: every enabled store, in picker order. */
-export function offeredPriceSources(config: PriceViewConfig): PriceSource[]
-/** The module view's offered stores (transitional, until the pricing store replaces the module state). */
-export function offeredPriceSources(): PriceSource[]
-export function offeredPriceSources(config: PriceViewConfig = moduleConfig()): PriceSource[] {
+export function offeredPriceSources(config: PriceViewConfig): PriceSource[] {
   return orderedPriceSources(config.stores)
 }
 
@@ -156,10 +149,7 @@ export function resolveUsdSource(config: PriceViewConfig, store: PriceSource): U
 }
 
 /** The USD stores a dialog's USD-store selector offers, in canonical order. */
-export function usdSourceChoices(config: PriceViewConfig): UsdPriceSource[]
-/** The module view's USD-store choices (transitional, until the pricing store replaces the module state). */
-export function usdSourceChoices(): UsdPriceSource[]
-export function usdSourceChoices(config: PriceViewConfig = moduleConfig()): UsdPriceSource[] {
+export function usdSourceChoices(config: PriceViewConfig): UsdPriceSource[] {
   return USD_PRICE_SOURCES.filter((source) => config.stores.includes(source))
 }
 
@@ -279,102 +269,4 @@ function cardKingdomRetailFromQuotes(
   const retail =
     reads.quoteFor(card.set, card.collector_number, displayFinish(card, finish))?.priceRetail ?? 0
   return retail > 0 ? retail : 0
-}
-
-// --- Module view state: transitional, until the pricing store (`pricing.ts`) replaces it. ---
-
-const [enabled, setEnabled] = createLatestSignal<readonly PriceSource[]>([...DEFAULT_PRICE_SOURCES])
-
-/** The deployment's configured default store (`defaultPriceSource`). */
-const [defaultSource, setDefaultSource] = createLatestSignal<PriceSource>(DEFAULT_PRICE_SOURCE)
-
-/**
- * The store the user (or a shared URL) picked on purpose this session; null
- * until then, when the view follows the configured default. The one "user
- * picked" fact both SPAs read: a re-seed never overrides it, and sell mode's
- * courtesy default yields to it.
- */
-// `ownedWrite`: a page opened from a shared link picks the store while it sets
-// up (see `useListViewUrlSync`); what already rendered from the old value
-// updates in the same flush. Latest-valued, like the store's other signals:
-// a pick is read back (the active store, its currency) in the same handler.
-const [pickedStore, setPickedStore] = createLatestSignal<PriceSource | null>(null, {
-  ownedWrite: true,
-})
-
-/** The module view's config, as the pure rules take it. */
-function moduleConfig(): PriceViewConfig {
-  return { stores: enabled(), defaultSource: defaultSource() }
-}
-
-/** Whether the module view displays prices at all ({@link pricesEnabledFor}). */
-export function pricesEnabled(): boolean {
-  return pricesEnabledFor(moduleConfig())
-}
-
-/**
- * Seed the enabled stores. `undefined` reads as the default. Identity-guarded:
- * the seed re-runs on every live index refetch (tab refocus, navigation), and
- * an unchanged list must not invalidate every price memo on the page.
- */
-function setEnabledPriceSources(sources: readonly PriceSource[] | undefined): void {
-  const next = sources ? [...sources] : [...DEFAULT_PRICE_SOURCES]
-  setEnabled((prev) => (sameItems(next, prev) ? prev : next))
-}
-
-/** What a deployment offers, as the module view is seeded with it. */
-export type PriceViewSeed = PriceViewConfig
-
-/**
- * Seed the view from the deployment's config (`index.json` on the public site,
- * `/api/config` on the admin). Safe to re-run on every fetch: it only ever
- * moves the view when nothing was picked, and a pick survives it.
- */
-export function seedPriceView(seed: PriceViewSeed): void {
-  setEnabledPriceSources(seed.stores)
-  setDefaultSource(seed.defaultSource)
-}
-
-/**
- * The store every price in view comes from ({@link resolveActiveStore}). Reads
- * the global sell mode straight, not relayed through a page effect, so the
- * store switches in the same pass as the mode — one rebuild, not two.
- */
-export const activeStore: Accessor<PriceSource> = () =>
-  resolveActiveStore(moduleConfig(), pickedStore(), sellModeActive())
-
-/** The currency in view: the active store's one currency. */
-export const activeCurrency: Accessor<PriceCurrency> = () => sourceCurrency(activeStore())
-
-/** The USD store in force ({@link resolveUsdSource}). */
-export const activeUsdSource: Accessor<UsdPriceSource> = () =>
-  resolveUsdSource(moduleConfig(), activeStore())
-
-/**
- * Whether the store in view is an explicit choice (the header's picker, a
- * dialog's selector, a shared URL) rather than the default or sell mode's
- * courtesy default. The URL sync writes the store only then — a default must
- * not be baked into a shared link and promoted to a pick when it is opened.
- */
-export const storeIsExplicit: Accessor<boolean> = () =>
-  offeredPick(offeredPriceSources(moduleConfig()), pickedStore()) !== null
-
-/**
- * Pick a store on purpose. The caller owns the currency-epoch bump for a user
- * click (see `pickPriceStore`); a shared URL's pick does not bump it.
- */
-export function selectStore(source: PriceSource): void {
-  setPickedStore(source)
-}
-
-/** Whether a dialog offers the module view a USD-store choice ({@link offersUsdSourceChoiceFor}). */
-export function offersUsdSourceChoice(currency: PriceCurrency): boolean {
-  return offersUsdSourceChoiceFor(moduleConfig(), currency)
-}
-
-/** Reset to the default state. Intended for tests. */
-export function resetPriceView(): void {
-  setEnabled([...DEFAULT_PRICE_SOURCES])
-  setDefaultSource(DEFAULT_PRICE_SOURCE)
-  setPickedStore(null)
 }

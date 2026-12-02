@@ -13,8 +13,8 @@ import { PageCountAndTotal } from './PageStats'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardContextInfo } from '../list-view/card-context'
 import type { WantedListCardEntry } from '../list/site-data'
-import { pricesEnabled, sitePriceForEntry } from '../list-view/price-view'
-import { MODULE_PRICE_READS } from '../list-view/module-price-reads'
+import { sitePriceForEntry } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { type CardData, type GroupBy, type SortBy } from '../list-view/card-sorting'
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
@@ -89,6 +89,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const tradeBoard = useContext(TradeBoardContext)
   const t = useT()
   const { locale } = useI18n()
+  const pricing = usePricing()
 
   // Section order, including any empty sections from the build/save payload; falls back to the
   // sections discovered in the entries (in file order) when not provided.
@@ -172,7 +173,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     cards: props.cards,
     cardKingdom: props.cardsCardKingdom,
     currency: props.currency,
-    usdSource: MODULE_PRICE_READS.usdSource(),
+    usdSource: pricing.reads.usdSource(),
   }))
 
   const currencyEntries = createMemo((): WantedListCardEntry[] => {
@@ -189,7 +190,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
       // not flatly as nonfoil: a foil-only printing has no nonfoil price to quote.
       const price = isPricelessCard(pricelessFacts(entry))
         ? 0
-        : sitePriceForEntry(MODULE_PRICE_READS, card, entry, props.currency)
+        : sitePriceForEntry(pricing.reads, card, entry, props.currency)
       return { ...entry, price }
     })
   })
@@ -234,7 +235,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         // Wanted lines carry no labels, so their art is the only way one can be
         // priceless — and the sidecar fact, not the display URL, is what says so.
         ...buylistFieldsFor(
-          MODULE_PRICE_READS,
+          pricing.reads,
           card,
           entry.finish,
           entry.language,
@@ -399,7 +400,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     const entry = modalEntry()!
     const card = modalCard()!
     const parts: MetaEntry[] = []
-    if (pricesEnabled()) {
+    if (pricing.view.enabled()) {
       parts.push({
         label: 'price',
         value: cardPriceText(t, entry, entry.price, props.currency),

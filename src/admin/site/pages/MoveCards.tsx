@@ -10,7 +10,7 @@ import { useApiText } from '../api-text'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useT, useTKey } from '../../../ui/i18n'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'
-import { usePriceView } from '../hooks/usePriceView'
+import { usePricing } from '../../../list-view/pricing'
 import { useAdminConfigDefaults } from '../hooks/useAdminConfigDefaults'
 import type { CardPrintingOptions } from '../../../changes/change-event'
 import type { CardContextInfo } from '../../../list-view/card-context'
@@ -35,7 +35,6 @@ import { QuantityDialog } from '../../../ui/QuantityDialog'
 import { CardSearchModal } from '../../../editor/components/CardSearchModal'
 import { adminSearch } from '../editor-backend'
 import { PageHeading } from '../components/PageHeading'
-import { sellModeEnabled } from '../sell-enabled'
 import { LoadBoundary } from '../../../ui/LoadBoundary'
 import { LoadingNote } from '../../../ui/LoadingNote'
 
@@ -60,7 +59,7 @@ type MoveFlow = {
 export function MoveCards(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
-  const { currency: priceCurrency } = usePriceView()
+  const pricing = usePricing()
   useAdminConfigDefaults()
   const session = useMoveSession()
   const heldText = useApiText()
@@ -360,7 +359,7 @@ export function MoveCards(): JSX.Element {
                       <Match when={deckView()}>
                         {(view) => (
                           <DeckPage
-                            enableSellMode={sellModeEnabled()}
+                            enableSellMode={pricing.sell.offered()}
                             deck={view().deck}
                             cards={session.cardData().cards}
                             printings={session.cardData().printings}
@@ -370,7 +369,7 @@ export function MoveCards(): JSX.Element {
                             modalCardName={modalKey()}
                             onOpenModal={setModalKey}
                             onCloseModal={closeModal}
-                            currency={priceCurrency()}
+                            currency={pricing.view.currency()}
                             onCardMove={handleCardMove}
                             shareLists={shareLists()}
                           />
@@ -379,7 +378,7 @@ export function MoveCards(): JSX.Element {
                       <Match when={collectionView()}>
                         {(view) => (
                           <CollectionPage
-                            enableSellMode={sellModeEnabled()}
+                            enableSellMode={pricing.sell.offered()}
                             name={list.name}
                             slug={list.slug}
                             entries={view().entries}
@@ -392,7 +391,7 @@ export function MoveCards(): JSX.Element {
                             modalCardKey={modalKey()}
                             onOpenModal={setModalKey}
                             onCloseModal={closeModal}
-                            currency={priceCurrency()}
+                            currency={pricing.view.currency()}
                             onCardMove={handleCardMove}
                             shareLists={shareLists()}
                           />
@@ -401,7 +400,7 @@ export function MoveCards(): JSX.Element {
                       <Match when={wantedView()}>
                         {(view) => (
                           <WantedListPage
-                            enableSellMode={sellModeEnabled()}
+                            enableSellMode={pricing.sell.offered()}
                             name={list.name}
                             slug={list.slug}
                             entries={view().entries}
@@ -414,7 +413,7 @@ export function MoveCards(): JSX.Element {
                             modalCardKey={modalKey()}
                             onOpenModal={setModalKey}
                             onCloseModal={closeModal}
-                            currency={priceCurrency()}
+                            currency={pricing.view.currency()}
                             onCardMove={handleCardMove}
                             shareLists={shareLists()}
                           />

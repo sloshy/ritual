@@ -2,7 +2,7 @@ import type { JSX } from '@solidjs/web'
 import { Show, createMemo, type Accessor } from 'solid-js'
 import type { CardData } from '../list-view/card-sorting'
 import { usePriceRefresh, type PriceRefresh, type PriceCardRef } from './usePriceRefresh'
-import { pricesEnabled } from '../list-view/price-view'
+import { usePricing } from '../list-view/pricing'
 import { useT } from '../ui/i18n'
 
 type PublicPriceControlsInput = {
@@ -39,8 +39,9 @@ type UpdatePricesButtonProps = {
  */
 export function UpdatePricesButton(props: UpdatePricesButtonProps): JSX.Element {
   const t = useT()
+  const pricing = usePricing()
   return (
-    <Show when={pricesEnabled()}>
+    <Show when={pricing.view.enabled()}>
       <button
         type="button"
         onClick={() => props.prices.refresh()}

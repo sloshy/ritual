@@ -2,11 +2,9 @@ import { createEffect, deep } from 'solid-js'
 import type { CardLabelSelection } from '../card/card-labels'
 import type { GroupBy, SortBy } from '../list-view/card-sorting'
 import { SELL_MODE_FILTER_KEYS, type CardFilters } from './card-filters'
-import type { BuyerId } from '../buylist'
-import type { PriceSource } from '../pricing/price-source'
 import type { CardFiltersControl } from './useCardFilters'
 import type { ListRefKey } from '../list-view/combined-list'
-import { activeStore, pricesEnabled, selectStore, storeIsExplicit } from '../list-view/price-view'
+import { usePricing, type UrlSession } from '../list-view/pricing'
 import type { UseToolbarStateResult, UseToolbarStateSeed } from './useToolbarState'
 import {
   type ListViewDefaults,
@@ -62,12 +60,9 @@ export type ListViewUrlSeedConfig<G extends GroupBy> = {
  * toolbar and filter parts seed the page's own signals as they are created;
  * the rest is session-wide state the page applies on mount.
  */
-export type ListViewUrlSeed<G extends GroupBy> = {
+export type ListViewUrlSeed<G extends GroupBy> = UrlSession & {
   toolbar: UseToolbarStateSeed<G>
   filters?: Partial<CardFilters>
-  sellMode?: boolean
-  buyer?: BuyerId
-  priceSource?: PriceSource
 }
 
 export type UseListViewUrlSyncConfig<G extends GroupBy> = {
@@ -156,14 +151,12 @@ function syncStateToUrl(state: ListViewState, defaults: ListViewDefaults): void 
  * the first render, with no write during setup. `groupByValues`,
  * `sortByValues`, `availableLabels` and `supportsSellMode` are plain values for
  * the same reason: each is derived from the page's *kind* (a deck page is
- * always a deck), never from data that arrives later. That is sound only
- * because one page is mounted at a time and every page re-reads this on mount:
- * `sellModeEnabled` in particular is runtime-mutable (the admin's Settings
- * checkbox flips it mid-session), and it stays correct because the Settings page
- * and a list page are never mounted together. A sell-mode control added anywhere
- * that *can* coexist with a list page — a header switch, a dashboard card — has
- * to turn these into accessors first, or the URL sync will keep validating
- * against the old sell-mode vocabulary.
+ * always a deck), never from data that arrives later. `supportsSellMode` is
+ * the one that can change under a mounted page (a live index re-ask, the
+ * admin's Settings save): the seed keeps the value read at mount, and what
+ * keeps the URL mirror right afterwards is that it writes
+ * `usePricing().sell.active()`, which is gated on the offer, so a withdrawn
+ * offer drops `sell=` from the link.
  */
 export function readListViewUrlSeed<G extends GroupBy>(
   config: ListViewUrlSeedConfig<G>,
@@ -192,7 +185,7 @@ export function readListViewUrlSeed<G extends GroupBy>(
   }
   // A URL's store is an explicit choice — the viewer sees the link's store,
   // and so its currency, over their default and sell mode's courtesy
-  // default. `activeStore` settles a store this deployment does not offer
+  // default. The price view settles a store this deployment does not offer
   // onto one it does, so applying it blind is safe.
   if (o.priceSource) seed.priceSource = o.priceSource
   if (o.filters) {
@@ -222,14 +215,13 @@ export function readListViewUrlSeed<G extends GroupBy>(
  * by link.
  */
 export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSyncConfig<G>): void {
+  const pricing = usePricing()
   if (config.enabled === false || typeof window === 'undefined') return
   const { toolbar, filters, defaults, seed } = config
 
   // Session-wide state, not the page's own: applied as the page mounts, before
-  // its first render (these signals take `ownedWrite` for exactly this).
-  if (seed?.sellMode) toolbar.setSellMode(true)
-  if (seed?.buyer) toolbar.setBuyer(seed.buyer)
-  if (seed?.priceSource) selectStore(seed.priceSource)
+  // its first render, until this moves to the navigation.
+  if (seed) pricing.applyUrlSession(seed)
 
   // `priceSources: []` resolves from index.json *after* the URL overrides
   // above applied, so a shared link's price state must be unwound once the
@@ -237,7 +229,7 @@ export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSync
   // hide-unpriced toggle, and the price grouping/sort would otherwise keep
   // acting behind controls the toolbar no longer shows (with every price 0,
   // the filter empties the whole list). Mirrors useSellMode's exit cleanup.
-  createEffect(pricesEnabled, (enabled) => {
+  createEffect(pricing.view.enabled, (enabled) => {
     if (enabled) return
     const cleared: Partial<CardFilters> = {}
     if (filters.filters.price !== null) cleared.price = null
@@ -263,14 +255,14 @@ export function useListViewUrlSync<G extends GroupBy>(config: UseListViewUrlSync
       priceGroupStrategy: toolbar.priceGroupStrategy(),
       // Written only by pages that offer sell mode, so an ordinary list view's
       // URL never gains a `sell=` key it cannot honor.
-      sellMode: config.supportsSellMode === true && toolbar.sellMode(),
-      buyer: toolbar.buyer(),
+      sellMode: config.supportsSellMode === true && pricing.sell.active(),
+      buyer: pricing.sell.buyer(),
       // Only an explicit choice is shareable: sell mode's courtesy default is
       // reproduced on the recipient's side by `sell=1` itself, and writing it
       // here would promote it to an explicit pick when the link is opened.
       // The flag is a signal, so the first pick re-runs this effect even when
       // the source value itself did not change.
-      ...(storeIsExplicit() ? { priceSource: activeStore() } : {}),
+      ...(pricing.view.explicit() ? { priceSource: pricing.view.store() } : {}),
       // A tracking snapshot: it subscribes to every field and array member, so a
       // new CardFilters field is picked up without editing a list, and the apply
       // reads a plain copy without touching the store.

@@ -10,6 +10,7 @@ import {
   switchToListView,
 } from '../helpers/list-ui'
 import { fulfillJson } from '../helpers/fulfill'
+import { holdFrames, releaseFrames, runFramesOnly } from '../helpers/frames'
 import {
   expectNotReloaded,
   expectPseudo,
@@ -50,32 +51,6 @@ async function gotoSellBinder(page: Page): Promise<void> {
 async function enableSellMode(page: Page): Promise<void> {
   await page.locator(SELL_TOGGLE).click()
   await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
-}
-
-/**
- * Queue `requestAnimationFrame` callbacks instead of running them, so a test can
- * hold the page inside a deferral. Must be installed before navigation.
- */
-async function holdFrames(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const queued: FrameRequestCallback[] = []
-    window.requestAnimationFrame = (callback) => queued.push(callback)
-    window.cancelAnimationFrame = (handle) => {
-      queued[handle - 1] = () => {}
-    }
-    Object.assign(window, { __runFrames: () => queued.splice(0).forEach((cb) => cb(0)) })
-  })
-}
-
-/** Run every held frame callback, plus the task each one schedules. */
-async function releaseFrames(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        ;(window as unknown as { __runFrames: () => void }).__runFrames()
-        setTimeout(resolve, 0)
-      }),
-  )
 }
 
 /**
@@ -181,7 +156,7 @@ test.describe('Sell mode', () => {
   })
 
   test('the toggle reports the click before the mode itself turns on', async ({ page }) => {
-    // Sell mode is deferred to after a paint (see `engageSellMode`) so the
+    // Sell mode is deferred to after a paint (see `SellMode.engage`) so the
     // button's own transition is not stuck behind the whole list rebuilding.
     // Holding the frame queue is what makes that window observable: without it
     // the flip lands within a retrying assertion's first poll, and a toggle that
@@ -195,7 +170,9 @@ test.describe('Sell mode', () => {
     // The mode has *not* flipped: its buyer selector is not rendered yet.
     await expect(page.locator('#buylist-buyer')).toHaveCount(0)
 
-    await releaseFrames(page)
+    // Not inside the frame either: the flip waits for the task after the
+    // paint, so the frame that paints the pressed toggle is not the rebuild's.
+    expect(await runFramesOnly(page, '#buylist-buyer')).toBe(0)
     await expect(page.locator('#buylist-buyer')).toHaveCount(1)
   })
 
@@ -215,6 +192,98 @@ test.describe('Sell mode', () => {
     await releaseFrames(page)
     await expect(toggle).toHaveAttribute('aria-pressed', 'false')
     await expect(page.locator('#buylist-buyer')).toHaveCount(0)
+  })
+
+  test('a list opened while sell mode is engaging opens pressed, then turns on with it', async ({
+    page,
+  }) => {
+    // Replaces the beforeEach fixture, so this test watches its own.
+    const watch = await mockPublicSiteCollectionForSell(page, { twinSlug: 'sell-twin' })
+    await holdFrames(page)
+    await gotoSellBinder(page)
+    await page.locator(SELL_TOGGLE).click()
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+
+    // Navigation waits on a timer, not a frame, so the next list mounts while
+    // the flip is still held.
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/sell-twin'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Sell Twin')
+    // The twin's tiles are there, so the absence of a buylist label below is the
+    // mode being off, not tiles that have not rendered yet.
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('#buylist-buyer')).toHaveCount(0)
+    await expect(page.locator('.card-label-buylist')).toHaveCount(0)
+
+    await releaseFrames(page)
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect(page.locator('.card-label-buylist')).toHaveText('Buy $4.00')
+    expect(watch.requests).toEqual([])
+  })
+
+  test('sell mode prices at Card Kingdom retail until a store is picked, and keeps that out of the link', async ({
+    page,
+  }) => {
+    // Replaces the beforeEach fixture, so this test watches its own.
+    const watch = await mockPublicSiteCollectionForSell(page, {
+      indexOverrides: () => ({ priceSources: ['tcgplayer', 'cardkingdom'] }),
+    })
+    await gotoSellBinder(page)
+    await switchToListView(page)
+    await expect(page.locator('#price-store')).toHaveValue('tcgplayer')
+
+    await enableSellMode(page)
+    // With no store picked, sell mode puts the offer beside what Card Kingdom
+    // charges: the store shows it, and the spread is measured against it.
+    await expect(page.locator('#price-store')).toHaveValue('cardkingdom')
+    await page.locator('.toolbar-sort-layer .toolbar-select').first().selectOption('buylist-spread')
+    // Spreads at Card Kingdom retail: $4−$8, $0−$18, and $0−$0 for the card it
+    // does not stock. At TCGplayer they would rank Unlisted, Paused, Bought.
+    await expect
+      .poll(async () => page.locator('.list-name').allTextContents())
+      .toEqual(['Paused Card', 'Bought Card', 'Unlisted Card'])
+    // The store is sell mode's default, not a pick: a link carries `sell=1`,
+    // which reproduces it, and no store.
+    await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('sell=1')
+    expect(await page.evaluate(() => window.location.hash)).not.toContain('prices=')
+
+    // A pick wins over the default, and is shareable.
+    await page.locator('#price-store').selectOption('tcgplayer')
+    await expect
+      .poll(async () => page.locator('.list-name').allTextContents())
+      .toEqual(['Unlisted Card', 'Paused Card', 'Bought Card'])
+    await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('prices=tcgplayer')
+    expect(watch.requests).toEqual([])
+  })
+
+  test('sell mode’s Card Kingdom default keeps a price filter, applied to Card Kingdom prices', async ({
+    page,
+  }) => {
+    // Replaces the beforeEach fixture, so this test watches its own.
+    const watch = await mockPublicSiteCollectionForSell(page, {
+      indexOverrides: () => ({ priceSources: ['tcgplayer', 'cardkingdom'] }),
+    })
+    await gotoSellBinder(page)
+    await switchToListView(page)
+    const panel = await openFilterMenu(page)
+    await panel
+      .getByRole('group', { name: 'Price comparison' })
+      .getByRole('button', { name: '≥', exact: true })
+      .click()
+    await page.locator('#filter-price').fill('15')
+    await expect(page.locator('.filter-menu-badge')).toHaveText('1')
+    // TCGplayer: $10, $20 and $30.
+    await expectVisibleCards(page, ['Paused Card', 'Unlisted Card'])
+    await page.keyboard.press('Escape')
+
+    await enableSellMode(page)
+    await expect(page.locator('#price-store')).toHaveValue('cardkingdom')
+    // Not a pick, so the filter stays, now over Card Kingdom's $8, $18 and N/A.
+    await expectVisibleCards(page, ['Paused Card'])
+    await expect(page.locator('.filter-menu-badge')).toHaveText('1')
+    expect(watch.requests).toEqual([])
   })
 
   test('the buylist price filter narrows by the buyer’s offer', async ({ page }) => {
