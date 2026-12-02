@@ -755,6 +755,36 @@ test.describe('Collection Editor — the screen holds what the save writes', () 
     })
     expect(saves()[1]!.changes).toHaveLength(1)
   })
+
+  test('an edit made while a save is out can be undone once it has landed', async ({ page }) => {
+    const held = await holdRoute(page, '**/api/collection/binder/save', { method: 'POST' })
+    const solRing = page.locator('.card-item', { hasText: 'Sol Ring' })
+    const abrade = page.locator('.card-item', { hasText: 'Abrade' })
+    const abradeBefore = await abrade.allTextContents()
+
+    await solRing.first().locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-save').click()
+    await held.arrived
+
+    // A copy of Abrade, added while the save of the Sol Ring copy is out.
+    await abrade.first().locator('.edit-btn-increment').click()
+    await expect(abrade).not.toHaveText(abradeBefore)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    held.release()
+
+    await expect(page.locator('.toast-stack .alert-success')).toBeVisible()
+    expect(saves()).toHaveLength(1)
+    expect(saves()[0]!.changes).toMatchObject([{ action: 'add', cardName: 'Sol Ring' }])
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.btn-undo')).toBeEnabled()
+
+    await page.locator('.btn-undo').click()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    await expect(page.locator('.btn-undo')).toBeDisabled()
+    await expect(abrade).toHaveText(abradeBefore)
+  })
 })
 
 test.describe('Collection Editor — a click on a card that changed since it was shown', () => {

@@ -252,6 +252,10 @@ release changes a file format or a generated file, it ships the change as a
   loading shows no "saved" message over it.
 - Admin list editors: a save the server answered by renumbering a line shows that it saved (and a
   custom-art write that failed after it) while the list is re-read.
+- Admin editors: an edit made while a save was in flight can be undone after the save has landed
+  (unless that save had to renumber a line, or the edits made meanwhile changed custom art).
+- Admin editors: after a save numbered a hand-added line, re-adding a copy removed during that save
+  no longer leaves two cards under one `&N`.
 - Public list editors: the offer to restore edits saved to this browser counts the changes
   restoring would add, and is not made when it would add none.
 - Public editor: the Restore bar for a previously saved session is offered only while the list has

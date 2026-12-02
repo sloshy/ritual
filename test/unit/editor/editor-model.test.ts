@@ -15,16 +15,21 @@ import {
   recordEvent,
   recordTags,
   latestEditFor,
+  lineIsInFile,
   originalDataFor,
+  replayApply,
   restoreSession,
+  resumeSession,
   sectionOrderOf,
   undo,
   type EditorModelOps,
   type EditorState,
   type EventOutcome,
   type LatestOutcome,
+  type RememberedSession,
   type TagEditOutcome,
 } from '../../../src/editor/editor-model'
+import type { MissReason } from '../../../src/changes/apply-batch'
 import {
   beginSave,
   planSaveArtFlush,
@@ -43,9 +48,12 @@ import {
   consolidateSetPrinting,
   consolidateSetSection,
   createAddChange,
+  createMoveFromChange,
+  createMoveToChange,
   createRemoveChange,
   createSetCategoriesChange,
   createSetCommanderChange,
+  createSetFinishChange,
   createSetLanguageChange,
   type ChangeEvent,
   type ListRef,
@@ -1788,6 +1796,317 @@ describe('restoreSession', () => {
       kind: 'refused',
       reason: 'saving',
     })
+  })
+})
+
+describe('replayApply: a card event applies only where every line under its id is its card', () => {
+  /** Bolt `&1` and Opt `&2`. */
+  const boltAndOpt = () =>
+    flatEntries(
+      { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+      { name: 'Opt', set: 'xln', collectorNumber: '65', cardId: 2 },
+    )
+
+  /** Replay `change` over `data`, collecting the misses. */
+  function replayOne<TData>(ops: EditorModelOps<TData>, data: TData, change: ChangeEvent) {
+    const misses: MissReason[] = []
+    const after = replayApply(ops)(data, change, { onMiss: (miss) => misses.push(miss) })
+    return { after, misses }
+  }
+
+  /** A remove, a set-finish and a move-from of Lightning Bolt under `cardId`. */
+  const boltEdits = (cardId: number): ChangeEvent[] => [
+    createRemoveChange('Lightning Bolt', { cardId }),
+    createSetFinishChange('Lightning Bolt', { finish: 'foil', cardId }),
+    createMoveFromChange('Lightning Bolt', { cardId, to: BINDER }),
+  ]
+
+  /** Replaying each of `changes` over `data` is refused as not applicable, and leaves `data`. */
+  function expectRefused<TData>(ops: EditorModelOps<TData>, data: TData, changes: ChangeEvent[]) {
+    for (const change of changes) {
+      const { after, misses } = replayOne(ops, data, change)
+      expect({ action: change.action, misses }).toEqual({
+        action: change.action,
+        misses: ['not-applicable'],
+      })
+      expect(after).toBe(data)
+    }
+  }
+
+  test('refuses a remove, a set-finish and a move-from whose id names another card', () => {
+    expectRefused(FLAT, boltAndOpt(), boltEdits(2))
+  })
+
+  test('refuses them when one of two lines under the id is its card and the other is not', () => {
+    const flat = flatEntries(
+      { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 2 },
+      { name: 'Opt', set: 'xln', collectorNumber: '65', cardId: 2 },
+    )
+    const deck = deckOf({
+      Main: [{ quantity: 2, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 2 }],
+      Sideboard: [{ quantity: 1, name: 'Opt', set: 'xln', collectorNumber: '65', cardId: 2 }],
+    })
+    expectRefused(FLAT, flat, boltEdits(2))
+    expectRefused(DECK, deck, boltEdits(2))
+  })
+
+  test('applies when every line under the id is its card', () => {
+    const { after, misses } = replayOne(
+      FLAT,
+      boltAndOpt(),
+      createRemoveChange('Opt', { set: 'xln', collectorNumber: '65', cardId: 2 }),
+    )
+    expect(misses).toEqual([])
+    expect(after.map((e) => e.name)).toEqual(['Lightning Bolt'])
+  })
+
+  test('leaves an add, a move-to and an event without an id to the reducer', () => {
+    const deck = deckOf({
+      Main: [
+        { quantity: 2, name: 'Lightning Bolt', cardId: 1 },
+        { quantity: 1, name: 'Opt', cardId: 2 },
+      ],
+    })
+    for (const change of [
+      createAddChange('Shock', { cardId: 2 }),
+      createMoveToChange('Shock', { cardId: 2, from: BINDER }),
+      createRemoveChange('Opt'),
+    ]) {
+      const reduced = DECK.applyChange(deck, change, {})
+      expect(replayOne(DECK, deck, change).after).toEqual(reduced)
+    }
+  })
+})
+
+describe('resumeSession', () => {
+  const BOLT = { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 } as const
+  const SECOND_BOLT = {
+    name: 'Lightning Bolt',
+    set: 'm10',
+    collectorNumber: '146',
+    cardId: 2,
+  } as const
+  const SOL = { name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
+  const OPT = { name: 'Opt', set: 'xln', collectorNumber: '65' } as const
+
+  const loadFlat = (data: FlatData) => stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT)
+
+  /** The removal of Bolt `&2` (M10), remembered against Bolt `&1`, Bolt `&2` and Sol Ring `&3`. */
+  function removedSecondBolt(): RememberedSession<FlatData> {
+    const loaded = loadFlat(flatEntries(BOLT, SECOND_BOLT, SOL))
+    return {
+      changes: removeEntry(loaded, 2).state.log.changes,
+      baseline: loaded.baseline,
+      listLabels: loaded.listLabels,
+    }
+  }
+
+  test('over the same lines, parsed again or in another order: verbatim, every id as recorded', () => {
+    const remembered = removedSecondBolt()
+    for (const data of [flatEntries(BOLT, SECOND_BOLT, SOL), flatEntries(SOL, BOLT, SECOND_BOLT)]) {
+      const step = resumeSession(loadFlat(data), FLAT, remembered)
+
+      expect(step.outcome).toEqual({ kind: 'resumed', how: 'verbatim', restored: 1, refused: [] })
+      expect(step.state.log.changes).toEqual(remembered.changes)
+      expect(step.state.data.map((e) => e.cardId).sort()).toEqual([1, 3])
+      expectModelInvariants(step.state, FLAT)
+    }
+  })
+
+  test('over a list whose number now names another card: re-aimed by name, the other card kept', () => {
+    // `&2` is Opt now: replayed by id, the removal would take Opt.
+    const step = resumeSession(
+      loadFlat(flatEntries(BOLT, { ...OPT, cardId: 2 }, SOL)),
+      FLAT,
+      removedSecondBolt(),
+    )
+
+    expect(step.outcome).toEqual({ kind: 'resumed', how: 're-aimed', restored: 1, conflicts: [] })
+    // Opt keeps its line. The removal goes to the list's one Bolt line by name,
+    // though that line is another printing: the re-aim's known limit.
+    expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
+      ['Opt', 2],
+      ['Sol Ring', 3],
+    ])
+    expect(step.state.log.changes).toMatchObject([
+      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+    ])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('over a list without its card: re-aimed, and what it could not place is reported', () => {
+    const remembered = removedSecondBolt()
+    const step = resumeSession(loadFlat(flatEntries({ ...OPT, cardId: 2 }, SOL)), FLAT, remembered)
+
+    expect(step.outcome).toMatchObject({ kind: 'resumed', how: 're-aimed', restored: 0 })
+    if (step.outcome.kind !== 'resumed' || step.outcome.how !== 're-aimed') return
+    expect(step.outcome.conflicts.map((conflict) => conflict.change)).toEqual([
+      ...remembered.changes,
+    ])
+    expect(step.state.log.changes).toEqual([])
+    expect(step.state.data.map((e) => e.name)).toEqual(['Opt', 'Sol Ring'])
+  })
+
+  test('over a list that changed in any other way: re-aimed', () => {
+    const remembered = removedSecondBolt()
+    const changed: [string, FlatData][] = [
+      ['a line gone', flatEntries(BOLT, SOL)],
+      ['a new line', flatEntries(BOLT, SECOND_BOLT, SOL, { ...OPT, cardId: 4 })],
+      ['an id-less line gained', flatEntries(BOLT, SECOND_BOLT, SOL, OPT)],
+      [
+        'a second line of another card under &3',
+        flatEntries(BOLT, SECOND_BOLT, SOL, { ...OPT, cardId: 3 }),
+      ],
+    ]
+    for (const [name, data] of changed) {
+      const step = resumeSession(loadFlat(data), FLAT, remembered)
+      expect({ name, how: step.outcome.kind === 'resumed' ? step.outcome.how : null }).toEqual({
+        name,
+        how: 're-aimed',
+      })
+    }
+  })
+
+  test('over a deck whose line changed its quantity or section, or shares its number: re-aimed', () => {
+    const bolt = { quantity: 2, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 } as const
+    const sol = { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
+    const loaded = stateOf<DeckData, unknown>(deckLoad(deckOf({ Main: [bolt, sol] })), DECK)
+    const tx = createEditTransaction(loaded, DECK)
+    tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+    const remembered: RememberedSession<DeckData> = {
+      changes: tx.state.log.changes,
+      baseline: loaded.baseline,
+      listLabels: loaded.listLabels,
+    }
+    const changed: [string, DeckData][] = [
+      ['a quantity changed', deckOf({ Main: [{ ...bolt, quantity: 3 }, sol] })],
+      ['a line moved to another section', deckOf({ Main: [sol], Sideboard: [bolt] })],
+      [
+        'a second line of another card under &1',
+        deckOf({ Main: [bolt, sol], Sideboard: [{ quantity: 1, ...OPT, cardId: 1 }] }),
+      ],
+    ]
+    for (const [name, data] of changed) {
+      const fresh = stateOf<DeckData, unknown>(deckLoad(data), DECK)
+      const step = resumeSession(fresh, DECK, remembered)
+      expect({ name, how: step.outcome.kind === 'resumed' ? step.outcome.how : null }).toEqual({
+        name,
+        how: 're-aimed',
+      })
+    }
+  })
+
+  test('over the same deck lines under other default labels: re-aimed', () => {
+    // A deck line carries no labels: whether an add merges onto it compares
+    // the add's labels with the list's default.
+    const deck = deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 1 }] })
+    const loaded = stateOf<DeckData, unknown>(deckLoad(deck), DECK)
+    const tx = createEditTransaction(loaded, DECK)
+    tx.addCard('Sol Ring', { ...SOL_PRINTING, cardId: 1 })
+    const remembered: RememberedSession<DeckData> = {
+      changes: tx.state.log.changes,
+      baseline: loaded.baseline,
+      listLabels: loaded.listLabels,
+    }
+    const same = resumeSession(stateOf(deckLoad(deck), DECK), DECK, remembered)
+    expect(same.outcome).toMatchObject({ kind: 'resumed', how: 'verbatim' })
+    const relabelled = stateOf<DeckData, unknown>(deckLoad(deck, { labels: ['proxy'] }), DECK)
+    const step = resumeSession(relabelled, DECK, remembered)
+    expect(step.outcome).toMatchObject({ kind: 'resumed', how: 're-aimed' })
+  })
+
+  test('over a list holding a number twice: re-aimed, even over the list it was recorded against', () => {
+    const data = flatEntries(BOLT, SECOND_BOLT, SOL, { ...OPT, cardId: 3 })
+    const loaded = loadFlat(data)
+    const tx = createEditTransaction(loaded, FLAT)
+    tx.setFinish('Lightning Bolt', 'foil', 2)
+    const step = resumeSession(loadFlat(data), FLAT, {
+      changes: tx.state.log.changes,
+      baseline: loaded.baseline,
+      listLabels: loaded.listLabels,
+    })
+    expect(step.outcome).toMatchObject({ kind: 'resumed', how: 're-aimed' })
+  })
+
+  test('recorded without a baseline: re-aimed', () => {
+    const { changes } = removedSecondBolt()
+    const step = resumeSession(loadFlat(flatEntries(BOLT, SECOND_BOLT, SOL)), FLAT, {
+      changes,
+      baseline: null,
+      listLabels: undefined,
+    })
+
+    expect(step.outcome).toEqual({ kind: 'resumed', how: 're-aimed', restored: 1, conflicts: [] })
+    expect(step.state.data.map((e) => e.cardId)).toEqual([1, 3])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('is refused while a save is out', () => {
+    const begun = beginSave(recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state, FLAT)
+    const remembered = {
+      changes: [createAddChange('Ponder', {})],
+      baseline: null,
+      listLabels: undefined,
+    }
+    expect(resumeSession(begun.state, FLAT, remembered).outcome).toEqual({
+      kind: 'refused',
+      reason: 'saving',
+    })
+  })
+})
+
+describe('lineIsInFile', () => {
+  test('a loaded line is; a line added this session is not, nor an id the file never held', () => {
+    const state = recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state
+    expect(lineIsInFile(state, FLAT, 1)).toBe(true)
+    expect(lineIsInFile(state, FLAT, 3)).toBe(false)
+    expect(lineIsInFile(state, FLAT, 9)).toBe(false)
+  })
+
+  test('a saved line with a pending removal is not: no line on screen carries it', () => {
+    const state = removeEntry(binderState(), 1).state
+    expect(state.art.savedIds.has(1)).toBe(true)
+    expect(lineIsInFile(state, FLAT, 1)).toBe(false)
+  })
+
+  test('a card added or moved in onto the number a removed line freed is not, though the file holds it', () => {
+    const added = createEditTransaction(removeEntry(binderState(), 1).state, FLAT)
+    added.addCard('Opt', { set: 'xln', collectorNumber: '65', cardId: added.allocateId() })
+    expect(added.data.find((e) => e.name === 'Opt')?.cardId).toBe(1)
+    expect(lineIsInFile(added.state, FLAT, 1)).toBe(false)
+
+    const moved = createEditTransaction(removeEntry(binderState(), 1).state, FLAT)
+    moved.addChange(
+      createMoveToChange('Opt', {
+        set: 'xln',
+        collectorNumber: '65',
+        cardId: moved.allocateId(),
+        from: BINDER,
+      }),
+    )
+    expect(moved.data.find((e) => e.name === 'Opt')?.cardId).toBe(1)
+    expect(moved.state.art.savedIds.has(1)).toBe(true)
+    expect(lineIsInFile(moved.state, FLAT, 1)).toBe(false)
+  })
+
+  test('a sent add is not while its save is out, and is once it has landed', () => {
+    const begun = beginSave(recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state, FLAT)
+    if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
+    expect(lineIsInFile(begun.state, FLAT, 3)).toBe(false)
+
+    const landed = settleSave(
+      begun.state,
+      FLAT,
+      begun.outcome.ticket,
+      {
+        kind: 'saved',
+        contentHash: 'hash-1',
+        effects: [saveEffect('added', 3)],
+        prunedCategories: [],
+      },
+      NO_ART_FLUSH,
+    )
+    expect(lineIsInFile(landed.state, FLAT, 3)).toBe(true)
   })
 })
 

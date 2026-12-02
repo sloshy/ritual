@@ -2,11 +2,18 @@ import { describe, expect, test } from 'bun:test'
 import {
   abandonSave,
   beginSave,
+  carriesSave,
   planSaveArtFlush,
   settleSave,
   type SaveResult,
 } from '../../../src/editor/editor-save'
 import { createEditTransaction, type EditTransaction } from '../../../src/editor/edit-transaction'
+import { addCopies, toggleFoil } from '../../../src/editor/edit-gestures'
+import { decrementFlatCard, incrementFlatCard } from '../../../src/editor/flat-gestures'
+import { incrementDeckCard } from '../../../src/editor/deck-gestures'
+import { collectionPrintingOf } from '../../../src/editor/collection-config'
+import type { Card } from '../../../src/card/card'
+import type { DeckData } from '../../../src/list/deck'
 import type { CardTag } from '../../../src/card/card-tags'
 import {
   NO_IN_FLIGHT_IDS,
@@ -33,13 +40,17 @@ import {
   BOLT_ART,
   BOLT_PRINTING,
   BRAINSTORM,
+  DECK,
   FLAT,
   RING,
   SOL_PRINTING,
   addBrainstorm,
+  addInAnotherPrinting,
   binderEntries,
   begin,
   binderState,
+  deckLoad,
+  deckOf,
   expectModelInvariants,
   flatEntries,
   flatLoad,
@@ -96,6 +107,9 @@ const withUnappliedPending = (state: FlatState, input: ChangeInput): FlatState =
   ...state,
   log: recordChange(state.log, input).log,
 })
+
+/** The printing Ponder is added in. */
+const PONDER = { set: 'm12', collectorNumber: '73' } as const
 
 const added = (cardId: number, extra: Partial<SaveEffect> = {}): SaveEffect =>
   saveEffect('added', cardId, extra)
@@ -245,13 +259,210 @@ describe('settleSave — saved', () => {
     ])
     expect(step.state.data.map((e) => e.name)).toEqual(['Lightning Bolt', 'Brainstorm'])
     expect(step.state.log.changes.map((c) => c.action)).toEqual(['remove'])
-    expect(step.state.log.undoStack).toEqual([])
     expectModelInvariants(step.state, FLAT)
 
     const next = begin(step.state, FLAT).ticket
     expect(next.continueSession).toBe(true)
     expect(next.contentHash).toBe('hash-1')
     expect(next.sent.map((c) => c.action)).toEqual(['remove'])
+  })
+
+  test('an edit made in flight can be undone once the save has landed, back to the saved file', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const inFlight = record(begun.state, SOL_RING_REMOVAL)
+    const step = settleSave(inFlight, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    // The add the save sent is no longer undoable; the in-flight removal is,
+    // as the very entry it pushed.
+    expect(inFlight.log.undoStack).toHaveLength(2)
+    expect(step.state.log.undoStack).toHaveLength(1)
+    expect(step.state.log.undoStack[0]).toBe(inFlight.log.undoStack[1])
+
+    const back = undo(step.state, FLAT)
+    expect(back.outcome.kind).toBe('undone')
+    expect(back.state.data).toEqual(step.state.baseline)
+    expect(back.state.log).toEqual({ changes: [], undoStack: [] })
+    expect(isDirty(back.state, FLAT)).toBe(false)
+    expectModelInvariants(back.state, FLAT)
+    expect(undo(back.state, FLAT).outcome).toEqual({ kind: 'nothing-to-undo' })
+  })
+
+  test('a failed save leaves the undo stack as it was', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const inFlight = record(begun.state, SOL_RING_REMOVAL)
+    const step = settleSave(inFlight, FLAT, begun.ticket, { kind: 'failed' }, NO_ART_FLUSH)
+
+    expect(step.state.log.undoStack).toBe(inFlight.log.undoStack)
+  })
+
+  test('a discard made in flight drops the entries of before it; one made after it survives the landing', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const discarded = discard(record(begun.state, SOL_RING_REMOVAL), FLAT)
+    const after = record(discarded, { action: 'add-section', section: 'Trades' })
+    const step = settleSave(after, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.log.undoStack).toHaveLength(1)
+    expect(step.state.log.undoStack[0]).toBe(after.log.undoStack[0])
+    const back = undo(step.state, FLAT)
+    expect(back.outcome.kind).toBe('undone')
+    expect(undo(back.state, FLAT).outcome).toEqual({ kind: 'nothing-to-undo' })
+    expectModelInvariants(back.state, FLAT)
+  })
+
+  test('an entry of before the save is dropped even when a step replaced it with a copy', () => {
+    const before = record(binderState(), BRAINSTORM)
+    const begun = begin(before, FLAT)
+    const [entry] = begun.state.log.undoStack
+    if (entry === undefined) throw new Error('expected an undo entry')
+    // What `fileArtRestores` or `applyArtPlan` do to an entry: a copy with art filed on it.
+    const copied: FlatState = {
+      ...begun.state,
+      log: { ...begun.state.log, undoStack: [{ ...entry, artRestores: [] }] },
+    }
+    const inFlight = record(copied, SOL_RING_REMOVAL)
+    const step = settleSave(inFlight, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.log.undoStack).toHaveLength(1)
+    expect(step.state.log.undoStack[0]).toBe(inFlight.log.undoStack[1])
+  })
+
+  test('an in-flight edit that cancelled a change begin refused cannot put it back', () => {
+    // A removal no line answers is refused at begin and stays unfrozen; the
+    // add of the same card in flight cancels it.
+    const ghost: ChangeInput = {
+      action: 'remove',
+      cardName: 'Ponder',
+      set: 'm12',
+      collectorNumber: '73',
+      cardId: 4,
+    }
+    const begun = begin(withUnappliedPending(record(binderState(), BRAINSTORM), ghost), FLAT)
+    expect(begun.ticket.refused.map((item) => item.change)).toMatchObject([ghost])
+    const inFlight = recordEvent(begun.state, FLAT, { record: { ...ghost, action: 'add' } })
+    expect(inFlight.outcome.kind).toBe('cancelled')
+    const step = settleSave(inFlight.state, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.log.undoStack).toEqual([])
+    expect(undo(step.state, FLAT).outcome).toEqual({ kind: 'nothing-to-undo' })
+  })
+
+  test('a landing that moves an in-flight add off its number clears the stack; the add stays pending', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    addInAnotherPrinting(during, 'Ponder', PONDER)
+    expect(during.data.find((e) => e.name === 'Ponder')?.cardId).toBe(4)
+    const step = settleSave(
+      during.state,
+      FLAT,
+      begun.ticket,
+      saved([saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.log.undoStack).toEqual([])
+    expect(step.state.log.changes).toMatchObject([{ action: 'add', cardName: 'Ponder', cardId: 5 }])
+    expect(undo(step.state, FLAT).outcome).toEqual({ kind: 'nothing-to-undo' })
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('a landing that numbers an id-less line clears the stack', () => {
+    const load = flatLoad([
+      ...binderEntries(),
+      ...flatEntries({ name: 'Ponder', set: 'm12', collectorNumber: '73' }),
+    ])
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    tx.addChange({ action: 'add-section', section: 'Trades' })
+    const begun = begin(tx.state, FLAT)
+    const inFlight = record(begun.state, SOL_RING_REMOVAL)
+    const step = settleSave(
+      inFlight,
+      FLAT,
+      begun.ticket,
+      saved([saveEffect('updated', 3, { name: 'Ponder' })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.log.undoStack).toEqual([])
+    expect(step.state.log.changes).toMatchObject([{ action: 'remove', cardName: 'Sol Ring' }])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('a collection: copies made and one taken back while a save numbers an id-less line leave nothing to undo', () => {
+    // Bolt &1 and an id-less Sol Ring. In flight, two copies of Bolt (&2, &3)
+    // and the &3 copy taken back; the save numbers Sol Ring &2, so the &2 copy
+    // moves to a fresh number. Kept, the entry of the taken-back copy would
+    // bring a line back under &3 beside the moved copy.
+    const load = flatLoad(
+      flatEntries(
+        { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+        { name: 'Sol Ring', ...SOL_PRINTING },
+      ),
+    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    toggleFoil(tx, 'Lightning Bolt', 1)
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    const bolt = { cardName: 'Lightning Bolt', cardId: 1 }
+    incrementFlatCard(during, bolt, collectionPrintingOf)
+    incrementFlatCard(during, bolt, collectionPrintingOf)
+    decrementFlatCard(during, { cardName: 'Lightning Bolt', cardId: 3 }, collectionPrintingOf)
+    const step = settleSave(
+      during.state,
+      FLAT,
+      begun.ticket,
+      saved([saveEffect('updated', 2, { name: 'Sol Ring' })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.log.undoStack).toEqual([])
+    expect(undo(step.state, FLAT).outcome).toEqual({ kind: 'nothing-to-undo' })
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('a deck: a card added and removed while a save numbers an id-less line leaves nothing to undo', () => {
+    // Sol Ring &1 and an id-less Opt. In flight, Bolt added under &2 and
+    // removed; the save numbers Opt &2. Kept, the entry of the removal would
+    // put back an add of Bolt under the number Opt now holds.
+    const deck = deckOf({
+      Main: [
+        { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 1 },
+        { quantity: 1, name: 'Opt', set: 'xln', collectorNumber: '65' },
+      ],
+    })
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck), DECK), DECK)
+    tx.setLanguage('Sol Ring', 'ja', 1)
+    const begun = beginSave(tx.state, DECK)
+    if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
+    const during = createEditTransaction(begun.state, DECK)
+    const cardId = during.allocateId()
+    expect(cardId).toBe(2)
+    during.addCard('Lightning Bolt', { cardId })
+    during.removeCard('Lightning Bolt', { cardId })
+    const step = settleSave(
+      during.state,
+      DECK,
+      begun.outcome.ticket,
+      saved([saveEffect('updated', 2, { name: 'Opt' })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.log).toEqual({ changes: [], undoStack: [] })
+    expect(undo(step.state, DECK).outcome).toEqual({ kind: 'nothing-to-undo' })
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('an in-flight add with art files its restores on its own entry, not on one from before the save', () => {
+    const tx = createEditTransaction(binderState(), FLAT)
+    tx.addChange({ action: 'add-section', section: 'Trades' })
+    const before = tx.state.log.undoStack.at(-1)
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    addCopies(during, { cardName: 'Ponder', printing: {}, art: RING, copies: 1 })
+
+    const stack = during.state.log.undoStack
+    expect(stack).toHaveLength(2)
+    expect(stack[0]).toBe(before)
+    expect(stack[1]?.artRestores).toMatchObject([{ after: RING }])
   })
 
   test('an in-flight removal of a card the save is adding is recorded, and outlives the save', () => {
@@ -435,6 +646,166 @@ describe('settleSave — saved', () => {
 
     expect(step.outcome).toMatchObject({ kind: 'saved', droppedRefused: 1, stillPending: 0 })
     expect(step.state.log.changes).toEqual([])
+    expectModelInvariants(step.state, FLAT)
+  })
+})
+
+describe('settleSave — an in-flight entry with art restores clears the undo stack', () => {
+  // An art restore names a number whose line and sidecar entry the save may
+  // just have changed, so a landing keeps no entry when one pushed since
+  // begin carries one, even with no id moved.
+
+  test('a card added with art and removed while the save that adds it is out', () => {
+    // Ponder is added with art and sent; removed while the request is out,
+    // which un-stages the art, so the save lands without it.
+    const tx = createEditTransaction(binderState(), FLAT)
+    addCopies(tx, { cardName: 'Ponder', printing: PONDER, art: RING, copies: 1 })
+    expect(stagedArtOf(tx.state.art, 3)).toEqual(RING)
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    during.removeCard('Ponder', { ...PONDER, cardId: 3 })
+    expect(during.state.log.undoStack.at(-1)?.artRestores).toMatchObject([
+      { cardId: 3, before: RING, after: undefined },
+    ])
+    const step = settleSave(during.state, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.log.undoStack).toEqual([])
+    // The removal is still pending; nothing is staged for the saved line.
+    expect(step.state.log.changes).toMatchObject([
+      { action: 'remove', cardName: 'Ponder', cardId: 3 },
+    ])
+    expect(step.state.data.some((e) => e.name === 'Ponder')).toBe(false)
+    expect(step.state.art.staged.size).toBe(0)
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('an in-flight add of a new line without art is kept: its restore changes nothing', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    addCopies(during, { cardName: 'Ponder', printing: PONDER, art: null, copies: 1 })
+    const pushed = during.state.log.undoStack.at(-1)
+    if (pushed === undefined) throw new Error('expected an undo entry')
+    expect(pushed.artRestores).toEqual([{ cardId: 4, before: undefined, after: undefined }])
+    const step = settleSave(during.state, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.renumberings).toBe(0)
+    expect(step.state.log.undoStack).toEqual([pushed])
+    const back = undo(step.state, FLAT)
+    expect(back.outcome.kind).toBe('undone')
+    expect(back.state.log).toEqual({ changes: [], undoStack: [] })
+    expect(back.state.data).toEqual(step.state.baseline)
+    expect(back.state.art.staged.size).toBe(0)
+    expectModelInvariants(back.state, FLAT)
+  })
+
+  test('a deck: art staged on an existing line by a copy that joins it', () => {
+    const deck = deckOf({
+      Main: [
+        { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+        { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 },
+      ],
+    })
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck), DECK), DECK)
+    expect(incrementDeckCard(tx, 'Sol Ring', 2).kind).toBe('recorded')
+    const begun = beginSave(tx.state, DECK)
+    if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
+    const during = createEditTransaction(begun.state, DECK)
+    const joined = addCopies(during, {
+      cardName: 'Lightning Bolt',
+      printing: { set: 'lea', collectorNumber: '161' },
+      art: RING,
+      copies: 1,
+    })
+    expect(joined.copies).toEqual([{ kind: 'recorded', cardId: 1 }])
+    expect(during.state.log.undoStack.at(-1)?.artRestores).toEqual([
+      { cardId: 1, before: undefined, after: RING },
+    ])
+    const step = settleSave(
+      during.state,
+      DECK,
+      begun.outcome.ticket,
+      saved([saveEffect('updated', 2, { name: 'Sol Ring', quantity: 2 })]),
+      NO_ART_FLUSH,
+    )
+
+    expect(step.state.renumberings).toBe(0)
+    expect(step.state.log.undoStack).toEqual([])
+    // The join is still pending, and its art still staged on the line.
+    expect(step.state.log.changes).toMatchObject([
+      { action: 'add', cardName: 'Lightning Bolt', cardId: 1 },
+    ])
+    expect(DECK.findCardId(step.state.data, 'Lightning Bolt')).toBe(1)
+    expect(stagedArtOf(step.state.art, 1)).toEqual(RING)
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('a collection: a card added on a freed number with saved art, and taken back', () => {
+    const load = flatLoad(
+      flatEntries(
+        { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+        { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 },
+      ),
+      { customArt: { '1': BOLT_ART } },
+    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    const ring = { cardName: 'Sol Ring', cardId: 2 }
+    incrementFlatCard(tx, ring, collectionPrintingOf)
+    expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, 3])
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    const bolt = { cardName: 'Lightning Bolt', cardId: 1 }
+    expect(decrementFlatCard(during, bolt, collectionPrintingOf).kind).toBe('recorded')
+    incrementFlatCard(during, ring, collectionPrintingOf)
+    // The copy drew the number Bolt's removal freed, over the sidecar's art.
+    expect(stagedArtOf(during.state.art, 1)).toBeNull()
+    const copy = { cardName: 'Sol Ring', cardId: 1 }
+    expect(decrementFlatCard(during, copy, collectionPrintingOf).kind).toBe('cancelled')
+    const step = settleSave(during.state, FLAT, begun.ticket, saved([added(3)]), NO_ART_FLUSH)
+
+    expect(step.state.renumberings).toBe(0)
+    expect(step.state.log.undoStack).toEqual([])
+    // Bolt's removal is still pending; nothing is staged.
+    expect(step.state.log.changes).toMatchObject([
+      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+    ])
+    expect(step.state.data.map((e) => e.cardId)).toEqual([2, 3])
+    expect(step.state.art.staged.size).toBe(0)
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('a collection: a saved card removed in flight, and re-added with art', () => {
+    const load = flatLoad(
+      flatEntries(
+        { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+        { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 },
+      ),
+    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    tx.setLanguage('Sol Ring', 'ja', 2)
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    const bolt = { cardName: 'Lightning Bolt', cardId: 1 }
+    expect(decrementFlatCard(during, bolt, collectionPrintingOf).kind).toBe('recorded')
+    const readded = addCopies(during, {
+      cardName: 'Lightning Bolt',
+      printing: BOLT_PRINTING,
+      art: RING,
+      copies: 1,
+    })
+    expect(readded.copies).toEqual([{ kind: 'cancelled', cardId: 1, survivorId: 1 }])
+    expect(stagedArtOf(during.state.art, 1)).toEqual(RING)
+    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, [saveEffect('updated', 2)])
+    expect(flush.writes).toEqual([{ cardId: 1, stagedId: 1, art: RING }])
+    const step = settleSave(during.state, FLAT, begun.ticket, saved([saveEffect('updated', 2)]), {
+      writes: flush.writes,
+      landed: flush.writes,
+    })
+
+    expect(step.state.renumberings).toBe(0)
+    // The flush wrote the art to Bolt's line: no undo could take that back.
+    expect(step.state.log).toEqual({ changes: [], undoStack: [] })
+    expect(step.state.art.saved.get(1)).toEqual(RING)
+    expect(step.state.art.staged.size).toBe(0)
     expectModelInvariants(step.state, FLAT)
   })
 })
@@ -868,7 +1239,7 @@ describe('following a renumbering save (bug 6)', () => {
     expectModelInvariants(step.state, FLAT)
   })
 
-  test('a number two lines carried is not followed', () => {
+  test('a number two lines carried is not followed, and an edit naming it is refused', () => {
     const load = flatLoad(
       flatEntries(
         { name: 'Brainstorm', set: 'ice', collectorNumber: '61', cardId: 3 },
@@ -880,19 +1251,27 @@ describe('following a renumbering save (bug 6)', () => {
     const begun = begin(tx.state, FLAT)
     // An edit by id is refused on a number two cards share, so the pending
     // event naming &3 is put in the log directly (as an import could leave it).
-    const during = withUnappliedPending(begun.state, {
+    const finish: ChangeInput = {
       action: 'set-finish',
       cardName: 'Brainstorm',
       finish: 'foil',
       cardId: 3,
-    })
+    }
+    const during = withUnappliedPending(begun.state, finish)
     const step = settleSave(during, FLAT, begun.ticket, renumberedTo(4, 3, 'Ponder'), NO_ART_FLUSH)
 
     expect(step.state.baseline.map((e) => e.cardId)).toEqual([3, 3])
-    expect(withoutStamps(step.state.log.changes)).toMatchObject([
-      { cardName: 'Brainstorm', cardId: 3 },
-    ])
-    expect(step.state.reloadOwed).toBe(true)
+    // &3 names Ponder too, so the replay over the saved file does not apply
+    // the edit to it: dropped and reported, and with nothing left pending the
+    // re-read the renumbering owes is due now.
+    expect(step.outcome).toMatchObject({
+      kind: 'saved',
+      stillPending: 0,
+      needsReload: true,
+      refused: [{ change: finish, reason: 'not-applicable' }],
+    })
+    expect(step.state.log.changes).toEqual([])
+    expect(step.state.data.map((e) => e.finish)).toEqual(['nonfoil', 'nonfoil'])
   })
 
   test('a number its only line holds under another name is not followed', () => {
@@ -981,6 +1360,50 @@ describe('one renumbering plan for the flush and the settle (bug 6)', () => {
     expect([1, 2, 3, 4]).not.toContain(ponder)
     expect(step.state.data.some((e) => e.name === 'Brainstorm')).toBe(false)
     expectModelInvariants(step.state, FLAT)
+  })
+
+  test('a fresh id is never the number of a line the saved file holds, even one freed in flight', () => {
+    // Bolt &1 and two lines without an id. The save numbers those &3 and &4,
+    // which takes the &3 an in-flight add drew; that add moves to a fresh id.
+    // A removal of Bolt &1 recorded after it freed &1 in the pool, but the file
+    // still holds &1, and the add stands before the removal.
+    const load = flatLoad(
+      flatEntries(
+        { name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+        { name: 'Lightning Bolt', set: 'm10', collectorNumber: '146' },
+        { name: 'Sol Ring', ...SOL_PRINTING },
+      ),
+    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    addInAnotherPrinting(tx, 'Lightning Bolt', { set: 'm11', collectorNumber: '146' })
+    const begun = begin(tx.state, FLAT)
+    const during = createEditTransaction(begun.state, FLAT)
+    addInAnotherPrinting(during, 'Ponder', { set: 'm12', collectorNumber: '73' })
+    expect(during.data.find((e) => e.name === 'Ponder')?.cardId).toBe(3)
+    during.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+
+    const step = settleSave(
+      during.state,
+      FLAT,
+      begun.ticket,
+      saved([
+        saveEffect('updated', 3, { name: 'Lightning Bolt' }),
+        saveEffect('updated', 4, { name: 'Sol Ring' }),
+      ]),
+      NO_ART_FLUSH,
+    )
+    expect(step.state.data.find((e) => e.name === 'Ponder')?.cardId).toBe(5)
+    expectModelInvariants(step.state, FLAT)
+
+    // Re-adding the removed copy takes the removal back: Bolt &1 returns beside Ponder &5.
+    const readded = recordEvent(step.state, FLAT, {
+      record: { action: 'add', cardName: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+    })
+    expect(readded.outcome.kind).toBe('cancelled')
+    expect(readded.state.data.filter((e) => e.cardId === 1).map((e) => e.name)).toEqual([
+      'Lightning Bolt',
+    ])
+    expectModelInvariants(readded.state, FLAT)
   })
 
   test('an unfollowed renumbering writes no art to the new number and keeps the old one saved', () => {
@@ -1125,6 +1548,26 @@ describe('settleSave — failed and stale', () => {
 
     expect(step.outcome).toEqual({ kind: 'stale' })
     expect(step.state).toBe(reloaded)
+  })
+})
+
+describe('carriesSave', () => {
+  test('holds through edits made while the request is out', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    expect(carriesSave(begun.state, begun.ticket)).toBe(true)
+    const inFlight = record(begun.state, SOL_RING_REMOVAL)
+    expect(carriesSave(inFlight, begun.ticket)).toBe(true)
+  })
+
+  test('not after a discard dropped the sent changes', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    expect(carriesSave(discard(begun.state, FLAT), begun.ticket)).toBe(false)
+  })
+
+  test('not for another load of the same list, though it holds the sent changes', () => {
+    const begun = begin(record(binderState(), BRAINSTORM), FLAT)
+    const reloaded: FlatState = { ...begun.state, load: { slug: begun.state.load.slug } }
+    expect(carriesSave(reloaded, begun.ticket)).toBe(false)
   })
 })
 

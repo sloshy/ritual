@@ -14,7 +14,8 @@
  *   a pending change away replays. A replay applies a card event other than an
  *   `add` or `move-to` only to the line its `cardId` names, and drops one whose
  *   line is gone as a miss ({@link replayApply}), never landing it on another
- *   line of the same card.
+ *   line of the same card. It applies such an event only when every line
+ *   carrying its id is its card, so it never lands on another card either.
  * - **I1** every `&N` on a live line is claimed in the pool.
  * - **I2** an id is free only when no live line holds it and no pending
  *   `add`/`move-to` carries it. A reserved gap is allowed; a duplicate never is.
@@ -52,6 +53,7 @@
  */
 
 import {
+  type BaseChange,
   type CardPrintingOptions,
   type CardTagChange,
   type ChangeAction,
@@ -98,6 +100,7 @@ import {
   NO_FROZEN_CHANGES,
   consolidateUnfrozen,
   dropChanges,
+  landsALine,
   loadChanges,
   popUndo,
   recordChange,
@@ -303,6 +306,16 @@ function lineIds<TData>(ops: EditorModelOps<TData>, data: TData): number[] {
 }
 
 /**
+ * How many lines of `data` carry no `&N`: all the lines but those carrying one
+ * (a number held twice counts each line). Shared with `editor-save.ts`.
+ */
+export function idlessLineCount<TData>(ops: EditorModelOps<TData>, data: TData): number {
+  let numbered = 0
+  for (const id of ops.cardNamesById(data).keys()) numbered += ops.namesWithId(data, id).length
+  return ops.cardNames(data).length - numbered
+}
+
+/**
  * Whether `cardId` is still carried: a pending `add` or `move-to` names it, or
  * the save that is out is about to give it a line (`inFlight`).
  */
@@ -312,20 +325,14 @@ function idIsCarried(
   cardId: number,
 ): boolean {
   return (
-    inFlight.has(cardId) ||
-    changes.some(
-      (change) =>
-        (change.action === 'add' || change.action === 'move-to') && change.cardId === cardId,
-    )
+    inFlight.has(cardId) || changes.some((change) => landsALine(change) && change.cardId === cardId)
   )
 }
 
 /** The ids the `add`/`move-to` events among `changes` carry. Shared with `editor-save.ts`. */
 export function carriedLineIds(changes: readonly ChangeEvent[]): number[] {
   return changes.flatMap((change) =>
-    (change.action === 'add' || change.action === 'move-to') && change.cardId !== undefined
-      ? [change.cardId]
-      : [],
+    landsALine(change) && change.cardId !== undefined ? [change.cardId] : [],
   )
 }
 
@@ -609,30 +616,42 @@ function applyOne<TData>(
 /** An input that carries a `cardId`. */
 type WithCardId = { cardId: number }
 
+/** A card event that names a line: it carries the card's name and the line's `cardId`. */
+type LineBoundInput = ChangeInput & Pick<BaseChange, 'cardName'> & WithCardId
+
 /** A card event bound to the line its `cardId` names: every one but an `add` or `move-to`, which land their id. */
-function namesItsLine(input: ChangeInput): input is ChangeInput & WithCardId {
+function namesItsLine(input: ChangeInput): input is LineBoundInput {
   return (
-    'cardId' in input &&
-    input.cardId !== undefined &&
-    input.action !== 'add' &&
-    input.action !== 'move-to'
+    'cardName' in input && 'cardId' in input && input.cardId !== undefined && !landsALine(input)
   )
 }
 
 /**
  * The list type's reducer as every replay of pending events applies it: a card
  * event other than an `add` or `move-to` applies only to the line its `cardId`
- * names, and when no line of `data` carries that id it is a miss
- * (`no-target`), whatever the reducer would do by name. An event without a
- * `cardId` goes to the reducer as it is. So an edit of a line whose line went
- * away (its add cancelled, an undo) is dropped by the replay rather than landing
- * on another line of the same card. Shared with `editor-save.ts`.
+ * names. When no line of `data` carries that id it is a miss (`no-target`),
+ * whatever the reducer would do by name; when a line carrying it names another
+ * card it is refused (`not-applicable`), since the reducers match the id alone
+ * and would edit that card (the replay's mirror of
+ * {@link idNamesAnotherCard}). An event without a `cardId` goes to the reducer
+ * as it is. So an edit of a line whose line went away (its add cancelled, an
+ * undo) is dropped by the replay rather than landing on another line of the
+ * same card, and an edit replayed over a list whose number now names another
+ * card is dropped rather than landing on that card. Shared with
+ * `editor-save.ts`.
  */
 export function replayApply<TData>(ops: EditorModelOps<TData>): ApplyChange<TData, ChangeInput> {
   return (data, input, options) => {
-    if (namesItsLine(input) && ops.namesWithId(data, input.cardId).length === 0) {
-      options?.onMiss?.('no-target')
-      return data
+    if (namesItsLine(input)) {
+      const names = ops.namesWithId(data, input.cardId)
+      if (names.length === 0) {
+        options?.onMiss?.('no-target')
+        return data
+      }
+      if (names.some((name) => name !== input.cardName)) {
+        options?.onMiss?.('not-applicable')
+        return data
+      }
     }
     return ops.applyChange(data, input, options)
   }
@@ -792,6 +811,27 @@ export function lineMadeAt<TData>(
     carried = carries
   }
   return madeAt
+}
+
+/**
+ * Whether the line `cardId` names on screen is the file's own line: a line on
+ * screen carries the number, the file holds it (`state.art.savedIds`, which
+ * counts the numbers a save gave lines that had none), and no pending `add` or
+ * `move-to` made the line under it ({@link lineMadeAt}). A card added onto a
+ * number a removed line freed is not: art written for it now would be filed
+ * under the line the file still has, and the save that removes that line would
+ * delete it.
+ */
+export function lineIsInFile<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  cardId: number,
+): boolean {
+  return (
+    ops.cardNamesById(state.data).has(cardId) &&
+    state.art.savedIds.has(cardId) &&
+    lineMadeAt(state, ops, cardId) === -1
+  )
 }
 
 /**
@@ -1051,7 +1091,7 @@ export function recordEvent<TData, TCardEntry>(
 ): Step<TData, TCardEntry, EventOutcome> {
   const recordedId = 'cardId' in input.record ? input.record.cardId : undefined
   if ('cardName' in input.record) {
-    const lands = input.record.action === 'add' || input.record.action === 'move-to'
+    const lands = landsALine(input.record)
     const misses = lands
       ? idNamesAnotherCard(state, ops, input.record.cardName, recordedId)
       : missesItsLine(state, ops, input.record.cardName, recordedId)
@@ -1310,7 +1350,7 @@ export function undo<TData, TCardEntry>(
   let pool = lines.pool
   const releasedIds = [...lines.releasedIds]
   const added = entry.addedChange
-  if ((added?.action === 'add' || added?.action === 'move-to') && added.cardId !== undefined) {
+  if (added !== null && landsALine(added) && added.cardId !== undefined) {
     const orphaned = releaseOrphan(
       ops,
       pool,
@@ -1353,8 +1393,7 @@ export function undo<TData, TCardEntry>(
 function editsALineWithoutId(change: ChangeEvent): boolean {
   return (
     'cardName' in change &&
-    change.action !== 'add' &&
-    change.action !== 'move-to' &&
+    !landsALine(change) &&
     change.action !== 'set-categories' &&
     (!('cardId' in change) || change.cardId === undefined)
   )
@@ -1480,6 +1519,86 @@ export function restoreSession<TData, TCardEntry>(
       refused: replayed.refused,
     },
   }
+}
+
+/** A remembered pending list, and the list it was recorded against. */
+export type RememberedSession<TData> = {
+  readonly changes: readonly ChangeEvent[]
+  /**
+   * The baseline the changes were recorded against (the list itself); null
+   * when they were recorded without one (a bulk action on a list that was not
+   * open).
+   */
+  readonly baseline: TData | null
+  /**
+   * The list's default labels when the changes were recorded: whether an add
+   * merges onto an existing line compares its labels against them, and a
+   * deck's lines carry none.
+   */
+  readonly listLabels: readonly CardLabel[] | undefined
+}
+
+/** A session resumed by id, as it was recorded. */
+export type VerbatimResume = { kind: 'resumed'; how: 'verbatim'; restored: number } & ReplayDrop
+
+/** A session re-aimed at the lines of a list that is not the one it was recorded against. */
+export type ReAimedResume = {
+  kind: 'resumed'
+  how: 're-aimed'
+  restored: number
+  /** What the re-aim could not place, as the import reports it. */
+  conflicts: readonly ImportConflict[]
+}
+
+export type ResumeOutcome = VerbatimResume | ReAimedResume | SavingRefusal
+
+/**
+ * Whether a replay by id over `state` lands `remembered`'s changes as they
+ * landed when recorded: the baseline holds the same lines (`ops.sameLines`)
+ * under the same default labels, and no number is carried by two lines (the
+ * reducers take the first in file order, which `sameLines` does not pin).
+ */
+function resumesVerbatim<TData>(
+  state: EditorState<TData, unknown>,
+  ops: EditorModelOps<TData>,
+  remembered: RememberedSession<TData>,
+): boolean {
+  const { baseline } = state
+  return (
+    remembered.baseline !== null &&
+    ops.sameLines(remembered.baseline, baseline) &&
+    sameLabels(remembered.listLabels, state.listLabels) &&
+    [...ops.cardNamesById(baseline).keys()].every(
+      (id) => ops.namesWithId(baseline, id).length === 1,
+    )
+  )
+}
+
+/**
+ * Resume a remembered session over a fresh load: verbatim
+ * ({@link restoreSession}) when a replay by id lands it as recorded
+ * ({@link resumesVerbatim}), re-aimed otherwise, as an import is
+ * ({@link importChanges}) and with an import's limits (an edit whose id no
+ * longer names its card goes to the first line of that name), so its edits
+ * find their cards by name where the lines changed. `restored` counts the live
+ * changes. Refused while a save is out.
+ */
+export function resumeSession<TData, TCardEntry>(
+  state: EditorState<TData, TCardEntry>,
+  ops: EditorModelOps<TData>,
+  remembered: RememberedSession<TData>,
+): Step<TData, TCardEntry, ResumeOutcome> {
+  if (resumesVerbatim(state, ops, remembered)) {
+    const step = restoreSession(state, ops, remembered.changes)
+    if (step.outcome.kind === 'refused') return { state: step.state, outcome: step.outcome }
+    const { restored, refused } = step.outcome
+    return { state: step.state, outcome: { kind: 'resumed', how: 'verbatim', restored, refused } }
+  }
+  const step = importChanges(state, ops, remembered.changes)
+  if (step.outcome.kind === 'refused') return { state: step.state, outcome: step.outcome }
+  const restored = liveChangesOf(step.state, ops).length
+  const { conflicts } = step.outcome
+  return { state: step.state, outcome: { kind: 'resumed', how: 're-aimed', restored, conflicts } }
 }
 
 /**

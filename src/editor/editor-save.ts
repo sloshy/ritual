@@ -6,9 +6,13 @@
  * what is on screen, so begin replays them over the baseline first and leaves
  * out any the engine refuses. While the request is out the sent changes are
  * frozen: an edit that takes one back is recorded as a change of its own. Edits
- * made meanwhile stay pending and are replayed over what was saved; a save is
- * an undo boundary. A dormant `set-categories` (its card has no line) is not
- * sent; a landed save leaves every on-screen card's categories as they were
+ * made meanwhile stay pending and are replayed over what was saved; a landed
+ * save is an undo boundary for what it was begun with, and for everything when
+ * it moved an id or an entry pushed since it began carries an art restore that
+ * changes something (one names a number whose line and sidecar entry the save
+ * may just have changed).
+ * A dormant `set-categories` (its card has no line) is not sent; a landed save
+ * leaves every on-screen card's categories as they were
  * ({@link settledCategoryLog}).
  */
 
@@ -23,7 +27,14 @@ import {
   type CardCategoriesRecord,
 } from '../list/card-categories-record'
 import { recordWithoutCardNames } from './category-edits'
-import { NO_FROZEN_CHANGES, dropChanges, loadChanges, type ChangeLog } from './change-log'
+import {
+  NO_FROZEN_CHANGES,
+  dropChanges,
+  loadChanges,
+  undoEntryKey,
+  type ChangeLog,
+  type UndoEntry,
+} from './change-log'
 import {
   planArtFlush,
   renumberStagedArt,
@@ -37,6 +48,7 @@ import {
   carriedLineIds,
   dormantChangeIds,
   foldedLineNames,
+  idlessLineCount,
   poolAfterLines,
   replayApply,
   replayedCategoriesOf,
@@ -64,6 +76,13 @@ export type SaveTicket<TData> = {
   readonly replayed: TData
   /** Pending changes the engine refused at begin. Dropped at settle. */
   readonly refused: readonly UnmatchedChange<ChangeEvent>[]
+  /**
+   * The keys ({@link undoEntryKey}) of the undo entries the session held when
+   * the save began. A landed save is an undo boundary for them: the settle
+   * drops them and keeps the entries pushed since, unless it clears the stack
+   * ({@link settleSave}).
+   */
+  readonly undoAtBegin: ReadonlySet<string>
 }
 
 export type BeginSaveOutcome<TData> =
@@ -130,9 +149,27 @@ export function beginSave<TData, TCardEntry>(
         sent,
         replayed: checked.data,
         refused: checked.unmatched,
+        undoAtBegin: new Set(state.log.undoStack.map(undoEntryKey)),
       },
     },
   }
+}
+
+/**
+ * Whether `state` still carries the save `ticket` began: it is of the ticket's
+ * load and still holds every change the save sent. In the model a discard (in
+ * place, or to leave the list) drops the sent changes while the request is
+ * out, and `adoptMetadata`'s replay can refuse one. The editor's locks keep
+ * both from happening on the list being saved, except the discard that leaves
+ * it: the case this answers.
+ */
+export function carriesSave<TData>(
+  state: EditorState<TData, unknown>,
+  ticket: SaveTicket<TData>,
+): boolean {
+  if (state.load !== ticket.load) return false
+  const pending = new Set(state.log.changes.map((change) => change.id))
+  return ticket.sent.every((change) => pending.has(change.id))
 }
 
 /**
@@ -151,6 +188,24 @@ function renumberedChange(change: ChangeEvent, remap: ReadonlyMap<number, number
     if (to !== undefined) next = { ...next, replacesCardId: to }
   }
   return next
+}
+
+/**
+ * The undo entries of `log` pushed since the save `ticket` began, by
+ * {@link undoEntryKey}: a step may have replaced an entry with a copy.
+ */
+function undoEntriesSince<T>(log: ChangeLog<T>, ticket: SaveTicket<unknown>): UndoEntry<T>[] {
+  return log.undoStack.filter((entry) => !ticket.undoAtBegin.has(undoEntryKey(entry)))
+}
+
+/**
+ * Whether `entry` carries an art restore that changes something (`before !==
+ * after`). Every add of a new line files a restore for its id even when it
+ * staged nothing (`{ before: undefined, after: undefined }`); undoing that one
+ * puts nothing back, so it does not count.
+ */
+function restoresArt(entry: UndoEntry<unknown>): boolean {
+  return (entry.artRestores ?? []).some((restore) => restore.before !== restore.after)
 }
 
 /** One renumbered line a settle follows: the line carrying `from` that names `cardName` becomes `to`. */
@@ -215,6 +270,9 @@ function unfollowed(effect: SaveEffect): SaveEffect {
  *    reports and no line of `replayed` (the sent baseline) carries — a
  *    renumber target, or a number the server gave a line this editor never
  *    numbered — moves to a fresh id f, drawn now: the file holds that number.
+ *    f is never a number a line of `replayed` holds either, even one the pool
+ *    has free: a removal made while the request was out frees its line's
+ *    number for adds recorded after it, and the moved add may stand before it.
  * 3. Follow a renumbering only when exactly one line of `replayed` carries p,
  *    it names the effect's card, and no line of `replayed` carries c.
  * 4. One map: c → f from step 2, p → c from step 3.
@@ -234,6 +292,11 @@ export function renumberingPlan<TData>(
     if (effect.previousCardId !== undefined) claimId(claimed, effect.previousCardId)
   }
   const onLines = ops.cardNamesById(replayed)
+  // Fresh ids are drawn from a pool that also holds every line of the saved
+  // file. `claimed` itself does not gain those: a number a pending removal
+  // freed stays free in the pool the settle goes on from.
+  const drawing = clonePool(claimed)
+  for (const id of onLines.keys()) claimId(drawing, id)
   const pendingLines = new Set(carriedLineIds(unsent))
   const ids = new Map<number, number>()
   for (const effect of effects) {
@@ -241,7 +304,9 @@ export function renumberingPlan<TData>(
     if (effect.action === 'removed' || onLines.has(id) || !pendingLines.has(id) || ids.has(id)) {
       continue
     }
-    ids.set(id, allocateId(claimed))
+    const fresh = allocateId(drawing)
+    claimId(claimed, fresh)
+    ids.set(id, fresh)
   }
   const lines: LineRenumbering[] = []
   for (const effect of effects) {
@@ -341,16 +406,6 @@ export function settledCategoryLog<TData, TCardEntry>(
     : { changes: [...kept.changes, ...appended], undoStack: kept.undoStack }
 }
 
-/**
- * Whether `data` holds a line without an `&N`: more lines than lines carrying
- * one (a number held twice counts each line).
- */
-function holdsLineWithoutId<TData>(ops: EditorModelOps<TData>, data: TData): boolean {
-  let numbered = 0
-  for (const id of ops.cardNamesById(data).keys()) numbered += ops.namesWithId(data, id).length
-  return ops.cardNames(data).length > numbered
-}
-
 /** The commit's answer, as far as the model reads it. */
 export type SaveResult =
   | {
@@ -389,9 +444,15 @@ export type SettleSaveOutcome =
  * edit that took a sent change back is one of them, and the next save sends
  * it. The category events left are then settled so that no card with a line
  * on screen changes what it holds ({@link settledCategoryLog}). `stillPending`
- * counts the live changes. A failed save leaves the sent
- * changes pending beside the in-flight ones, as they were recorded, and drops
- * no dormant event. Every answer for this load clears `saving` and empties
+ * counts the live changes. A landed save is an undo boundary for what it was
+ * begun with; it keeps the undo entries pushed since it began, so an undo takes
+ * back an in-flight edit over the new baseline, only when it moved no id
+ * (`renumberings` counts one that did) and none of those entries carries an art
+ * restore that changes something, which names a number whose line and sidecar
+ * entry the save may just have changed; otherwise it clears the stack, all of
+ * it. A failed save leaves
+ * the sent changes pending beside the in-flight ones, as they were recorded,
+ * and drops no dormant event. Every answer for this load clears `saving` and empties
  * `inFlightIds` and `sentChangeIds`.
  *
  * A failed save collapses nothing: an in-flight edit of a field the save was
@@ -444,7 +505,27 @@ export function settleSave<TData, TCardEntry>(
   for (const line of plan.lines) {
     baseline = ops.renumberLine(baseline, line.from, line.to, line.cardName)
   }
-  const replayed = replayOver(baseline, state.listLabels, ops, loadChanges(remaining))
+  // A save numbers every line it writes, so a line the sent list held without
+  // an id has one in the file now that this editor's copy lacks.
+  const renumbered =
+    result.effects.some((e) => e.previousCardId !== undefined) ||
+    idlessLineCount(ops, ticket.replayed) > 0
+  // Every renumbering this editor follows counts, a still-pending line moved
+  // off a number the server gave another line (c → f, no `previousCardId`)
+  // included: an id held from before it may name another line now.
+  const followsRenumbering = plan.ids.size > 0 || renumbered
+  const art = renumberStagedArt(settleArtAfterSave(state.art, plan.effects, artFlush), plan.ids)
+  // A landed save is an undo boundary for what it was begun with, and for
+  // everything when it moved an id (an entry may hold a number the save gave
+  // another line) or an entry pushed since carries an art restore that changes
+  // something (it names a number whose line and sidecar entry the save may
+  // just have changed).
+  const since = undoEntriesSince(state.log, ticket)
+  const keepsStack = !followsRenumbering && !since.some(restoresArt)
+  const kept: ChangeLog<TCardEntry> = keepsStack
+    ? dropChanges({ changes: remaining, undoStack: since }, refusedIds)
+    : loadChanges(remaining)
+  const replayed = replayOver(baseline, state.listLabels, ops, kept)
   const inFile = foldedLineNames(ops, baseline)
   const log = settledCategoryLog(
     ops,
@@ -471,19 +552,9 @@ export function settleSave<TData, TCardEntry>(
   // The server renumbers a line only when two claimed one `&N`; the editor's
   // copy still holds the old number, and only a re-read with nothing pending
   // fixes it — so a renumbering with edits pending is owed to a later settle.
-  // A save numbers every line it writes, so a line the sent list held without
-  // an id has one in the file now that this editor's copy lacks: that, too,
-  // only a re-read fixes.
-  const renumbered =
-    result.effects.some((e) => e.previousCardId !== undefined) ||
-    holdsLineWithoutId(ops, ticket.replayed)
+  // A line the save numbered (`renumbered`), too, only a re-read fixes.
   const owed = state.reloadOwed || renumbered
-  // Every renumbering this editor follows counts, a still-pending line moved
-  // off a number the server gave another line (c → f, no `previousCardId`)
-  // included: an id held from before it may name another line now.
-  const followsRenumbering = plan.ids.size > 0 || renumbered
   const needsReload = owed && stillPending === 0
-  const art = renumberStagedArt(settleArtAfterSave(state.art, plan.effects, artFlush), plan.ids)
   return {
     state: {
       ...settled,

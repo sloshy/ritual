@@ -227,6 +227,21 @@ export type ArtFlush = { writes: readonly PendingArt[]; landed: readonly Pending
 export const NO_ART_FLUSH: ArtFlush = { writes: [], landed: [] }
 
 /**
+ * The writes of `planned` no flush has attempted yet: none of `attempted` was
+ * staged under the same id with the same reference (by identity, as
+ * {@link settleArtAfterSave} decides what to retire).
+ */
+export function unattemptedArt(
+  planned: readonly PendingArt[],
+  attempted: readonly PendingArt[],
+): PendingArt[] {
+  return planned.filter(
+    (write) =>
+      !attempted.some((tried) => tried.stagedId === write.stagedId && tried.art === write.art),
+  )
+}
+
+/**
  * The art after a landed save and its flush: the sidecar re-filed and pruned
  * by the save's effects with the landed writes over it, the file's ids
  * advanced, and the staged entries the flush attempted retired — a failed

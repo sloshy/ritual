@@ -14,6 +14,7 @@ import {
   stagedArtForLines,
   stagedArtOf,
   stagedArtOnLines,
+  unattemptedArt,
   type EditorArtState,
 } from '../../../src/editor/editor-art'
 import { artUndoActions, type PendingArt } from '../../../src/editor/pending-art'
@@ -142,6 +143,33 @@ describe('planArtFlush', () => {
 
     expect(plan.writes).toEqual([{ cardId: 8, stagedId: 7, art: RING }])
     expect([...plan.savedIds].sort((a, b) => a - b)).toEqual([1, 8])
+  })
+})
+
+describe('unattemptedArt', () => {
+  test('leaves out a write already attempted under the same staged id with the same reference', () => {
+    const attempted: PendingArt[] = [{ cardId: 8, stagedId: 7, art: RING }]
+    const planned: PendingArt[] = [
+      // The same staging, aimed again (even at another id): attempted.
+      { cardId: 9, stagedId: 7, art: RING },
+      // Another reference staged under that id since: not attempted.
+      { cardId: 8, stagedId: 7, art: BOLT },
+      // An equal reference that is another object: not attempted.
+      { cardId: 8, stagedId: 7, art: { ...RING } },
+      // The same reference staged under another id: not attempted.
+      { cardId: 4, stagedId: 4, art: RING },
+      // A clear staged under another id: not attempted.
+      { cardId: 3, stagedId: 3, art: null },
+    ]
+
+    expect(unattemptedArt(planned, attempted)).toEqual(planned.slice(1))
+    expect(unattemptedArt(planned, [])).toEqual(planned)
+    expect(unattemptedArt([], attempted)).toEqual([])
+  })
+
+  test('a staged clear is attempted once', () => {
+    const clear: PendingArt = { cardId: 3, stagedId: 3, art: null }
+    expect(unattemptedArt([{ ...clear }], [clear])).toEqual([])
   })
 })
 

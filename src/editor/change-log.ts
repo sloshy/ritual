@@ -8,6 +8,7 @@
 import type { ArtRestore } from './pending-art'
 import {
   type CardTagChange,
+  type ChangeAction,
   type ChangeEvent,
   type ChangeInput,
   type ConsolidateManyResult,
@@ -39,6 +40,33 @@ export type UndoEntry<T = unknown> = {
    * (a replay's drop), and an index would drift.
    */
   cancelledBefore?: string
+}
+
+/**
+ * What identifies an undo entry across copies of it: the ids of its added and
+ * cancelled changes (`''` for a missing one), joined by `/`. Steps that file
+ * art on an entry replace it with a copy, but its changes keep their ids, so
+ * the key of an entry and of every copy of it is the same.
+ */
+export function undoEntryKey(entry: UndoEntry<unknown>): string {
+  return `${entry.addedChange?.id ?? ''}/${entry.cancelledChange?.id ?? ''}`
+}
+
+/** The actions that land a line under the id they carry. */
+export const LINE_LANDING_ACTIONS = ['add', 'move-to'] as const satisfies readonly ChangeAction[]
+
+/** An action of {@link LINE_LANDING_ACTIONS}. */
+export type LineLandingAction = (typeof LINE_LANDING_ACTIONS)[number]
+
+/** Anything with an action: an event, or an input before it is stamped. */
+type WithAction = { readonly action: ChangeAction }
+
+/** The members of `C` whose action lands a line. */
+type LandingOf<C> = Extract<C, { readonly action: LineLandingAction }>
+
+/** Whether `change` lands a line (an `add` or a `move-to`) rather than naming one that is there. */
+export function landsALine<C extends WithAction>(change: C): change is LandingOf<C> {
+  return (LINE_LANDING_ACTIONS as readonly ChangeAction[]).includes(change.action)
 }
 
 /** The session's pending edits and how to take each back. Treated as immutable. */
