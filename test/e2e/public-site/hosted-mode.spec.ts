@@ -805,7 +805,11 @@ test.describe('Hosted public site', () => {
     await page.evaluate(() => {
       window.location.hash = '#/deck/other-deck'
     })
-    await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
+    // By its title: both decks hold Mana Vault and the navbar keeps the
+    // selection, so neither says the other deck is on screen. Until it is
+    // (the route changes after the page's fade-out), the hosted deck's editor
+    // is still the open one and would take the removal itself.
+    await expect(page.locator('h1.page-title')).toHaveText('Other Deck')
     await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
     await page.locator('.selection-menu-btn--navbar').click()
     await page.locator('.selection-menu-item', { hasText: 'Remove all selected' }).click()
@@ -817,6 +821,7 @@ test.describe('Hosted public site', () => {
       window.location.hash = '#/deck/hosted-deck'
     })
     // The appended removal names `&2`, which Mana Vault holds now: refused, and said.
+    await expect(page.locator('h1.page-title')).toHaveText('Hosted Deck')
     await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
     await expect(page.locator('.changes-badge')).toHaveText('2')
     await expect(
