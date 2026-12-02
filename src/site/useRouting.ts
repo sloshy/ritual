@@ -17,7 +17,6 @@ export type Route =
 export type UseRoutingResult = {
   route: Accessor<Route>
   visible: Accessor<boolean>
-  navigate: (newRoute: Route) => void
 }
 
 function parseHash(): Route {
@@ -105,21 +104,24 @@ export function useRouting(): UseRoutingResult {
 
   const [visible, setVisible] = createSignal(true)
 
-  const navigate = (newRoute: Route): void => {
+  const onHashChange = (): void => {
+    // A fade in progress reads the hash when it ends.
     if (transitioning) return
+    const next = parseHash()
     // Skip the fade transition for navigation within one view (a deck's primer
     // opening, a section jump, any toolbar control mirroring itself into the
     // hash query) so the page doesn't flash on every TOC click.
-    const cur = route()
-    if (routeIdentity(cur) === routeIdentity(newRoute)) {
-      setRoute(newRoute)
+    if (routeIdentity(route()) === routeIdentity(next)) {
+      setRoute(next)
       return
     }
     transitioning = true
     setVisible(false)
 
     timer = setTimeout(() => {
-      setRoute(newRoute)
+      // The hash as it stands now, not the one that started the fade: a
+      // navigation made during the fade is where the page goes.
+      setRoute(parseHash())
       window.scrollTo(0, 0)
       // On its own: a route change that holds must not keep the page faded out.
       onFlush(() => setVisible(true))
@@ -127,15 +129,13 @@ export function useRouting(): UseRoutingResult {
     }, 200)
   }
 
-  const hashHandler = () => navigate(parseHash())
-
   onSettled(() => {
-    window.addEventListener('hashchange', hashHandler)
+    window.addEventListener('hashchange', onHashChange)
     return () => {
-      window.removeEventListener('hashchange', hashHandler)
+      window.removeEventListener('hashchange', onHashChange)
       if (timer !== null) clearTimeout(timer)
     }
   })
 
-  return { route, visible, navigate }
+  return { route, visible }
 }

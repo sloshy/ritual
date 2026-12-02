@@ -267,6 +267,9 @@ release changes a file format or a generated file, it ships the change as a
 - Public site: edits resumed on a list that has changed since they were made are matched to its
   cards by name, and no longer applied to whichever card took a line's number; edits that no
   longer fit the list are left out, and a message says how many.
+- Public site: a link followed (or Back pressed) while the page is still fading out to another page
+  is no longer ignored, which left the address bar naming one page while another was shown. The
+  page being left takes no clicks while it fades.
 - Public list editors: the offer to restore edits saved to this browser counts the changes
   restoring would add, and is not made when it would add none.
 - Public editor: the Restore bar for a previously saved session is offered only while the list has

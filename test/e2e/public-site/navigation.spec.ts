@@ -42,4 +42,51 @@ test.describe('Navigation', () => {
     await page.waitForSelector('[data-view]', { timeout: 10_000 })
     await expect(page.locator('h1.page-title')).toHaveText('Mono Red Aggro')
   })
+
+  test('a navigation made while the page fades out is where the page goes', async ({ page }) => {
+    await page.goto('#/deck/azorius-control')
+    await expect(page.locator('h1.page-title')).toHaveText('Azorius Control')
+
+    // The second navigation is made from a `hashchange` listener added after
+    // the router's own: the router has started its fade for the first one by
+    // then, and its timer cannot fire inside the same task.
+    await page.evaluate(() => {
+      window.addEventListener(
+        'hashchange',
+        () => {
+          window.location.hash = '#/collection/main-binder'
+        },
+        { once: true },
+      )
+      window.location.hash = '#/deck/mono-red-aggro'
+    })
+    await expect(page.locator('h1.page-title')).toHaveText('Main Binder')
+    await expect(page).toHaveURL(/#\/collection\/main-binder$/)
+  })
+
+  test('a navigation away and back while the page fades out keeps the page', async ({ page }) => {
+    await page.goto('#/deck/azorius-control')
+    const title = page.locator('h1.page-title')
+    await expect(title).toHaveText('Azorius Control')
+    // Marked, so "the same page" means the same element, not one rendered again.
+    await title.evaluate((el) => el.setAttribute('data-kept', ''))
+
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          window.addEventListener(
+            'hashchange',
+            () => {
+              window.location.hash = '#/deck/azorius-control'
+              // Past the end of the fade the first navigation started.
+              setTimeout(resolve, 400)
+            },
+            { once: true },
+          )
+          window.location.hash = '#/deck/mono-red-aggro'
+        }),
+    )
+    await expect(page.locator('.page-transition')).toHaveClass(/page-visible/)
+    await expect(page.locator('h1.page-title[data-kept]')).toHaveText('Azorius Control')
+  })
 })

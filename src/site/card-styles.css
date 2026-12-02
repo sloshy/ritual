@@ -12,6 +12,8 @@
 .page-hidden {
   opacity: 0;
   transform: translateY(8px);
+  /* The page being left takes no clicks while it fades out. */
+  pointer-events: none;
 }
 
 /* ===== Loading spinner ===== */
