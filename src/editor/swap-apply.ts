@@ -12,7 +12,7 @@ import { swapMovesToChanges, type SwapListKind } from './swap-targets'
 /** What a list type contributes to recording a swap: each probe reads the transaction as the ops before it left it. */
 export type SwapOpDeps<TData, TCardEntry> = {
   kind: SwapListKind
-  /** Copies the line with this id holds (a deck line's quantity; 1 on a flat list). */
+  /** Copies the line with this id holds (a deck line's quantity). Consulted for a deck only; a flat list's answer is unused. */
   quantityOf: (tx: EditTransaction<TData, TCardEntry>, cardId: number) => number
   /**
    * The standing line an arriving copy of `move`'s printing would merge onto
@@ -51,8 +51,8 @@ export function applySwapOps<TData, TCardEntry>(
     pinConvertsInPlace: (move, copyIndex, lineId) =>
       deps.pinConvertsInPlace(tx, move, copyIndex, lineId),
   })
-  for (const op of ops) {
-    if (tx.addChange(op.change).kind === 'refused') return false
+  for (const change of ops) {
+    if (tx.addChange(change).kind === 'refused') return false
   }
   return true
 }

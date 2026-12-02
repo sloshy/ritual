@@ -2,7 +2,8 @@ import type { CollectionCardEntry } from '../list/site-data'
 import { printingRetarget } from './printing-retarget'
 import type { ChangePrintingRequest, ListModelOps } from './editor-config'
 import type { EditTransaction } from './edit-transaction'
-import type { FlatPrinting } from './flat-entry'
+import type { FlatEditorKind, FlatPrinting } from './flat-entry'
+import { applyChangeToCollection } from '../changes/collection-changes'
 import { storedLanguage } from '../card/card-language'
 import { flatModelOps } from './flat-model-ops'
 
@@ -46,3 +47,12 @@ export function applyCollectionChangePrinting<TCardEntry>(
 /** A collection's half of the model ops. */
 export const COLLECTION_MODEL_OPS: ListModelOps<CollectionCardEntry[]> =
   flatModelOps<CollectionCardEntry>()
+
+/** What a collection contributes to its editor, in every host. */
+export const COLLECTION_EDITOR_KIND: FlatEditorKind<CollectionCardEntry> = {
+  listType: 'collection',
+  model: COLLECTION_MODEL_OPS,
+  applyChangePrinting: applyCollectionChangePrinting,
+  applyChange: applyChangeToCollection,
+  printingOf: collectionPrintingOf,
+}

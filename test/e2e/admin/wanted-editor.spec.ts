@@ -72,6 +72,9 @@ test.describe('Wanted List Editor — adding a pinned copy of a card already lis
   })
 
   test('the new copy renders its own printing, not the representative', async ({ page }) => {
+    // The heading names the list by its display name, not its slug.
+    await expect(page.locator('.page-title')).toHaveText('Pinned Add')
+
     const tiles = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' })
     await expect(tiles).toHaveCount(1)
     await expect(tiles.first()).toContainText('1.00')

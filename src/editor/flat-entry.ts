@@ -8,6 +8,7 @@ import type { Finish, Condition } from '../card/finish-condition'
 import type { LabelOverride } from '../card/card-labels'
 import type { CardLanguage } from '../card/card-language'
 import type { CardTag } from '../card/card-tags'
+import type { EditorConfig, ListEditorKind } from './editor-config'
 
 /** Minimal flat-list entry shape the shared controller and context menu rely on. */
 export type FlatEntry = {
@@ -40,3 +41,9 @@ export type FlatPrinting = {
 
 /** The printing fields a list type logs when one of its entries is added or removed. */
 export type FlatPrintingOf<E extends FlatEntry> = (entry: E) => FlatPrinting
+
+/** A flat list type's contribution to its editor: the shared kind, its reducer, and the printing its add and remove events log. */
+export type FlatEditorKind<E extends FlatEntry> = ListEditorKind<E[]> &
+  Readonly<Pick<EditorConfig<E[]>, 'applyChange'>> & {
+    readonly printingOf: FlatPrintingOf<E>
+  }

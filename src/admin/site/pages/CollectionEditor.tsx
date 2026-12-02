@@ -5,17 +5,12 @@ import type { CollectionCardEntry } from '../../../list/site-data'
 import { ListLabelsModal } from '../components/ListLabelsModal'
 import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
+import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { applyChangeToCollection } from '../../../changes/collection-changes'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
-import {
-  COLLECTION_MODEL_OPS,
-  applyCollectionChangePrinting,
-  collectionPrintingOf,
-} from '../../../editor/collection-config'
+import { COLLECTION_EDITOR_KIND } from '../../../editor/collection-config'
 import { CollectionEditorBody } from '../../../site/editor/CollectionEditorBody'
 import { adminSearch } from '../editor-backend'
 import { createAdminCommit } from '../editor-commit'
@@ -66,9 +61,14 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
     }
   }
 
-  const selection: EditorSelection = {
+  const selection: PickedSelection = {
+    kind: 'pick',
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
+    lists: () =>
+      api.listsOfType('collection', {
+        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
+      }),
   }
   const source = createListSource(loadCollection, selection.slug)
   // The list's cover image: reset by each load, and written by the Cover
@@ -82,15 +82,9 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   // The list's blurb. Read-only here — see the wanted list editor for why.
   const description = (): string | undefined => source()?.description
 
-  const page = (cardActions: EntryCardDataActions): ListPageConfig<CollectionCardEntry[]> => ({
+  const page = (cardActions: EntryCardDataActions): EditorHostConfig<CollectionCardEntry[]> => ({
     currency: pricing.view.currency,
-    fetchList: () =>
-      api.listsOfType('collection', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
-      }),
     commit: createAdminCommit('collection'),
-    listType: 'collection',
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('collection'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await api.cardPrice(cardName)
@@ -100,9 +94,6 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
         data.printings.length > 0 ? data.printings : undefined,
       )
     },
-
-    model: COLLECTION_MODEL_OPS,
-    applyChangePrinting: applyCollectionChangePrinting,
 
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'collection', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),
@@ -115,13 +106,11 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const ctrl = useFlatListEditController<CollectionCardEntry>({
     source,
     selection,
-    page,
-    applyChange: applyChangeToCollection,
-    printingOf: collectionPrintingOf,
+    host: page,
+    kind: COLLECTION_EDITOR_KIND,
   })
 
-  const name = () =>
-    ctrl.editor.list().find((c) => c.slug === ctrl.editor.slug())?.name ?? ctrl.editor.slug() ?? ''
+  const name = () => ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''
 
   return (
     <CollectionEditorBody
@@ -129,17 +118,14 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}
-      currency={ctrl.editor.currency()}
       useScryfallImgUrls={true}
       name={name()}
       description={description()}
       enableImport={true}
       onEditLabels={() => setLabelsOpen(true)}
       onEditImage={() => setImageOpen(true)}
-      customArt={ctrl.editor.customArt()}
       onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'collection', target)}
       shareLists={shareLists()}
-      swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
         <>

@@ -3,17 +3,12 @@ import type { CollectionDetail, CollectionCardEntry } from '../../list/site-data
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
-import type { EditorSelection, ListPageConfig } from '../../editor/editor-config'
+import type { EditorHostConfig, FixedSelection } from '../../editor/editor-config'
 import type { EntryCardDataActions } from '../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../editor/useEditorDefaults'
-import { applyChangeToCollection } from '../../changes/collection-changes'
 import { useFlatListEditController, type FlatLoad } from '../../editor/flat-list-controller'
 import { createListSource, type ListLoader } from '../../editor/list-source'
-import {
-  COLLECTION_MODEL_OPS,
-  applyCollectionChangePrinting,
-  collectionPrintingOf,
-} from '../../editor/collection-config'
+import { COLLECTION_EDITOR_KIND } from '../../editor/collection-config'
 import { CollectionEditorBody } from './CollectionEditorBody'
 import { collectionToMarkdown, collectionToCsv, frontMatterFor } from '../../list/list-export'
 import { CollectionPage } from '../CollectionPage'
@@ -70,35 +65,27 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
       cards: { cards: detail.cards, printings: detail.printings, symbolMap: detail.symbolMap },
     }
   }
-  const selection: EditorSelection = { slug: () => props.slug }
+  const selection: FixedSelection = { kind: 'fixed', slug: () => props.slug, name: listName }
   const source = createListSource(loadList, selection.slug)
 
-  const page = (cardActions: EntryCardDataActions): ListPageConfig<CollectionCardEntry[]> => ({
+  const page = (cardActions: EntryCardDataActions): EditorHostConfig<CollectionCardEntry[]> => ({
     currency: () => props.currency,
-    // Single preloaded item — no network. The selector is hidden.
-    fetchList: () => [{ slug: props.slug, name: listName() }],
     ...sessionMemoryFor('collection', listName),
-    listType: 'collection',
     moveTargets: () => props.moveTargets?.() ?? [],
     swapSources: createPublicSwapSourceProvider(
       backend.connection,
       sessionCache,
       () => props.shareLists ?? [],
     ),
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
       backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
-
-    model: COLLECTION_MODEL_OPS,
-    applyChangePrinting: applyCollectionChangePrinting,
   })
 
   const ctrl = useFlatListEditController<CollectionCardEntry>({
     source,
     selection,
-    page,
-    applyChange: applyChangeToCollection,
-    printingOf: collectionPrintingOf,
+    host: page,
+    kind: COLLECTION_EDITOR_KIND,
   })
 
   const safe = () => safeFilename(listName())
@@ -146,7 +133,6 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
           ctrl={ctrl}
           defaults={defaults}
           search={search}
-          currency={props.currency}
           useScryfallImgUrls={baseline().useScryfallImgUrls}
           name={listName()}
           description={baseline().description}
@@ -158,7 +144,6 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
           enableSellMode={props.enableSellMode}
           bakedBuylist={() => baseline().buylist}
           shareLists={props.shareLists}
-          swap={ctrl.swapWizardProps({ currency: props.currency })}
         />
       }
       original={

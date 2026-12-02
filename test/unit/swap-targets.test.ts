@@ -14,7 +14,6 @@ import {
   preselectedKeysFor,
   swapMovesToChanges,
   type SwapApplyContext,
-  type SwapChangeOp,
   type SwapTargetCardData,
 } from '../../src/editor/swap-targets'
 import { swapTargetKey } from '../../src/editor/components/SwapPrintingsWizard'
@@ -338,7 +337,7 @@ describe('lines without an id are never swapped', () => {
         pinConvertsInPlace: () => true,
       }),
     ]
-    expect(ops.map((op) => [op.change.action, cardIdOf(op.change)])).toEqual([
+    expect(ops.map((op) => [op.action, cardIdOf(op)])).toEqual([
       ['move-from', 5],
       ['move-to', 50],
     ])
@@ -482,7 +481,7 @@ describe('swapMovesToChanges', () => {
   })
 
   /** The ops a move set produces, drained from the generator the controller pulls one at a time. */
-  function opsOf(moves: readonly SwapMove[], ctx: SwapApplyContext): SwapChangeOp[] {
+  function opsOf(moves: readonly SwapMove[], ctx: SwapApplyContext): ChangeInput[] {
     return [...swapMovesToChanges(moves, ctx)]
   }
 
@@ -503,27 +502,20 @@ describe('swapMovesToChanges', () => {
     }
   }
 
-  test('deck: out moves come first, one move-from per copy; the id is released with the last copy', () => {
-    const ops = opsOf([inMove(), outMove()], context('deck', { 7: 2 }))
-    expect(ops.map((op) => op.change.action)).toEqual([
-      'move-from',
-      'move-from',
-      'move-to',
-      'move-to',
-    ])
+  test('deck: out moves come first, one move-from per copy, each carrying the line id', () => {
+    const ops = opsOf([inMove(), outMove()], context('deck', {}))
+    expect(ops.map((op) => op.action)).toEqual(['move-from', 'move-from', 'move-to', 'move-to'])
     const outs = ops.slice(0, 2)
     expect(outs[0]).toEqual({
-      change: {
-        action: 'move-from',
-        cardName: 'Lightning Bolt',
-        set: 'm10',
-        collectorNumber: '146',
-        condition: 'NM',
-        to: { type: 'collection', name: 'Binder' },
-        cardId: 7,
-      },
+      action: 'move-from',
+      cardName: 'Lightning Bolt',
+      set: 'm10',
+      collectorNumber: '146',
+      condition: 'NM',
+      to: { type: 'collection', name: 'Binder' },
+      cardId: 7,
     })
-    expect(outs[1]?.release).toBe(7)
+    expect(cardIdOf(outs[1]!)).toBe(7)
   })
 
   test('each copy carries its own payload: a displaced proxy leaves as a proxy, a real copy arrives real', () => {
@@ -534,34 +526,29 @@ describe('swapMovesToChanges', () => {
         inMove({ payloads: [{ labels: ['no-proxy'] }, { tags: ['Ramp'], note: 'mint' }] }),
         outMove({ payloads: [{ labels: ['proxy'] }, { labels: ['proxy'] }] }),
       ],
-      context('deck', { 7: 2 }),
+      context('deck', {}),
     )
-    expect(ops.map((op) => op.change)).toMatchObject([
+    expect(ops).toMatchObject([
       { action: 'move-from', labels: ['proxy'] },
       { action: 'move-from', labels: ['proxy'] },
       { action: 'move-to', labels: ['no-proxy'] },
       { action: 'move-to', tags: ['Ramp'], note: 'mint' },
     ])
     // A copy without a payload grows no `labels` key at all.
-    const plain = opsOf([outMove()], context('deck', { 7: 2 }))
-    expect(plain[0]?.change).not.toHaveProperty('labels')
+    const plain = opsOf([outMove()], context('deck', {}))
+    expect(plain[0]).not.toHaveProperty('labels')
   })
 
-  test('deck: a partial swap keeps the line id', () => {
-    const ops = opsOf([outMove()], context('deck', { 7: 4 }))
-    expect(ops.map((op) => op.release)).toEqual([undefined, undefined])
-  })
-
-  test('deck: a line drained by two destinations releases its id once, on the final copy', () => {
+  test('deck: a line drained by two destinations yields one move-from per destination, in order', () => {
     const ops = opsOf(
       [
         outMove({ count: 1, sourceCardIds: [7] }),
         outMove({ count: 1, sourceCardIds: [7], to: CUBE }),
       ],
-      context('deck', { 7: 2 }),
+      context('deck', {}),
     )
-    expect(ops.map((op) => op.release)).toEqual([undefined, 7])
-    expect(ops[1]?.change).toMatchObject({ to: { type: 'deck', name: 'Cube' } })
+    expect(ops.map(cardIdOf)).toEqual([7, 7])
+    expect(ops[1]).toMatchObject({ to: { type: 'deck', name: 'Cube' } })
   })
 
   /**
@@ -573,10 +560,10 @@ describe('swapMovesToChanges', () => {
     start: DeckData,
     moves: readonly SwapMove[],
     listLabels: readonly CardLabel[] | undefined = undefined,
-  ): { ops: SwapChangeOp[]; deck: DeckData } {
+  ): { ops: ChangeInput[]; deck: DeckData } {
     let current = start
     let next = 50
-    const ops: SwapChangeOp[] = []
+    const ops: ChangeInput[] = []
     for (const op of swapMovesToChanges(moves, {
       kind: 'deck',
       allocateId: () => next++,
@@ -587,7 +574,7 @@ describe('swapMovesToChanges', () => {
         deckSwapPinConvertsInPlace(current, move, { listLabels }, i, lineId),
     })) {
       ops.push(op)
-      current = applyChangeToDeck(current, op.change, { listLabels })
+      current = applyChangeToDeck(current, op, { listLabels })
     }
     return { ops, deck: current }
   }
@@ -613,8 +600,8 @@ describe('swapMovesToChanges', () => {
       section: 'Main',
       sourceCardId: 100,
     }
-    expect(ops[0]?.change).toEqual(expected)
-    expect(ops[1]?.change).toEqual({ ...expected, sourceCardId: 101 })
+    expect(ops[0]).toEqual(expected)
+    expect(ops[1]).toEqual({ ...expected, sourceCardId: 101 })
     expect(deck.sections[0]!.cards).toMatchObject([{ cardId: 50, quantity: 2 }])
   })
 
@@ -626,7 +613,7 @@ describe('swapMovesToChanges', () => {
       inMove({ count: 1, sourceCardIds: [102], finish: 'foil' }),
     ])
     // `mergesOntoCard` folds a bare finish to nonfoil and ignores the source list.
-    expect(ops.map((op) => cardIdOf(op.change))).toEqual([50, 50, 50, 51])
+    expect(ops.map((op) => cardIdOf(op))).toEqual([50, 50, 50, 51])
   })
 
   test('deck: copies headed for different sections never share a line id', () => {
@@ -636,7 +623,7 @@ describe('swapMovesToChanges', () => {
       inMove({ count: 1, sourceCardIds: [100], section: 'Main' }),
       inMove({ count: 1, sourceCardIds: [101], section: 'Sideboard' }),
     ])
-    expect(ops.map((op) => cardIdOf(op.change))).toEqual([50, 51])
+    expect(ops.map((op) => cardIdOf(op))).toEqual([50, 51])
     expect(deck.sections.map((s) => s.cards.map((c) => [c.cardId, c.quantity]))).toEqual([
       [[50, 1]],
       [[51, 1]],
@@ -666,7 +653,7 @@ describe('swapMovesToChanges', () => {
       mergeLine: (move) => (move.set === 'lea' ? { cardId: 7 } : null),
     }
     const ops = opsOf([inMove()], ctx)
-    expect(ops.map((op) => cardIdOf(op.change))).toEqual([7, 7])
+    expect(ops.map((op) => cardIdOf(op))).toEqual([7, 7])
     expect(allocated).toBe(0)
   })
 
@@ -681,7 +668,7 @@ describe('swapMovesToChanges', () => {
       mergeLine: () => ({ cardId: undefined }),
     }
     const ops = opsOf([inMove()], ctx)
-    expect(ops.map((op) => cardIdOf(op.change))).toEqual([undefined, undefined])
+    expect(ops.map((op) => cardIdOf(op))).toEqual([undefined, undefined])
     expect(allocated).toBe(0)
   })
 
@@ -692,7 +679,7 @@ describe('swapMovesToChanges', () => {
     const ctx = context('deck', {}, () => (seen.length > 0 ? { cardId: seen[0] } : null))
     const ops: number[] = []
     for (const op of swapMovesToChanges([inMove()], ctx)) {
-      const id = cardIdOf(op.change)!
+      const id = cardIdOf(op)!
       ops.push(id)
       seen.push(id)
     }
@@ -720,20 +707,17 @@ describe('swapMovesToChanges', () => {
     ).toBeNull()
   })
 
-  test('flat: every arriving copy gets its own fresh id; every leaving copy releases its own', () => {
-    const ops = opsOf(
-      [inMove(), outMove({ sourceCardIds: [7, 8] })],
-      context('flat', { 7: 1, 8: 1 }),
-    )
-    expect(ops.map((op) => [op.change.action, cardIdOf(op.change), op.release])).toEqual([
-      ['move-from', 7, 7],
-      ['move-from', 8, 8],
-      ['move-to', 50, undefined],
-      ['move-to', 51, undefined],
+  test('flat: every arriving copy gets its own fresh id; every leaving copy carries its own', () => {
+    const ops = opsOf([inMove(), outMove({ sourceCardIds: [7, 8] })], context('flat', {}))
+    expect(ops.map((op) => [op.action, cardIdOf(op)])).toEqual([
+      ['move-from', 7],
+      ['move-from', 8],
+      ['move-to', 50],
+      ['move-to', 51],
     ])
   })
 
-  test('legacy lines without ids: the out copy carries no cardId (nothing to release), the in copy no sourceCardId', () => {
+  test('legacy lines without ids: the out copy carries no cardId, the in copy no sourceCardId', () => {
     const ops = opsOf(
       [
         inMove({ count: 1, sourceCardIds: [undefined] }),
@@ -741,21 +725,17 @@ describe('swapMovesToChanges', () => {
       ],
       context('flat', {}),
     )
-    expect(ops[0]?.change).not.toHaveProperty('cardId')
-    expect(ops[0]?.release).toBeUndefined()
-    expect(ops[1]?.change).not.toHaveProperty('sourceCardId')
+    expect(ops[0]).not.toHaveProperty('cardId')
+    expect(ops[1]).not.toHaveProperty('sourceCardId')
   })
 
-  test('deck: a name-only line filled whole by one printing converts in place — cardId is the line, nothing released', () => {
+  test('deck: a name-only line filled whole by one printing converts in place — cardId is the line', () => {
     const ops = opsOf(
       [inMove({ pinsCardIds: [4, 4], sourceCardIds: [100, 101] })],
       context('deck', { 4: 2 }),
     )
-    expect(ops.map((op) => [cardIdOf(op.change), op.release])).toEqual([
-      [4, undefined],
-      [4, undefined],
-    ])
-    expect(ops[0]?.change).toMatchObject({
+    expect(ops.map(cardIdOf)).toEqual([4, 4])
+    expect(ops[0]).toMatchObject({
       action: 'move-to',
       replacesCardId: 4,
       sourceCardId: 100,
@@ -768,11 +748,11 @@ describe('swapMovesToChanges', () => {
       [inMove({ count: 1, pinsCardIds: [4], sourceCardIds: [100] })],
       context('deck', { 4: 3 }),
     )
-    expect(ops.map((op) => [cardIdOf(op.change), op.release])).toEqual([[50, undefined]])
-    expect(ops[0]?.change).toMatchObject({ replacesCardId: 4 })
+    expect(ops.map(cardIdOf)).toEqual([50])
+    expect(ops[0]).toMatchObject({ replacesCardId: 4 })
   })
 
-  test('deck: a name-only line filled from two printings splits both ways and releases its id with the last copy', () => {
+  test('deck: a name-only line filled from two printings splits both ways, each copy on a fresh id', () => {
     const ops = opsOf(
       [
         inMove({ count: 1, pinsCardIds: [4], sourceCardIds: [100] }),
@@ -787,10 +767,32 @@ describe('swapMovesToChanges', () => {
       ],
       context('deck', { 4: 2 }),
     )
-    expect(ops.map((op) => [cardIdOf(op.change), op.release])).toEqual([
-      [50, undefined],
+    expect(ops.map(cardIdOf)).toEqual([50, 51])
+    expect(ops.map((op) => 'replacesCardId' in op && op.replacesCardId)).toEqual([4, 4])
+  })
+
+  test('deck: once one copy of a name-only line splits, the copies after it split too', () => {
+    const asked: number[] = []
+    const ops = opsOf(
+      [inMove({ pinsCardIds: [4, 4], sourceCardIds: [100, 101] })],
+      // The first copy cannot convert in place (its labels differ); the second could.
+      context(
+        'deck',
+        { 4: 2 },
+        () => null,
+        (_move, copyIndex) => {
+          asked.push(copyIndex)
+          return copyIndex === 1
+        },
+      ),
+    )
+    expect(ops.map((op) => [cardIdOf(op), 'replacesCardId' in op && op.replacesCardId])).toEqual([
+      [50, 4],
       [51, 4],
     ])
+    // Once the first copy split, the line can no longer be filled whole: the
+    // probe is not asked about the second copy.
+    expect(asked).toEqual([0])
   })
 
   test('deck: a split copy merges onto a standing line of its printing rather than allocating', () => {
@@ -798,7 +800,7 @@ describe('swapMovesToChanges', () => {
       [inMove({ count: 1, pinsCardIds: [4], sourceCardIds: [100] })],
       context('deck', { 4: 3 }, () => ({ cardId: 9 })),
     )
-    expect(cardIdOf(ops[0]!.change)).toBe(9)
+    expect(cardIdOf(ops[0]!)).toBe(9)
   })
 
   test('flat: every name-only copy converts in place under its own id', () => {
@@ -806,13 +808,8 @@ describe('swapMovesToChanges', () => {
       [inMove({ pinsCardIds: [6, 7], sourceCardIds: [100, 101] })],
       context('flat', { 6: 1, 7: 1 }),
     )
-    expect(ops.map((op) => [cardIdOf(op.change), op.release])).toEqual([
-      [6, undefined],
-      [7, undefined],
-    ])
-    expect(ops.map((op) => 'replacesCardId' in op.change && op.change.replacesCardId)).toEqual([
-      6, 7,
-    ])
+    expect(ops.map(cardIdOf)).toEqual([6, 7])
+    expect(ops.map((op) => 'replacesCardId' in op && op.replacesCardId)).toEqual([6, 7])
   })
 
   test('a chosen replacement rides on every copy of the move, spelled for the event vocabulary', () => {
@@ -832,10 +829,10 @@ describe('swapMovesToChanges', () => {
       context('deck', { 4: 2 }),
     )
     for (const op of ops) {
-      expect(op.change).toMatchObject({
+      expect(op).toMatchObject({
         replacement: { set: 'm10', collectorNumber: '146', finish: 'foil' },
       })
-      expect('replacement' in op.change && op.change.replacement).not.toHaveProperty('language')
+      expect('replacement' in op && op.replacement).not.toHaveProperty('language')
     }
   })
 
@@ -851,12 +848,12 @@ describe('swapMovesToChanges', () => {
       ],
       context('flat', { 4: 1 }),
     )
-    expect(ops[0]?.change).toMatchObject({
+    expect(ops[0]).toMatchObject({
       replacesCardId: 4,
       replacement: { set: 'm10', collectorNumber: '146' },
     })
-    expect(ops[1]?.change).not.toHaveProperty('replacesCardId')
-    expect(ops[1]?.change).not.toHaveProperty('replacement')
+    expect(ops[1]).not.toHaveProperty('replacesCardId')
+    expect(ops[1]).not.toHaveProperty('replacement')
   })
 
   test('a name-only line without an id cannot be pinned: the copy arrives as a plain move-to', () => {
@@ -864,8 +861,8 @@ describe('swapMovesToChanges', () => {
       [inMove({ count: 1, pinsCardIds: [undefined], sourceCardIds: [100] })],
       context('deck', {}),
     )
-    expect(ops[0]?.change).not.toHaveProperty('replacesCardId')
-    expect(cardIdOf(ops[0]!.change)).toBe(50)
+    expect(ops[0]).not.toHaveProperty('replacesCardId')
+    expect(cardIdOf(ops[0]!)).toBe(50)
   })
 
   test('optional printing details are present only when set (no undefined keys)', () => {
@@ -873,7 +870,7 @@ describe('swapMovesToChanges', () => {
       [inMove({ finish: undefined, section: undefined, language: 'ja', condition: 'LP' })],
       context('deck', {}),
     )
-    expect(Object.keys(ops[0]!.change).sort()).toEqual([
+    expect(Object.keys(ops[0]!).sort()).toEqual([
       'action',
       'cardId',
       'cardName',

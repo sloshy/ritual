@@ -3,11 +3,10 @@ import { createMemo, createSignal, useContext } from 'solid-js'
 import type { DeckData } from '../../../list/deck'
 import type { CardKingdomCards } from '../../../list/site-data'
 import type { ListImageRef } from '../../../list/list-image'
-import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
+import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { DeckCardDataActions } from '../../../editor/useDeckCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { DECK_MODEL_OPS, applyDeckChangePrinting } from '../../../editor/deck-config'
 import {
   useDeckEditController,
   DeckEditorBody,
@@ -71,9 +70,14 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
     }
   }
 
-  const selection: EditorSelection = {
+  const selection: PickedSelection = {
+    kind: 'pick',
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
+    lists: () =>
+      api.listsOfType('deck', {
+        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'deck' }),
+      }),
   }
   const source = createListSource(loadDeck, selection.slug)
   // The deck's cover image: reset by each load, and written by the Cover
@@ -90,15 +94,9 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   // the representative map — the "Lowest Price" toggle is locked while editing.
   const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
 
-  const page = (cardActions: DeckCardDataActions): ListPageConfig<DeckData> => ({
+  const page = (cardActions: DeckCardDataActions): EditorHostConfig<DeckData> => ({
     currency: pricing.view.currency,
-    fetchList: () =>
-      api.listsOfType('deck', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'deck' }),
-      }),
     commit: createAdminCommit('deck'),
-    listType: 'deck',
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('deck'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await api.cardPrice(cardName)
@@ -112,8 +110,6 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       )
     },
 
-    model: DECK_MODEL_OPS,
-    applyChangePrinting: applyDeckChangePrinting,
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'deck', currentSlug),
     swapSources: createAdminSwapSourceProvider(lists),
   })
@@ -125,7 +121,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const ctrl = useDeckEditController({
     source,
     selection,
-    page,
+    host: page,
   })
 
   return (
@@ -134,16 +130,13 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}
-      currency={ctrl.editor.currency()}
       useScryfallImgUrls={true}
       enableImport={true}
       cardsCardKingdom={ckCards()}
       onEditLabels={() => setLabelsOpen(true)}
       onEditImage={() => setImageOpen(true)}
-      customArt={ctrl.editor.customArt()}
       onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'deck', target)}
       shareLists={shareLists()}
-      swap={ctrl.swapWizardProps({ currency: ctrl.editor.currency() })}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
         <>

@@ -39,20 +39,47 @@ import type { PendingArt } from './pending-art'
 import type { CardArtRefs } from './card-art-view'
 import type { SwapSourceProvider } from './swap-printings'
 import type { ManagerRow } from './manager-row'
+import type { ListSource } from './list-source'
 
 export type ListItem = { slug: string; name: string }
 
 /** Why the selector's items could not be loaded: the request's rejection, whatever its reason. */
 export type SelectorFailure = { readonly error: unknown }
 
-/** Which list the editor edits, owned by the host. */
-export type EditorSelection = {
-  slug: Accessor<string | null>
-  /**
-   * Select another list. Omitted where the list is fixed (the public editor),
-   * and then the editor shows no list selector.
-   */
-  select?: (slug: string | null) => void
+/** A list picked from the host's own (the admin editors): the editor shows a selector over `lists`. */
+export type PickedSelection = {
+  readonly kind: 'pick'
+  /** The selected list's slug, or null with none selected. */
+  readonly slug: Accessor<string | null>
+  /** Select another list, or none. */
+  readonly select: (slug: string | null) => void
+  /** The selector's items. Rejects with a `SyncMessageError`. Asked once per editor, and again by the selector's Try again. */
+  readonly lists: () => Promise<readonly ListItem[]>
+}
+
+/** One list for the editor's life (the public editor): no selector. */
+export type FixedSelection = {
+  readonly kind: 'fixed'
+  readonly slug: Accessor<string>
+  /** The list's display name. */
+  readonly name: Accessor<string>
+}
+
+/** Which list the editor edits, owned by the host. The kind is fixed for the editor's life. */
+export type EditorSelection = PickedSelection | FixedSelection
+
+/** The list selector's state, where the host lets the user pick a list. */
+export type EditorSelector = {
+  /** The selector's items; empty while they load and when they could not be loaded. Never pends, never throws. */
+  readonly items: Accessor<readonly ListItem[]>
+  /** Why the items could not be loaded, or null. */
+  readonly failure: Accessor<SelectorFailure | null>
+  /** A retry of the items is out. */
+  readonly retrying: Accessor<boolean>
+  /** Ask for the items again. */
+  readonly retry: () => void
+  /** The `<select>`'s change handler: routes the pick through the discard guard. */
+  readonly handleSelect: (event: Event) => void
 }
 
 /**
@@ -125,22 +152,9 @@ export type AddCardExtras = {
   art?: CardArtRef
 }
 
-/**
- * The editor config a list page supplies. The copy model and the id→name map
- * are not part of it: they follow from the data shape, so the deck / flat-list
- * controller fills them in.
- */
-export type ListEditorConfig<TData> = Omit<EditorConfig<TData>, 'copyModel' | 'cardNamesById'>
-
 export type EditorConfig<TData> = {
   /** See {@link CopyModel}. Supplied by the deck / flat-list controller. */
   copyModel: CopyModel
-  /**
-   * The selector's items. Rejects with a `SyncMessageError` (the admin's
-   * `/api/decks` and its siblings); a host with one fixed list returns the
-   * array.
-   */
-  fetchList: () => Promise<readonly ListItem[]> | readonly ListItem[]
   /**
    * The session remembered for a list, to resume when it is loaded (the
    * public editor's session memory). A plain, non-reactive read.
@@ -200,10 +214,9 @@ export type EditorConfig<TData> = {
    * split a multi-copy entry into decrement + new-printing add, while
    * collections/wanted retarget individual entries — so each editor provides
    * its own implementation. Answers whether every step took effect (the
-   * editor keeps the transaction only then). Omitted to disable the feature
-   * for a list.
+   * editor keeps the transaction only then).
    */
-  applyChangePrinting?: <TCardEntry>(
+  applyChangePrinting: <TCardEntry>(
     tx: EditTransaction<TData, TCardEntry>,
     request: ChangePrintingRequest,
   ) => boolean
@@ -233,9 +246,9 @@ export type EditorConfig<TData> = {
   /**
    * The currency price displays should use, as a reactive accessor. The admin
    * editors pass the configured default currency (from `/api/config`); the
-   * public editors pass the site's active currency. Defaults to USD.
+   * public editors pass the site's active currency.
    */
-  currency?: Accessor<PriceCurrency>
+  currency: Accessor<PriceCurrency>
 }
 
 export type { ManagerRow } from './manager-row'
@@ -288,19 +301,17 @@ export type ImportResult =
 export type UseEditorResult<TData, TCardEntry> = {
   /**
    * The selected list's slug: a memo of the host's selection, so its readers
-   * re-run only when the value changes. The selector reads it; it never pends.
+   * re-run only when the value changes. It never pends.
    */
   slug: Accessor<string | null>
-  /** The selector's items; empty while they load and when they could not be loaded. Never pends, never throws. */
-  list: Accessor<readonly ListItem[]>
-  /** Why the selector's items could not be loaded, or null. */
-  listFailure: Accessor<SelectorFailure | null>
-  /** A retry of the selector's items is out. */
-  listRetrying: Accessor<boolean>
-  /** Ask for the selector's items again. */
-  retryList: () => void
-  /** Whether the list selector is shown: the host can select another list ({@link EditorSelection.select}). */
-  showSelector: boolean
+  /** The list selector's state; null where the list is fixed ({@link FixedSelection}). */
+  selector: EditorSelector | null
+  /**
+   * The selected list's display name: the fixed selection's own, or the picked
+   * list's row in the selector's items (undefined with none selected, while
+   * the items load and when they could not be loaded). For rendering.
+   */
+  selectedName: Accessor<string | undefined>
   /**
    * The loaded list as edited (the latest session's data), for rendering. A
    * handler reads through {@link UseEditorResult.read}; edits go through
@@ -317,7 +328,7 @@ export type UseEditorResult<TData, TCardEntry> = {
    * new default labels.
    */
   adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) => void
-  /** The currency price displays use (the config's accessor, or a USD constant). */
+  /** The currency price displays use (the config's accessor). */
   currency: Accessor<PriceCurrency>
   /**
    * The load whose content is on screen: null while none has landed, while
@@ -443,7 +454,6 @@ export type UseEditorResult<TData, TCardEntry> = {
   /** Card names added this session (not pre-existing, not moved from another list). */
   addedCardNames: () => string[]
 
-  handleSelect: (e: Event) => void
   handleCancelDiscard: () => void
   /**
    * Toggle one line's foil (foil or etched becomes nonfoil, anything else
@@ -493,8 +503,8 @@ export type UseEditorResult<TData, TCardEntry> = {
 
   /** The other lists a card here can be moved to (excludes the current list). */
   moveTargets: () => ListRef[]
-  /** The swap wizard's source provider, when the config supplies one. */
-  swapSources: () => SwapSourceProvider | undefined
+  /** The swap wizard's source provider, when the config supplies one. Fixed for the editor's life. */
+  swapSources: SwapSourceProvider | undefined
 
   /** The active in-app text prompt (section naming), or null when none is open. */
   textPrompt: Accessor<TextPromptState | null>
@@ -515,10 +525,35 @@ export type UseEditorResult<TData, TCardEntry> = {
   promptRenameCategory: (oldName: CardCategory) => void
 }
 
+/** What a list type contributes to its editor, the same in every host. */
+export type ListEditorKind<TData> = Readonly<
+  Pick<EditorConfig<TData>, 'listType' | 'model' | 'applyChangePrinting'>
+>
+
 /**
- * A page's half of {@link ListEditorConfig}. The deck and flat-list controllers
- * supply the rest: the reducer and the merge probe, to which the model hands
- * the list's own default labels on every call — so a `move-to` lands in the
- * editor exactly as the save route replays it.
+ * What a host supplies of the editor's config: its transport, its memory and
+ * its lookups. The list type's kind and the deck / flat-list controller supply
+ * the rest: the reducer and the merge probe, to which the model hands the
+ * list's own default labels on every call (so a `move-to` lands in the editor
+ * exactly as the save route replays it).
  */
-export type ListPageConfig<TData> = Omit<ListEditorConfig<TData>, 'applyChange' | 'mergeLine'>
+export type EditorHostConfig<TData> = Pick<
+  EditorConfig<TData>,
+  | 'resume'
+  | 'remember'
+  | 'commit'
+  | 'flushArt'
+  | 'onCardAdded'
+  | 'moveTargets'
+  | 'swapSources'
+  | 'currency'
+>
+
+/** What an editor's host hands its controller. */
+export type EditorControllerParams<TLoad, TData, TCardActions> = {
+  /** The selected list's load, created by the host (`createListSource`). */
+  readonly source: ListSource<TLoad>
+  readonly selection: EditorSelection
+  /** The host's half of the editor config, given the card store's actions for its price and backfill hooks. */
+  readonly host: (cardActions: TCardActions) => EditorHostConfig<TData>
+}

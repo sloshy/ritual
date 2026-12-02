@@ -20,7 +20,15 @@
  * the handler's whole frame until the load lands.
  */
 
-import { affects, createMemo, createSignal, isPending, onCleanup, onFlush } from 'solid-js'
+import {
+  affects,
+  createMemo,
+  createSignal,
+  isPending,
+  onCleanup,
+  onFlush,
+  type Accessor,
+} from 'solid-js'
 import type { CardCategory } from '../card/card-categories'
 import {
   cardCategoriesToJson,
@@ -31,8 +39,6 @@ import {
 import { categoryManagerOrder, categoryRenameError, sameCategoriesRecord } from './category-edits'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardLabel } from '../card/card-labels'
-import type { PriceCurrency } from '../pricing/price-currency'
-import { DEFAULT_CURRENCY } from '../pricing/price-currency'
 import type { CardPrintingOptions, ChangeEvent } from '../changes/change-event'
 import type { CardContextInfo } from '../list-view/card-context'
 import { statusMessage, statusText, type EditorStatusMessage } from './editor-status'
@@ -104,6 +110,8 @@ import type {
   EditorSelection,
   ImportResult,
   ListItem,
+  EditorSelector,
+  PickedSelection,
   SectionInfo,
   SelectorFailure,
   TextPromptState,
@@ -202,6 +210,38 @@ const NO_FLUSHED: ArtFlushed = { flush: NO_ART_FLUSH, failure: null }
 /** A transaction that did not run. */
 const NOT_RUN: TransactResult<never> = { kind: 'not-run' }
 
+/** The selector's items as a source that never rejects, and its Try again. */
+type SelectorItemsState = Pick<EditorSelector, 'items' | 'failure' | 'retrying' | 'retry'>
+
+/**
+ * The selector's items: asked once per editor mount, re-asked only by its own
+ * Try again. Never rejects, so a handler or a reader inside the content never
+ * throws on it.
+ */
+function createSelectorItems(lists: PickedSelection['lists']): SelectorItemsState {
+  const listLoad = createMemo(
+    (): Promise<SelectorList> =>
+      lists().then(
+        (items): SelectorList => ({ kind: 'loaded', items }),
+        (error: unknown): SelectorList => ({ kind: 'failed', failure: { error } }),
+      ),
+    { loadingValue: NO_LIST },
+  )
+  const retryList = createRetry(listLoad)
+  return {
+    items: () => {
+      const load = listLoad()
+      return load.kind === 'loaded' ? load.items : NO_ITEMS
+    },
+    failure: () => {
+      const load = listLoad()
+      return load.kind === 'failed' ? load.failure : null
+    },
+    retrying: () => isPending(() => listLoad()),
+    retry: () => void retryList(),
+  }
+}
+
 export function useEditor<TData, TCardEntry = unknown>(
   config: EditorConfig<TData>,
   source: ListSource<ListLoad<TData>>,
@@ -212,7 +252,7 @@ export function useEditor<TData, TCardEntry = unknown>(
   const t = useT()
   const navigationGuard = useNavigationGuard()
 
-  const currency = config.currency ?? ((): PriceCurrency => DEFAULT_CURRENCY)
+  const currency = config.currency
 
   /**
    * What the model knows about this list type. Fixed for the editor's life.
@@ -463,32 +503,6 @@ export function useEditor<TData, TCardEntry = unknown>(
     }
   }
 
-  // ── The selector's items ─────────────────────────────────────────────
-  // Asked once per editor mount, re-asked only by its own Try again. Never
-  // rejects, so a handler or a reader inside the content never throws on it.
-  const listLoad = createMemo(
-    (): SelectorList | Promise<SelectorList> => {
-      const asked = config.fetchList()
-      return asked instanceof Promise
-        ? asked.then(
-            (items): SelectorList => ({ kind: 'loaded', items }),
-            (error: unknown): SelectorList => ({ kind: 'failed', failure: { error } }),
-          )
-        : { kind: 'loaded', items: asked }
-    },
-    { loadingValue: NO_LIST },
-  )
-  const list = (): readonly ListItem[] => {
-    const load = listLoad()
-    return load.kind === 'loaded' ? load.items : NO_ITEMS
-  }
-  const listFailure = (): SelectorFailure | null => {
-    const load = listLoad()
-    return load.kind === 'failed' ? load.failure : null
-  }
-  const listRetrying = (): boolean => isPending(() => listLoad())
-  const retryList = createRetry(listLoad)
-
   // ── For rendering, under the editor's boundary ──────────────────────
 
   // The load whose content is on screen: null from the frame a switch or a
@@ -588,16 +602,31 @@ export function useEditor<TData, TCardEntry = unknown>(
     }),
   )
 
-  const handleSelect = (event: Event): void => {
-    const target = event.currentTarget as HTMLSelectElement
-    const value = target.value || null
-    const current = selected()
-    if (value === current) return
-    // The bound `value` only re-asserts when the slug actually changes, so
-    // revert the visible selection by hand when the switch is deferred for
-    // confirmation.
-    if (!guardedNavigate(() => selection.select?.(value))) target.value = current ?? ''
+  // ── The selector, where the host lets the user pick a list ───────────
+  /** The `<select>`'s change handler for a picked selection. */
+  const selectHandlerFor =
+    (picked: PickedSelection) =>
+    (event: Event): void => {
+      const target = event.currentTarget as HTMLSelectElement
+      const value = target.value || null
+      const current = selected()
+      if (value === current) return
+      // The bound `value` only re-asserts when the slug actually changes, so
+      // revert the visible selection by hand when the switch is deferred for
+      // confirmation.
+      if (!guardedNavigate(() => picked.select(value))) target.value = current ?? ''
+    }
+  const selector: EditorSelector | null =
+    selection.kind === 'pick'
+      ? { ...createSelectorItems(selection.lists), handleSelect: selectHandlerFor(selection) }
+      : null
+  // The picked list's row in the selector's items.
+  const pickedName = (): string | undefined => {
+    const slug = selected()
+    return slug === null ? undefined : selector?.items().find((item) => item.slug === slug)?.name
   }
+  const selectedName: Accessor<string | undefined> =
+    selection.kind === 'fixed' ? selection.name : pickedName
 
   /**
    * The deferred navigation, taken: cleared, and handed back only when it was
@@ -729,7 +758,6 @@ export function useEditor<TData, TCardEntry = unknown>(
   let printingTransact: Transact<TData, TCardEntry> | null = null
 
   const startChangePrinting = (target: CardContextInfo) => {
-    if (!config.applyChangePrinting) return
     const bound = boundTransact()
     if (bound === null) return
     // A running bulk queue is kept behind the menu flow (`startPrintingFlow`),
@@ -750,7 +778,7 @@ export function useEditor<TData, TCardEntry = unknown>(
   const startBulkChangePrinting = (targets: CardContextInfo[]) => {
     // A tile without an id is not edited: it gets no turn in the run.
     const runTargets = targets.filter((target) => target.cardIds.length > 0)
-    if (!config.applyChangePrinting || runTargets.length === 0) return
+    if (runTargets.length === 0) return
     const bound = boundTransact()
     if (bound === null) return
     printingTransact = bound
@@ -774,7 +802,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     const flow = changePrinting()
     const apply = config.applyChangePrinting
     const bound = printingTransact
-    if (flow && apply && bound) {
+    if (flow && bound) {
       // The set code is lowercased at this boundary, as an add's is.
       const printing: CardPrintingOptions = options
         ? { ...options, set: options.set?.toLowerCase() }
@@ -1144,11 +1172,8 @@ export function useEditor<TData, TCardEntry = unknown>(
 
   return {
     slug: selected,
-    list,
-    listFailure,
-    listRetrying,
-    retryList: () => void retryList(),
-    showSelector: selection.select !== undefined,
+    selector,
+    selectedName,
     data,
     contentHash,
     listLabels,
@@ -1188,7 +1213,6 @@ export function useEditor<TData, TCardEntry = unknown>(
 
     addedCardNames,
 
-    handleSelect,
     handleCancelDiscard,
     handleToggleFoil,
     handleAddCardFromSearch,
@@ -1209,7 +1233,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     handleRemoveSection,
     handleMoveCardsToSection,
     moveTargets: () => config.moveTargets?.(selected()) ?? [],
-    swapSources: () => config.swapSources,
+    swapSources: config.swapSources,
 
     textPrompt,
     closeTextPrompt,

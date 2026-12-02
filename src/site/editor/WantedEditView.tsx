@@ -3,17 +3,12 @@ import type { WantedListDetail, WantedListCardEntry } from '../../list/site-data
 import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
-import type { EditorSelection, ListPageConfig } from '../../editor/editor-config'
+import type { EditorHostConfig, FixedSelection } from '../../editor/editor-config'
 import type { EntryCardDataActions } from '../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../editor/useEditorDefaults'
-import { applyChangeToWantedList } from '../../changes/wanted-changes'
 import { useFlatListEditController, type FlatLoad } from '../../editor/flat-list-controller'
 import { createListSource, type ListLoader } from '../../editor/list-source'
-import {
-  WANTED_MODEL_OPS,
-  applyWantedChangePrinting,
-  wantedPrintingOf,
-} from '../../editor/wanted-config'
+import { WANTED_EDITOR_KIND } from '../../editor/wanted-config'
 import { WantedEditorBody } from './WantedEditorBody'
 import { frontMatterFor, wantedToMarkdown } from '../../list/list-export'
 import { WantedListPage } from '../WantedListPage'
@@ -69,30 +64,22 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
       cards: { cards: detail.cards, printings: detail.printings, symbolMap: detail.symbolMap },
     }
   }
-  const selection: EditorSelection = { slug: () => props.slug }
+  const selection: FixedSelection = { kind: 'fixed', slug: () => props.slug, name: listName }
   const source = createListSource(loadList, selection.slug)
 
-  const page = (cardActions: EntryCardDataActions): ListPageConfig<WantedListCardEntry[]> => ({
+  const page = (cardActions: EntryCardDataActions): EditorHostConfig<WantedListCardEntry[]> => ({
     currency: () => props.currency,
-    // Single preloaded item — no network. The selector is hidden.
-    fetchList: () => [{ slug: props.slug, name: listName() }],
     ...sessionMemoryFor('wanted', listName),
-    listType: 'wanted',
     moveTargets: () => props.moveTargets?.() ?? [],
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
       backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
-
-    model: WANTED_MODEL_OPS,
-    applyChangePrinting: applyWantedChangePrinting,
   })
 
   const ctrl = useFlatListEditController<WantedListCardEntry>({
     source,
     selection,
-    page,
-    applyChange: applyChangeToWantedList,
-    printingOf: wantedPrintingOf,
+    host: page,
+    kind: WANTED_EDITOR_KIND,
   })
 
   const safe = () => safeFilename(listName())
@@ -132,7 +119,6 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
           ctrl={ctrl}
           defaults={defaults}
           search={search}
-          currency={props.currency}
           useScryfallImgUrls={baseline().useScryfallImgUrls}
           name={listName()}
           description={baseline().description}

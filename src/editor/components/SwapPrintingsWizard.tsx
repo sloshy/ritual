@@ -172,9 +172,11 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
   const pricing = usePricing()
 
   // ── The run ───────────────────────────────────────────────────────────
-  // The open request and the provider, gated on identity: a host that rebuilds
-  // its props (a currency change) re-reads the same objects, which is neither
-  // a new run nor a reason to ask the provider anything again.
+  // The open request and the provider, gated on identity: the props arrive
+  // through getters on the swap controller's constant object, and these two
+  // memos gate the reads, so a re-read of the same object (a currency change
+  // re-runs the readers) is neither a new run nor a reason to ask the provider
+  // anything again.
   const request = createMemo(() => props.request)
   const provider = createMemo(() => props.provider)
   // The provider never lists the edited list (the swap controller owns that rule).

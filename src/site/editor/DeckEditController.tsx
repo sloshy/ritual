@@ -5,7 +5,6 @@ import type { CardKingdomCards } from '../../list/site-data'
 import type { DeckData } from '../../list/deck'
 import type { Card } from '../../card/card'
 import { DeckPage } from '../DeckPage'
-import type { PriceCurrency } from '../../pricing/price-currency'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
@@ -24,13 +23,7 @@ import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../editor/
 import type { CardTag } from '../../card/card-tags'
 import { useEditor } from '../../editor/useEditor'
 import { sharedBulkEdit } from '../../editor/shared-bulk-edit'
-import type {
-  EditorSelection,
-  ListPageConfig,
-  Transact,
-  UseEditorResult,
-} from '../../editor/editor-config'
-import type { ListSource } from '../../editor/list-source'
+import type { EditorControllerParams, Transact, UseEditorResult } from '../../editor/editor-config'
 import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
 import type { SearchProvider } from '../../editor/search-provider'
 import {
@@ -40,7 +33,12 @@ import {
 } from '../../editor/useDeckCardData'
 import { applyChangeToDeck } from '../../changes/deck-changes'
 import { deckMergeLine } from '../../changes/replay-ids'
-import { findDeckCard, findDeckCardLanguage, findDeckCardSection } from '../../editor/deck-config'
+import {
+  DECK_EDITOR_KIND,
+  findDeckCard,
+  findDeckCardLanguage,
+  findDeckCardSection,
+} from '../../editor/deck-config'
 import {
   deckLineOf,
   decrementDeckCard,
@@ -57,14 +55,9 @@ import { sectionOrderOf, type ListLoad } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../../card/card-printing'
 import { EditorShell, type EditorShellProps } from '../../editor/components/EditorShell'
-import type { SwapPrintingsWizardProps } from '../../editor/components/SwapPrintingsWizard'
 import { createSwapController, type SwapController } from '../../editor/swap-controller'
-import {
-  deckSwapMergeLine,
-  deckSwapPinConvertsInPlace,
-  deckSwapTargets,
-} from '../../editor/swap-targets'
-import { withDeckArt, type CardArtRefs } from '../../editor/card-art-view'
+import { DECK_SWAP_OP_DEPS, deckSwapTargets } from '../../editor/swap-targets'
+import { withDeckArt } from '../../editor/card-art-view'
 import { deckCardNamesById } from '../../card/card-id'
 
 /** What the section-move picker opens with: the tile's section and the deck's sections. */
@@ -129,17 +122,7 @@ export type DeckLoadCards = { cards: DeckCardData }
 export type DeckLoad = ListLoad<DeckData> & DeckLoadCards
 
 /** What a deck editor's host hands its controller. */
-export type DeckEditControllerParams = {
-  /** The selected deck's load, created by the host. */
-  source: ListSource<DeckLoad>
-  selection: EditorSelection
-  /**
-   * The host's half of the editor config. It receives the card-data actions
-   * so each host can wire its own commit/search/price strategies while
-   * sharing the store and interaction logic.
-   */
-  page: (cardActions: DeckCardDataActions) => ListPageConfig<DeckData>
-}
+type DeckEditControllerParams = EditorControllerParams<DeckLoad, DeckData, DeckCardDataActions>
 
 /** Create a {@link DeckEditController}. */
 export function useDeckEditController(params: DeckEditControllerParams): DeckEditController {
@@ -148,7 +131,9 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
 
   const editor = useEditor<DeckData, Card>(
     {
-      ...params.page(cardActions),
+      ...params.host(cardActions),
+      ...DECK_EDITOR_KIND,
+      addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
       // The deck reducer takes its landing options as required; the model
       // passes the deck's default labels on every apply, and they win.
       applyChange: (deck, change, options) =>
@@ -255,15 +240,9 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
 
   const swap = createSwapController({
     editor,
-    listType: 'deck',
-    kind: 'deck',
+    ...DECK_SWAP_OP_DEPS,
+    listType: DECK_EDITOR_KIND.listType,
     targetsOf: (deck, listLabels) => deckSwapTargets(deck, cardData, listLabels),
-    quantityOf: (tx, cardId) =>
-      tx.data.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
-    mergeLine: (tx, move, copyIndex) =>
-      deckSwapMergeLine(tx.data, move, { listLabels: tx.listLabels }, copyIndex),
-    pinConvertsInPlace: (tx, move, copyIndex, lineId) =>
-      deckSwapPinConvertsInPlace(tx.data, move, { listLabels: tx.listLabels }, copyIndex, lineId),
   })
 
   const liveTagsOf = (cardName: string, cardId: number | undefined) =>
@@ -377,7 +356,6 @@ type DeckEditorBodyProps = SellModeProps &
     ctrl: DeckEditController
     defaults: UseEditorDefaultsResult
     search: SearchProvider
-    currency: PriceCurrency
     useScryfallImgUrls: boolean
     /** Hide the action bar's Save button (public editor exports via its banner). */
     showSave?: boolean
@@ -407,14 +385,10 @@ type DeckEditorBodyProps = SellModeProps &
     onEditLabels?: () => void
     /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
     onEditImage?: () => void
-    /** The deck's custom art, resolved onto the card lines the page renders. */
-    customArt?: CardArtRefs
     /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
     onSetCustomArt?: (target: CardContextInfo) => void
     /** Every list, for the toolbar's share filters (the page drops itself). */
     shareLists?: readonly NamedListRef[]
-    /** The "Swap Printings" wizard's props (see `DeckEditController.swapWizardProps`). */
-    swap?: SwapPrintingsWizardProps
     /** Offer the whole-list swap from the action bar (admin editor; the public one uses its edit row). */
     onSwapPrintings?: () => void
   }
@@ -426,30 +400,27 @@ type DeckEditorBodyProps = SellModeProps &
  * public: the edit banner + export panel + original/edited toggle).
  */
 export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
-  const ctrl = props.ctrl
-  const editor = ctrl.editor
   const prompts = useContext(PromptHostContext)
   return (
     <EditorShell
       listType="deck"
       selectorId="deck-select"
-      editor={editor}
-      cardData={ctrl.cardData}
+      editor={props.ctrl.editor}
+      cardData={props.ctrl.cardData}
       search={props.search}
       defaults={props.defaults}
       showSave={props.showSave}
       showDiscard={props.showDiscard}
       enableImport={props.enableImport}
       importKind="deck"
-      listLabels={editor.listLabels()}
       onEditLabels={props.onEditLabels}
       onEditImage={props.onEditImage}
       enableAddArt={props.onSetCustomArt !== undefined}
-      swap={props.swap}
+      swap={props.ctrl.swapWizard}
       onSwapPrintings={props.onSwapPrintings}
       overlays={props.overlays}
       contextMenu={
-        <Show when={ctrl.deckContextMenu()}>
+        <Show when={props.ctrl.deckContextMenu()}>
           {(menu) => {
             // The live deck card behind the tile, resolved by its own `&N`.
             // The menu's captured snapshot goes stale when an edit lands while
@@ -461,15 +432,15 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
             // own snapshot only when the card has left the list entirely, so
             // the finish and the printing always describe the same source.
             const target = createMemo(() => {
-              const deck = editor.data()
+              const deck = props.ctrl.editor.data()
               const live = deck ? findDeckCard(deck, menu().cardName, menu().cardIds[0]) : undefined
               return live ?? menu()
             })
             // A tile without an id is not edited: an item that would open a
             // dialog or picker refuses at its click, and opens nothing.
             const refused = (): boolean => {
-              if (!editor.refusesLineWithoutId(menu().cardIds)) return false
-              ctrl.closeContextMenu()
+              if (!props.ctrl.editor.refusesLineWithoutId(menu().cardIds)) return false
+              props.ctrl.closeContextMenu()
               return true
             }
             return (
@@ -478,11 +449,11 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 card={menu().card}
                 currentFinish={target().finish}
                 onSetFoil={() => {
-                  editor.handleToggleFoil(menu().cardName, menu().cardIds[0])
-                  ctrl.closeContextMenu()
+                  props.ctrl.editor.handleToggleFoil(menu().cardName, menu().cardIds[0])
+                  props.ctrl.closeContextMenu()
                 }}
                 printingAction={{
-                  onSelect: ctrl.handleChangePrinting,
+                  onSelect: props.ctrl.handleChangePrinting,
                   get hasPrinting() {
                     return hasSpecificPrinting(target())
                   },
@@ -492,17 +463,17 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   // The menu's snapshot, captured before the close unmounts it
                   // (and its props); the wizard re-resolves the line by its `&N`.
                   const info = menu()
-                  ctrl.closeContextMenu()
-                  ctrl.openSwapPrintings([info])
+                  props.ctrl.closeContextMenu()
+                  props.ctrl.openSwapPrintings([info])
                 }}
                 onSetLabel={() => {
                   if (refused()) return
                   const target = menu()
-                  const transact = editor.boundTransact()
-                  ctrl.closeContextMenu()
+                  const transact = props.ctrl.editor.boundTransact()
+                  props.ctrl.closeContextMenu()
                   if (transact === null) return
                   // Deck-only choices: `proxy`, "Not a proxy" and "use list default".
-                  const labels = editor.read((state) => state.listLabels)
+                  const labels = props.ctrl.editor.read((state) => state.listLabels)
                   promptCardLabels(
                     prompts,
                     'deck',
@@ -517,13 +488,13 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   if (refused()) return
                   const target = menu()
                   // The line's live tags seed the field (see `liveTagsOf`).
-                  const current = ctrl.liveTagsOf(target.cardName, target.cardIds[0])
+                  const current = props.ctrl.liveTagsOf(target.cardName, target.cardIds[0])
                   const suggestions =
-                    editor.read((state) =>
+                    props.ctrl.editor.read((state) =>
                       tagSuggestions(state.data.sections.flatMap((s) => s.cards)),
                     ) ?? []
-                  const transact = editor.boundTransact()
-                  ctrl.closeContextMenu()
+                  const transact = props.ctrl.editor.boundTransact()
+                  props.ctrl.closeContextMenu()
                   if (transact === null) return
                   prompts.open(TAGS_PROMPT, {
                     mode: 'edit',
@@ -544,17 +515,22 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 }}
                 onEditCategories={() => {
                   const target = menu()
-                  ctrl.closeContextMenu()
-                  openCategoriesPrompt(prompts, editor, target.cardName, defaultCategories())
+                  props.ctrl.closeContextMenu()
+                  openCategoriesPrompt(
+                    prompts,
+                    props.ctrl.editor,
+                    target.cardName,
+                    defaultCategories(),
+                  )
                 }}
                 onSetLanguage={() => {
                   if (refused()) return
                   const target = menu()
-                  const current = editor.read((state) =>
+                  const current = props.ctrl.editor.read((state) =>
                     findDeckCardLanguage(state.data, target.cardName, target.cardIds[0]),
                   )
-                  const transact = editor.boundTransact()
-                  ctrl.closeContextMenu()
+                  const transact = props.ctrl.editor.boundTransact()
+                  props.ctrl.closeContextMenu()
                   if (transact === null) return
                   promptCardLanguage(
                     prompts,
@@ -580,43 +556,47 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                         const apply = props.onSetCustomArt
                         if (!apply) return
                         const target = menu()
-                        ctrl.closeContextMenu()
+                        props.ctrl.closeContextMenu()
                         apply(target)
                       }
                     : undefined
                 }
-                onSetCommander={ctrl.handleSetCommander}
-                onUnsetCommander={ctrl.handleUnsetCommander}
+                onSetCommander={props.ctrl.handleSetCommander}
+                onUnsetCommander={props.ctrl.handleUnsetCommander}
                 isCommander={menu().isInCommanderSection}
                 anchorRect={menu().anchorRect}
-                onClose={ctrl.closeContextMenu}
+                onClose={props.ctrl.closeContextMenu}
                 onMoveToSection={() => {
                   if (refused()) return
                   const target = menu()
-                  const at = editor.read((state, ops): SectionMoveAt => ({
+                  const at = props.ctrl.editor.read((state, ops): SectionMoveAt => ({
                     current: findDeckCardSection(state.data, target),
                     order: sectionOrderOf(state, ops),
                   }))
                   if (at === undefined) return
-                  const transact = editor.boundTransact()
-                  ctrl.closeContextMenu()
+                  const transact = props.ctrl.editor.boundTransact()
+                  // Bound now: the prompt's callbacks answer after the menu closed.
+                  const promptNewSection = props.ctrl.editor.promptNewSectionForCards
+                  props.ctrl.closeContextMenu()
                   if (transact === null) return
                   promptSectionMove(
                     prompts,
                     at.order.filter((s) => s !== at.current),
                     (section) => void transact((tx) => moveCardsToSection(tx, [target], section)),
-                    () => editor.promptNewSectionForCards([target], transact),
+                    () => promptNewSection([target], transact),
                   )
                 }}
-                moveTargets={editor.moveTargets()}
+                moveTargets={props.ctrl.editor.moveTargets()}
                 onMoveToList={() => {
                   if (refused()) return
                   const target = menu()
-                  const transact = editor.boundTransact()
-                  ctrl.closeContextMenu()
+                  const transact = props.ctrl.editor.boundTransact()
+                  // Bound now: the prompt's callback answers after the menu closed.
+                  const moveToList = props.ctrl.handleMoveCardToList
+                  props.ctrl.closeContextMenu()
                   if (transact === null) return
-                  promptListMove(prompts, editor.moveTargets(), (dest) =>
-                    ctrl.handleMoveCardToList(target, dest, transact),
+                  promptListMove(prompts, props.ctrl.editor.moveTargets(), (dest) =>
+                    moveToList(target, dest, transact),
                   )
                 }}
               />
@@ -629,37 +609,37 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
         // Memoized: the projection clones every section on a list that has
         // art, and the page prop is read on each of the editor's frequent
         // re-renders.
-        const deckWithArt = createMemo(() => withDeckArt(deck(), props.customArt))
+        const deckWithArt = createMemo(() => withDeckArt(deck(), props.ctrl.editor.customArt()))
         return (
           <DeckPage
             deck={deckWithArt()}
-            listLabels={editor.listLabels()}
-            cards={ctrl.cardData.cards}
-            printings={ctrl.cardData.printings}
-            categories={ctrl.editor.categoriesJson()}
-            lowestPriceCards={ctrl.cardData.lowestPriceCards}
-            lowestPriceCardsEur={ctrl.cardData.lowestPriceCardsEur}
-            lowestPriceCardsTix={ctrl.cardData.lowestPriceCardsTix}
+            listLabels={props.ctrl.editor.listLabels()}
+            cards={props.ctrl.cardData.cards}
+            printings={props.ctrl.cardData.printings}
+            categories={props.ctrl.editor.categoriesJson()}
+            lowestPriceCards={props.ctrl.cardData.lowestPriceCards}
+            lowestPriceCardsEur={props.ctrl.cardData.lowestPriceCardsEur}
+            lowestPriceCardsTix={props.ctrl.cardData.lowestPriceCardsTix}
             cardsCardKingdom={props.cardsCardKingdom}
-            symbolMap={ctrl.cardData.symbolMap}
+            symbolMap={props.ctrl.cardData.symbolMap}
             useScryfallImgUrls={props.useScryfallImgUrls}
-            modalCardName={ctrl.modalCardName()}
-            onOpenModal={ctrl.setModalCardName}
-            onCloseModal={ctrl.closeModal}
-            currency={props.currency}
-            slug={editor.slug() ?? ''}
+            modalCardName={props.ctrl.modalCardName()}
+            onOpenModal={props.ctrl.setModalCardName}
+            onCloseModal={props.ctrl.closeModal}
+            currency={props.ctrl.editor.currency()}
+            slug={props.ctrl.editor.slug() ?? ''}
             editMode={true}
             fullWidth={props.fullWidth}
             enablePriceRefresh={props.enablePriceRefresh}
             enableTrade={props.enableTrade}
             enableSellMode={props.enableSellMode}
             bakedBuylist={props.bakedBuylist}
-            onCardIncrement={ctrl.handleIncrement}
-            onCardDecrement={ctrl.handleDecrement}
-            onCardContextMenu={ctrl.handleContextMenu}
-            bulkEdit={ctrl.bulkEdit}
-            unsavedChangeCount={editor.changeCount()}
-            addedCardNames={editor.addedCardNames()}
+            onCardIncrement={props.ctrl.handleIncrement}
+            onCardDecrement={props.ctrl.handleDecrement}
+            onCardContextMenu={props.ctrl.handleContextMenu}
+            bulkEdit={props.ctrl.bulkEdit}
+            unsavedChangeCount={props.ctrl.editor.changeCount()}
+            addedCardNames={props.ctrl.editor.addedCardNames()}
             shareLists={props.shareLists}
           />
         )

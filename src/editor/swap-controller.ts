@@ -8,7 +8,6 @@
 import { type Accessor, createSignal } from 'solid-js'
 import type { CardLabel } from '../card/card-labels'
 import type { ListType } from '../list/list-type'
-import type { PriceCurrency } from '../pricing/price-currency'
 import { listRefKey, type NamedListRef } from '../list-view/combined-list'
 import type { SwapMove, SwapSourceProvider, SwapTarget } from './swap-printings'
 import { applySwapOps, type SwapOpDeps } from './swap-apply'
@@ -16,11 +15,6 @@ import type { Transact, UseEditorResult } from './editor-config'
 import { statusMessage } from './editor-status'
 import { type SwapScope, buildSwapRequest } from './swap-targets'
 import type { SwapPrintingsWizardProps, SwapWizardRequest } from './components/SwapPrintingsWizard'
-
-/** The display settings a host supplies when mounting the wizard. */
-export type SwapWizardDisplay = {
-  currency: PriceCurrency
-}
 
 /** What a list controller contributes to the shared swap logic. */
 export type SwapControllerDeps<TData, TCardEntry> = SwapOpDeps<TData, TCardEntry> & {
@@ -49,11 +43,8 @@ export type SwapController = {
   editedListRef: Accessor<NamedListRef>
   /** Real lists (decks and collections other than the edited one) a displaced copy may be sent to. */
   displacedTargets: Accessor<NamedListRef[]>
-  /**
-   * The wizard's props for a host to mount, or undefined when the editor was
-   * configured without a source provider (no wizard is offered then).
-   */
-  swapWizardProps: (display: SwapWizardDisplay) => SwapPrintingsWizardProps | undefined
+  /** The wizard's props for the shell to mount, or undefined when the editor has no source provider. Built once. */
+  swapWizard: SwapPrintingsWizardProps | undefined
 }
 
 export function createSwapController<TData, TCardEntry>(
@@ -74,7 +65,7 @@ export function createSwapController<TData, TCardEntry>(
     return {
       type: deps.listType,
       slug,
-      name: editor.list().find((item) => item.slug === slug)?.name ?? slug,
+      name: editor.selectedName() ?? slug,
     }
   }
 
@@ -85,10 +76,10 @@ export function createSwapController<TData, TCardEntry>(
    * config is fixed for the editor's life, and a stable object keeps the
    * wizard from treating every render as a new provider.
    */
-  const raw = editor.swapSources()
+  const raw = editor.swapSources
   const provider: SwapSourceProvider | undefined = raw && {
     lists: () => {
-      const editedKey = listRefKey(editedListRef())
+      const editedKey = listRefKey({ type: deps.listType, slug: editor.slug() ?? '' })
       return raw.lists().filter((ref) => listRefKey(ref) !== editedKey)
     },
     load: raw.load,
@@ -123,25 +114,24 @@ export function createSwapController<TData, TCardEntry>(
     }
   }
 
-  // Getters, not eager reads: the hosts hand this object to `EditorShell`,
-  // where `<Show>` memoizes it and the wizard reads the props lazily — so a
-  // prop subscribes its reader only to what it actually reads, rather than to
-  // every signal this builder touched (the request, the slug, the list names).
-  const swapWizardProps = (display: SwapWizardDisplay): SwapPrintingsWizardProps | undefined => {
-    if (!provider) return undefined
-    return {
-      get request() {
-        return swapRequest()
-      },
-      onClose: closeSwapPrintings,
-      onApply: applySwapMoves,
-      provider,
-      get editedRef() {
-        return editedListRef()
-      },
-      displacedTargets,
-      currency: display.currency,
-    }
+  // Getters, not eager reads: the shell hands this object to `<Show>`, which
+  // memoizes it, and the wizard reads the props lazily — so a prop subscribes
+  // its reader only to what it actually reads, rather than to every signal
+  // this builder would have touched (the request, the slug, the list names).
+  const swapWizard: SwapPrintingsWizardProps | undefined = provider && {
+    get request() {
+      return swapRequest()
+    },
+    onClose: closeSwapPrintings,
+    onApply: applySwapMoves,
+    provider,
+    get editedRef() {
+      return editedListRef()
+    },
+    displacedTargets,
+    get currency() {
+      return editor.currency()
+    },
   }
 
   return {
@@ -151,6 +141,6 @@ export function createSwapController<TData, TCardEntry>(
     applySwapMoves,
     editedListRef,
     displacedTargets,
-    swapWizardProps,
+    swapWizard,
   }
 }

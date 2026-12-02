@@ -2,11 +2,12 @@ import type { WantedListCardEntry } from '../list/site-data'
 import { printingRetarget } from './printing-retarget'
 import type { ChangePrintingRequest, ListModelOps } from './editor-config'
 import type { EditTransaction } from './edit-transaction'
-import type { FlatPrinting } from './flat-entry'
+import type { FlatEditorKind, FlatPrinting } from './flat-entry'
+import { applyChangeToWantedList } from '../changes/wanted-changes'
 import { flatModelOps } from './flat-model-ops'
 
 /** Printing fields logged when a wanted entry is added/removed (wanted lists carry no condition). */
-export function wantedPrintingOf(entry: WantedListCardEntry): FlatPrinting {
+function wantedPrintingOf(entry: WantedListCardEntry): FlatPrinting {
   return {
     set: entry.set,
     collectorNumber: entry.collectorNumber,
@@ -37,3 +38,12 @@ export function applyWantedChangePrinting<TCardEntry>(
 /** A wanted list's half of the model ops. */
 export const WANTED_MODEL_OPS: ListModelOps<WantedListCardEntry[]> =
   flatModelOps<WantedListCardEntry>()
+
+/** What a wanted list contributes to its editor, in every host. */
+export const WANTED_EDITOR_KIND: FlatEditorKind<WantedListCardEntry> = {
+  listType: 'wanted',
+  model: WANTED_MODEL_OPS,
+  applyChangePrinting: applyWantedChangePrinting,
+  applyChange: applyChangeToWantedList,
+  printingOf: wantedPrintingOf,
+}

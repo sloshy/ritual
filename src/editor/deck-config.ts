@@ -6,7 +6,7 @@ import type { CardTag } from '../card/card-tags'
 import type { CardLanguage } from '../card/card-language'
 import { printingRetarget } from './printing-retarget'
 import type { CardContextInfo } from '../list-view/card-context'
-import type { ChangePrintingRequest, ListModelOps } from './editor-config'
+import type { ChangePrintingRequest, ListEditorKind, ListModelOps } from './editor-config'
 import type { EditTransaction } from './edit-transaction'
 import { sameDeckLines } from './same-lines'
 import { printingTupleOf } from './flat-model-ops'
@@ -224,4 +224,11 @@ export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
       }),
     }
   },
+}
+
+/** What a deck contributes to its editor, in every host. */
+export const DECK_EDITOR_KIND: ListEditorKind<DeckData> = {
+  listType: 'deck',
+  model: DECK_MODEL_OPS,
+  applyChangePrinting: applyDeckChangePrinting,
 }

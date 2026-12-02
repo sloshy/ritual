@@ -5,6 +5,8 @@
  */
 
 import type { DeckData } from '../list/deck'
+import type { Card } from '../card/card'
+import type { SwapOpDeps } from './swap-apply'
 import type { EntryWithCardId } from '../card/card-id'
 import type { ScryfallCard } from '../scryfall/types'
 import {
@@ -207,8 +209,9 @@ export type SwapApplyContext = {
   /** Hand out a fresh `&N` for an arriving line (the editor's id pool). */
   allocateId: () => number
   /**
-   * Copies the line with this id currently holds — a deck line's quantity;
-   * always 1 on a flat list. Read before any op is applied.
+   * Copies the line with this id currently holds (a deck line's quantity).
+   * Consulted for a deck only, before any op is applied, for the lines the
+   * pinning moves fill; a flat list's answer is unused.
    */
   quantityOf: (cardId: number) => number
   /**
@@ -283,6 +286,20 @@ export function deckSwapPinConvertsInPlace(
   )
 }
 
+/**
+ * A deck host's swap probes over the transaction: the live line's quantity,
+ * and the reducer's merge and pin rules under the deck's default labels.
+ */
+export const DECK_SWAP_OP_DEPS: SwapOpDeps<DeckData, Card> = {
+  kind: 'deck',
+  quantityOf: (tx, cardId) =>
+    tx.data.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
+  mergeLine: (tx, move, copyIndex) =>
+    deckSwapMergeLine(tx.data, move, { listLabels: tx.listLabels }, copyIndex),
+  pinConvertsInPlace: (tx, move, copyIndex, lineId) =>
+    deckSwapPinConvertsInPlace(tx.data, move, { listLabels: tx.listLabels }, copyIndex, lineId),
+}
+
 /** Copy `index`'s move payload, with only its defined fields (so no event grows `undefined` keys). */
 function copyPayload(move: SwapMove, index: number): MovedCopyFields {
   const { tags, labels, note } = movedCopyOf(move.payloads?.[index] ?? {})
@@ -291,13 +308,6 @@ function copyPayload(move: SwapMove, index: number): MovedCopyFields {
     ...(labels !== undefined ? { labels } : {}),
     ...(note !== undefined ? { note } : {}),
   }
-}
-
-/** One editor operation: the change to record and apply, and an id to release after it. */
-export type SwapChangeOp = {
-  change: ChangeInput
-  /** A line id freed to the pool once this op has applied (its last copy left). */
-  release?: number
 }
 
 function toListRef(ref: NamedListRef): ListRef {
@@ -320,15 +330,11 @@ function moveReplacementOf(chosen: ChosenPrinting): MoveReplacement {
 /** What the pinning `in` moves do to one name-only line: copies arriving, and from how many moves. */
 type PinnedLineFill = { arriving: number; moves: number }
 
-/** A fresh destination line id already handed to one merge group of arriving copies. */
-
 /**
  * The ordered editor operations for a set of planned moves.
  *
  * Displaced copies (`out`) first: one `move-from` per copy carrying the line's
- * id. A deck line's id is shared by all its copies, so it is released only
- * once every copy of the line has left (a partial swap keeps the id); flat
- * copies each own their id and release it as they go. Then replacements (`in`):
+ * id. Then replacements (`in`):
  * one `move-to` per copy with the source line's id as `sourceCardId` and the
  * target's section. On a deck an arriving copy lands on the line the reducer
  * would fold it onto — `ctx.mergeLine`, probed live after every earlier op
@@ -342,13 +348,13 @@ type PinnedLineFill = { arriving: number; moves: number }
  * line filled whole by one printing whose copies land with the line's own
  * effective labels (`ctx.pinConvertsInPlace`) — the copy converts the line in
  * place (`cardId` is the line's own id); otherwise it is a split, one copy off
- * the name-only line landing as a normal arrival, and the name-only id is
- * released with the last copy taken. The move's `replacement`, when chosen, rides on
- * every copy's event.
+ * the name-only line landing as a normal arrival. The move's `replacement`,
+ * when chosen, rides on every copy's event.
  *
- * Out before in so the quantities `quantityOf` reports (read before anything
- * applies) still describe the lines the out moves drain: an in move may merge
- * onto a line another out move is taking copies from.
+ * Ids are released by the model as the lines go (`EditorState.pool`), not here.
+ *
+ * Out before in so an in copy's merge probe sees the lines as the out moves
+ * leave them: a line an out move emptied no longer offers its id.
  *
  * A generator, not an array: the caller applies each op before pulling the
  * next, which is what lets the merge probe see the list as the earlier ops
@@ -358,22 +364,10 @@ type PinnedLineFill = { arriving: number; moves: number }
 export function* swapMovesToChanges(
   moves: readonly SwapMove[],
   ctx: SwapApplyContext,
-): Generator<SwapChangeOp, void, undefined> {
-  // Copies leaving per line id across every out move, so a deck line drained
-  // by two destinations still releases its id exactly once, on the last copy.
-  const leaving = new Map<number, number>()
-  for (const move of moves) {
-    if (move.direction !== 'out') continue
-    for (const id of move.sourceCardIds) {
-      if (id !== undefined) leaving.set(id, (leaving.get(id) ?? 0) + 1)
-    }
-  }
-  const remaining = new Map<number, number>()
-  for (const id of leaving.keys()) remaining.set(id, ctx.quantityOf(id))
-
+): Generator<ChangeInput, void, undefined> {
   // What the pinning moves do to each name-only line, so an in-place fill (a
   // deck line filled whole by one printing) can be told from a split. Read
-  // here, before any op applies, like `remaining`.
+  // here, before any op applies.
   const fills = new Map<number, PinnedLineFill>()
   for (const move of moves) {
     if (move.direction !== 'in' || move.pinsCardIds === undefined) continue
@@ -411,18 +405,7 @@ export function* swapMovesToChanges(
         ...(cardId !== undefined ? { cardId } : {}),
         to,
       }
-      let release: number | undefined
-      if (cardId !== undefined) {
-        const left = (remaining.get(cardId) ?? 0) - 1
-        remaining.set(cardId, left)
-        if (left <= 0 && leaving.has(cardId)) {
-          release = cardId
-          // Release once: later copies of the same id (impossible past zero on
-          // a well-formed plan) must not free it again.
-          leaving.delete(cardId)
-        }
-      }
-      yield release === undefined ? { change } : { change, release }
+      yield change
     }
   }
 
@@ -463,14 +446,12 @@ export function* swapMovesToChanges(
         ...(pinned !== undefined ? { replacesCardId: pinned } : {}),
         ...(pinned !== undefined && replacement !== undefined ? { replacement } : {}),
       }
-      // A split takes one copy off the name-only line; its id goes with the last.
-      let release: number | undefined
+      // A split takes one copy off the name-only line, so no later copy can
+      // fill it whole: the copies after it split too.
       if (pinned !== undefined && !converts) {
-        const left = (pinnedRemaining.get(pinned) ?? 0) - 1
-        pinnedRemaining.set(pinned, left)
-        if (left === 0) release = pinned
+        pinnedRemaining.set(pinned, (pinnedRemaining.get(pinned) ?? 0) - 1)
       }
-      yield release === undefined ? { change } : { change, release }
+      yield change
     }
   }
 }

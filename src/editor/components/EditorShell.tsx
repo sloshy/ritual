@@ -1,11 +1,10 @@
 import type { JSX } from '@solidjs/web'
 import { type Accessor, Show, For, createMemo, createSignal, onSettled } from 'solid-js'
 import type { ScryfallCard } from '../../scryfall/types'
-import type { UseEditorResult, ListItem } from '../editor-config'
+import type { EditorSelector, UseEditorResult, ListItem } from '../editor-config'
 import type { UseEditorDefaultsResult } from '../useEditorDefaults'
 import type { SearchProvider } from '../search-provider'
 import type { ListType } from '../../list/list-type'
-import type { CardLabel } from '../../card/card-labels'
 
 import { ChangesDialog } from './ChangesDialog'
 import { ImportChangesDialog } from './ImportChangesDialog'
@@ -72,11 +71,6 @@ export type EditorShellProps<TData, TCardEntry> = {
    */
   enableAddArt?: boolean
   /**
-   * The list's live default labels: what the add dialog's label row measures
-   * a picked state against, and whether it offers "No labels".
-   */
-  listLabels?: readonly CardLabel[]
-  /**
    * Open the "Swap Printings" wizard over the whole list from the action bar.
    * Admin hosts pass it; the public editor reaches the wizard from the navbar's
    * edit row and leaves this unset.
@@ -110,12 +104,15 @@ export function EditorShell<TData, TCardEntry>(
   return (
     <div>
       {/* Selector dropdown (hidden for the public single-item editor) */}
-      <Show when={props.editor.showSelector}>
-        <ListSelector
-          editor={props.editor}
-          listType={props.listType}
-          selectorId={props.selectorId}
-        />
+      <Show when={props.editor.selector}>
+        {(selector) => (
+          <ListSelector
+            selector={selector()}
+            slug={props.editor.slug()}
+            listType={props.listType}
+            selectorId={props.selectorId}
+          />
+        )}
       </Show>
       <LoadBoundary
         on={props.editor.slug()}
@@ -127,14 +124,10 @@ export function EditorShell<TData, TCardEntry>(
   )
 }
 
-/** What the list selector reads of the editor: the selection, the selector's items, and how to pick. */
-type SelectorEditor = Pick<
-  UseEditorResult<unknown, unknown>,
-  'slug' | 'list' | 'listFailure' | 'listRetrying' | 'retryList' | 'handleSelect'
->
-
 type ListSelectorProps = {
-  editor: SelectorEditor
+  selector: EditorSelector
+  /** The selected list's slug, or null with none selected. */
+  slug: string | null
   listType: ListType
   selectorId: string
 }
@@ -154,24 +147,24 @@ function ListSelector(props: ListSelectorProps): JSX.Element {
       <select
         id={props.selectorId}
         class="deck-selector"
-        value={props.editor.slug() ?? ''}
-        onChange={(event) => props.editor.handleSelect(event)}
+        value={props.slug ?? ''}
+        onChange={(event) => props.selector.handleSelect(event)}
       >
         <option value="">
           — {t('ui.editor.selectorPlaceholder', { listType: props.listType })} —
         </option>
         {/* Keyed by slug: a re-asked list keeps its option nodes, so the
             select's value stays applied. */}
-        <For each={props.editor.list()} keyed={(item: ListItem) => item.slug}>
+        <For each={props.selector.items()} keyed={(item: ListItem) => item.slug}>
           {(item) => <option value={item().slug}>{item().name}</option>}
         </For>
       </select>
-      <Show when={props.editor.listFailure()}>
+      <Show when={props.selector.failure()}>
         {(failure) => (
           <LoadFailed
             error={failure().error}
-            retrying={props.editor.listRetrying()}
-            onRetry={() => props.editor.retryList()}
+            retrying={props.selector.retrying()}
+            onRetry={() => props.selector.retry()}
           />
         )}
       </Show>
@@ -218,7 +211,7 @@ function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEnt
   // add flow gets them, so the change-printing modal below is left without.
   const addOptions = createMemo<AddCardOptionsConfig>(() => ({
     listType: listType(),
-    listDefault: props.listLabels,
+    listDefault: props.editor.listLabels(),
     enableArt: props.enableAddArt === true,
   }))
 
@@ -331,19 +324,29 @@ function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEnt
             onClose={() => props.editor.dialogs.closeImport()}
             expectedKind={kind()}
             expectedSlug={props.editor.slug() ?? undefined}
-            expectedName={
-              props.editor.list().find((item) => item.slug === props.editor.slug())?.name
-            }
+            expectedName={props.editor.selectedName()}
             onImport={(changes) => props.editor.importChanges(changes)}
           />
         )}
       </Show>
 
       {/* Batch "Swap Printings" wizard (deck and collection editors). The
-          host's props object carries getters (see `createSwapController`), and
-          a component spread is reactive — `merge` reads its keys lazily —
-          so `request` keeps updating while the wizard is mounted. */}
-      <Show when={props.swap}>{(swap) => <SwapPrintingsWizard {...swap()} />}</Show>
+          swap controller's `swapWizard` carries getters (see
+          `createSwapController`), each read here in JSX, so `request` keeps
+          updating while the wizard is mounted. */}
+      <Show when={props.swap}>
+        {(swap) => (
+          <SwapPrintingsWizard
+            request={swap().request}
+            onClose={swap().onClose}
+            onApply={swap().onApply}
+            provider={swap().provider}
+            editedRef={swap().editedRef}
+            displacedTargets={swap().displacedTargets}
+            currency={swap().currency}
+          />
+        )}
+      </Show>
 
       {/* Keyboard shortcuts reference */}
       <ShortcutsDialog open={showShortcuts()} onClose={() => setShowShortcuts(false)} />

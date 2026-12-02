@@ -2,17 +2,12 @@ import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, useContext } from 'solid-js'
 import type { CardKingdomCards, WantedListCardEntry } from '../../../list/site-data'
 import type { ListImageRef } from '../../../list/list-image'
-import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
+import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { applyChangeToWantedList } from '../../../changes/wanted-changes'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
-import {
-  WANTED_MODEL_OPS,
-  applyWantedChangePrinting,
-  wantedPrintingOf,
-} from '../../../editor/wanted-config'
+import { WANTED_EDITOR_KIND } from '../../../editor/wanted-config'
 import { WantedEditorBody } from '../../../site/editor/WantedEditorBody'
 import { adminSearch } from '../editor-backend'
 import { createAdminCommit } from '../editor-commit'
@@ -65,9 +60,14 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
     }
   }
 
-  const selection: EditorSelection = {
+  const selection: PickedSelection = {
+    kind: 'pick',
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
+    lists: () =>
+      api.listsOfType('wanted', {
+        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'wanted' }),
+      }),
   }
   const source = createListSource(loadWanted, selection.slug)
   // The list's cover image — one of the two front-matter keys a wanted list
@@ -85,15 +85,9 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   // the store is written as entries are added.
   const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
 
-  const page = (cardActions: EntryCardDataActions): ListPageConfig<WantedListCardEntry[]> => ({
+  const page = (cardActions: EntryCardDataActions): EditorHostConfig<WantedListCardEntry[]> => ({
     currency: pricing.view.currency,
-    fetchList: () =>
-      api.listsOfType('wanted', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'wanted' }),
-      }),
     commit: createAdminCommit('wanted'),
-    listType: 'wanted',
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('wanted'),
     onCardAdded: async (cardName, scryfallCard) => {
       const data = await api.cardPrice(cardName)
@@ -103,9 +97,6 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
         data.printings.length > 0 ? data.printings : undefined,
       )
     },
-
-    model: WANTED_MODEL_OPS,
-    applyChangePrinting: applyWantedChangePrinting,
 
     moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'wanted', currentSlug),
   })
@@ -117,13 +108,11 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const ctrl = useFlatListEditController<WantedListCardEntry>({
     source,
     selection,
-    page,
-    applyChange: applyChangeToWantedList,
-    printingOf: wantedPrintingOf,
+    host: page,
+    kind: WANTED_EDITOR_KIND,
   })
 
-  const name = () =>
-    ctrl.editor.list().find((c) => c.slug === ctrl.editor.slug())?.name ?? ctrl.editor.slug() ?? ''
+  const name = () => ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''
 
   return (
     <WantedEditorBody
@@ -131,12 +120,10 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       ctrl={ctrl}
       defaults={defaults}
       search={adminSearch}
-      currency={ctrl.editor.currency()}
       useScryfallImgUrls={true}
       name={name()}
       description={description()}
       enableImport={true}
-      customArt={ctrl.editor.customArt()}
       onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'wanted', target)}
       cardsCardKingdom={ckCards()}
       shareLists={shareLists()}

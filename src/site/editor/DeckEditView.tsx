@@ -4,11 +4,10 @@ import type { PriceCurrency } from '../../pricing/price-currency'
 import type { DeckData } from '../../list/deck'
 import type { ListRef } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
-import type { EditorSelection, ListPageConfig } from '../../editor/editor-config'
+import type { EditorHostConfig, FixedSelection } from '../../editor/editor-config'
 import type { DeckCardDataActions } from '../../editor/useDeckCardData'
 import { createListSource, type ListLoader } from '../../editor/list-source'
 import { useEditorDefaults } from '../../editor/useEditorDefaults'
-import { DECK_MODEL_OPS, applyDeckChangePrinting } from '../../editor/deck-config'
 import { useDeckEditController, DeckEditorBody, type DeckLoad } from './DeckEditController'
 import { deckToExportText } from '../../list/deck-text'
 import { cardCategoriesOf } from '../../list/card-categories-record'
@@ -81,30 +80,23 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       },
     }
   }
-  const selection: EditorSelection = { slug: () => props.slug }
+  const selection: FixedSelection = { kind: 'fixed', slug: () => props.slug, name: deckName }
   const source = createListSource(loadDeck, selection.slug)
 
-  const page = (cardActions: DeckCardDataActions): ListPageConfig<DeckData> => ({
+  const page = (cardActions: DeckCardDataActions): EditorHostConfig<DeckData> => ({
     currency: () => props.currency,
-    // Single preloaded item — no network. The selector is hidden.
-    fetchList: () => [{ slug: props.slug, name: deckName() }],
     ...sessionMemoryFor('deck', deckName),
-    listType: 'deck',
     moveTargets: () => props.moveTargets?.() ?? [],
     swapSources: createPublicSwapSourceProvider(
       backend.connection,
       sessionCache,
       () => props.shareLists ?? [],
     ),
-    addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     onCardAdded: (cardName, scryfallCard) =>
       backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
-
-    model: DECK_MODEL_OPS,
-    applyChangePrinting: applyDeckChangePrinting,
   })
 
-  const ctrl = useDeckEditController({ source, selection, page })
+  const ctrl = useDeckEditController({ source, selection, host: page })
 
   return (
     <EditViewFrame
@@ -138,7 +130,6 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
           ctrl={ctrl}
           defaults={defaults}
           search={search}
-          currency={props.currency}
           useScryfallImgUrls={baseline().useScryfallImgUrls}
           showSave={false}
           showDiscard={false}
@@ -149,7 +140,6 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
           bakedBuylist={() => baseline().buylist}
           cardsCardKingdom={baseline().cardsCardKingdom}
           shareLists={props.shareLists}
-          swap={ctrl.swapWizardProps({ currency: props.currency })}
         />
       }
       original={

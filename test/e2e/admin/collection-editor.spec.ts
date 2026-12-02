@@ -99,6 +99,9 @@ test.describe('Collection Editor sections', () => {
   })
 
   test('add a section, move a card into it, and save persists both changes', async ({ page }) => {
+    // The heading names the list by its display name, not its slug.
+    await expect(page.locator('.page-title')).toHaveText('Test Sections')
+
     // Open the Manage Sections dialog and add a new section.
     await page.locator('.btn-sections').click()
     await page.locator('.section-manager-input').fill('Foils')
