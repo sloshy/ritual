@@ -1,6 +1,5 @@
 import type { JSX } from '@solidjs/web'
 import { Show, createSignal, onSettled, useContext } from 'solid-js'
-import type { ChangeEvent } from '../../changes/change-event'
 import { ConfirmDialog } from '../../ui/ConfirmDialog'
 import { useT } from '../../ui/i18n'
 import {
@@ -10,8 +9,7 @@ import {
   serializeChangeBundle,
 } from '../../changes/change-bundle'
 import type { ListType } from '../../list/list-type'
-import type { ImportResult } from '../../editor/editor-config'
-import type { RememberedSession } from '../../editor/editor-model'
+import type { UseEditorResult } from '../../editor/editor-config'
 import { ImportChangesDialog } from '../../editor/components/ImportChangesDialog'
 import type { BulkEditBundle } from '../../list-view/selection-edit-actions'
 import { type EditView, useEditChrome } from './edit-chrome'
@@ -36,9 +34,21 @@ import {
   type EditorDataByType,
 } from './edit-session-memory'
 
+/**
+ * What the frame reads of the editor: its pending changes and remembered
+ * session (what the export, the session memory and a save to the browser
+ * take), its import (a restored session, the Load Changes dialog) and its
+ * Discard dialog. Read above the editor's boundary: sound only because the
+ * public editors' loads are synchronous.
+ */
+type FrameEditor<K extends ListType> = Pick<
+  UseEditorResult<EditorDataByType[K], unknown>,
+  'changeCount' | 'liveChanges' | 'remembered' | 'importChanges' | 'importableCount' | 'dialogs'
+>
+
 type EditViewFrameProps<K extends ListType> = {
-  changeCount: number
-  onDiscard: () => void
+  /** The list's editor. */
+  editor: FrameEditor<K>
   onExit: () => void
   /** Filename for the downloaded change JSON when exporting just this list. */
   jsonFilename: string
@@ -47,28 +57,8 @@ type EditViewFrameProps<K extends ListType> = {
   slug: string
   /** Display name of the list, labelling its edits in exports and sessions. */
   listName: string
-  /**
-   * Apply a change list (re-targeted to current card IDs) into the live editor,
-   * returning the import outcome. Backs both restoring a session saved to the
-   * browser and the Load Changes dialog.
-   */
-  onImport: (changes: readonly ChangeEvent[]) => ImportResult
-  /**
-   * How many pending changes importing `changes` would add to the list as it
-   * is loaded: what the restore prompt offers. Zero offers nothing.
-   */
-  countRestorable: (changes: readonly ChangeEvent[]) => number
   /** The editor's bulk-edit bundle, registered as the active session for cross-list removal. */
   bulkEdit: BulkEditBundle
-  /** The editor's pending changes: what the export writes. */
-  changes: readonly ChangeEvent[]
-  /**
-   * The editor's session as its memory takes it: the whole pending list,
-   * dormant category events included, with the list it stands on. Written
-   * into the in-memory session; its changes are what a save to the browser
-   * keeps, so a restore brings every edit back.
-   */
-  remembered: RememberedSession<EditorDataByType[K]>
   fileExports?: ListFileExport[]
   /**
    * Open the "Swap Printings" wizard over the whole list, published to the
@@ -112,7 +102,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
    * real dialog — a blocking browser prompt has no string a catalog can reach.
    */
   const requestExit = (): void => {
-    if (needsDiscardConfirm(props.changeCount)) setExitConfirmOpen(true)
+    if (needsDiscardConfirm(props.editor.changeCount())) setExitConfirmOpen(true)
     else props.onExit()
   }
 
@@ -121,10 +111,10 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
   // resumed this list's in-memory edits (its `resume`), on its first paint.
   onSettled(() => {
     editChrome.setCurrent({
-      changeCount: () => props.changeCount,
+      changeCount: () => props.editor.changeCount(),
       view,
       setView,
-      onDiscard: () => props.onDiscard(),
+      onDiscard: () => props.editor.dialogs.openDiscard(),
       onExport: openExport,
       onLoadChanges: () => setImportOpen(true),
       // Presence decided at mount like kind/slug/bulkEdit below: whether a
@@ -146,13 +136,19 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
       // previously saved to the browser (opt-in localStorage), if restoring it
       // would add anything.
       const saved = loadEditSession(props.kind, props.slug)
-      const count = saved === null ? 0 : props.countRestorable(saved.changes)
+      const count = saved === null ? 0 : props.editor.importableCount(saved.changes)
       if (saved !== null && count > 0) setRestorable({ list: saved, count })
     }
     // The list is open: its memory is what the editor resumed. Unmounting
     // (navigation) leaves the last write in place; exiting edit mode clears
     // every session (see app's exitEditMode).
-    rememberEditSession(props.kind, props.slug, props.listName, props.remembered, props.changes)
+    rememberEditSession(
+      props.kind,
+      props.slug,
+      props.listName,
+      props.editor.remembered(),
+      props.editor.liveChanges(),
+    )
 
     return () => {
       editChrome.setCurrent(null)
@@ -166,7 +162,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
     slug: props.slug,
     name: props.listName,
     // A copy: the group is a bundle's list, which takes an array of its own.
-    changes: [...props.changes],
+    changes: [...props.editor.liveChanges()],
   })
 
   /**
@@ -193,7 +189,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
 
   const handleSaveToBrowser = (): void => {
     saveEditSession(
-      { ...currentGroup(), changes: [...props.remembered.changes] },
+      { ...currentGroup(), changes: [...props.editor.remembered().changes] },
       new Date().toISOString(),
       session.resolveListSlug,
     )
@@ -207,7 +203,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
   }
 
   const handleRestore = (saved: RestorableSession): void => {
-    props.onImport(saved.list.changes)
+    props.editor.importChanges(saved.list.changes)
     setRestorable(null)
   }
 
@@ -218,7 +214,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
           back to none offers it again. `changeCount` reads the editor's
           session from above the editor's boundary; that is sound only because
           the public editors' loads are synchronous and never pend or fail. */}
-      <Show when={props.changeCount === 0 && restorable()}>
+      <Show when={props.editor.changeCount() === 0 && restorable()}>
         {(saved) => (
           <div class="edit-restore-bar" role="status">
             <span>{t('site.editor.restorePrompt', { count: saved().count })}</span>
@@ -256,7 +252,7 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
         expectedKind={props.kind}
         expectedSlug={props.slug}
         expectedName={props.listName}
-        onImport={(changes) => props.onImport(changes)}
+        onImport={(changes) => props.editor.importChanges(changes)}
       />
 
       <ConfirmDialog

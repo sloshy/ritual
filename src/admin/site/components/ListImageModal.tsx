@@ -116,9 +116,9 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
     return current !== undefined && isSameListImageRef(image, current)
   }
 
-  // No check that the editor still shows this list is needed after the write:
-  // the dialog cannot be dismissed while it is out, so the editor cannot move
-  // to another list meanwhile.
+  // The dialog makes no check of its own after the write: the host's
+  // `onSaved` decides whether the answer still applies to the list it shows
+  // (the dialog cannot be dismissed while the write is out).
   const save = action(function* (
     type: ListType,
     slug: string,

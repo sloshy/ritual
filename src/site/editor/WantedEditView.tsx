@@ -1,45 +1,23 @@
-import { type Component, createMemo, createSignal, useContext } from 'solid-js'
+import { type Component, createMemo, createSignal } from 'solid-js'
 import type { WantedListDetail, WantedListCardEntry } from '../../list/site-data'
-import type { PriceCurrency } from '../../pricing/price-currency'
-import type { ListRef } from '../../changes/change-event'
-import type { NamedListRef } from '../../list-view/combined-list'
-import type { EditorHostConfig, FixedSelection } from '../../editor/editor-config'
-import type { EntryCardDataActions } from '../../editor/useEntryCardData'
-import { useEditorDefaults } from '../../editor/useEditorDefaults'
 import { useFlatListEditController, type FlatLoad } from '../../editor/flat-list-controller'
 import { createListSource, type ListLoader } from '../../editor/list-source'
 import { WANTED_EDITOR_KIND } from '../../editor/wanted-config'
 import { WantedEditorBody } from './WantedEditorBody'
 import { frontMatterFor, wantedToMarkdown } from '../../list/list-export'
 import { WantedListPage } from '../WantedListPage'
-import { SessionCacheContext } from '../../list-view/session-cache'
-import { createSiteSearch } from './site-search'
-import { SiteBackendContext } from '../site-backend'
-import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
-import { sessionMemoryFor } from './edit-session-memory'
+import { usePublicEditorPage, type PublicEditViewProps } from './public-editor-page'
+import { publicLoadShared } from './public-editor-load'
 import { safeFilename } from './safe-filename'
 import { useT } from '../../ui/i18n'
 
-type WantedEditViewProps = {
+type WantedEditViewProps = PublicEditViewProps & {
   detail: WantedListDetail
-  slug: string
-  currency: PriceCurrency
-  /** Offer sell mode; true only on a site built with `site.sellMode` on. */
-  enableSellMode?: boolean
-  onExit: () => void
-  /** Other lists a card can be moved into (excludes this wanted list). */
-  moveTargets?: () => ListRef[]
-  /** Every list on the site, for the toolbar's share filters (the page drops itself). */
-  shareLists?: readonly NamedListRef[]
 }
 
 /** Public-site wanted-list editor — mirrors {@link DeckEditView} for the flat wanted list. */
 export const WantedEditView: Component<WantedEditViewProps> = (props) => {
-  const sessionCache = useContext(SessionCacheContext)
-  const backend = useContext(SiteBackendContext)
-  const search = createSiteSearch(backend.connection, sessionCache)
-  const defaults = useEditorDefaults('wanted')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
 
@@ -53,51 +31,39 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
   const loadList: ListLoader<FlatLoad<WantedListCardEntry>> = (slug) => {
     const detail = baseline()
     return {
-      slug,
+      ...publicLoadShared(slug, detail),
       data: detail.entries,
-      contentHash: '',
       sectionOrder: detail.sectionOrder ?? [],
-      categories: detail.categories ?? null,
-      categoryWarnings: [],
       labels: undefined,
-      customArt: undefined,
       cards: { cards: detail.cards, printings: detail.printings, symbolMap: detail.symbolMap },
     }
   }
-  const selection: FixedSelection = { kind: 'fixed', slug: () => props.slug, name: listName }
-  const source = createListSource(loadList, selection.slug)
-
-  const page = (cardActions: EntryCardDataActions): EditorHostConfig<WantedListCardEntry[]> => ({
+  const page = usePublicEditorPage('wanted', {
+    slug: () => props.slug,
+    name: listName,
     currency: () => props.currency,
-    ...sessionMemoryFor('wanted', listName),
     moveTargets: () => props.moveTargets?.() ?? [],
-    onCardAdded: (cardName, scryfallCard) =>
-      backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
+    shareLists: () => props.shareLists ?? [],
   })
-
+  const source = createListSource(loadList, page.selection.slug)
   const ctrl = useFlatListEditController<WantedListCardEntry>({
     source,
-    selection,
-    host: page,
+    selection: page.selection,
     kind: WANTED_EDITOR_KIND,
+    host: (cardActions) => page.host(cardActions.addCard),
   })
 
   const safe = () => safeFilename(listName())
 
   return (
     <EditViewFrame
-      changeCount={ctrl.editor.changeCount()}
-      onDiscard={ctrl.editor.dialogs.openDiscard}
+      editor={ctrl.editor}
       onExit={props.onExit}
       jsonFilename={`${safe()}-edits.json`}
       kind="wanted"
       slug={props.slug}
       listName={listName()}
-      onImport={(changes) => ctrl.editor.importChanges(changes)}
-      countRestorable={ctrl.editor.importableCount}
       bulkEdit={ctrl.bulkEdit}
-      changes={ctrl.editor.liveChanges()}
-      remembered={ctrl.editor.remembered()}
       fileExports={[
         {
           label: () => t('site.editor.downloadWanted'),
@@ -117,8 +83,8 @@ export const WantedEditView: Component<WantedEditViewProps> = (props) => {
       edited={
         <WantedEditorBody
           ctrl={ctrl}
-          defaults={defaults}
-          search={search}
+          defaults={page.defaults}
+          search={page.search}
           useScryfallImgUrls={baseline().useScryfallImgUrls}
           name={listName()}
           description={baseline().description}

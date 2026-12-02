@@ -3,11 +3,12 @@ import { type Locator, type Page } from '@playwright/test'
 import type { ListImageRef } from '../../../src/list/list-image'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor, selectList } from '../helpers/editor-nav'
+import { openListEditor, selectList, selectListFromPage } from '../helpers/editor-nav'
 import {
   collectionLoadBody,
   contentHashOfNextSave,
   expectLockedWhileSaving,
+  mockTwoCollections,
 } from '../helpers/admin-dialogs'
 import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
@@ -262,6 +263,54 @@ test.describe('a cover save in flight or refused', () => {
     await expect(reopened).not.toBeVisible()
     expect(failed.reads()).toBe(2)
     expect(bodies).toEqual([{ image: { card: 1 }, contentHash: 'hash-1' }])
+  })
+})
+
+test.describe('a cover save that answers after another list was selected', () => {
+  test('is not adopted by it', async ({ page }) => {
+    const bolt = withImage(
+      makeMockScryfallCard({
+        id: 'bolt-m10',
+        name: 'Lightning Bolt',
+        set: 'm10',
+        collector_number: '146',
+      }),
+    )
+    await disableSearchDebounce(page)
+    await gotoAdminDashboard(page)
+    await mockTwoCollections(page, {
+      a: { slug: 'cover-a', card: RING },
+      b: { slug: 'cover-b', card: bolt },
+      bFrontMatter: { image: { url: 'https://example.test/b.png' } },
+      aWritten: { image: { card: 1 } },
+    })
+    const held = await holdRoute(page, '**/api/metadata/collection/cover-a', { method: 'PUT' })
+
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'cover-a')
+    await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+
+    const modal = await openImageModal(page)
+    await modal.locator('label', { hasText: 'A card in this list' }).click()
+    await modal.locator('#list-image-card').selectOption('1')
+    await modal.getByRole('button', { name: 'Save' }).click()
+    await held.arrived
+
+    await selectListFromPage(page, 'collection', 'cover-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(modal).not.toBeVisible()
+
+    const answered = page.waitForResponse('**/api/metadata/collection/cover-a')
+    held.release()
+    await answered
+
+    // B's session is B's: its cover is B's, and its next save carries B's hash.
+    const reopened = await openImageModal(page)
+    await expect(reopened.locator('input[name="list-image-mode"][value="url"]')).toBeChecked()
+    await expect(reopened.locator('#list-image-value')).toHaveValue('https://example.test/b.png')
+    await reopened.getByRole('button', { name: 'Cancel' }).click()
+    await expect(reopened).not.toBeVisible()
+    expect(await contentHashOfNextSave(page, 'collection', 'cover-b', 'To keep')).toBe('hash-b')
   })
 })
 

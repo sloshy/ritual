@@ -1,39 +1,18 @@
-import { type Component, createMemo, createSignal, useContext } from 'solid-js'
+import { type Component, createMemo, createSignal } from 'solid-js'
 import type { DeckDetail } from '../../list/site-data'
-import type { PriceCurrency } from '../../pricing/price-currency'
-import type { DeckData } from '../../list/deck'
-import type { ListRef } from '../../changes/change-event'
-import type { NamedListRef } from '../../list-view/combined-list'
-import type { EditorHostConfig, FixedSelection } from '../../editor/editor-config'
-import type { DeckCardDataActions } from '../../editor/useDeckCardData'
 import { createListSource, type ListLoader } from '../../editor/list-source'
-import { useEditorDefaults } from '../../editor/useEditorDefaults'
 import { useDeckEditController, DeckEditorBody, type DeckLoad } from './DeckEditController'
 import { deckToExportText } from '../../list/deck-text'
 import { cardCategoriesOf } from '../../list/card-categories-record'
 import { DeckPage } from '../DeckPage'
-import { SessionCacheContext } from '../../list-view/session-cache'
-import { createSiteSearch } from './site-search'
-import { SiteBackendContext } from '../site-backend'
-import { createPublicSwapSourceProvider } from './swap-sources'
-import { backfillImportedCard } from './backfill-added-card'
 import { EditViewFrame } from './EditViewFrame'
-import { sessionMemoryFor } from './edit-session-memory'
+import { usePublicEditorPage, type PublicEditViewProps } from './public-editor-page'
+import { publicLoadShared } from './public-editor-load'
 import { safeFilename } from './safe-filename'
 import { useT } from '../../ui/i18n'
 
-type DeckEditViewProps = {
+type DeckEditViewProps = PublicEditViewProps & {
   detail: DeckDetail
-  slug: string
-  currency: PriceCurrency
-  /** Offer sell mode; true only on a site built with `site.sellMode` on. */
-  enableSellMode?: boolean
-  /** Leave edit mode, returning to the published deck view. */
-  onExit: () => void
-  /** Other lists a card can be moved into (excludes this deck). */
-  moveTargets?: () => ListRef[]
-  /** Every list on the site, for the toolbar's share filters (the page drops itself). */
-  shareLists?: readonly NamedListRef[]
 }
 
 /**
@@ -43,10 +22,6 @@ type DeckEditViewProps = {
  * updated deck file.
  */
 export const DeckEditView: Component<DeckEditViewProps> = (props) => {
-  const sessionCache = useContext(SessionCacheContext)
-  const backend = useContext(SiteBackendContext)
-  const search = createSiteSearch(backend.connection, sessionCache)
-  const defaults = useEditorDefaults('deck')
   const [originalModalCard, setOriginalModalCard] = createSignal<string | null>(null)
   const t = useT()
 
@@ -62,14 +37,10 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
   const loadDeck: ListLoader<DeckLoad> = (slug) => {
     const detail = baseline()
     return {
-      slug,
+      ...publicLoadShared(slug, detail),
       data: detail.deck,
-      contentHash: '',
       sectionOrder: [],
-      categories: detail.categories ?? null,
-      categoryWarnings: [],
       labels: detail.labels,
-      customArt: undefined,
       cards: {
         cards: detail.cards,
         printings: detail.printings,
@@ -80,38 +51,29 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       },
     }
   }
-  const selection: FixedSelection = { kind: 'fixed', slug: () => props.slug, name: deckName }
-  const source = createListSource(loadDeck, selection.slug)
-
-  const page = (cardActions: DeckCardDataActions): EditorHostConfig<DeckData> => ({
+  const page = usePublicEditorPage('deck', {
+    slug: () => props.slug,
+    name: deckName,
     currency: () => props.currency,
-    ...sessionMemoryFor('deck', deckName),
     moveTargets: () => props.moveTargets?.() ?? [],
-    swapSources: createPublicSwapSourceProvider(
-      backend.connection,
-      sessionCache,
-      () => props.shareLists ?? [],
-    ),
-    onCardAdded: (cardName, scryfallCard) =>
-      backfillImportedCard(search, cardName, scryfallCard, cardActions.addCard),
+    shareLists: () => props.shareLists ?? [],
   })
-
-  const ctrl = useDeckEditController({ source, selection, host: page })
+  const source = createListSource(loadDeck, page.selection.slug)
+  const ctrl = useDeckEditController({
+    source,
+    selection: page.selection,
+    host: (cardActions) => ({ ...page.host(cardActions.addCard), swapSources: page.swapSources() }),
+  })
 
   return (
     <EditViewFrame
-      changeCount={ctrl.editor.changeCount()}
-      onDiscard={ctrl.editor.dialogs.openDiscard}
+      editor={ctrl.editor}
       onExit={props.onExit}
       jsonFilename={`${safeFilename(deckName())}-edits.json`}
       kind="deck"
       slug={props.slug}
       listName={deckName()}
-      onImport={(changes) => ctrl.editor.importChanges(changes)}
-      countRestorable={ctrl.editor.importableCount}
       bulkEdit={ctrl.bulkEdit}
-      changes={ctrl.editor.liveChanges()}
-      remembered={ctrl.editor.remembered()}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       fileExports={[
         {
@@ -128,8 +90,8 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
       edited={
         <DeckEditorBody
           ctrl={ctrl}
-          defaults={defaults}
-          search={search}
+          defaults={page.defaults}
+          search={page.search}
           useScryfallImgUrls={baseline().useScryfallImgUrls}
           showSave={false}
           showDiscard={false}

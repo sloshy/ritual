@@ -1,170 +1,96 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, useContext } from 'solid-js'
-import type { DeckData } from '../../../list/deck'
 import type { CardKingdomCards } from '../../../list/site-data'
-import type { ListImageRef } from '../../../list/list-image'
-import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
-import type { DeckCardDataActions } from '../../../editor/useDeckCardData'
-import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import {
   useDeckEditController,
   DeckEditorBody,
   type DeckLoad,
 } from '../../../site/editor/DeckEditController'
 import { adminSearch } from '../editor-backend'
-import { createAdminCommit } from '../editor-commit'
 import * as api from '../api'
-import { apiMessage } from '../../../api/result'
-import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
-import { createAdminSwapSourceProvider } from '../swap-sources'
-import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
-import { createArtFlush, openCardArt } from '../card-art'
-import { PromptHostContext } from '../../../ui/prompt-host'
-import { ListLabelsModal } from '../components/ListLabelsModal'
-import { ListImageModal } from '../components/ListImageModal'
-import { deckImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-
-/** What the admin deck page shows beside the list, from the same load. */
-type AdminDeckExtras = {
-  image: ListImageRef | undefined
-  imageCards: readonly ListImageCardOption[]
-  cardsCardKingdom: CardKingdomCards | undefined
-}
+import { openCardArt } from '../card-art'
+import { EditorMetadataDialogs } from '../components/EditorMetadataDialogs'
+import { deckImageCardOptions } from '../list-image-cards'
+import {
+  adminLoadShared,
+  deckCardPriceLoader,
+  NO_IMAGE_CARDS,
+  type AdminLoadExtras,
+} from '../editor-load'
+import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
 
 /** A deck's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
-type AdminDeckLoad = DeckLoad & AdminDeckExtras
+type AdminDeckLoad = DeckLoad &
+  AdminLoadExtras & {
+    /**
+     * Card Kingdom's printing picks. They ride beside the editor's card store
+     * rather than inside it: they are baked per load, while the store is
+     * written as cards are added (an added card simply has no CK pick and
+     * falls back). Only the representative map: the "Lowest Price" toggle is
+     * locked while editing.
+     */
+    cardsCardKingdom: CardKingdomCards | undefined
+  }
+
+const loadDeck: ListLoader<AdminDeckLoad> = async (slug, signal) => {
+  const r = await api.editorList('deck', slug, signal)
+  return {
+    ...adminLoadShared(slug, r),
+    data: r.deck,
+    // A deck derives its section order from its data.
+    sectionOrder: [],
+    labels: r.labels,
+    cards: {
+      ...api.cardDataOf(r),
+      lowestPriceCards: r.lowestPriceCards,
+      lowestPriceCardsEur: r.lowestPriceCardsEur,
+      lowestPriceCardsTix: r.lowestPriceCardsTix,
+    },
+    imageCards: deckImageCardOptions(r.deck, r.cards),
+    cardsCardKingdom: r.cardsCardKingdom,
+  }
+}
 
 export function DeckEditor(props: EditorSlugProps): JSX.Element {
-  const defaults = useEditorDefaults('deck', 'admin')
-  const lists = useAdminLists().lists
-  const pricing = usePricing()
-  const prompts = useContext(PromptHostContext)
-  const [labelsOpen, setLabelsOpen] = createSignal(false)
-  const [imageOpen, setImageOpen] = createSignal(false)
-
-  const loadDeck: ListLoader<AdminDeckLoad> = async (slug, signal) => {
-    const r = await api.editorList('deck', slug, signal)
-    return {
-      slug,
-      data: r.deck,
-      contentHash: r.contentHash,
-      // A deck derives its section order from its data.
-      sectionOrder: [],
-      categories: r.categories ?? null,
-      categoryWarnings: r.categoryWarnings ?? [],
-      labels: r.labels,
-      customArt: r.customArt,
-      cards: {
-        cards: r.cards,
-        printings: r.printings,
-        lowestPriceCards: r.lowestPriceCards,
-        lowestPriceCardsEur: r.lowestPriceCardsEur,
-        lowestPriceCardsTix: r.lowestPriceCardsTix,
-        symbolMap: r.symbolMap,
-      },
-      image: r.image,
-      imageCards: deckImageCardOptions(r.deck, r.cards),
-      cardsCardKingdom: r.cardsCardKingdom,
-    }
-  }
-
-  const selection: PickedSelection = {
-    kind: 'pick',
+  const page = useAdminEditorPage('deck', {
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
-    lists: () =>
-      api.listsOfType('deck', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'deck' }),
-      }),
-  }
-  const source = createListSource(loadDeck, selection.slug)
-  // The deck's cover image: reset by each load, and written by the Cover
-  // Image modal's save (front matter is not part of the card-change
-  // pipeline). Its default labels are the session's (`editor.listLabels`).
-  const [listImage, setListImage] = createSignal(() => source()?.image)
-  // The cover picker's rows come from the load body, so a card added in this
-  // session (whose `&N` exists only client-side until the next save) is never
-  // offered as a cover.
-  const imageCards = (): readonly ListImageCardOption[] => source()?.imageCards ?? []
-  // Card Kingdom's printing picks ride beside the editor's card store rather
-  // than inside it: they are baked per load, while the store is written as
-  // cards are added (an added card simply has no CK pick and falls back). Only
-  // the representative map — the "Lowest Price" toggle is locked while editing.
-  const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
-
-  const page = (cardActions: DeckCardDataActions): EditorHostConfig<DeckData> => ({
-    currency: pricing.view.currency,
-    commit: createAdminCommit('deck'),
-    flushArt: createArtFlush('deck'),
-    onCardAdded: async (cardName, scryfallCard) => {
-      const data = await api.cardPrice(cardName)
-      cardActions.setPrices(
-        cardName,
-        data.lowestPriceCard,
-        data.lowestPriceCardEur,
-        data.lowestPriceCardTix,
-        scryfallCard ? undefined : (data.representative ?? undefined),
-        data.printings.length > 0 ? data.printings : undefined,
-      )
-    },
-
-    moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'deck', currentSlug),
-    swapSources: createAdminSwapSourceProvider(lists),
   })
-
-  // Converted once per lists() change, so the array keeps its identity (and
-  // the filter menu's option memos stay warm) across re-renders.
-  const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
-
+  const source = createListSource(loadDeck, page.selection.slug)
   const ctrl = useDeckEditController({
     source,
-    selection,
-    host: page,
+    selection: page.selection,
+    host: (cardActions) => ({
+      ...page.host,
+      swapSources: page.swapSources(),
+      onCardAdded: deckCardPriceLoader(cardActions.setPrices),
+    }),
   })
+  const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (
     <DeckEditorBody
-      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
-      defaults={defaults}
+      defaults={page.defaults}
       search={adminSearch}
       useScryfallImgUrls={true}
       enableImport={true}
-      cardsCardKingdom={ckCards()}
-      onEditLabels={() => setLabelsOpen(true)}
-      onEditImage={() => setImageOpen(true)}
-      onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'deck', target)}
-      shareLists={shareLists()}
+      enableSellMode={page.sellOffered()}
+      shareLists={page.shareLists()}
+      cardsCardKingdom={source()?.cardsCardKingdom}
+      onEditLabels={dialogs.openLabels}
+      onEditImage={dialogs.openImage}
+      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'deck', target)}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
-        <>
-          <ListImageModal
-            open={imageOpen()}
-            onClose={() => setImageOpen(false)}
-            type="deck"
-            slug={ctrl.editor.slug()}
-            image={listImage()}
-            cards={imageCards()}
-            contentHash={ctrl.editor.contentHash()}
-            onSaved={(image, contentHash) => {
-              setListImage(image)
-              ctrl.editor.adoptMetadata({ contentHash }, false)
-            }}
-          />
-          <ListLabelsModal
-            open={labelsOpen()}
-            onClose={() => setLabelsOpen(false)}
-            type="deck"
-            slug={ctrl.editor.slug()}
-            labels={ctrl.editor.listLabels()}
-            contentHash={ctrl.editor.contentHash()}
-            onSaved={(labels, contentHash) =>
-              ctrl.editor.adoptMetadata({ contentHash, labels }, true)
-            }
-          />
-        </>
+        <EditorMetadataDialogs
+          listType="deck"
+          editor={ctrl.editor}
+          dialogs={dialogs}
+          image={source()?.image}
+          imageCards={source()?.imageCards ?? NO_IMAGE_CARDS}
+        />
       }
     />
   )

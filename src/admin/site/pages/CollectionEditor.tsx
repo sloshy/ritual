@@ -1,159 +1,86 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, useContext } from 'solid-js'
-import type { ListImageRef } from '../../../list/list-image'
 import type { CollectionCardEntry } from '../../../list/site-data'
-import { ListLabelsModal } from '../components/ListLabelsModal'
-import { ListImageModal } from '../components/ListImageModal'
-import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
+import { flatListImageCardOptions } from '../list-image-cards'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
-import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
-import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
 import { COLLECTION_EDITOR_KIND } from '../../../editor/collection-config'
 import { CollectionEditorBody } from '../../../site/editor/CollectionEditorBody'
 import { adminSearch } from '../editor-backend'
-import { createAdminCommit } from '../editor-commit'
 import { collectionEntriesAsSent } from '../move-card-data'
 import * as api from '../api'
-import { apiMessage } from '../../../api/result'
-import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
-import { createAdminSwapSourceProvider } from '../swap-sources'
-import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
-import { createArtFlush, openCardArt } from '../card-art'
-import { PromptHostContext } from '../../../ui/prompt-host'
-
-/** What the admin collection page shows beside the list, from the same load. */
-type AdminCollectionExtras = {
-  image: ListImageRef | undefined
-  imageCards: readonly ListImageCardOption[]
-  description: string | undefined
-}
+import { openCardArt } from '../card-art'
+import { EditorMetadataDialogs } from '../components/EditorMetadataDialogs'
+import {
+  adminLoadShared,
+  flatCardPriceLoader,
+  NO_IMAGE_CARDS,
+  type AdminLoadExtras,
+} from '../editor-load'
+import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
 
 /** A collection's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
-type AdminCollectionLoad = FlatLoad<CollectionCardEntry> & AdminCollectionExtras
+type AdminCollectionLoad = FlatLoad<CollectionCardEntry> &
+  AdminLoadExtras & {
+    /** The list's blurb. Read-only here: see the wanted list editor's load for why. */
+    description: string | undefined
+  }
+
+const loadCollection: ListLoader<AdminCollectionLoad> = async (slug, signal) => {
+  const r = await api.editorList('collection', slug, signal)
+  const entries = collectionEntriesAsSent(r.entries)
+  return {
+    ...adminLoadShared(slug, r),
+    data: entries,
+    sectionOrder: r.sectionOrder ?? [],
+    labels: r.labels,
+    cards: api.cardDataOf(r),
+    imageCards: flatListImageCardOptions(entries, r.cards),
+    description: r.description,
+  }
+}
 
 export function CollectionEditor(props: EditorSlugProps): JSX.Element {
-  const defaults = useEditorDefaults('collection', 'admin')
-  const lists = useAdminLists().lists
-  const pricing = usePricing()
-  const prompts = useContext(PromptHostContext)
-  const [labelsOpen, setLabelsOpen] = createSignal(false)
-  const [imageOpen, setImageOpen] = createSignal(false)
-
-  const loadCollection: ListLoader<AdminCollectionLoad> = async (slug, signal) => {
-    const r = await api.editorList('collection', slug, signal)
-    const entries = collectionEntriesAsSent(r.entries)
-    return {
-      slug,
-      data: entries,
-      contentHash: r.contentHash,
-      sectionOrder: r.sectionOrder ?? [],
-      categories: r.categories ?? null,
-      categoryWarnings: r.categoryWarnings ?? [],
-      labels: r.labels,
-      customArt: r.customArt,
-      cards: { cards: r.cards, printings: r.printings, symbolMap: r.symbolMap },
-      image: r.image,
-      imageCards: flatListImageCardOptions(entries, r.cards),
-      description: r.description,
-    }
-  }
-
-  const selection: PickedSelection = {
-    kind: 'pick',
+  const page = useAdminEditorPage('collection', {
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
-    lists: () =>
-      api.listsOfType('collection', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
-      }),
-  }
-  const source = createListSource(loadCollection, selection.slug)
-  // The list's cover image: reset by each load, and written by the Cover
-  // Image modal's save (front matter is not part of the card-change
-  // pipeline). Its default labels are the session's (`editor.listLabels`).
-  const [listImage, setListImage] = createSignal(() => source()?.image)
-  // The cover picker's rows come from the load body, so a card added in this
-  // session (whose `&N` exists only client-side until the next save) is never
-  // offered as a cover.
-  const imageCards = (): readonly ListImageCardOption[] => source()?.imageCards ?? []
-  // The list's blurb. Read-only here — see the wanted list editor for why.
-  const description = (): string | undefined => source()?.description
-
-  const page = (cardActions: EntryCardDataActions): EditorHostConfig<CollectionCardEntry[]> => ({
-    currency: pricing.view.currency,
-    commit: createAdminCommit('collection'),
-    flushArt: createArtFlush('collection'),
-    onCardAdded: async (cardName, scryfallCard) => {
-      const data = await api.cardPrice(cardName)
-      cardActions.setPrices(
-        cardName,
-        scryfallCard ? undefined : (data.representative ?? undefined),
-        data.printings.length > 0 ? data.printings : undefined,
-      )
-    },
-
-    moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'collection', currentSlug),
-    swapSources: createAdminSwapSourceProvider(lists),
   })
-
-  // Converted once per lists() change, so the array keeps its identity (and
-  // the filter menu's option memos stay warm) across re-renders.
-  const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
-
+  const source = createListSource(loadCollection, page.selection.slug)
   const ctrl = useFlatListEditController<CollectionCardEntry>({
     source,
-    selection,
-    host: page,
+    selection: page.selection,
     kind: COLLECTION_EDITOR_KIND,
+    host: (cardActions) => ({
+      ...page.host,
+      swapSources: page.swapSources(),
+      onCardAdded: flatCardPriceLoader(cardActions.setPrices),
+    }),
   })
-
-  const name = () => ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''
+  const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (
     <CollectionEditorBody
-      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
-      defaults={defaults}
+      defaults={page.defaults}
       search={adminSearch}
       useScryfallImgUrls={true}
-      name={name()}
-      description={description()}
       enableImport={true}
-      onEditLabels={() => setLabelsOpen(true)}
-      onEditImage={() => setImageOpen(true)}
-      onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'collection', target)}
-      shareLists={shareLists()}
+      enableSellMode={page.sellOffered()}
+      shareLists={page.shareLists()}
+      name={ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''}
+      description={source()?.description}
+      onEditLabels={dialogs.openLabels}
+      onEditImage={dialogs.openImage}
+      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'collection', target)}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
-        <>
-          <ListImageModal
-            open={imageOpen()}
-            onClose={() => setImageOpen(false)}
-            type="collection"
-            slug={ctrl.editor.slug()}
-            image={listImage()}
-            cards={imageCards()}
-            contentHash={ctrl.editor.contentHash()}
-            onSaved={(image, contentHash) => {
-              setListImage(image)
-              ctrl.editor.adoptMetadata({ contentHash }, false)
-            }}
-          />
-          <ListLabelsModal
-            open={labelsOpen()}
-            onClose={() => setLabelsOpen(false)}
-            type="collection"
-            slug={ctrl.editor.slug()}
-            labels={ctrl.editor.listLabels()}
-            contentHash={ctrl.editor.contentHash()}
-            onSaved={(labels, contentHash) =>
-              ctrl.editor.adoptMetadata({ contentHash, labels }, true)
-            }
-          />
-        </>
+        <EditorMetadataDialogs
+          listType="collection"
+          editor={ctrl.editor}
+          dialogs={dialogs}
+          image={source()?.image}
+          imageCards={source()?.imageCards ?? NO_IMAGE_CARDS}
+        />
       }
     />
   )

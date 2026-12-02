@@ -1,16 +1,18 @@
 import { test, expect } from '../helpers/test'
-import { type Page, type Route } from '@playwright/test'
+import { type Locator, type Page, type Route } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openListEditor, selectList } from '../helpers/editor-nav'
+import { openListEditor, selectList, selectListFromPage } from '../helpers/editor-nav'
 import {
   collectionLoadBody,
   contentHashOfNextSave,
   expectLockedWhileSaving,
+  mockTwoCollections,
+  type TwoCollections,
 } from '../helpers/admin-dialogs'
 import { failFirst } from '../helpers/fail-first'
 import { fulfillJson } from '../helpers/fulfill'
-import { holdRoute } from '../helpers/hold'
+import { holdRoute, type HeldRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -31,6 +33,13 @@ const RING: ScryfallCard = makeMockScryfallCard({
   set: 'c21',
   set_name: 'Commander 2021',
   collector_number: '263',
+})
+
+const BOLT: ScryfallCard = makeMockScryfallCard({
+  id: 'bolt-m10',
+  name: 'Lightning Bolt',
+  set: 'm10',
+  collector_number: '146',
 })
 
 async function openLabelCollection(page: Page): Promise<void> {
@@ -192,36 +201,48 @@ test.describe('Collection Editor — card labels', () => {
   })
 })
 
+/** Binder A holds Sol Ring; binder B holds Lightning Bolt with `keep` as its default. */
+const BINDERS: TwoCollections = {
+  a: { slug: 'binder-a', card: RING },
+  b: { slug: 'binder-b', card: BOLT },
+  bFrontMatter: { labels: ['keep'] },
+  aWritten: { labels: ['sale', 'trade'] },
+}
+
+/** A Labels save on binder A whose write is held: the dialog's panel and the hold. */
+type HeldLabelsSave = { modal: Locator; held: HeldRoute }
+
+/** Open binder A and save its Labels dialog with the write held. */
+async function saveLabelsOnBinderA(page: Page): Promise<HeldLabelsSave> {
+  await disableSearchDebounce(page)
+  await gotoAdminDashboard(page)
+  await mockTwoCollections(page, BINDERS)
+  const held = await holdRoute(page, '**/api/metadata/collection/binder-a', { method: 'PUT' })
+
+  await openListEditor(page, 'collection')
+  await selectList(page, 'collection', 'binder-a')
+  await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
+
+  await page.locator('.btn-labels').click()
+  const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
+  await modal.locator('label', { hasText: 'For sale + trade' }).click()
+  await modal.getByRole('button', { name: 'Save' }).click()
+  await held.arrived
+  return { modal, held }
+}
+
+/** Release A's held write and wait for its answer to reach the page. */
+async function answerBinderA(page: Page, held: HeldRoute): Promise<void> {
+  const answered = page.waitForResponse('**/api/metadata/collection/binder-a')
+  held.release()
+  await answered
+}
+
 test.describe('Collection Editor — a labels save that answers after Back', () => {
   test('is not adopted by the list Back returned to', async ({ page }) => {
     await disableSearchDebounce(page)
     await gotoAdminDashboard(page)
-    await fulfillJson(
-      page,
-      '**/api/collections',
-      {
-        collections: [
-          { slug: 'binder-a', name: 'Binder A' },
-          { slug: 'binder-b', name: 'Binder B' },
-        ],
-      },
-      { method: 'GET' },
-    )
-    await fulfillJson(
-      page,
-      '**/api/collection/binder-a',
-      collectionLoadBody('binder-a', 'hash-a', RING),
-    )
-    await fulfillJson(page, '**/api/collection/binder-b', {
-      ...(collectionLoadBody('binder-b', 'hash-b', RING) as Record<string, unknown>),
-      labels: ['keep'],
-    })
-    await fulfillJson(page, '**/api/metadata/collection/binder-a', {
-      success: true,
-      slug: 'binder-a',
-      frontMatter: { labels: ['sale', 'trade'] },
-      contentHash: 'hash-a2',
-    })
+    await mockTwoCollections(page, { ...BINDERS, b: { slug: 'binder-b', card: RING } })
     const held = await holdRoute(page, '**/api/metadata/collection/binder-a', { method: 'PUT' })
 
     await openListEditor(page, 'collection')
@@ -243,14 +264,62 @@ test.describe('Collection Editor — a labels save that answers after Back', () 
     await page.goBack()
     await expect(page.locator('#collection-select')).toHaveValue('binder-b')
     await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
-    const answered = page.waitForResponse('**/api/metadata/collection/binder-a')
-    held.release()
-    await answered
+    await answerBinderA(page, held)
 
     // B's session is B's: its next save carries B's hash, and its labels are B's.
     expect(await contentHashOfNextSave(page, 'collection', 'binder-b', 'Proxy')).toBe('hash-b')
     await page.locator('.btn-labels').click()
     await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+  })
+})
+
+test.describe('Collection Editor — a labels save that answers after another list was selected', () => {
+  test('is not adopted by it', async ({ page }) => {
+    const { modal, held } = await saveLabelsOnBinderA(page)
+
+    await selectListFromPage(page, 'collection', 'binder-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(modal).not.toBeVisible()
+
+    await answerBinderA(page, held)
+
+    // B's session is B's: its next save carries B's hash, and its labels are B's.
+    expect(await contentHashOfNextSave(page, 'collection', 'binder-b', 'Proxy')).toBe('hash-b')
+    await page.locator('.btn-labels').click()
+    await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+  })
+
+  test('neither touches nor closes a Labels dialog opened on it before the answer', async ({
+    page,
+  }) => {
+    const { modal, held } = await saveLabelsOnBinderA(page)
+
+    await selectListFromPage(page, 'collection', 'binder-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+    await expect(modal).not.toBeVisible()
+    await page.locator('.btn-labels').click()
+    await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+
+    await answerBinderA(page, held)
+    // Two frames for a close or an adoption the answer would make to land.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }),
+    )
+
+    // B's dialog is still open on B's own choice, and not busy.
+    const shell = page.locator('dialog.modal-shell', { has: modal })
+    await expect(shell).toHaveAttribute('open', '')
+    await expect(shell).not.toHaveClass(/is-closing/)
+    await expect(modal.getByRole('button', { name: 'Save' })).toBeEnabled()
+    await expect(modal.locator('label', { hasText: 'To keep' }).locator('input')).toBeChecked()
+
+    // Closed, B's next save carries B's own hash.
+    await modal.getByRole('button', { name: 'Cancel' }).click()
+    await expect(modal).not.toBeVisible()
+    expect(await contentHashOfNextSave(page, 'collection', 'binder-b', 'Proxy')).toBe('hash-b')
   })
 })
 

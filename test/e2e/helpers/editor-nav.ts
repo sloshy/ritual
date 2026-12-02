@@ -48,6 +48,29 @@ export async function selectList(page: Page, type: ListType, slug: string): Prom
 }
 
 /**
+ * Select another list from the page itself, without a remount: set the open
+ * editor's selector and dispatch its `change`. No user gesture reaches this
+ * state while a modal dialog is open (the selector sits under it, and a
+ * navigation to another list remounts the editor); it is what a selection that
+ * moves without a remount would do. Waits for the hash to name the list, and
+ * asserts the selector element was kept, so the page really stayed mounted.
+ */
+export async function selectListFromPage(page: Page, type: ListType, slug: string): Promise<void> {
+  const id = SELECTOR_ID[type]
+  await page.evaluate(
+    ({ selector, value }) => {
+      const select = document.querySelector<HTMLSelectElement>(selector)!
+      select.setAttribute('data-kept', '')
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    },
+    { selector: id, value: slug },
+  )
+  await expect.poll(() => hash(page)).toBe(`#/edit/${type}/${slug}`)
+  await expect(page.locator(`${id}[data-kept]`)).toHaveCount(1)
+}
+
+/**
  * Open the deck editor on a synthetic deck and wait for its card tiles.
  *
  * The generous tile timeout is the fragile part — the editor resolves every

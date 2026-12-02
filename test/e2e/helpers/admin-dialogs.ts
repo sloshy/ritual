@@ -6,7 +6,8 @@ import { fulfillJson } from './fulfill'
 /**
  * Shared steps for the admin editor's list-metadata and custom-art dialog specs
  * (`set-label`, `list-image`, `custom-art`): a one-card collection's load body,
- * the "one card edit, then save" step that reads back the content hash the
+ * two such collections for a metadata write that answers after another list
+ * was selected, the "one card edit, then save" step that reads back the content hash the
  * session sends, and the check that a dialog stays put while its save is out.
  */
 
@@ -37,6 +38,58 @@ export function collectionLoadBody(slug: string, contentHash: string, card: Scry
     totalCount: 1,
     warnings: [],
   }
+}
+
+/** One of the two collections {@link mockTwoCollections} serves. */
+export type MockedCollection = {
+  slug: string
+  /** The one card the collection holds, as `&1`. */
+  card: ScryfallCard
+}
+
+/** The two-collection setup of the metadata dialogs' "answer after another list" specs. */
+export type TwoCollections = {
+  /** Loaded with hash `hash-a`; its metadata write answers `hash-a2`. */
+  a: MockedCollection
+  /** Loaded with hash `hash-b`. */
+  b: MockedCollection
+  /** What B's load body carries beyond the one card (its default labels, its cover). */
+  bFrontMatter: Record<string, unknown>
+  /** The front matter A's metadata write answers with. */
+  aWritten: Record<string, unknown>
+}
+
+/**
+ * Mock the collection index with A and B, their load bodies and A's metadata
+ * write. A hold on A's metadata route goes after this (see `holdRoute`).
+ */
+export async function mockTwoCollections(page: Page, setup: TwoCollections): Promise<void> {
+  await fulfillJson(
+    page,
+    '**/api/collections',
+    {
+      collections: [
+        { slug: setup.a.slug, name: setup.a.slug },
+        { slug: setup.b.slug, name: setup.b.slug },
+      ],
+    },
+    { method: 'GET' },
+  )
+  await fulfillJson(
+    page,
+    `**/api/collection/${setup.a.slug}`,
+    collectionLoadBody(setup.a.slug, 'hash-a', setup.a.card),
+  )
+  await fulfillJson(page, `**/api/collection/${setup.b.slug}`, {
+    ...(collectionLoadBody(setup.b.slug, 'hash-b', setup.b.card) as Record<string, unknown>),
+    ...setup.bFrontMatter,
+  })
+  await fulfillJson(page, `**/api/metadata/collection/${setup.a.slug}`, {
+    success: true,
+    slug: setup.a.slug,
+    frontMatter: setup.aWritten,
+    contentHash: 'hash-a2',
+  })
 }
 
 /**

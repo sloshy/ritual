@@ -1,146 +1,98 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, useContext } from 'solid-js'
 import type { CardKingdomCards, WantedListCardEntry } from '../../../list/site-data'
-import type { ListImageRef } from '../../../list/list-image'
-import type { EditorHostConfig, PickedSelection } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
-import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
-import { useEditorDefaults } from '../../../editor/useEditorDefaults'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
 import { WANTED_EDITOR_KIND } from '../../../editor/wanted-config'
 import { WantedEditorBody } from '../../../site/editor/WantedEditorBody'
 import { adminSearch } from '../editor-backend'
-import { createAdminCommit } from '../editor-commit'
 import { wantedEntriesAsSent } from '../move-card-data'
 import * as api from '../api'
-import { apiMessage } from '../../../api/result'
-import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
-import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
-import { createArtFlush, openCardArt } from '../card-art'
-import { PromptHostContext } from '../../../ui/prompt-host'
-import { ListImageModal } from '../components/ListImageModal'
-import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
+import { openCardArt } from '../card-art'
+import { EditorMetadataDialogs } from '../components/EditorMetadataDialogs'
+import { flatListImageCardOptions } from '../list-image-cards'
+import {
+  adminLoadShared,
+  flatCardPriceLoader,
+  NO_IMAGE_CARDS,
+  type AdminLoadExtras,
+} from '../editor-load'
+import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
 
-/** What the admin wanted-list page shows beside the list, from the same load. */
-type AdminWantedExtras = {
-  image: ListImageRef | undefined
-  imageCards: readonly ListImageCardOption[]
-  description: string | undefined
-  cardsCardKingdom: CardKingdomCards | undefined
+/**
+ * A wanted list's load as the admin editor holds it: the editor's, plus what
+ * the page shows beside the list. Its cover and its description are the two
+ * front-matter keys a wanted list carries.
+ */
+type AdminWantedLoad = FlatLoad<WantedListCardEntry> &
+  AdminLoadExtras & {
+    /**
+     * The list's blurb. Read-only here: the description is written by
+     * `ritual metadata`, the API and the MCP tool, and the editor shows it so
+     * the page reads like the public one.
+     */
+    description: string | undefined
+    /**
+     * Card Kingdom's printing picks, held beside the card store, not in it:
+     * the picks are baked per load while the store is written as entries are
+     * added.
+     */
+    cardsCardKingdom: CardKingdomCards | undefined
+  }
+
+const loadWanted: ListLoader<AdminWantedLoad> = async (slug, signal) => {
+  const r = await api.editorList('wanted', slug, signal)
+  const entries = wantedEntriesAsSent(r.entries)
+  return {
+    ...adminLoadShared(slug, r),
+    data: entries,
+    sectionOrder: r.sectionOrder ?? [],
+    labels: undefined,
+    cards: api.cardDataOf(r),
+    imageCards: flatListImageCardOptions(entries, r.cards),
+    description: r.description,
+    cardsCardKingdom: r.cardsCardKingdom,
+  }
 }
 
-/** A wanted list's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
-type AdminWantedLoad = FlatLoad<WantedListCardEntry> & AdminWantedExtras
-
 export function WantedListEditor(props: EditorSlugProps): JSX.Element {
-  const defaults = useEditorDefaults('wanted', 'admin')
-  const lists = useAdminLists().lists
-  const pricing = usePricing()
-  const prompts = useContext(PromptHostContext)
-  const [imageOpen, setImageOpen] = createSignal(false)
-
-  const loadWanted: ListLoader<AdminWantedLoad> = async (slug, signal) => {
-    const r = await api.editorList('wanted', slug, signal)
-    const entries = wantedEntriesAsSent(r.entries)
-    return {
-      slug,
-      data: entries,
-      contentHash: r.contentHash,
-      sectionOrder: r.sectionOrder ?? [],
-      categories: r.categories ?? null,
-      categoryWarnings: r.categoryWarnings ?? [],
-      labels: undefined,
-      customArt: r.customArt,
-      cards: { cards: r.cards, printings: r.printings, symbolMap: r.symbolMap },
-      image: r.image,
-      imageCards: flatListImageCardOptions(entries, r.cards),
-      description: r.description,
-      cardsCardKingdom: r.cardsCardKingdom,
-    }
-  }
-
-  const selection: PickedSelection = {
-    kind: 'pick',
+  const page = useAdminEditorPage('wanted', {
     slug: () => props.slug,
     select: (next) => props.onSelectSlug(next),
-    lists: () =>
-      api.listsOfType('wanted', {
-        fallback: apiMessage('ui.editor.loadListFailed', { listType: 'wanted' }),
-      }),
-  }
-  const source = createListSource(loadWanted, selection.slug)
-  // The list's cover image — one of the two front-matter keys a wanted list
-  // carries (the other is its description, below): reset by each load, and
-  // written by the Cover Image modal's save. The picker's rows come from the
-  // load body, so a card added in this session (whose `&N` exists only
-  // client-side until the next save) is never offered.
-  const [listImage, setListImage] = createSignal(() => source()?.image)
-  const imageCards = (): readonly ListImageCardOption[] => source()?.imageCards ?? []
-  // The list's blurb. Read-only here: the description is written by
-  // `ritual metadata`, the API and the MCP tool, and the editor shows it so
-  // the page reads like the public one.
-  const description = (): string | undefined => source()?.description
-  // Held beside the card store, not in it: the picks are baked per load while
-  // the store is written as entries are added.
-  const ckCards = (): CardKingdomCards | undefined => source()?.cardsCardKingdom
-
-  const page = (cardActions: EntryCardDataActions): EditorHostConfig<WantedListCardEntry[]> => ({
-    currency: pricing.view.currency,
-    commit: createAdminCommit('wanted'),
-    flushArt: createArtFlush('wanted'),
-    onCardAdded: async (cardName, scryfallCard) => {
-      const data = await api.cardPrice(cardName)
-      cardActions.setPrices(
-        cardName,
-        scryfallCard ? undefined : (data.representative ?? undefined),
-        data.printings.length > 0 ? data.printings : undefined,
-      )
-    },
-
-    moveTargets: (currentSlug) => moveTargetsExcluding(lists(), 'wanted', currentSlug),
   })
-
-  // Converted once per lists() change, so the array keeps its identity (and
-  // the filter menu's option memos stay warm) across re-renders.
-  const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
-
+  const source = createListSource(loadWanted, page.selection.slug)
   const ctrl = useFlatListEditController<WantedListCardEntry>({
     source,
-    selection,
-    host: page,
+    selection: page.selection,
     kind: WANTED_EDITOR_KIND,
+    host: (cardActions) => ({
+      ...page.host,
+      onCardAdded: flatCardPriceLoader(cardActions.setPrices),
+    }),
   })
-
-  const name = () => ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''
+  const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (
     <WantedEditorBody
-      enableSellMode={pricing.sell.offered()}
       ctrl={ctrl}
-      defaults={defaults}
+      defaults={page.defaults}
       search={adminSearch}
       useScryfallImgUrls={true}
-      name={name()}
-      description={description()}
       enableImport={true}
-      onSetCustomArt={(target) => openCardArt(prompts, ctrl.editor, 'wanted', target)}
-      cardsCardKingdom={ckCards()}
-      shareLists={shareLists()}
-      onEditImage={() => setImageOpen(true)}
+      enableSellMode={page.sellOffered()}
+      shareLists={page.shareLists()}
+      name={ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''}
+      description={source()?.description}
+      cardsCardKingdom={source()?.cardsCardKingdom}
+      onEditImage={dialogs.openImage}
+      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'wanted', target)}
       overlays={
-        <ListImageModal
-          open={imageOpen()}
-          onClose={() => setImageOpen(false)}
-          type="wanted"
-          slug={ctrl.editor.slug()}
-          image={listImage()}
-          cards={imageCards()}
-          contentHash={ctrl.editor.contentHash()}
-          onSaved={(image, contentHash) => {
-            setListImage(image)
-            ctrl.editor.adoptMetadata({ contentHash }, false)
-          }}
+        <EditorMetadataDialogs
+          listType="wanted"
+          editor={ctrl.editor}
+          dialogs={dialogs}
+          image={source()?.image}
+          imageCards={source()?.imageCards ?? NO_IMAGE_CARDS}
         />
       }
     />

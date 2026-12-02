@@ -1,12 +1,10 @@
 import type { JSX } from '@solidjs/web'
 import { type Accessor, Show, createMemo, createSignal, useContext } from 'solid-js'
-import type { SellModeProps } from '../../list-view/sell-mode'
 import type { CardKingdomCards } from '../../list/site-data'
 import type { DeckData } from '../../list/deck'
 import type { Card } from '../../card/card'
 import { DeckPage } from '../DeckPage'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
-import type { NamedListRef } from '../../list-view/combined-list'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
 import type { DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
@@ -24,8 +22,6 @@ import type { CardTag } from '../../card/card-tags'
 import { useEditor } from '../../editor/useEditor'
 import { sharedBulkEdit } from '../../editor/shared-bulk-edit'
 import type { EditorControllerParams, Transact, UseEditorResult } from '../../editor/editor-config'
-import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
-import type { SearchProvider } from '../../editor/search-provider'
 import {
   useDeckCardData,
   type DeckCardData,
@@ -54,7 +50,8 @@ import { moveCardsToSection, setLanguageOn } from '../../editor/edit-gestures'
 import { sectionOrderOf, type ListLoad } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../../card/card-printing'
-import { EditorShell, type EditorShellProps } from '../../editor/components/EditorShell'
+import { EditorShell } from '../../editor/components/EditorShell'
+import type { EditorBodyCommonProps } from './editor-body-props'
 import { createSwapController, type SwapController } from '../../editor/swap-controller'
 import { DECK_SWAP_OP_DEPS, deckSwapTargets } from '../../editor/swap-targets'
 import { withDeckArt } from '../../editor/card-art-view'
@@ -351,47 +348,25 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
   }
 }
 
-type DeckEditorBodyProps = SellModeProps &
-  Pick<EditorShellProps<DeckData, Card>, 'overlays'> & {
-    ctrl: DeckEditController
-    defaults: UseEditorDefaultsResult
-    search: SearchProvider
-    useScryfallImgUrls: boolean
-    /** Hide the action bar's Save button (public editor exports via its banner). */
-    showSave?: boolean
-    /** Hide the action bar's Discard button (public editor discards via its banner). */
-    showDiscard?: boolean
-    /** Enable the admin-only import-changes button + dialog. */
-    enableImport?: boolean
-    /** Forwarded to the page: the public editor keeps the centered container width. */
-    fullWidth?: boolean
-    /** Forwarded to the page: show the public "Update Prices" toolbar button + staleness. */
-    enablePriceRefresh?: boolean
-    /** Forwarded to the page: offer "Add to Trade" in the multi-select menu (public site only). */
-    enableTrade?: boolean
-    /**
-     * Card Kingdom's baked printing picks for this list, forwarded to the page so
-     * the editing view swaps printings on a source switch exactly as the read
-     * view does. Static for the session — a card added while editing simply has
-     * no CK pick and falls back to its Scryfall one.
-     *
-     * Only the *representative* map is threaded. The page's "Lowest Price" toggle
-     * is disabled while editing (editing acts on the printing each entry actually
-     * names), so its map — CK's or Scryfall's — has no reader on this path; the
-     * read views get theirs from the detail payload directly.
-     */
-    cardsCardKingdom?: CardKingdomCards
-    /** Open the list-default label editor (admin editor only — needs the authed metadata route). */
-    onEditLabels?: () => void
-    /** Open the cover-image editor (admin editor only — needs the authed metadata route). */
-    onEditImage?: () => void
-    /** Open the custom-art dialog for a card (admin editor only — needs the authed art route). */
-    onSetCustomArt?: (target: CardContextInfo) => void
-    /** Every list, for the toolbar's share filters (the page drops itself). */
-    shareLists?: readonly NamedListRef[]
-    /** Offer the whole-list swap from the action bar (admin editor; the public one uses its edit row). */
-    onSwapPrintings?: () => void
-  }
+type DeckEditorBodyProps = EditorBodyCommonProps & {
+  ctrl: DeckEditController
+  /**
+   * Card Kingdom's baked printing picks for this list, forwarded to the page so
+   * the editing view swaps printings on a source switch exactly as the read
+   * view does. Static for the session — a card added while editing simply has
+   * no CK pick and falls back to its Scryfall one.
+   *
+   * Only the *representative* map is threaded. The page's "Lowest Price" toggle
+   * is disabled while editing (editing acts on the printing each entry actually
+   * names), so its map — CK's or Scryfall's — has no reader on this path; the
+   * read views get theirs from the detail payload directly.
+   */
+  cardsCardKingdom?: CardKingdomCards
+  /** Open the list-default label editor (admin editor only — needs the authed metadata route). */
+  onEditLabels?: () => void
+  /** Offer the whole-list swap from the action bar (admin editor; the public one uses its edit row). */
+  onSwapPrintings?: () => void
+}
 
 /**
  * The editor chrome shared by both deck editors: the {@link EditorShell} (selector,

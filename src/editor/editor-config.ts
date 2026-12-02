@@ -27,7 +27,6 @@ import type {
   EditorModelOps,
   EditorState,
   LoadMarker,
-  MetadataAdoption,
   RememberedSession,
   TransactBinding,
 } from './editor-model'
@@ -321,13 +320,6 @@ export type UseEditorResult<TData, TCardEntry> = {
   contentHash: Accessor<string>
   /** The list's default labels, as the session holds them (the load's, or the Labels modal's). */
   listLabels: Accessor<readonly CardLabel[] | undefined>
-  /**
-   * Adopt what an out-of-band write to the same file returned (the Labels or
-   * Cover Image modal): its content hash, so the next card save does not 409
-   * against a change this editor itself made, and with `setsLabels` the list's
-   * new default labels.
-   */
-  adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) => void
   /** The currency price displays use (the config's accessor). */
   currency: Accessor<PriceCurrency>
   /**

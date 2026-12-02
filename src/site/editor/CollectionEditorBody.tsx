@@ -12,7 +12,7 @@ import {
   type FlatBulkEdit,
   type FlatListEditorShellProps,
 } from '../../editor/flat-list-controller'
-import type { FlatEditorBodyCommonProps } from './flat-editor-props'
+import type { FlatEditorBodyCommonProps } from './editor-body-props'
 
 /**
  * The flat bodies' common props with the collection-only affordances, `Pick`ed

@@ -1,12 +1,11 @@
 /**
- * The props the collection and wanted-list editor bodies share. Each body
- * renders the flat-list editor shell itself, spreading its own props.
+ * The props the three editor bodies share (deck, collection, wanted list),
+ * and the ones the two flat bodies add. Each body renders its editor shell
+ * itself.
  */
 
-import type {
-  FlatListController,
-  FlatListEditorShellProps,
-} from '../../editor/flat-list-controller'
+import type { EditorShellProps } from '../../editor/components/EditorShell'
+import type { FlatListController } from '../../editor/flat-list-controller'
 import type { FlatEntry } from '../../editor/flat-entry'
 import type { SearchProvider } from '../../editor/search-provider'
 import type { UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
@@ -15,21 +14,19 @@ import type { NamedListRef } from '../../list-view/combined-list'
 import type { SellModeProps } from '../../list-view/sell-mode'
 
 /**
- * The props the collection and wanted-list editor bodies take identically, each
- * forwarded to the flat-list editor shell or to the page underneath.
+ * The props every editor body takes identically, each forwarded to the editor
+ * shell or to the page underneath.
  */
-export type FlatEditorBodyCommonProps<E extends FlatEntry> = SellModeProps &
-  Pick<FlatListEditorShellProps<E>, 'overlays'> & {
-    ctrl: FlatListController<E>
+export type EditorBodyCommonProps = SellModeProps &
+  Pick<EditorShellProps<unknown, unknown>, 'overlays'> & {
     defaults: UseEditorDefaultsResult
     search: SearchProvider
     useScryfallImgUrls: boolean
-    /** Display name for the list page header. */
-    name: string
-    /** Forwarded to the page: the list's front-matter blurb. */
-    description?: string
+    /** Hide the action bar's Save button (the public editor exports instead). */
     showSave?: boolean
+    /** Hide the action bar's Discard button (the public editor discards from its edit row). */
     showDiscard?: boolean
+    /** Enable the admin-only import-changes button + dialog. */
     enableImport?: boolean
     /** Forwarded to the page: the public editor keeps the centered container width. */
     fullWidth?: boolean
@@ -44,3 +41,12 @@ export type FlatEditorBodyCommonProps<E extends FlatEntry> = SellModeProps &
     /** Every list, for the toolbar's share filters (the page drops itself). */
     shareLists?: readonly NamedListRef[]
   }
+
+/** The props the collection and wanted-list editor bodies take identically. */
+export type FlatEditorBodyCommonProps<E extends FlatEntry> = EditorBodyCommonProps & {
+  ctrl: FlatListController<E>
+  /** Display name for the list page header. */
+  name: string
+  /** Forwarded to the page: the list's front-matter blurb. */
+  description?: string
+}

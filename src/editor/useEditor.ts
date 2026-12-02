@@ -62,7 +62,6 @@ import {
   type EditorState,
   type ListLoad,
   type LoadMarker,
-  type MetadataAdoption,
   type RememberedSession,
   type ResumeOutcome,
   type Step,
@@ -1177,8 +1176,6 @@ export function useEditor<TData, TCardEntry = unknown>(
     data,
     contentHash,
     listLabels,
-    adoptMetadata: (adoption: MetadataAdoption, setsLabels: boolean) =>
-      void transact((tx) => tx.adoptMetadata(adoption, setsLabels)),
     currency,
     shown,
     hasContent,

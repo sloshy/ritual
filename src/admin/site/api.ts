@@ -558,7 +558,7 @@ export function cardIndex(): Promise<CardIndexResponse> {
 }
 
 /** The display data a full load body carries. */
-function cardDataOf(body: MoveCardData): MoveCardData {
+export function cardDataOf(body: MoveCardData): MoveCardData {
   return { cards: body.cards, printings: body.printings, symbolMap: body.symbolMap }
 }
 

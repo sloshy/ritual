@@ -1,7 +1,12 @@
 import { test, expect } from '../helpers/test'
-import type { Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { hash, openListEditor, selectList, SELECTOR_ID } from '../helpers/editor-nav'
+import {
+  hash,
+  openListEditor,
+  selectList,
+  selectListFromPage,
+  SELECTOR_ID,
+} from '../helpers/editor-nav'
 import { mockDeckEditorLoad, mockDeckIndex } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { SYNTHETIC_COLLECTION_SLUG } from '../helpers/synthetic-workspace'
@@ -109,27 +114,13 @@ test.describe('Edit Lists page — another list selected', () => {
     await expect(page.locator('.card-item', { hasText: 'Sol Ring' })).toBeVisible()
   })
 
-  /**
-   * Select deck B from the page itself. A user cannot reach the selector under
-   * a modal dialog; this is what a route that changes the selection without a
-   * remount does. Returns once B's tiles show.
-   */
-  async function selectDeckBFromThePage(page: Page): Promise<void> {
-    await page.evaluate((id) => {
-      const select = document.querySelector<HTMLSelectElement>(id)!
-      select.value = 'deck-b'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    }, SELECTOR_ID.deck)
-    await expect.poll(() => hash(page)).toBe('#/edit/deck/deck-b')
-    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
-  }
-
   test('a dialog open on one list is closed when another list is selected', async ({ page }) => {
     await page.locator('.btn-add').click()
     const search = page.locator('.search-modal input[type="text"]')
     await expect(search).toBeVisible()
 
-    await selectDeckBFromThePage(page)
+    await selectListFromPage(page, 'deck', 'deck-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
     await expect(search).toBeHidden()
   })
 
@@ -138,7 +129,8 @@ test.describe('Edit Lists page — another list selected', () => {
     const shortcuts = page.locator('.shortcuts-dialog')
     await expect(shortcuts).toBeVisible()
 
-    await selectDeckBFromThePage(page)
+    await selectListFromPage(page, 'deck', 'deck-b')
+    await expect(page.locator('.card-item', { hasText: 'Lightning Bolt' })).toBeVisible()
     await expect(shortcuts).toBeHidden()
   })
 })

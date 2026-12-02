@@ -5,7 +5,7 @@ import type { WantedBulkEditBundle } from '../../list-view/selection-edit-action
 import { WantedListPage } from '../WantedListPage'
 import { withEntryArt } from '../../editor/card-art-view'
 import { FlatListEditorShell } from '../../editor/flat-list-controller'
-import type { FlatEditorBodyCommonProps } from './flat-editor-props'
+import type { FlatEditorBodyCommonProps } from './editor-body-props'
 
 type WantedEditorBodyProps = FlatEditorBodyCommonProps<WantedListCardEntry> & {
   /**
