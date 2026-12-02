@@ -17,7 +17,7 @@ import { renderSyncMessage, type SyncMessage } from '../sync/message'
  * response's sentence is held as the `message` triple it carried — English plus
  * its key and (possibly nested) params — and rendered by `renderSyncMessage`,
  * which words it in the reader's language and falls back to the English for a
- * key this bundle does not know (`saveEditorChanges`).
+ * key this bundle does not know (`createAdminCommit` in `src/admin/site/editor-commit.ts`).
  */
 export type EditorStatusMessage =
   | ({ kind: 'key' } & MessageRef)

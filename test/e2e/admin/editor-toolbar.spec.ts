@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
@@ -43,7 +44,10 @@ test.describe('Admin Editor — pinned toolbar layout', () => {
 
     await fulfillJson(page, '**/api/deck/test-big-deck', {
       success: true,
+      view: 'full',
       slug: 'test-big-deck',
+      totalCount: CARDS.length,
+      warnings: [],
       deck: {
         name: 'Big Deck',
         sections: [
@@ -54,6 +58,7 @@ test.describe('Admin Editor — pinned toolbar layout', () => {
               name: c.name,
               set: c.set,
               collectorNumber: c.collector_number,
+              effectiveLabels: [],
             })),
           },
         ],
@@ -65,7 +70,8 @@ test.describe('Admin Editor — pinned toolbar layout', () => {
       lowestPriceCardsTix: {},
       symbolMap: {},
       frontMatter: {},
-    })
+      contentHash: 'test-big-deck-hash',
+    } satisfies DeckFullLoadResult)
   })
 
   test('pinned filter toolbar stays within the editor area and never covers the sidebar', async ({

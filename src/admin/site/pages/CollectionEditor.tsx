@@ -1,9 +1,5 @@
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, useContext } from 'solid-js'
-import type { CardCategoriesJson } from '../../../list/card-categories-record'
-import type { ScryfallCard } from '../../../scryfall/types'
-import type { CardLabel } from '../../../card/card-labels'
-import type { CardArtRecord } from '../../../list/card-art'
 import type { ListImageRef } from '../../../list/list-image'
 import type { CollectionCardEntry } from '../../../list/site-data'
 import { ListLabelsModal } from '../components/ListLabelsModal'
@@ -13,7 +9,6 @@ import type { EditorSelection, ListPageConfig } from '../../../editor/editor-con
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { createApiCommit } from '../../../editor/commit'
 import { applyChangeToCollection } from '../../../changes/collection-changes'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
 import {
@@ -22,7 +17,9 @@ import {
   collectionPrintingOf,
 } from '../../../editor/collection-config'
 import { CollectionEditorBody } from '../../../site/editor/CollectionEditorBody'
-import { adminSearch, fetchCardPrice } from '../editor-backend'
+import { adminSearch } from '../editor-backend'
+import { createAdminCommit } from '../editor-commit'
+import { collectionEntriesAsSent } from '../move-card-data'
 import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
@@ -31,25 +28,6 @@ import { usePricing } from '../../../list-view/pricing'
 import type { EditorSlugProps } from './ListEditor'
 import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
-
-type CollectionDataResponse = {
-  success: boolean
-  entries: CollectionCardEntry[]
-  sectionOrder?: string[]
-  description?: string
-  labels?: CardLabel[]
-  image?: ListImageRef
-  customArt?: CardArtRecord
-  cards: Record<string, ScryfallCard | null>
-  printings: Record<string, ScryfallCard[]>
-  symbolMap: Record<string, string>
-  slug: string
-  /** The list's categories sidecar, as the load route sends it (phase 3). */
-  categories?: CardCategoriesJson
-  /** Sidecar trouble the load route reported; absent when clean. */
-  categoryWarnings?: string[]
-  contentHash: string
-}
 
 /** What the admin collection page shows beside the list, from the same load. */
 type AdminCollectionExtras = {
@@ -70,10 +48,11 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
   const [imageOpen, setImageOpen] = createSignal(false)
 
   const loadCollection: ListLoader<AdminCollectionLoad> = async (slug, signal) => {
-    const r = await api.editorList<CollectionDataResponse>('collection', slug, signal)
+    const r = await api.editorList('collection', slug, signal)
+    const entries = collectionEntriesAsSent(r.entries)
     return {
       slug,
-      data: r.entries,
+      data: entries,
       contentHash: r.contentHash,
       sectionOrder: r.sectionOrder ?? [],
       categories: r.categories ?? null,
@@ -82,7 +61,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       customArt: r.customArt,
       cards: { cards: r.cards, printings: r.printings, symbolMap: r.symbolMap },
       image: r.image,
-      imageCards: flatListImageCardOptions(r.entries, r.cards),
+      imageCards: flatListImageCardOptions(entries, r.cards),
       description: r.description,
     }
   }
@@ -109,13 +88,12 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       api.listsOfType('collection', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'collection' }),
       }),
-    commit: createApiCommit('collection'),
+    commit: createAdminCommit('collection'),
     listType: 'collection',
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('collection'),
     onCardAdded: async (cardName, scryfallCard) => {
-      const data = await fetchCardPrice(cardName)
-      if (!data) return
+      const data = await api.cardPrice(cardName)
       cardActions.setPrices(
         cardName,
         scryfallCard ? undefined : (data.representative ?? undefined),

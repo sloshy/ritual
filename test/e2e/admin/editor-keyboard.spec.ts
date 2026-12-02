@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
 import { type Page } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import type { SearchDebounceOverride } from '../../../src/config/search-debounce'
@@ -66,13 +67,24 @@ async function openDeckEditor(
 
   await fulfillJson(page, '**/api/deck/keyboard-deck', {
     success: true,
+    view: 'full',
     slug: 'keyboard-deck',
+    totalCount: 1,
+    warnings: [],
     deck: {
       name: 'Keyboard Deck',
       sections: [
         {
           name: 'Main',
-          cards: [{ quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' }],
+          cards: [
+            {
+              quantity: 1,
+              name: 'Lightning Bolt',
+              set: 'lea',
+              collectorNumber: '161',
+              effectiveLabels: [],
+            },
+          ],
         },
       ],
     },
@@ -83,7 +95,8 @@ async function openDeckEditor(
     lowestPriceCardsTix: {},
     symbolMap: {},
     frontMatter: {},
-  })
+    contentHash: 'keyboard-deck-hash',
+  } satisfies DeckFullLoadResult)
 
   await fulfillJson(page, '**/api/deck/keyboard-deck/save', (route) => {
     const body = JSON.parse(route.request().postData() ?? '{}') as {

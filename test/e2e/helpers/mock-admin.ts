@@ -230,6 +230,8 @@ export async function mockDeckEditorLoad(page: Page, deck: MockEditorDeck): Prom
     lowestPriceCardsTix: {},
     symbolMap: {},
     frontMatter: {},
+    // A whole list's load always carries its hash; a deck that names its own keeps it.
+    contentHash: `${slug}-hash`,
     ...deck.extra,
   }
   await fulfillJson(page, `**/api/deck/${slug}`, body)

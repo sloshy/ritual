@@ -373,6 +373,22 @@ describe('listDetail', () => {
   })
 })
 
+describe('listBody', () => {
+  test('asks by the encoded slug and resolves a body without a content hash; a refusal rejects', async () => {
+    const body = { success: true, entries: [], cards: {} }
+    const served = serveJson(body)
+
+    const loaded: unknown = await api.listBody('wanted', 'wish list')
+    expect(loaded).toEqual(body)
+    expect(served.sent.map((request) => request.url)).toEqual(['/api/wanted/wish%20list'])
+
+    served.restore()
+    serveJson({}, 500)
+    const failure = await apiRejection(api.listBody('deck', 'gone'))
+    expect(failure.status).toBe(500)
+  })
+})
+
 describe('syncRunNeedsLogin', () => {
   /** A refused run as the transport throws it, carrying `body`. */
   function refusal(body: unknown): AdminApiError {

@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
@@ -51,13 +52,24 @@ test.describe('Admin Editor — Add Card Defaults', () => {
 
     await fulfillJson(page, '**/api/deck/test-defaults-deck', {
       success: true,
+      view: 'full',
       slug: 'test-defaults-deck',
+      totalCount: 1,
+      warnings: [],
       deck: {
         name: 'Defaults Deck',
         sections: [
           {
             name: 'Main',
-            cards: [{ quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' }],
+            cards: [
+              {
+                quantity: 1,
+                name: 'Lightning Bolt',
+                set: 'lea',
+                collectorNumber: '161',
+                effectiveLabels: [],
+              },
+            ],
           },
         ],
       },
@@ -68,7 +80,8 @@ test.describe('Admin Editor — Add Card Defaults', () => {
       lowestPriceCardsTix: {},
       symbolMap: {},
       frontMatter: {},
-    })
+      contentHash: 'test-defaults-deck-hash',
+    } satisfies DeckFullLoadResult)
 
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
 

@@ -72,7 +72,7 @@ export function mergeCardData(primary: MoveCardData, fallback: MoveCardData): Mo
  * by position; price 0 until the page prices it), each keeping its categories.
  */
 export function collectionEntriesOf(
-  entries: readonly WithCardCategories<CollectionEntry>[],
+  entries: WithCardCategories<CollectionEntry>[],
 ): CollectionCardEntry[] {
   return toCollectionCardEntries(entries).map((entry, index) =>
     withCategoriesOf(entry, entries[index]),
@@ -85,7 +85,7 @@ export function collectionEntriesOf(
  * until the page prices it), each keeping its categories.
  */
 export function wantedEntriesOf(
-  entries: readonly WithCardCategories<ParsedWantedEntry>[],
+  entries: WithCardCategories<ParsedWantedEntry>[],
 ): WantedListCardEntry[] {
   return toWantedCardEntries([...entries]).map((entry, index) =>
     withCategoriesOf(entry, entries[index]),
@@ -98,4 +98,29 @@ function withCategoriesOf<T extends object>(
   wire: WithCardCategories<object> | undefined,
 ): T & WithCardCategories<object> {
   return wire?.categories === undefined ? entry : { ...entry, categories: wire.categories }
+}
+
+/**
+ * A flat load body's entries as the admin flat editors hold them: as sent,
+ * without the change engine's mapping. Bug-list candidate 77: the wire entry
+ * lacks the site entry's `price` and `fileOrder` (and its resolved finish,
+ * condition and language), so the two types do not overlap and only the two
+ * typed wrappers below may call this.
+ */
+function entriesAsSent<E>(entries: readonly object[]): E[] {
+  return entries as E[]
+}
+
+/** A collection load body's entries as sent ({@link entriesAsSent}), not through {@link collectionEntriesOf}. */
+export function collectionEntriesAsSent(
+  entries: readonly WithCardCategories<CollectionEntry>[],
+): CollectionCardEntry[] {
+  return entriesAsSent(entries)
+}
+
+/** A wanted list load body's entries as sent ({@link entriesAsSent}), not through {@link wantedEntriesOf}. */
+export function wantedEntriesAsSent(
+  entries: readonly WithCardCategories<ParsedWantedEntry>[],
+): WantedListCardEntry[] {
+  return entriesAsSent(entries)
 }

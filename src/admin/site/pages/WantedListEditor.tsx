@@ -1,15 +1,11 @@
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, useContext } from 'solid-js'
-import type { CardCategoriesJson } from '../../../list/card-categories-record'
-import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardKingdomCards, WantedListCardEntry } from '../../../list/site-data'
-import type { CardArtRecord } from '../../../list/card-art'
 import type { ListImageRef } from '../../../list/list-image'
 import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { EntryCardDataActions } from '../../../editor/useEntryCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { createApiCommit } from '../../../editor/commit'
 import { applyChangeToWantedList } from '../../../changes/wanted-changes'
 import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-list-controller'
 import {
@@ -18,7 +14,9 @@ import {
   wantedPrintingOf,
 } from '../../../editor/wanted-config'
 import { WantedEditorBody } from '../../../site/editor/WantedEditorBody'
-import { adminSearch, fetchCardPrice } from '../editor-backend'
+import { adminSearch } from '../editor-backend'
+import { createAdminCommit } from '../editor-commit'
+import { wantedEntriesAsSent } from '../move-card-data'
 import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
@@ -28,25 +26,6 @@ import { createArtFlush, openCardArt } from '../card-art'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListImageModal } from '../components/ListImageModal'
 import { flatListImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-
-type WantedListDataResponse = {
-  success: boolean
-  entries: WantedListCardEntry[]
-  sectionOrder?: string[]
-  description?: string
-  image?: ListImageRef
-  customArt?: CardArtRecord
-  cards: Record<string, ScryfallCard | null>
-  cardsCardKingdom?: CardKingdomCards
-  printings: Record<string, ScryfallCard[]>
-  symbolMap: Record<string, string>
-  slug: string
-  /** The list's categories sidecar, as the load route sends it (phase 3). */
-  categories?: CardCategoriesJson
-  /** Sidecar trouble the load route reported; absent when clean. */
-  categoryWarnings?: string[]
-  contentHash: string
-}
 
 /** What the admin wanted-list page shows beside the list, from the same load. */
 type AdminWantedExtras = {
@@ -67,10 +46,11 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
   const [imageOpen, setImageOpen] = createSignal(false)
 
   const loadWanted: ListLoader<AdminWantedLoad> = async (slug, signal) => {
-    const r = await api.editorList<WantedListDataResponse>('wanted', slug, signal)
+    const r = await api.editorList('wanted', slug, signal)
+    const entries = wantedEntriesAsSent(r.entries)
     return {
       slug,
-      data: r.entries,
+      data: entries,
       contentHash: r.contentHash,
       sectionOrder: r.sectionOrder ?? [],
       categories: r.categories ?? null,
@@ -79,7 +59,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       customArt: r.customArt,
       cards: { cards: r.cards, printings: r.printings, symbolMap: r.symbolMap },
       image: r.image,
-      imageCards: flatListImageCardOptions(r.entries, r.cards),
+      imageCards: flatListImageCardOptions(entries, r.cards),
       description: r.description,
       cardsCardKingdom: r.cardsCardKingdom,
     }
@@ -111,13 +91,12 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       api.listsOfType('wanted', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'wanted' }),
       }),
-    commit: createApiCommit('wanted'),
+    commit: createAdminCommit('wanted'),
     listType: 'wanted',
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('wanted'),
     onCardAdded: async (cardName, scryfallCard) => {
-      const data = await fetchCardPrice(cardName)
-      if (!data) return
+      const data = await api.cardPrice(cardName)
       cardActions.setPrices(
         cardName,
         scryfallCard ? undefined : (data.representative ?? undefined),

@@ -11,7 +11,7 @@
  * flush writes it once the save reports which id the line got.
  */
 
-import type { ApiActionMessage } from '../../api/result'
+import { apiMessage, type ApiActionMessage } from '../../api/result'
 import type { CardContextInfo } from '../../list-view/card-context'
 import type { ListType } from '../../list/list-type'
 import type { CardArtRef } from '../../list/card-art'
@@ -22,7 +22,8 @@ import type { PendingArt } from '../../editor/pending-art'
 import type { PromptHost } from '../../ui/prompt-host'
 import { nestSync, syncMessage, type SyncText } from '../../sync/message'
 import { CARD_ART_PROMPT } from './card-art-prompt'
-import { putCardArt } from './editor-backend'
+import * as api from './api'
+import { AdminApiError, errorText } from './api-client'
 import { statusMessage } from '../../editor/editor-status'
 
 /** The line the dialog was opened for, read from the session when it opened. */
@@ -161,6 +162,16 @@ export function openCardArt<TData, TCardEntry>(
 }
 
 /**
+ * Why one art write failed: the request's own text when no answer arrived, the
+ * route's refusal (or `saveCardArt`'s fallback) when one did.
+ */
+function artWriteReason(error: unknown): ApiActionMessage {
+  return error instanceof AdminApiError && error.status !== 0
+    ? error.syncMessage
+    : apiMessage('admin.art.requestFailed', { reason: errorText(error) })
+}
+
+/**
  * The admin's art flush (`EditorConfig.flushArt`): every write is attempted
  * in turn, and the first failure is worded for the editor's banner. Writes
  * nothing of its own; never rejects.
@@ -171,15 +182,15 @@ export function createArtFlush(type: ListType): ArtFlushSink {
     let failures = 0
     let first: ArtWriteFailure | null = null
     for (const write of writes) {
-      const result = await putCardArt(type, slug, write.cardId, write.art)
-      if (result.ok) {
+      try {
+        await api.saveCardArt(type, slug, write.cardId, write.art)
         landed.push(write)
-        continue
+      } catch (error) {
+        failures++
+        // Held unrendered and nested in the banner's message, so the route's
+        // refusal relabels with the sentence around it on a language switch.
+        first ??= { cardId: write.cardId, reason: heldMessageParam(artWriteReason(error)) }
       }
-      failures++
-      // Held unrendered and nested in the banner's message, so the route's
-      // refusal relabels with the sentence around it on a language switch.
-      first ??= { cardId: write.cardId, reason: heldMessageParam(result.message) }
     }
     if (first === null) return { landed, failure: null }
     return {

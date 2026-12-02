@@ -239,6 +239,8 @@ test.describe('Deck Editor — a foil toggled back while its save is out', () =>
     held.release()
 
     await expect.poll(() => saves().length).toBe(1)
+    // Against the file as it loaded.
+    expect(saves()[0]).toMatchObject({ contentHash: 'hash-1' })
     expect(saves()[0]!.changes).toMatchObject([{ action: 'set-finish', finish: 'foil', cardId: 5 }])
     // The file now holds foil, so the way back is a change of its own.
     await expect(page.locator('.changes-badge')).toHaveText('1')

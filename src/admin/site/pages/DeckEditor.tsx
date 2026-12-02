@@ -1,24 +1,20 @@
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, useContext } from 'solid-js'
-import type { CardCategoriesJson } from '../../../list/card-categories-record'
 import type { DeckData } from '../../../list/deck'
-import type { ScryfallCard } from '../../../scryfall/types'
-import type { CardLabel } from '../../../card/card-labels'
 import type { CardKingdomCards } from '../../../list/site-data'
-import type { CardArtRecord } from '../../../list/card-art'
 import type { ListImageRef } from '../../../list/list-image'
 import type { EditorSelection, ListPageConfig } from '../../../editor/editor-config'
 import { createListSource, type ListLoader } from '../../../editor/list-source'
 import type { DeckCardDataActions } from '../../../editor/useDeckCardData'
 import { useEditorDefaults } from '../../../editor/useEditorDefaults'
-import { createApiCommit } from '../../../editor/commit'
 import { DECK_MODEL_OPS, applyDeckChangePrinting } from '../../../editor/deck-config'
 import {
   useDeckEditController,
   DeckEditorBody,
   type DeckLoad,
 } from '../../../site/editor/DeckEditController'
-import { adminSearch, fetchCardPrice } from '../editor-backend'
+import { adminSearch } from '../editor-backend'
+import { createAdminCommit } from '../editor-commit'
 import * as api from '../api'
 import { apiMessage } from '../../../api/result'
 import { useAdminLists, listInfosToNamedRefs, moveTargetsExcluding } from '../move-targets'
@@ -30,27 +26,6 @@ import { PromptHostContext } from '../../../ui/prompt-host'
 import { ListLabelsModal } from '../components/ListLabelsModal'
 import { ListImageModal } from '../components/ListImageModal'
 import { deckImageCardOptions, type ListImageCardOption } from '../list-image-cards'
-
-type DeckDataResponse = {
-  success: boolean
-  deck: DeckData
-  cards: Record<string, ScryfallCard | null>
-  printings: Record<string, ScryfallCard[]>
-  lowestPriceCards: Record<string, ScryfallCard | null>
-  lowestPriceCardsEur: Record<string, ScryfallCard | null>
-  lowestPriceCardsTix: Record<string, ScryfallCard | null>
-  cardsCardKingdom?: CardKingdomCards
-  symbolMap: Record<string, string>
-  labels?: CardLabel[]
-  image?: ListImageRef
-  customArt?: CardArtRecord
-  slug: string
-  /** The list's categories sidecar, as the load route sends it (phase 3). */
-  categories?: CardCategoriesJson
-  /** Sidecar trouble the load route reported; absent when clean. */
-  categoryWarnings?: string[]
-  contentHash: string
-}
 
 /** What the admin deck page shows beside the list, from the same load. */
 type AdminDeckExtras = {
@@ -71,7 +46,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
   const [imageOpen, setImageOpen] = createSignal(false)
 
   const loadDeck: ListLoader<AdminDeckLoad> = async (slug, signal) => {
-    const r = await api.editorList<DeckDataResponse>('deck', slug, signal)
+    const r = await api.editorList('deck', slug, signal)
     return {
       slug,
       data: r.deck,
@@ -121,13 +96,12 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       api.listsOfType('deck', {
         fallback: apiMessage('ui.editor.loadListFailed', { listType: 'deck' }),
       }),
-    commit: createApiCommit('deck'),
+    commit: createAdminCommit('deck'),
     listType: 'deck',
     addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
     flushArt: createArtFlush('deck'),
     onCardAdded: async (cardName, scryfallCard) => {
-      const data = await fetchCardPrice(cardName)
-      if (!data) return
+      const data = await api.cardPrice(cardName)
       cardActions.setPrices(
         cardName,
         data.lowestPriceCard,

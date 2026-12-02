@@ -1,10 +1,7 @@
 import type { ChangeEvent } from '../changes/change-event'
 import type { SaveResult } from './editor-save'
-import { listSavePath, listSaveRequest } from '../changes/wire-changes'
-import type { ListType } from '../list/list-type'
 import { statusMessage, type EditorStatusMessage } from './editor-status'
 import { saveNoticeSentences, type SaveSuccessNotices } from './save-notices'
-import { saveEditorChanges } from './saveEditorChanges'
 
 /** Everything a {@link CommitSink} needs to persist a set of edits. */
 export type CommitContext = {
@@ -39,26 +36,10 @@ export type FailedCommit = { kind: 'failed'; message: EditorStatusMessage }
 
 /**
  * How an editor commits its edits: the admin editor POSTs them to the list's
- * save route ({@link createApiCommit}). Never rejects: a request that fails is
- * `{ kind: 'failed' }`.
+ * save route (`createAdminCommit` in `src/admin/site/editor-commit.ts`). Never
+ * rejects: a request that fails is `{ kind: 'failed' }`.
  */
 export type CommitSink = (ctx: CommitContext) => Promise<CommitResult>
-
-/**
- * Admin {@link CommitSink}: posts the pending changes to
- * `/api/{type}/{slug}/save`.
- *
- * Only the changes travel — in their wire form, without the session envelope —
- * because the route replays them over the file itself. The list never does, so
- * a save's size follows the edit rather than the list.
- */
-export function createApiCommit(type: ListType): CommitSink {
-  return (ctx) =>
-    saveEditorChanges(
-      listSavePath(type, ctx.slug),
-      listSaveRequest(ctx.changes, ctx.contentHash, { continueSession: ctx.continueSession }),
-    )
-}
 
 /** The status a landed save shows: its notices when it has any, the plain success otherwise. */
 export function savedStatus(result: LandedCommit): EditorStatusMessage {

@@ -11,10 +11,12 @@
  */
 
 import { apiMessage } from '../../api/result'
+import type { CardPriceSuccess } from '../../api/card-price'
 import type { CardPrintingsSuccess } from '../../api/card-printings'
 import type { ArchidektLoginStatus } from '../../auth/interfaces'
 import type { BuylistStatusResponse } from '../../buylist/types'
 import type { ChangeSet } from '../../changes/changelog-blocks'
+import { listSavePath, type ListSaveRequest } from '../../changes/wire-changes'
 import type { RitualConfig } from '../../config/ritual-config'
 import { isSourceOffer } from '../../config/source-offer'
 import type { CardArtRef } from '../../list/card-art'
@@ -75,9 +77,18 @@ import {
   adminGet,
   adminSend,
   adminSendWorded,
+  type AdminFallback,
   type AdminRequestOptions,
 } from './api-client'
 import { collectionEntriesOf, wantedEntriesOf } from './move-card-data'
+import {
+  hasContentHash,
+  isListSaveAnswer,
+  type ListSaveAnswer,
+  type WithContentHash,
+} from './save-answer'
+
+export type { ListSaveAnswer } from './save-answer'
 
 // ── Request and result types ─────────────────────────────────────────
 
@@ -127,6 +138,16 @@ export type RichListData =
 
 /** One list's contents plus the display data for its cards. */
 export type MoveListDetail = { list: RichListData; cardData: MoveCardData }
+
+/** Each list type's full load body (`GET /api/{type}/{slug}`). */
+export type FullLoadBodies = {
+  deck: DeckFullLoadResult
+  collection: CollectionFullLoadResult
+  wanted: WantedFullLoadResult
+}
+
+/** A whole list's full load body: it carries the content hash a save needs. */
+export type WholeListLoad<K extends ListType> = FullLoadBodies[K] & WithContentHash
 
 /** Where one list type's index lives, and the key its body carries the rows under. */
 type ListIndexRoute<R> = { url: string; key: keyof R }
@@ -281,14 +302,52 @@ export function listsOfType(
 }
 
 /**
- * `GET /api/{type}/{slug}`: one list's full load body, as its editor reads it.
- * The caller names the body's type (the editor page's own response type).
+ * `GET /api/{type}/{slug}`: the one request for a list's full load body.
+ * Build `options` at the call: a pre-built `AdminRequestOptions` infers `T = never`.
  */
-export function editorList<T>(listType: ListType, slug: string, signal?: AbortSignal): Promise<T> {
-  return adminGet<T>(listPath('/api', listType, slug), {
+function fullLoad<K extends ListType, T extends FullLoadBodies[K] = FullLoadBodies[K]>(
+  listType: K,
+  slug: string,
+  options?: AdminRequestOptions<T>,
+): Promise<T> {
+  return adminGet<T>(listPath('/api', listType, slug), options)
+}
+
+/**
+ * `GET /api/{type}/{slug}`: one list's full load body, as its editor reads it.
+ * The guard checks the content hash (a body without one throws) and trusts the
+ * rest of the body.
+ */
+export function editorList<K extends ListType>(
+  listType: K,
+  slug: string,
+  signal?: AbortSignal,
+): Promise<WholeListLoad<K>> {
+  return fullLoad(listType, slug, {
     signal,
     fallback: apiMessage('ui.editor.loadFailed', { listType }),
+    accept: (body): body is WholeListLoad<K> => hasContentHash(body),
   })
+}
+
+/** `GET /api/{type}/{slug}`: one list's full load body, for a reader that saves nothing (the swap wizard's sources, the share filters). */
+export function listBody<K extends ListType>(
+  listType: K,
+  slug: string,
+): Promise<FullLoadBodies[K]> {
+  return fullLoad(listType, slug)
+}
+
+/**
+ * `POST /api/{type}/{slug}/save`: replay `request.changes` over the list. A body
+ * that is not a save answer fails unworded; the caller words every unworded failure.
+ */
+export function saveListChanges(
+  listType: ListType,
+  slug: string,
+  request: ListSaveRequest,
+): Promise<ListSaveAnswer> {
+  return adminSend('POST', listSavePath(listType, slug), request, { accept: isListSaveAnswer })
 }
 
 /** `POST /api/{type}/create`. Resolves the server's success sentence. */
@@ -329,7 +388,12 @@ export function saveListMetadata(
   })
 }
 
-/** `PUT /api/art/{type}/{slug}`: set one card's custom art, or clear it with `null`. */
+/** The success body of `PUT /api/art/{type}/{slug}`, as far as a write needs it: `success: true`. */
+function isCardArtSaved(body: unknown): body is Pick<CardArtSaveResponse, 'success'> {
+  return isRecord(body) && body.success === true
+}
+
+/** `PUT /api/art/{type}/{slug}`: set one card's custom art, or clear it with `null`. A body without `success: true` throws. */
 export async function saveCardArt(
   listType: ListType,
   slug: string,
@@ -337,8 +401,9 @@ export async function saveCardArt(
   art: CardArtRef | null,
 ): Promise<void> {
   const body: CardArtSaveRequest = { cardId, art }
-  await adminSend<CardArtSaveResponse>('PUT', listPath('/api/art', listType, slug), body, {
+  await adminSend('PUT', listPath('/api/art', listType, slug), body, {
     fallback: ({ status }) => apiMessage('admin.art.saveFailed', { status }),
+    accept: isCardArtSaved,
   })
 }
 
@@ -499,20 +564,17 @@ function cardDataOf(body: MoveCardData): MoveCardData {
 
 /** One list's full load body (`GET /api/{type}/{slug}`) as Move Cards reads it. */
 export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
-  const url = listPath('/api', list.listType, list.slug)
-  const options: AdminRequestOptions = {
-    fallback: ({ status, reason }) =>
-      status === 0
-        ? apiMessage('admin.move.loadListFailedReason', { name: list.name, reason })
-        : apiMessage('admin.move.loadListFailed', { name: list.name }),
-  }
+  const fallback: AdminFallback = ({ status, reason }) =>
+    status === 0
+      ? apiMessage('admin.move.loadListFailedReason', { name: list.name, reason })
+      : apiMessage('admin.move.loadListFailed', { name: list.name })
   switch (list.listType) {
     case 'deck': {
-      const body = await adminGet<DeckFullLoadResult>(url, options)
+      const body = await fullLoad('deck', list.slug, { fallback })
       return { list: { type: 'deck', deck: body.deck }, cardData: cardDataOf(body) }
     }
     case 'collection': {
-      const body = await adminGet<CollectionFullLoadResult>(url, options)
+      const body = await fullLoad('collection', list.slug, { fallback })
       const sectionOrder = body.sectionOrder ?? []
       return {
         list: { type: 'collection', entries: collectionEntriesOf(body.entries), sectionOrder },
@@ -520,7 +582,7 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
       }
     }
     case 'wanted': {
-      const body = await adminGet<WantedFullLoadResult>(url, options)
+      const body = await fullLoad('wanted', list.slug, { fallback })
       const sectionOrder = body.sectionOrder ?? []
       return {
         list: { type: 'wanted', entries: wantedEntriesOf(body.entries), sectionOrder },
@@ -536,6 +598,11 @@ export async function cardPrintings(name: string): Promise<ScryfallCard[]> {
     `/api/card-printings?name=${encodeURIComponent(name)}`,
   )
   return body.printings
+}
+
+/** `GET /api/card-price?name=`: one card's printings and its representative and cheapest per store. */
+export function cardPrice(name: string): Promise<CardPriceSuccess> {
+  return adminGet<CardPriceSuccess>(`/api/card-price?name=${encodeURIComponent(name)}`)
 }
 
 /** `POST /api/move/commit`: apply a batch of queued moves. */

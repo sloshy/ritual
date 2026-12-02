@@ -1,0 +1,72 @@
+/**
+ * The guards on what the editor's requests answer: a list save route's success
+ * body (`POST /api/{type}/{slug}/save`), the fields the editor follows, and
+ * whether a body carries a content hash. Checked off untyped JSON. A leaf:
+ * plain module, no Solid, types only from the server.
+ */
+
+import { isRecord } from '../../util/json'
+import type { ListLoadStamp } from '../api/load-results'
+import type { ListSaveResponse } from '../api/list-save'
+
+/** A body that carries the content hash a save needs (a whole list's load, a landed save). */
+export type WithContentHash = Required<Pick<ListLoadStamp, 'contentHash'>>
+
+/** A landed save's body, as far as the editor reads it. */
+export type ListSaveAnswer = Pick<ListSaveResponse, 'success' | 'contentHash'> &
+  Partial<
+    Pick<ListSaveResponse, 'droppedNotes' | 'effects' | 'categoryWarnings' | 'prunedCategories'>
+  >
+
+/** Whether `body` is an object carrying a non-empty string `contentHash`. */
+export function hasContentHash(body: unknown): body is WithContentHash {
+  return isRecord(body) && typeof body.contentHash === 'string' && body.contentHash !== ''
+}
+
+/** Whether `value` is absent or an array whose every item passes `item`. */
+function isOptionalArrayOf(value: unknown, item: (entry: unknown) => boolean): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(item))
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string'
+}
+
+/** An effect the model can follow: its action, an integer `&N`, a name, an integer `previousCardId` when present. */
+function isSaveEffect(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const { action, cardId, name, previousCardId } = value
+  return (
+    (action === 'added' || action === 'removed' || action === 'updated') &&
+    Number.isInteger(cardId) &&
+    isString(name) &&
+    (previousCardId === undefined || Number.isInteger(previousCardId))
+  )
+}
+
+function isDroppedNote(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.cardName) &&
+    isString(value.note) &&
+    (value.cardId === undefined || Number.isInteger(value.cardId))
+  )
+}
+
+/**
+ * Whether `raw` is a landed save's answer: `success: true`, a non-empty
+ * `contentHash`, integer `&N`s in its `effects`, and string lists where it
+ * names cards or warnings. The four lists may be absent: only what is sent is
+ * checked.
+ */
+export function isListSaveAnswer(raw: unknown): raw is ListSaveAnswer {
+  if (!isRecord(raw) || raw.success !== true) return false
+  const { effects, droppedNotes, categoryWarnings, prunedCategories } = raw
+  return (
+    hasContentHash(raw) &&
+    isOptionalArrayOf(effects, isSaveEffect) &&
+    isOptionalArrayOf(droppedNotes, isDroppedNote) &&
+    isOptionalArrayOf(categoryWarnings, isString) &&
+    isOptionalArrayOf(prunedCategories, isString)
+  )
+}

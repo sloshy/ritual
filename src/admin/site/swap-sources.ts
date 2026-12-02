@@ -4,6 +4,7 @@
  */
 
 import type { ListInfo } from '../../list/list-identity'
+import type { ListType } from '../../list/list-type'
 import { listRefKey, type NamedListRef } from '../../list-view/combined-list'
 import { appliedLocaleTag } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
@@ -13,28 +14,20 @@ import type {
   SwapSourceProvider,
 } from '../../editor/swap-printings'
 import { deckSectionsToSwapEntries, flatEntriesToSwapEntries } from '../../editor/swap-sources'
-import type {
-  CollectionFullLoadResult,
-  DeckFullLoadResult,
-  WantedFullLoadResult,
-} from '../api/load-results'
-import type { ApiErrorResponse } from '../../api/http'
-import { adminSearch, fetchAdminJson } from './editor-backend'
+import * as api from './api'
+import { AdminApiError } from './api-client'
+import { adminSearch } from './editor-backend'
 import { listInfosToNamedRefs } from './move-targets'
 
 /** The three full load bodies, as the one parsed payload may be any of them. */
-type FullLoadResult = DeckFullLoadResult | CollectionFullLoadResult | WantedFullLoadResult
+type FullLoadResult = api.FullLoadBodies[ListType]
 
 /**
- * One list's full load body as the planner reads it; null when the route
- * refused. The body says what it is — a deck body carries `deck`, a flat one
- * `entries` — so the shape is narrowed from the payload, not trusted from the ref.
+ * One list's full load body as the planner reads it. The body says what it
+ * is — a deck body carries `deck`, a flat one `entries` — so the shape is
+ * narrowed from the payload, not trusted from the ref.
  */
-function toSwapSourceList(
-  ref: NamedListRef,
-  body: FullLoadResult | ApiErrorResponse,
-): SwapSourceList | null {
-  if (body.success !== true) return null
+function toSwapSourceList(ref: NamedListRef, body: FullLoadResult): SwapSourceList {
   const entries =
     'deck' in body
       ? deckSectionsToSwapEntries(body.deck.sections, body.labels)
@@ -59,17 +52,20 @@ export function createAdminSwapSourceProvider(
       const loaded = await Promise.all(
         refs.map(async (ref): Promise<SwapSourceList | null> => {
           try {
-            const body = (await fetchAdminJson(
-              `/api/${ref.type}/${encodeURIComponent(ref.slug)}`,
-            )) as FullLoadResult | ApiErrorResponse
-            return toSwapSourceList(ref, body)
+            return toSwapSourceList(ref, await api.listBody(ref.type, ref.slug))
           } catch (e) {
+            // A refusal the server worded (a list deleted on disk, a lapsed
+            // session) is only recorded in `failed`; anything else is logged too.
             // Worded from the applied locale as plain state: this runs after an
             // `await` inside the wizard's source, where a reactive read is untracked.
-            console.error(
-              tIn(appliedLocaleTag(), 'admin.app.swapSourceLoadFailed', { list: listRefKey(ref) }),
-              e,
-            )
+            if (!(e instanceof AdminApiError && e.worded)) {
+              console.error(
+                tIn(appliedLocaleTag(), 'admin.app.swapSourceLoadFailed', {
+                  list: listRefKey(ref),
+                }),
+                e,
+              )
+            }
             return null
           }
         }),
