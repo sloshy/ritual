@@ -3543,10 +3543,17 @@ const MOCK_SITE_INDEX_WITH_LANG_BINDER = makeSiteIndex({
 /**
  * Mock a collection holding an English and a Japanese copy of one printing,
  * with the ja card object baked under its `set:cn@ja` key — for the language
- * badge / ja-scan-resolution / Set Language tests.
+ * badge / ja-scan-resolution / Set Language tests. `indexOverrides` are merged
+ * over the index (a configured `defaultLanguage`, say).
  */
-export async function mockPublicSiteCollectionWithLanguages(page: Page): Promise<void> {
-  await fulfillJson(page, '**/index.json', MOCK_SITE_INDEX_WITH_LANG_BINDER)
+export async function mockPublicSiteCollectionWithLanguages(
+  page: Page,
+  indexOverrides: Partial<SiteIndex> = {},
+): Promise<void> {
+  await fulfillJson(page, '**/index.json', {
+    ...MOCK_SITE_INDEX_WITH_LANG_BINDER,
+    ...indexOverrides,
+  })
   await fulfillJson(page, '**/collections/lang-binder.json', MOCK_LANG_BINDER_DETAIL)
 }
 

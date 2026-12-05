@@ -15,7 +15,7 @@ import { promptCardLabels } from '../../list-view/label-prompt'
 import { promptCardLanguage } from '../../list-view/language-prompt'
 import { TAGS_PROMPT } from '../../editor/tags-prompt'
 import { PromptHostContext } from '../../ui/prompt-host'
-import { defaultCategories } from '../../config/default-categories'
+import { EditorSettingsContext } from '../../editor/editor-settings'
 import { openCategoriesPrompt } from '../../editor/card-categories-edit'
 import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../editor/card-tags-edit'
 import type { CardTag } from '../../card/card-tags'
@@ -376,6 +376,7 @@ type DeckEditorBodyProps = EditorBodyCommonProps & {
  */
 export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
   const prompts = useContext(PromptHostContext)
+  const settings = useContext(EditorSettingsContext)
   return (
     <EditorShell
       listType="deck"
@@ -495,7 +496,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                     prompts,
                     props.ctrl.editor,
                     target.cardName,
-                    defaultCategories(),
+                    settings.defaultCategories(),
                   )
                 }}
                 onSetLanguage={() => {

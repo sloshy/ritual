@@ -4,7 +4,7 @@ import type { CardTag } from '../card/card-tags'
 import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions, type TagTarget } from './card-tags-edit'
 import { TAGS_PROMPT } from './tags-prompt'
 import { PromptHostContext } from '../ui/prompt-host'
-import { defaultCategories } from '../config/default-categories'
+import { EditorSettingsContext } from './editor-settings'
 import { openCategoriesPrompt } from './card-categories-edit'
 import type { ListRef, PrintingTuple } from '../changes/change-event'
 import { sectionOrderOf, type ListLoad } from './editor-model'
@@ -338,6 +338,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
   props: FlatListContextMenuProps<E>,
 ): JSX.Element {
   const prompts = useContext(PromptHostContext)
+  const settings = useContext(EditorSettingsContext)
   return (
     <Show when={props.ctrl.contextMenu()}>
       {(menu) => {
@@ -440,7 +441,12 @@ export function FlatListContextMenu<E extends FlatEntry>(
             onEditCategories={() => {
               const target = menu()
               props.ctrl.closeContextMenu()
-              openCategoriesPrompt(prompts, props.ctrl.editor, target.cardName, defaultCategories())
+              openCategoriesPrompt(
+                prompts,
+                props.ctrl.editor,
+                target.cardName,
+                settings.defaultCategories(),
+              )
             }}
             onSetLanguage={() => {
               if (refused()) return

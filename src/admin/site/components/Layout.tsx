@@ -4,7 +4,6 @@ import { useApiText } from '../api-text'
 import type { ApiActionMessage } from '../../../api/result'
 import { usePricing } from '../../../list-view/pricing'
 import { PriceStoreSelect } from '../../../list-view/PriceStoreSelect'
-import { useDefaultLanguage } from '../hooks/useDefaultLanguage'
 import {
   action,
   createEffect,
@@ -156,20 +155,15 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   const i18n = useI18n()
   const [menuOpen, setMenuOpen] = createSignal(false)
   const pricing = usePricing()
-  // Deliberately wired here rather than per page: Layout is the logged-in shell
-  // (`/api/config` requires auth, so the app root would fetch too early), it
-  // mounts before any editor page, and the editors' shared add/printing dialogs
-  // read the non-reactive runtime holder this hook primes. Settings pushes
-  // later changes directly, so a once-only fetch at the shell is enough.
-  useDefaultLanguage()
   const routing = useRouting()
   const admin = useContext(AdminConfigContext)
   // The navbar's "Move all" destinations. A list created, renamed or deleted
   // since the shell mounted is picked up on the next navigation.
   const adminLists = useAdminLists()
   // Every arrival at a page re-reads the saved config, quietly, keeping the
-  // shell's configuration source current (nothing below the shell reads it),
-  // and re-asks the lists in the background.
+  // config as last read current (the editor settings, the locale and the price
+  // stores derive from it; nothing below the shell reads the source), and
+  // re-asks the lists in the background.
   createEffect(
     () => routing.navKey(),
     () => {

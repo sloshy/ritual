@@ -20,6 +20,7 @@ import {
   enterEditMode,
   gotoList,
   openFindPrintings,
+  openEditCategories,
   openHeaderUtility,
   selectTile,
   switchToListView,
@@ -564,6 +565,35 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.site-live-badge')).toHaveText('Offline')
     // The baked index offers one store, so the picker hides.
     await expect(page.locator('#price-store')).toHaveCount(0)
+  })
+
+  test('a degrade takes the baked index config with it: the editor settings follow', async ({
+    page,
+  }) => {
+    // The live index configures one category vocabulary, the baked index another.
+    await fulfillJson(page, '**/index.json', (route) =>
+      route.request().url().startsWith('https://api.test')
+        ? { ...LIVE_REMOTE_INDEX, defaultCategories: ['Live Vocabulary'] }
+        : { ...REMOTE_INDEX, defaultCategories: ['Baked Vocabulary'] },
+    )
+    await fulfillJson(page, '**/decks/hosted-deck.json', hostedDeckDetail())
+    await enterEditMode(page, '#/deck/hosted-deck')
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    const tile = page.locator('.card-item').first()
+    const suggestions = page.locator('.categories-prompt .categories-prompt-suggestion')
+
+    await openEditCategories(page, tile)
+    await expect(suggestions).toHaveText(['Live Vocabulary'])
+    await page.locator('.categories-prompt').getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.locator('.categories-prompt')).toBeHidden()
+
+    // The backend dies; returning to the tab re-asks its index, which degrades.
+    await page.route('https://api.test/**', (route) => route.abort())
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+
+    await openEditCategories(page, tile)
+    await expect(suggestions).toHaveText(['Baked Vocabulary'])
   })
 
   test('a re-asked index that stops offering sell mode turns it off, prices and all', async ({

@@ -18,13 +18,11 @@ import {
   withPriceSource,
 } from '../../../pricing/price-source'
 import { formatCardCategories, parseCardCategoriesInput } from '../../../card/card-categories'
-import { setDefaultCategories } from '../../../config/default-categories'
 import {
   INCLUDE_ALL,
   defaultSiteSelection,
   type SiteSelectionConfig,
 } from '../../../config/list-selection'
-import { applyDefaultLanguage } from '../hooks/useDefaultLanguage'
 import { availableLocales } from '../admin-locales'
 import { localeEndonym } from '../../../site/LanguageSwitcher'
 import { isLocaleTagError, parseLocaleTag } from '../../../i18n/locale-tag'
@@ -141,22 +139,6 @@ export function Settings(): JSX.Element {
   const loadedTheme = (): string | undefined => loaded().site?.theme
 
   /**
-   * Pushes for the app-level holders that the saved config feeds, each read
-   * once at boot or at a page mount, so an already-mounted page follows the
-   * save without a reload.
-   */
-  const publishSavedConfig = (saved: RitualConfig): void => {
-    // The default-language holders are primed once at boot (no per-page
-    // re-fetch), so a saved change must be pushed for an already-mounted
-    // editor page to stamp the new language without a reload.
-    applyDefaultLanguage(saved.defaultLanguage)
-    // Same again for the category vocabulary: `useAdminConfigDefaults` primes
-    // the module signal once per page mount, so without this push an
-    // already-open editor keeps offering the stale suggestions.
-    setDefaultCategories(saved.defaultCategories)
-  }
-
-  /**
    * Store the draft, then re-read what the save can move. The form is locked
    * while this runs, so the draft cannot change under it.
    */
@@ -178,17 +160,20 @@ export function Settings(): JSX.Element {
     // server started with `--sell-mode` stays on whatever was just stored, so
     // the effective value comes from the re-read status, which writes the
     // session's sell offer when it answers. The re-read config writes the
-    // price stores the same way.
+    // config as last read the same way, and with it the price stores, the
+    // locale and the editor settings.
     yield reloaded(session.status, admin.source)
-    publishSavedConfig(submitted)
     // The field shows the submitted vocabulary in its canonical spelling.
     setCategoriesDraft(null)
-    // Last: both re-reads have answered, and written the sell offer and the
-    // price stores, before the alert lands, so the "Settings saved" alert is
-    // the point at which every change has landed: the editors' sell toggle, the
-    // Move Cards sell controls, the Cache page's buylist card and the header's
-    // store picker have followed it by the time it shows. Anything waiting on
-    // the save, a person or the e2e helper, can synchronize on the alert alone.
+    // Last: both re-reads have settled before the alert lands, and each that
+    // answered has written what it feeds (the sell offer, the config as last
+    // read). When both answer, the "Settings saved" alert is the point at which
+    // every change has landed: the editors' sell toggle, their default
+    // language and category suggestions, the Move Cards sell controls, the
+    // Cache page's buylist card and the header's store picker have followed it
+    // by the time it shows, and anything waiting on the save, a person or the
+    // e2e helper, can synchronize on the alert alone. A re-read that fails
+    // keeps the earlier values until the next navigation reads them again.
     notice.succeed(apiMessage('admin.settings.saved'))
   })
 

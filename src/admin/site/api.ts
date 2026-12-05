@@ -190,6 +190,11 @@ function isTotpSetupData(body: unknown): body is TotpSetupData {
   )
 }
 
+/** The success body of `GET /api/config`, with a config object. */
+function isConfigResponse(body: unknown): body is ConfigResponse {
+  return isRecord(body) && isRecord(body.config)
+}
+
 /** The body of `GET /api/totp/status`, with a boolean `enabled`. */
 function isTotpStatusResponse(body: unknown): body is TotpStatusResponse {
   return isRecord(body) && typeof body.enabled === 'boolean'
@@ -261,10 +266,11 @@ export async function logout(): Promise<void> {
 
 // ── Config ───────────────────────────────────────────────────────────
 
-/** `GET /api/config`: the effective config. */
+/** `GET /api/config`: the effective config. Throws when the body has no config object. */
 export async function config(): Promise<RitualConfig> {
-  const body = await adminGet<ConfigResponse>('/api/config', {
+  const body = await adminGet('/api/config', {
     fallback: apiMessage('admin.settings.loadFailed'),
+    accept: isConfigResponse,
   })
   return body.config
 }

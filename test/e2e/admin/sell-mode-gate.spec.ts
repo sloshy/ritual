@@ -1,7 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { type Page, type Route } from '@playwright/test'
 import type { RitualConfig } from '../../../src/config/ritual-config'
-import type { ConfigResponse } from '../../../src/admin/site/config-api'
+import type { ConfigResponse } from '../../../src/admin/api/config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import { quoteKey, type BuylistQuotesResponse } from '../../../src/buylist'
 import type { BuylistQuoteBody } from '../../../src/api/buylist'

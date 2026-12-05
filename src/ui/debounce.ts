@@ -9,7 +9,9 @@ export type Debounced<A extends unknown[]> = {
 
 /**
  * Debounce at the event: `fn` runs `delayMs()` after the last call. The delay
- * is read at call time. A delay of 0 or less runs `fn` synchronously (no
+ * is read when the debounced function is called, so call it from a handler,
+ * never from an effect's apply or a component body (a reactive delay would be
+ * read untracked there). A delay of 0 or less runs `fn` synchronously (no
  * timer), which is what the e2e seam sets. No signals: it is plain code.
  */
 export function debounce<A extends unknown[]>(
@@ -40,8 +42,11 @@ export function debounce<A extends unknown[]>(
  * {@link debounce} owned by the calling component: the pending call is dropped
  * when the owner is disposed. `fn` is kept as given, so pass a function that
  * reads props when it runs (`(term) => props.onSearch(term)`), never a prop's
- * value. Call it in a component body; a handler or timer
- * has no owner to clean up with, so it uses the plain {@link debounce}.
+ * value. Create it in a component body (a handler or timer has no owner to
+ * clean up with, so it uses the plain {@link debounce}); as with
+ * {@link debounce}, the delay is read when the debounced function is called,
+ * so call that from a handler, never from an effect's apply or a component
+ * body.
  */
 export function useDebounced<A extends unknown[]>(
   fn: (...args: A) => void,

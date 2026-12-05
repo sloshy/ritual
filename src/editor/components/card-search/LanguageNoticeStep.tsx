@@ -1,7 +1,7 @@
-import { Show, type Component } from 'solid-js'
+import { Show, useContext, type Component } from 'solid-js'
 import { useI18n } from '../../../ui/i18n'
 import { displayLanguage, formatLanguageList, languageLabel } from '../../../card/card-language'
-import { defaultLanguage } from '../../default-language'
+import { EditorSettingsContext } from '../../editor-settings'
 import { KeyChips } from '../../../ui/KeyHints'
 import { CONFIRM_KEYS } from '../../card-search/key-hints'
 import type { LanguageNotice } from '../../card-search/dialog-state'
@@ -21,6 +21,7 @@ export type LanguageNoticeStepProps = {
  */
 export const LanguageNoticeStep: Component<LanguageNoticeStepProps> = (props) => {
   const { t, locale } = useI18n()
+  const settings = useContext(EditorSettingsContext)
   return (
     <>
       <StepHeader
@@ -40,7 +41,7 @@ export const LanguageNoticeStep: Component<LanguageNoticeStepProps> = (props) =>
             })}
           >
             {t('ui.addCard.languageUnavailable', {
-              preferred: languageLabel(displayLanguage(defaultLanguage()), locale()),
+              preferred: languageLabel(displayLanguage(settings.defaultLanguage()), locale()),
               languages: formatLanguageList(props.notice.available, locale()),
               language: languageLabel(props.notice.language, locale()),
             })}

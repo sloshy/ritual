@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import type { ParentProps } from 'solid-js'
+import { useContext, type ParentProps } from 'solid-js'
 import { CardSelectionContext, createSelectionStore } from '../../list-view/useCardSelection'
 import { createSessionCache, SessionCacheContext } from '../../list-view/session-cache'
 import { createI18n, I18nContext } from '../../ui/i18n'
@@ -18,6 +18,7 @@ import { createSiteSession, SiteSessionContext } from '../../site/site-session'
 import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
 import { createPricing, PricingContext } from '../../list-view/pricing'
 import { adminBuylistFetcher } from './editor-backend'
+import { createEditorSettings, EditorSettingsContext } from '../../editor/editor-settings'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -41,9 +42,10 @@ import { adminBuylistFetcher } from './editor-backend'
  * once it has.
  *
  * The pricing store sits here, above the signed-in gate, so sell mode and a
- * store picked in the header outlive a sign-out. It is handed the plain state
- * the status and config loads write (`sellOffered`, `priceConfig`), never the
- * sources themselves: both are re-asked while pages are being built.
+ * store picked in the header outlive a sign-out. It is handed plain state the
+ * status and config loads write (`sellOffered`, and `priceConfig` over the
+ * config as last read), never the sources themselves: both are re-asked while
+ * pages are being built.
  */
 export function AdminProviders(props: ParentProps): JSX.Element {
   const session = createAdminSession()
@@ -98,11 +100,14 @@ export function AdminProviders(props: ParentProps): JSX.Element {
 }
 
 /**
- * The place for stores that need the saved config, inside the signed-in gate,
- * where `useContext(AdminConfigContext).config()` never pends. It creates none:
- * the admin's pricing store sits above the gate, in {@link AdminProviders},
- * over the plain state the config and status loads write.
+ * The stores that need the saved config, created inside the signed-in gate:
+ * the editor settings, over the config as last read (plain state written by
+ * each `/api/config` read, so a navigation's re-read reaches them and nothing
+ * built later waits on it). The admin's pricing store sits above the gate, in
+ * {@link AdminProviders}, over the same plain state.
  */
 export function AdminConfigProviders(props: ParentProps): JSX.Element {
-  return <>{props.children}</>
+  const admin = useContext(AdminConfigContext)
+  const editorSettings = createEditorSettings(admin.lastRead)
+  return <EditorSettingsContext value={editorSettings}>{props.children}</EditorSettingsContext>
 }

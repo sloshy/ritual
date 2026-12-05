@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createSignal, createMemo, For, Show } from 'solid-js'
+import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import type { ScryfallCard } from '../scryfall/types'
 import { type Finish, isFinish } from '../card/finish-condition'
@@ -9,7 +9,7 @@ import { defaultFinishForCard } from './trade-finish'
 import { printingKey } from '../card/printing-key'
 import { resolvePrintingLanguage } from '../card/printing-language'
 import { formatLanguageList, type CardLanguage } from '../card/card-language'
-import { defaultLanguage } from '../editor/default-language'
+import { EditorSettingsContext } from '../editor/editor-settings'
 import { pickedPrintingLanguage } from '../list-view/printing-prompt'
 import { finishChipName } from '../list-view/printing-display'
 import { PriceSourceSelect } from '../list-view/PriceSourceSelect'
@@ -133,6 +133,7 @@ const PickerItem: Component<PickerItemProps> = (props) => {
 
 export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) => {
   const { t, locale } = useI18n()
+  const settings = useContext(EditorSettingsContext)
   // One value, so a finish clicked on a printing not yet selected is written
   // with that printing rather than replaced by its default a flush later.
   const [selection, setSelection] = createSignal<PickerSelection | null>(null)
@@ -224,7 +225,7 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
         props.printings,
         p.set,
         p.collector_number,
-        defaultLanguage(),
+        settings.defaultLanguage(),
       )
       if (!resolved.honoredPreferred) {
         setLanguageNotice(language)

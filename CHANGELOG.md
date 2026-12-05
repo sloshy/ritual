@@ -505,6 +505,9 @@ release changes a file format or a generated file, it ships the change as a
 - Public site with a live API: when the site stops offering sell mode, a visitor's sell mode turns
   off with the toggle; buylist prices and the cart export no longer stay on with nothing to switch
   them off.
+- Admin: a default card language changed outside the Settings page (from the CLI or an MCP client)
+  is used after the next navigation instead of the next page reload; the search delay and the
+  default categories follow the same way on every page.
 
 ## [1.0.0] - 2026-11-25
 

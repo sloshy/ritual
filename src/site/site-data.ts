@@ -3,15 +3,10 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onFlush,
   onSettled,
   type Accessor,
 } from 'solid-js'
-import type { CardCategory } from '../card/card-categories'
 import type { SourceOffer } from '../config/source-offer'
-import { setSearchDebounceMs } from '../config/search-debounce'
-import { setDefaultCategories } from '../config/default-categories'
-import { setDefaultLanguage } from '../editor/default-language'
 import type { LocaleTag } from '../i18n/types'
 import type {
   CollectionSummary,
@@ -76,26 +71,6 @@ export type SiteData = {
   backend: SiteBackend
 }
 
-/**
- * The index's config, pushed into the module state the search
- * debounce and the editor's default language and categories read it from,
- * every value each time, so no earlier index's value outlives it. Runs in the
- * continuation of each boot load (before the value is returned, so everything
- * constructed under the boot gate reads the configured values at setup), when
- * a re-ask writes a new index in force, and on a degrade with the baked index,
- * whose config is then in force.
- */
-function applyIndexConfig(index: SiteIndex): void {
-  setSearchDebounceMs(index.searchDebounceMs)
-  setDefaultLanguage(index.defaultLanguage)
-  // Absent on sites built before categories existed, which reads as "no
-  // configured suggestions", never as the shipped default vocabulary.
-  setDefaultCategories(index.defaultCategories ?? NO_CATEGORIES)
-}
-
-/** Pushed for an index without configured categories: none. */
-const NO_CATEGORIES: readonly CardCategory[] = Object.freeze([])
-
 /** Answered for an index without wanted lists, so every read gives the same array. */
 const NO_WANTED_LISTS: readonly WantedListSummary[] = Object.freeze([])
 
@@ -116,9 +91,8 @@ function sameSourceOffer(a: SourceOffer, b: SourceOffer): boolean {
  * it); a later re-ask that fails keeps what is on screen.
  */
 export function createSiteData(): SiteData {
-  // The origin's index and whether the backend has degraded: plain state, read
-  // by the degrade and by later loads to decide whose config is in force.
-  let baked: SiteIndex | undefined
+  // Whether the backend has degraded: plain state, read by a re-ask to decide
+  // whether its answer is the index in force.
   let degraded = false
   // A re-ask is out: later calls wait for it instead of asking again.
   let reasking = false
@@ -134,8 +108,6 @@ export function createSiteData(): SiteData {
 
   const loadOrigin = (): Promise<SiteIndex> =>
     fetchSiteIndex('index.json').then((loaded) => {
-      baked = loaded
-      applyIndexConfig(loaded)
       // With no remote backend to ask, the origin's index is the one in force.
       // This decides from the index's own base, before the backend exists;
       // `booted` decides the same question from `connection.base`. They agree
@@ -145,13 +117,6 @@ export function createSiteData(): SiteData {
       if (!isRemoteBase(normalizeApiBase(loaded.apiBaseUrl))) bootsWith(loaded)
       return loaded
     })
-  const loadRemote = (url: string): Promise<SiteIndex> =>
-    fetchSiteIndex(url).then((loaded) => {
-      // A flight that lands after the degrade is not the index in force.
-      if (!degraded) applyIndexConfig(loaded)
-      return loaded
-    })
-
   // Boot-only: never re-asked once answered (a failed first load reaches the
   // boot boundary, whose Try again runs it again).
   const origin = createMemo(() => loadOrigin())
@@ -159,11 +124,6 @@ export function createSiteData(): SiteData {
     () => origin().apiBaseUrl,
     () => {
       degraded = true
-      // The baked index is in force now, and so is its config. On its own: the
-      // degrade's frame is held while the mounted details reload.
-      onFlush(() => {
-        if (baked !== undefined) applyIndexConfig(baked)
-      })
     },
   )
 
@@ -178,7 +138,7 @@ export function createSiteData(): SiteData {
     // `loadOrigin` has called `bootsWith` for this case: it must decide it the
     // same way (see there), or the site never leaves its boot screen.
     if (!isRemoteBase(base)) return origins
-    return loadRemote(dataUrl(base, 'index.json'))
+    return fetchSiteIndex(dataUrl(base, 'index.json'))
       .catch((error: unknown) => {
         // A dead remote backend degrades: this memo re-runs and answers the origin's.
         connection.reportFailure(error)
@@ -199,7 +159,6 @@ export function createSiteData(): SiteData {
       .then(
         (next) => {
           if (degraded) return
-          applyIndexConfig(next)
           setIndex(next)
         },
         (error: unknown) => {

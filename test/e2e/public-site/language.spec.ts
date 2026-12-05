@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
 import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
@@ -113,7 +114,44 @@ test.describe('Set Language in the collection editor', () => {
   })
 })
 
-test.describe('Default language seam on the public site', () => {
+/**
+ * Add Language Card from search, offered in both languages, and export the
+ * updated collection: the lines of the exported markdown that carry `[ja]`.
+ * The printing exists in both languages, so the default language is honored
+ * silently (no notice).
+ */
+async function addLanguageCardAndExport(page: Page): Promise<string[]> {
+  await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+    object: 'catalog',
+    total_values: 1,
+    data: ['Language Card'],
+  })
+  await mockPickerPrintings(page, [MOCK_LANG_CARD_EN, MOCK_LANG_CARD_JA])
+
+  await page.locator('.btn-add').click()
+  const searchInput = page.locator('.search-modal input[type="text"]')
+  await expect(searchInput).toBeVisible({ timeout: 5_000 })
+  await searchInput.fill('Language')
+  await page.locator('.search-result-item', { hasText: 'Language Card' }).click()
+
+  // One deduped row per set:cn; picking it goes straight to the collection's
+  // finish/condition confirm — an honored default never shows the notice.
+  await page.locator('.printing-select-card').first().click()
+  await expect(page.locator('.finish-condition-grid')).toBeVisible()
+  await page.locator('.btn-add-card', { hasText: 'Add Card' }).first().click()
+
+  await expect(page.locator('.changes-badge')).toHaveText('1')
+
+  await page.locator('.edit-banner .btn-export').click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('.export-panel button', { hasText: 'updated collection' }).click(),
+  ])
+  const content = readFileSync(await download.path(), 'utf-8')
+  return content.split('\n').filter((line) => line.includes('[ja]'))
+}
+
+test.describe('Default language on the public site', () => {
   test('the __ritualDefaultLanguage__ seam stamps [ja] on a card added via search', async ({
     page,
   }) => {
@@ -127,38 +165,22 @@ test.describe('Default language seam on the public site', () => {
     await gotoList(page, '#/collection/lang-binder')
     await enterEditMode(page)
 
-    // The public editor searches Scryfall; both language objects of the one
-    // printing come back, so the ja default is honored silently (no notice).
-    await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
-      object: 'catalog',
-      total_values: 1,
-      data: ['Language Card'],
-    })
-    await mockPickerPrintings(page, [MOCK_LANG_CARD_EN, MOCK_LANG_CARD_JA])
+    // Two [ja] lines: the baked ja entry plus the new add.
+    const jaLines = await addLanguageCardAndExport(page)
+    expect(jaLines).toHaveLength(2)
+    expect(jaLines.every((line) => line.includes('Language Card (TST:9) [ja]'))).toBe(true)
+  })
 
-    await page.locator('.btn-add').click()
-    const searchInput = page.locator('.search-modal input[type="text"]')
-    await expect(searchInput).toBeVisible({ timeout: 5_000 })
-    await searchInput.fill('Language')
-    await page.locator('.search-result-item', { hasText: 'Language Card' }).click()
+  test("the index's configured defaultLanguage stamps [ja] on a card added via search", async ({
+    page,
+  }) => {
+    // No seam: the editor settings read the language from the index in force.
+    await disableSearchDebounce(page)
+    await mockPublicSiteCollectionWithLanguages(page, { defaultLanguage: 'ja' })
+    await gotoList(page, '#/collection/lang-binder')
+    await enterEditMode(page)
 
-    // One deduped row per set:cn; picking it goes straight to the collection's
-    // finish/condition confirm — an honored default never shows the notice.
-    await page.locator('.printing-select-card').first().click()
-    await expect(page.locator('.finish-condition-grid')).toBeVisible()
-    await page.locator('.btn-add-card', { hasText: 'Add Card' }).first().click()
-
-    await expect(page.locator('.changes-badge')).toHaveText('1')
-
-    // The exported markdown carries the stamped token on the added line: two
-    // [ja] lines now — the baked ja entry plus the new add.
-    await page.locator('.edit-banner .btn-export').click()
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.locator('.export-panel button', { hasText: 'updated collection' }).click(),
-    ])
-    const content = readFileSync(await download.path(), 'utf-8')
-    const jaLines = content.split('\n').filter((line) => line.includes('[ja]'))
+    const jaLines = await addLanguageCardAndExport(page)
     expect(jaLines).toHaveLength(2)
     expect(jaLines.every((line) => line.includes('Language Card (TST:9) [ja]'))).toBe(true)
   })

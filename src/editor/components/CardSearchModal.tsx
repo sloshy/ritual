@@ -7,6 +7,7 @@ import {
   isPending,
   Show,
   For,
+  useContext,
 } from 'solid-js'
 import { Modal } from '../../ui/Modal'
 import {
@@ -44,9 +45,8 @@ import { tIn } from '../../i18n/t'
 import { createRetry, settled } from '../../ui/action'
 import { createOpeningSeed } from '../../ui/opening-seed'
 import { useDebounced } from '../../ui/debounce'
-import { searchDebounceMs } from '../../config/search-debounce'
 import { displayLanguage, storedLanguage, type CardLanguage } from '../../card/card-language'
-import { defaultLanguage } from '../default-language'
+import { EditorSettingsContext } from '../editor-settings'
 import { dedupePrintingsByKey, printingLanguages } from '../../card/card-printing'
 import { resolvePrintingLanguage } from '../../card/printing-language'
 import { usePrintingQuotes } from '../../list-view/printing-quotes'
@@ -197,6 +197,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   const t = useT()
   // The footer hints are message keys held in a memo, resolved at render.
   const tKey = useTKey()
+  const settings = useContext(EditorSettingsContext)
 
   // Derived: whether this list type tracks card condition. Wanted lists do not.
   const usesCondition = createMemo(() => props.defaults.kind !== 'wanted')
@@ -276,7 +277,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
       setHighlightedIndex((current) => (current === -1 && results().length > 0 ? 0 : current))
     }
     setSearchTerm(value)
-  }, searchDebounceMs)
+  }, settings.searchDebounceMs)
   // A debounced search belongs to the opening it was typed in: it is dropped
   // when the opening ends, so it cannot fire into the next one.
   createEffect(opening, () => () => commitSearch.cancel())
@@ -617,7 +618,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
       allPrintings,
       printing.set,
       printing.collector_number,
-      displayLanguage(defaultLanguage()),
+      displayLanguage(settings.defaultLanguage()),
     )
     if (!honoredPreferred) {
       // The printing is not available in the default language: surface a notice

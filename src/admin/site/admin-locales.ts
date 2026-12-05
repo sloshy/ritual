@@ -1,7 +1,7 @@
 /**
  * The UI languages this admin build can speak.
  *
- * Deliberately **not** the card-language setting (`useDefaultLanguage`). That
+ * Deliberately **not** the card-language setting (`EditorSettings.defaultLanguage`). That
  * one picks which printing of a card is recorded; this one lists the languages
  * of the interface. A Japanese interface listing English printings is a valid,
  * expected combination.

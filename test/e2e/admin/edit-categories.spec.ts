@@ -5,7 +5,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { openEditCategories } from '../helpers/list-ui'
-import { mockConfigApi } from '../helpers/mock-admin'
+import { mockConfigApi, serveConfigApi } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -51,7 +51,12 @@ async function openCategoryDeck(page: Page): Promise<void> {
   await disableSearchDebounce(page)
   await mockConfigApi(page, { defaultCategories: [CONFIGURED_CATEGORY] })
   await gotoAdminDashboard(page)
+  await mockCategoryDeck(page)
+  await showCategoryDeck(page)
+}
 
+/** Mock the Cat Deck's list and load routes. */
+async function mockCategoryDeck(page: Page): Promise<void> {
   await fulfillJson(
     page,
     '**/api/decks',
@@ -100,7 +105,10 @@ async function openCategoryDeck(page: Page): Promise<void> {
     symbolMap: {},
     frontMatter: {},
   })
+}
 
+/** Open the mocked Cat Deck in the deck editor from the sidebar, and wait for its tiles. */
+async function showCategoryDeck(page: Page): Promise<void> {
   await openListEditor(page, 'deck')
   await selectList(page, 'deck', 'cat-deck')
   await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
@@ -118,6 +126,33 @@ async function captureSave(page: Page, extra: Record<string, unknown> = {}) {
   })
   return () => savedBody
 }
+
+test.describe('Deck Editor — the configured vocabulary', () => {
+  test('configured categories changed on the server are suggested after the next navigation', async ({
+    page,
+  }) => {
+    const served = await serveConfigApi(page, { defaultCategories: [CONFIGURED_CATEGORY] })
+    await gotoAdminDashboard(page)
+    await mockCategoryDeck(page)
+    // The vocabulary changes outside the admin (the CLI or an MCP client).
+    served.set({ defaultCategories: ['Tokens'] })
+
+    const reread = page.waitForResponse(
+      (response) => response.url().includes('/api/config') && response.request().method() === 'GET',
+    )
+    await showCategoryDeck(page)
+    await reread
+
+    // The list's own vocabulary, then the new configured one; the earlier
+    // configured name is gone.
+    const dialog = await openEditCategories(page, tile(page, 'Rhystic Study'))
+    await expect(dialog.locator('.categories-prompt-suggestion')).toHaveText([
+      'Ramp',
+      'Artifacts',
+      'Tokens',
+    ])
+  })
+})
 
 test.describe('Deck Editor — card categories', () => {
   test.beforeEach(async ({ page }) => {

@@ -161,10 +161,6 @@ export const adminMeta = {
     description:
       "Shown at start-up when the server's status could not be read; a Try again button follows.",
   },
-  'admin.app.configBeforeShell': {
-    description:
-      'Internal error, logged to the browser console: code read the saved configuration before the signed-in part of the admin had loaded it. A bug report, not something the user acts on.',
-  },
   'admin.layout.about': {
     description:
       'Small line at the foot of the admin navigation offering the source (the AGPL license asks for this). "Ritual" is the product name. {version} is a version number such as "1.2.0". {source} is a link whose text is admin.layout.sourceLink. {license} is the license identifier "AGPL-3.0-only", not translated.',

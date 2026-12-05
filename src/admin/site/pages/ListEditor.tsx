@@ -4,7 +4,6 @@ import { type ListType, LIST_TYPES, LIST_TYPE_DISPLAY } from '../../../list/list
 import { useTKey } from '../../../ui/i18n'
 import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useRouting, type EditorTarget } from '../routing'
-import { useAdminConfigDefaults } from '../hooks/useAdminConfigDefaults'
 import { DeckEditor } from './DeckEditor'
 import { CollectionEditor } from './CollectionEditor'
 import { WantedListEditor } from './WantedListEditor'
@@ -31,7 +30,6 @@ export function ListEditor(): JSX.Element {
   const tKey = useTKey()
   const routing = useRouting()
   const navigationGuard = useNavigationGuard()
-  useAdminConfigDefaults()
 
   const editing = createMemo((): EditorTarget | undefined => {
     const route = routing.route()

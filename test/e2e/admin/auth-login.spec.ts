@@ -4,6 +4,7 @@ import { setupAdminViaApi, TEST_USER, TEST_PASS, ADMIN_URL } from '../helpers/au
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { failFirst } from '../helpers/fail-first'
+import { openAdminPage } from '../helpers/editor-nav'
 import { apiMessage } from '../../../src/api/result'
 
 // This spec exercises the login flow itself, so it must start logged out
@@ -183,8 +184,14 @@ test.describe('Auth Login', () => {
     await failed.getByRole('button', { name: TRY_AGAIN }).click()
     await expect(page.locator('.admin-sidebar')).toBeVisible()
     await expect(page.locator('.section-heading')).toContainText('Dashboard')
-    // One retry, then the shell's own per-page config hooks read it again on mount.
-    expect(config.reads()).toBeGreaterThanOrEqual(2)
+    // The failed read and its retry: the shell reads it again only on a navigation.
+    expect(config.reads()).toBe(2)
+    const reread = page.waitForResponse(
+      (response) => response.url().includes('/api/config') && response.request().method() === 'GET',
+    )
+    await openAdminPage(page, 'Audit Log')
+    await reread
+    expect(config.reads()).toBe(3)
   })
 
   test('the configuration re-read on navigation keeps the shell when it fails', async ({

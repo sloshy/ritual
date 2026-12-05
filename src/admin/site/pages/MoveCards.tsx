@@ -11,7 +11,6 @@ import { useNavigationGuard } from '../../../editor/navigation-guard'
 import { useT, useTKey } from '../../../ui/i18n'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'
 import { usePricing } from '../../../list-view/pricing'
-import { useAdminConfigDefaults } from '../hooks/useAdminConfigDefaults'
 import type { CardPrintingOptions } from '../../../changes/change-event'
 import type { CardContextInfo } from '../../../list-view/card-context'
 import { DeckPage } from '../../../site/DeckPage'
@@ -60,7 +59,6 @@ export function MoveCards(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
   const pricing = usePricing()
-  useAdminConfigDefaults()
   const session = useMoveSession()
   const heldText = useApiText()
   /** The commit banner, rendered where it is read so a language switch relabels it. */

@@ -13,8 +13,8 @@
  *    ({@link resolveBrowserLocale}).
  * 3. {@link DEFAULT_LOCALE} (`en`).
  *
- * This is a verbatim copy of the three-tier seam in
- * `src/editor/search-debounce.ts` and `src/editor/default-language.ts`.
+ * The seam comes first as it does in the resolvers of
+ * `src/config/search-debounce.ts` and `src/editor/default-language.ts`.
  *
  * Browser-safe: no `node:` imports, no filesystem, no `Intl` construction.
  * Dictionaries arrive from whoever loaded them — the CLI hands over the

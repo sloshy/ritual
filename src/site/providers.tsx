@@ -23,6 +23,7 @@ import { apiUrl } from '../list-view/api-base'
 import { createBuylistFetcher, type BuylistFetcher } from '../list-view/buylist-quotes'
 import { samePriceViewConfig, type PriceViewConfig } from '../list-view/price-view'
 import { createPricing, PricingContext } from '../list-view/pricing'
+import { createEditorSettings, EditorSettingsContext } from '../editor/editor-settings'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -88,13 +89,14 @@ export function SiteProviders(props: ParentProps): JSX.Element {
  * The stores that need the site's index, created inside the boot gate, where
  * it reads settled at setup. The site session names the index's lists; the
  * pricing store reads the index's price stores and sell offer, and quotes on
- * demand while a live backend answers.
+ * demand while a live backend answers; the editor settings read the index's
+ * default language, search delay and category suggestions.
  */
 export function SiteConfigProviders(props: ParentProps): JSX.Element {
   const site = useContext(SiteDataContext)
   const session = createSiteSession({ lists: site.lists })
   // The index in force is settled below the gate and is written, never
-  // re-asked, so these derive from it.
+  // re-asked, so these and the editor settings derive from it.
   const priceConfig = createMemo<PriceViewConfig>(
     () => ({ stores: site.index().priceSources, defaultSource: site.index().defaultPriceSource }),
     { equals: samePriceViewConfig },
@@ -111,9 +113,12 @@ export function SiteConfigProviders(props: ParentProps): JSX.Element {
     transport,
     quoteSource: 'baked',
   })
+  const editorSettings = createEditorSettings(site.index)
   return (
     <SiteSessionContext value={session}>
-      <PricingContext value={pricing}>{props.children}</PricingContext>
+      <PricingContext value={pricing}>
+        <EditorSettingsContext value={editorSettings}>{props.children}</EditorSettingsContext>
+      </PricingContext>
     </SiteSessionContext>
   )
 }

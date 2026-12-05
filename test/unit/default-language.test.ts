@@ -1,43 +1,37 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  defaultLanguage,
-  resetDefaultLanguage,
-  setDefaultLanguage,
+  resolveDefaultLanguage,
   type DefaultLanguageOverride,
 } from '../../src/editor/default-language'
 import { DEFAULT_CARD_LANGUAGE } from '../../src/card/card-language'
 
 const overrideHost = globalThis as unknown as DefaultLanguageOverride
 
-describe('defaultLanguage resolution', () => {
+describe('resolveDefaultLanguage', () => {
   afterEach(() => {
     delete overrideHost.__ritualDefaultLanguage__
-    resetDefaultLanguage()
   })
 
-  test('falls back to en when nothing is set', () => {
-    expect(defaultLanguage()).toBe(DEFAULT_CARD_LANGUAGE)
+  test('falls back to en when nothing is configured', () => {
+    expect(resolveDefaultLanguage(undefined)).toBe(DEFAULT_CARD_LANGUAGE)
   })
 
-  test('uses the configured value once applied', () => {
-    setDefaultLanguage('ja')
-    expect(defaultLanguage()).toBe('ja')
-    setDefaultLanguage('en')
-    expect(defaultLanguage()).toBe('en')
+  test('answers the configured value', () => {
+    expect(resolveDefaultLanguage('ja')).toBe('ja')
+    expect(resolveDefaultLanguage('en')).toBe('en')
   })
 
   test('the global test-seam override beats the configured value', () => {
     // Mirrors the search-debounce seam: an e2e run pins the language before the
-    // app boots, and the config arriving later must not change it.
+    // app boots, and a configured value must not change it.
     overrideHost.__ritualDefaultLanguage__ = 'de'
-    setDefaultLanguage('ja')
-    expect(defaultLanguage()).toBe('de')
+    expect(resolveDefaultLanguage('ja')).toBe('de')
+    expect(resolveDefaultLanguage(undefined)).toBe('de')
   })
 
   test('an override that is not a known language code is ignored', () => {
     overrideHost.__ritualDefaultLanguage__ = 'klingon'
-    expect(defaultLanguage()).toBe(DEFAULT_CARD_LANGUAGE)
-    setDefaultLanguage('ja')
-    expect(defaultLanguage()).toBe('ja')
+    expect(resolveDefaultLanguage(undefined)).toBe(DEFAULT_CARD_LANGUAGE)
+    expect(resolveDefaultLanguage('ja')).toBe('ja')
   })
 })

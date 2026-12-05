@@ -146,6 +146,20 @@ describe('listsOfType', () => {
   })
 })
 
+describe('config', () => {
+  // A success body without the config must reject the read: the shell's
+  // config as last read would otherwise be written with nothing.
+  test.each<[string, Record<string, unknown>]>([
+    ['no config', { success: true }],
+    ['a string config', { success: true, config: 'en' }],
+  ])('config throws for a body with %s', async (_label, body) => {
+    serveJson(body)
+    const error = await apiRejection(api.config())
+    expect(error.syncMessage.messageKey).toBe('admin.settings.loadFailed')
+    expect(error.status).toBe(200)
+  })
+})
+
 describe('totp', () => {
   test.each<[boolean]>([[true], [false]])('totpStatus reads enabled %p', async (enabled) => {
     serveJson({ enabled })
