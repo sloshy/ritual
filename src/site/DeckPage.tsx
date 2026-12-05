@@ -1,4 +1,5 @@
-import { buylistFieldsFor } from '../list-view/buylist-quotes'
+import type { BuylistQuoteRequest } from '../buylist'
+import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
 import type { SellModeProps } from '../list-view/sell-mode'
 import { useListCategories } from './list-categories'
 import type { Component } from 'solid-js'
@@ -306,6 +307,14 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     return sessionCache.overlaid()(activeCards()[entry.name] ?? null)
   }
 
+  // A line as the quote rule sees it: the same row asks for its quote and reads it.
+  const quoteRowOf = (entry: BakedDeckCard): QuotableRow => ({
+    card: resolveEntryCard(entry),
+    finish: entry.finish,
+    language: storedLanguage(entry.language),
+    priceless: pricelessFacts(entry, entryLabels(entry)),
+  })
+
   const handleModalAddToTrade = () => {
     const cardName = props.modalCardName
     const entry = modalDeckEntry()
@@ -350,7 +359,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     let order = 0
     for (const section of props.deck.sections) {
       for (const entry of section.cards) {
-        const card = resolveEntryCard(entry)
+        const row = quoteRowOf(entry)
+        const card = row.card
         const labels = entryLabels(entry)
         result.push({
           name: entry.name,
@@ -381,14 +391,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           customArt: entry.customArt,
           hasCustomArt: entry.hasCustomArt,
           finish: entry.finish,
-          language: storedLanguage(entry.language),
-          ...buylistFieldsFor(
-            pricing.reads,
-            card,
-            entry.finish,
-            entry.language,
-            pricelessFacts(entry, labels),
-          ),
+          language: row.language,
+          ...buylistFieldsFor(pricing.reads, row),
           card,
         })
       }
@@ -424,6 +428,9 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
 
   const list: ListPageList = { kind: 'deck', name: () => props.deck.name, slug: () => props.slug }
   const selection = useCardSelection(list)
+  // The printings this page shows, for a deployment that quotes on demand.
+  const quotable = (): BuylistQuoteRequest[] =>
+    quoteRequestsFor(props.deck.sections.flatMap((section) => section.cards.map(quoteRowOf)))
   const page = useListPage<GroupBy, CardData>({
     selection,
     list,
@@ -457,7 +464,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     currency: () => props.currency,
     pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
-    bakedBuylist: props.bakedBuylist,
+    bakedBuylist: () => props.bakedBuylist,
+    quotable,
     enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,

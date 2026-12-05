@@ -17,7 +17,7 @@ import { DEFAULT_LOCALE } from '../../../src/i18n/runtime'
 import type { LocaleTag } from '../../../src/i18n/types'
 import { fulfillJson } from './fulfill'
 import { makeCollectionEntry } from '../../fixtures/lists'
-import { makeBuylistQuote } from '../../fixtures/cards'
+import { makeBakedBuylist, makeBuylistQuote } from '../../fixtures/cards'
 import {
   MOCK_COLLECTION_CARD_PRICED,
   MOCK_COLLECTION_DETAIL,
@@ -1278,10 +1278,9 @@ const MOCK_BUYLIST_CATALOG: Record<string, BuylistQuote> = {
 }
 
 /**
- * The feed the build quoted against; staleness is derived from it in the
- * browser. `feedRetrievedAt` is relative so the fixture stays *fresh* — a
- * wall-clock literal would make every sell-mode run observe the stale state
- * only, and the gap would widen with time.
+ * The feed the build quoted against. `feedRetrievedAt` is relative so the
+ * fixture always describes a fresh feed: a wall-clock literal would age past
+ * the refresh cadence, and the gap would widen with time.
  */
 const MOCK_BAKED_FEED = {
   feedCreatedAt: '2026-08-04 06:06:09',
@@ -1310,7 +1309,7 @@ const MOCK_SELL_BINDER_DETAIL = makeCollectionDetail({
   totalPrice: 60.0,
   // The offers a `--sell-mode` build bakes into the list itself. This is the
   // whole fixture: the site below has no backend to ask.
-  buylist: { cardkingdom: { quotes: MOCK_BUYLIST_CATALOG, ...MOCK_BAKED_FEED } },
+  buylist: makeBakedBuylist(MOCK_BUYLIST_CATALOG, MOCK_BAKED_FEED),
 })
 
 /** {@link MOCK_SELL_BINDER_DETAIL} with the bought card an etched foil, quoted as one. */
@@ -1319,15 +1318,13 @@ const MOCK_SELL_BINDER_ETCHED_DETAIL: CollectionDetail = {
   entries: MOCK_SELL_BINDER_DETAIL.entries.map((entry) =>
     entry.name === 'Bought Card' ? { ...entry, finish: 'etched' } : entry,
   ),
-  buylist: {
-    cardkingdom: {
-      quotes: {
-        'tst:1:etched': makeBuylistQuote({ name: 'Bought Card', finish: 'etched' }),
-        'tst:2:nonfoil': MOCK_BUYLIST_CATALOG['tst:2:nonfoil']!,
-      },
-      ...MOCK_BAKED_FEED,
+  buylist: makeBakedBuylist(
+    {
+      'tst:1:etched': makeBuylistQuote({ name: 'Bought Card', finish: 'etched' }),
+      'tst:2:nonfoil': MOCK_BUYLIST_CATALOG['tst:2:nonfoil']!,
     },
-  },
+    MOCK_BAKED_FEED,
+  ),
 }
 
 // No `apiBaseUrl`: a plain static build, which is exactly where baked quotes
@@ -1355,16 +1352,18 @@ function makeSellBinderIndex(overrides: Partial<SiteIndex> = {}): SiteIndex {
  * Fail every buylist route: both sell-binder fixtures are static builds whose
  * quotes are baked, so a request reaching the API at all is the regression.
  */
-async function stubBuylistApiUnreachable(page: Page, watch?: BuylistApiWatch): Promise<void> {
+async function stubBuylistApiUnreachable(page: Page): Promise<BuylistApiWatch> {
+  const watch: BuylistApiWatch = { requests: [] }
   await fulfillJson(
     page,
     '**/api/buylist/**',
     (route) => {
-      watch?.requests.push(route.request().url())
+      watch.requests.push(route.request().url())
       return { error: 'the public site must not call the quote API' }
     },
     { status: 500 },
   )
+  return watch
 }
 
 /** Index knobs for the price-source mocks: the stores the site offers. */
@@ -1483,41 +1482,39 @@ const MOCK_DECK_FOR_PRICE_SOURCES = makeDeckDetail({
   cardsCardKingdom: { 'Split Pick': MOCK_DECK_CK_KINGDOM_PICK },
   lowestPriceCards: { 'Split Pick': MOCK_DECK_CK_SCRYFALL_PICK },
   lowestPriceCardsCardKingdom: { 'Split Pick': MOCK_DECK_CK_KINGDOM_CHEAPEST },
-  buylist: {
-    cardkingdom: {
-      quotes: {
-        'ckp:2:nonfoil': ckQuote({
-          productId: 9,
-          edition: 'CK Printing',
-          finish: 'nonfoil',
-          priceBuy: 1,
-          priceRetail: 3,
-        }),
-        'dfn:4:nonfoil': ckQuote({
-          productId: 11,
-          edition: 'CK Dual Finish',
-          finish: 'nonfoil',
-          priceBuy: 2,
-          priceRetail: 4,
-        }),
-        'dfn:4:foil': ckQuote({
-          productId: 12,
-          edition: 'CK Dual Finish',
-          finish: 'foil',
-          priceBuy: 8,
-          priceRetail: 15,
-        }),
-        'ckc:3:nonfoil': ckQuote({
-          productId: 10,
-          edition: 'CK Cheapest Printing',
-          finish: 'nonfoil',
-          priceBuy: 0.5,
-          priceRetail: 1.5,
-        }),
-      },
-      ...MOCK_BAKED_FEED,
+  buylist: makeBakedBuylist(
+    {
+      'ckp:2:nonfoil': ckQuote({
+        productId: 9,
+        edition: 'CK Printing',
+        finish: 'nonfoil',
+        priceBuy: 1,
+        priceRetail: 3,
+      }),
+      'dfn:4:nonfoil': ckQuote({
+        productId: 11,
+        edition: 'CK Dual Finish',
+        finish: 'nonfoil',
+        priceBuy: 2,
+        priceRetail: 4,
+      }),
+      'dfn:4:foil': ckQuote({
+        productId: 12,
+        edition: 'CK Dual Finish',
+        finish: 'foil',
+        priceBuy: 8,
+        priceRetail: 15,
+      }),
+      'ckc:3:nonfoil': ckQuote({
+        productId: 10,
+        edition: 'CK Cheapest Printing',
+        finish: 'nonfoil',
+        priceBuy: 0.5,
+        priceRetail: 1.5,
+      }),
     },
-  },
+    MOCK_BAKED_FEED,
+  ),
 })
 
 /**
@@ -1540,9 +1537,7 @@ export async function mockPublicSiteDeckForPriceSources(
   // Returned so a test can assert the count: the printing pickers quote on
   // demand where a backend exists, and a *static* site must instead read the
   // quotes its detail carries baked. A request reaching here is that regression.
-  const watch: BuylistApiWatch = { requests: [] }
-  await stubBuylistApiUnreachable(page, watch)
-  return watch
+  return stubBuylistApiUnreachable(page)
 }
 
 /** Quote-API requests a run made. The public site must make none of them. */
@@ -1595,7 +1590,6 @@ export async function mockPublicSiteCollectionForSell(
   page: Page,
   options: SellMockOptions = {},
 ): Promise<BuylistApiWatch> {
-  const watch: BuylistApiWatch = { requests: [] }
   // A copy either way: the `baked` branch below deletes from it.
   const detail: CollectionDetail = {
     ...(options.etched ? MOCK_SELL_BINDER_ETCHED_DETAIL : MOCK_SELL_BINDER_DETAIL),
@@ -1619,8 +1613,87 @@ export async function mockPublicSiteCollectionForSell(
   if (twinSlug !== undefined) {
     await fulfillJson(page, `**/collections/${twinSlug}.json`, { ...detail, name: 'Sell Twin' })
   }
-  await stubBuylistApiUnreachable(page, watch)
-  return watch
+  return stubBuylistApiUnreachable(page)
+}
+
+/** Options for {@link mockPublicSiteQuotedBinders}. */
+export type QuotedBindersOptions = Pick<SellMockOptions, 'baked'>
+
+/** The binder whose copy of {@link QUOTED_BINDERS_CARD} is `TST:1`: $10, Card Kingdom $8. */
+export const QUOTED_BINDER_A = 'Quote Binder A'
+/** The binder whose copy is `TST:2`: $20, Card Kingdom $18. */
+export const QUOTED_BINDER_B = 'Quote Binder B'
+/** The card name both quoted binders hold, each under its own printing. */
+export const QUOTED_BINDERS_CARD = 'Shared Card'
+
+/** One quoted binder: one copy of the shared card under `collectorNumber`, with its own baked quote. */
+function makeQuotedBinder(
+  name: string,
+  collectorNumber: string,
+  usd: string,
+  retail: number,
+  baked: boolean,
+): CollectionDetail {
+  return makeCollectionDetail({
+    name,
+    entries: [makeSellEntry(QUOTED_BINDERS_CARD, collectorNumber, 0, Number(usd))],
+    cards: {
+      [`tst:${collectorNumber}`]: makeSellCard(QUOTED_BINDERS_CARD, collectorNumber, usd, usd),
+    },
+    totalPrice: Number(usd),
+    ...(baked
+      ? {
+          buylist: makeBakedBuylist(
+            {
+              [`tst:${collectorNumber}:nonfoil`]: makeBuylistQuote({
+                name: QUOTED_BINDERS_CARD,
+                productId: Number(collectorNumber),
+                priceRetail: retail,
+              }),
+            },
+            MOCK_BAKED_FEED,
+          ),
+        }
+      : {}),
+  })
+}
+
+/**
+ * Mock a static site offering both USD stores (sell mode off) with two binders
+ * holding one card name under two printings, each binder's detail carrying its
+ * own baked Card Kingdom quote (A: `TST:1`, $10 / CK $8; B: `TST:2`, $20 / CK
+ * $18). The pages that gather several lists (Find, Search Results, Find Other
+ * Printings, the combined view) must price each copy from its own list's
+ * quotes; the site has no backend, so a request reaching the quote API at all
+ * is the regression the returned watch catches.
+ */
+export async function mockPublicSiteQuotedBinders(
+  page: Page,
+  options: QuotedBindersOptions = {},
+): Promise<BuylistApiWatch> {
+  const baked = options.baked ?? true
+  await fulfillJson(
+    page,
+    '**/index.json',
+    makeSiteIndex({
+      collections: [
+        makeCollectionSummary({ slug: 'quote-binder-a', name: QUOTED_BINDER_A, totalPrice: 10 }),
+        makeCollectionSummary({ slug: 'quote-binder-b', name: QUOTED_BINDER_B, totalPrice: 20 }),
+      ],
+      priceSources: ['tcgplayer', 'cardkingdom'],
+    }),
+  )
+  await fulfillJson(
+    page,
+    '**/collections/quote-binder-a.json',
+    makeQuotedBinder(QUOTED_BINDER_A, '1', '10.00', 8, baked),
+  )
+  await fulfillJson(
+    page,
+    '**/collections/quote-binder-b.json',
+    makeQuotedBinder(QUOTED_BINDER_B, '2', '20.00', 18, baked),
+  )
+  return stubBuylistApiUnreachable(page)
 }
 
 /** Mock a collection with duplicate entries, for the duplicate-grouping selection tests. */

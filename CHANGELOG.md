@@ -508,6 +508,11 @@ release changes a file format or a generated file, it ships the change as a
 - Admin: a default card language changed outside the Settings page (from the CLI or an MCP client)
   is used after the next navigation instead of the next page reload; the search delay and the
   default categories follow the same way on every page.
+- Public site: on the Search Results page, the Card Kingdom store prices cards from their lists' own
+  quotes. On a site without a live API it used to ask for a quote service that is not there and
+  report buylist prices as unavailable.
+- Public site: Find Other Printings prices every list's copies under the Card Kingdom store, which
+  sell mode views. Copies in lists that had not been opened yet used to read N/A.
 
 ## [1.0.0] - 2026-11-25
 

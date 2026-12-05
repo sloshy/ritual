@@ -13,6 +13,7 @@ import type { SearchProvider } from '../../editor/search-provider'
 import type { SwapSourceProvider } from '../../editor/swap-printings'
 import { useEditorDefaults, type UseEditorDefaultsResult } from '../../editor/useEditorDefaults'
 import type { NamedListRef } from '../../list-view/combined-list'
+import { usePricing } from '../../list-view/pricing'
 import { SessionCacheContext } from '../../list-view/session-cache'
 import type { ListType } from '../../list/list-type'
 import type { PriceCurrency } from '../../pricing/price-currency'
@@ -72,13 +73,18 @@ export function usePublicEditorPage<K extends ListType>(
 ): PublicEditorPage<K> {
   const sessionCache = useContext(SessionCacheContext)
   const backend = useContext(SiteBackendContext)
+  const pricing = usePricing()
   const search = createSiteSearch(backend.connection, sessionCache)
   return {
     search,
     defaults: useEditorDefaults(kind),
     selection: { kind: 'fixed', slug: input.slug, name: input.name },
     swapSources: () =>
-      createPublicSwapSourceProvider(backend.connection, sessionCache, input.shareLists),
+      createPublicSwapSourceProvider(
+        backend.connection,
+        { cache: sessionCache, quotes: pricing.quotes },
+        input.shareLists,
+      ),
     host: (addCard) => ({
       currency: input.currency,
       ...sessionMemoryFor(kind, input.name),

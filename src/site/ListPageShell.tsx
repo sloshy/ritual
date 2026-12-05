@@ -101,7 +101,7 @@ export function ListPageShell(props: ListPageShellProps): JSX.Element {
               selectionSummary={page().sell.summary()}
             />
           </p>
-          <SellModeNotice sellMode={page().sell.active()} />
+          <SellModeNotice reason={page().sell.unavailable()} />
           {props.headerExtra}
         </div>
         <Show when={props.onCombine || props.export || changelog() || props.enablePriceRefresh}>

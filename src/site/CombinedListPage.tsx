@@ -74,7 +74,12 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
     if (lists.length === 0) return { lists: [], failed: [] } satisfies ListDetailsLoad
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    return fetchListDetails(connection, sessionCache, lists, controller.signal).then((result) => {
+    return fetchListDetails(
+      connection,
+      { cache: sessionCache, quotes: pricing.quotes },
+      lists,
+      controller.signal,
+    ).then((result) => {
       if (result.lists.length === 0 && result.failed.length > 0) {
         throw new LoadError('site.combined.loadFailed')
       }
@@ -150,7 +155,7 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
             useScryfallImgUrls={props.useScryfallImgUrls}
             enableTrade={props.enableTrade}
             enableSellMode={props.enableSellMode}
-            bakedBuylist={bakedBuylist}
+            bakedBuylist={bakedBuylist()}
             shareLists={props.allLists}
             enableUrlState
             title={pageTitle()}

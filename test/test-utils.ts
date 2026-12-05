@@ -18,10 +18,8 @@ import {
 import { cardCache, streamFromBatchResults } from '../src/cache'
 import { MemoryLogger, resetLogger, setLogger } from '../src/util/logger'
 import { quoteKey, type BuylistQuote } from '../src/buylist'
-import { setBuylistFetcher } from '../src/list-view/buylist-quotes'
 import type { PriceReads, UsdPriceSource } from '../src/list-view/price-view'
 import { isFinish } from '../src/card/finish-condition'
-import { HttpStatusError } from '../src/list-view/fetch-json'
 import type { ScryfallCard } from '../src/scryfall/types'
 import type { TradeSearchEntry } from '../src/site/trade-entries'
 import { normalizeCardName } from '../src/card/term-match'
@@ -523,61 +521,19 @@ export function denyLocalStorage(): void {
   })
 }
 
-/** The generation stamp {@link stubBuylistFetcher}'s answers carry. */
-export const STUB_BUYLIST_FEED_CREATED_AT = '2026-08-04 06:06:09'
+/** What a test states about a buyer's offer; the rest takes the fixture defaults. */
+export type BuylistOfferSpec = Pick<BuylistQuote, 'priceBuy' | 'qtyBuying'> & Partial<BuylistQuote>
 
-/** Handles on the transport {@link stubBuylistFetcher} installed. */
-export type StubBuylistFetcher = {
-  /** How many times the transport was called. */
-  calls: () => number
-  /** Fail every later call, as an unreachable server would. */
-  breakIt: () => void
-}
-
-/**
- * Install a quote transport into the client store that answers every requested
- * printing with `priceBuy`.
- *
- * Keys its answers through `quoteKey` rather than restating the format: that
- * key's own doc calls it "the one key where a near-miss yields a wrong *price*
- * rather than a blank cell", and a suite asserting that a settled key is never
- * re-asked has to key its answers the way the store looks them up.
- *
- * The install is module-global, so a suite that calls this must
- * `resetBuylistFetcher()` in its `afterEach` — `bun test` shares the module
- * registry across files, and a stub left behind silently answers a later file's
- * requests.
- */
-export function stubBuylistFetcher(priceBuy: number): StubBuylistFetcher {
-  let calls = 0
-  let broken = false
-  setBuylistFetcher(async (buyer, printings) => {
-    calls++
-    if (broken) throw new HttpStatusError(503)
-    const quotes: Record<string, BuylistQuote> = {}
-    for (const printing of printings) {
-      quotes[quoteKey(printing.set, printing.collectorNumber, printing.finish)] = makeBuylistQuote({
-        name: 'Sol Ring',
-        edition: 'Commander 2021',
-        priceBuy,
-      })
-    }
-    return {
-      success: true,
-      buyer,
-      quotes,
-      feedCreatedAt: STUB_BUYLIST_FEED_CREATED_AT,
-      feedRetrievedAt: Date.now(),
-      stale: false,
-      productCount: Object.keys(quotes).length,
-    }
+/** A buyer's quote, `buying` derived from the offer as the server derives it. */
+export function makeBuylistOffer(spec: BuylistOfferSpec): BuylistQuote {
+  return makeBuylistQuote({
+    priceRetail: 0,
+    qtyRetail: 0,
+    name: 'Sol Ring',
+    edition: 'Commander 2021',
+    ...spec,
+    buying: spec.qtyBuying > 0 && spec.priceBuy > 0,
   })
-  return {
-    calls: () => calls,
-    breakIt: () => {
-      broken = true
-    },
-  }
 }
 
 /** What {@link makePriceReads} answers; every field optional. */
@@ -592,7 +548,7 @@ export type PriceReadsFixture = {
 
 /**
  * Fixed price reads for the pure price and quote helpers. `quoteFor` looks the
- * printing up through `quoteKey`, the key the quote store uses.
+ * printing up through `quoteKey`, the key the quote book uses.
  *
  * Throws on a fixture key `quoteKey` would not produce, so a mistyped key
  * cannot pass as "no quote".
@@ -612,6 +568,14 @@ export function makePriceReads(overrides: PriceReadsFixture = {}): PriceReads {
     sellActive: () => sellActive,
     quoteFor: (set, collectorNumber, finish) => quotes[quoteKey(set, collectorNumber, finish)],
   }
+}
+
+/** {@link makePriceReads} over these quotes. */
+export function withQuotes(
+  quotes: Readonly<Record<string, BuylistQuote>>,
+  fixture: Omit<PriceReadsFixture, 'quotes'> = {},
+): PriceReads {
+  return makePriceReads({ ...fixture, quotes })
 }
 
 /** Card Kingdom as the USD store, with these quote keys' retail prices quoted. */

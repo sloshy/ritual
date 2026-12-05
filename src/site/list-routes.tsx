@@ -12,6 +12,7 @@ import type { JSX } from '@solidjs/web'
 import { createMemo, onCleanup, Show, useContext, type Accessor } from 'solid-js'
 import type { ListRef } from '../changes/change-event'
 import type { ListType } from '../list/list-type'
+import type { BakedBuylist } from '../list/site-data'
 import type { DataConnection } from '../list-view/api-base'
 import { fetchCollectionDetail, fetchDeckDetail, fetchWantedDetail } from '../list-view/list-detail'
 import { usePricing } from '../list-view/pricing'
@@ -49,18 +50,30 @@ type DetailFetcher<T> = (
   signal: AbortSignal,
 ) => Promise<T>
 
+/** What every list detail carries for the quote book: its baked quotes, when it has any. */
+type QuotedDetail = { buylist?: BakedBuylist | undefined }
+
 /**
  * A route's detail: an async memo over the backend's connection (read before
  * the request) and the slug, whose request is aborted when it is re-run or
  * disposed.
  */
-function createListDetail<T>(fetcher: DetailFetcher<T>, slug: Accessor<string>): Accessor<T> {
+function createListDetail<T extends QuotedDetail>(
+  fetcher: DetailFetcher<T>,
+  slug: Accessor<string>,
+): Accessor<T> {
   const backend = useContext(SiteBackendContext)
+  const pricing = usePricing()
   return createMemo(() => {
     const connection = backend.connection()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    return fetcher(connection, slug(), controller.signal)
+    return fetcher(connection, slug(), controller.signal).then((detail) => {
+      // The list arrives quoted: its quotes join the session's where they land,
+      // before the page that prices from them is built.
+      pricing.quotes.absorb(detail.buylist)
+      return detail
+    })
   })
 }
 
@@ -151,7 +164,7 @@ export function DeckRoute(props: DeckRouteProps): JSX.Element {
           enableTrade={true}
           enableUrlState={true}
           enableSellMode={site.sellMode()}
-          bakedBuylist={() => loaded().buylist}
+          bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}
           shareLists={site.lists()}
         />
@@ -206,7 +219,7 @@ export function CollectionRoute(props: ListRouteProps): JSX.Element {
           enableTrade={true}
           enableUrlState={true}
           enableSellMode={site.sellMode()}
-          bakedBuylist={() => loaded().buylist}
+          bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}
           shareLists={site.lists()}
         />
@@ -261,7 +274,7 @@ export function WantedRoute(props: ListRouteProps): JSX.Element {
           enableTrade={true}
           enableUrlState={true}
           enableSellMode={site.sellMode()}
-          bakedBuylist={() => loaded().buylist}
+          bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}
           shareLists={site.lists()}
         />

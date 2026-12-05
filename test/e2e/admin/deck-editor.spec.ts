@@ -5,6 +5,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { hash, openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { makeBuylistQuotesResponse } from '../../fixtures/cards'
 import type { BuylistQuoteRequest, BuylistQuotesResponse } from '../../../src/buylist'
 import type { BuylistQuoteBody } from '../../../src/api/buylist'
 import {
@@ -634,29 +635,29 @@ test.describe('Deck Editor Page', () => {
         '**/api/buylist/quotes',
         (route): BuylistQuotesResponse => {
           asked.push(...(route.request().postDataJSON() as BuylistQuoteBody).printings)
-          return {
-            success: true,
-            buyer: 'cardkingdom',
-            quotes: {},
-            feedCreatedAt: '2026-08-04 06:06:09',
-            feedRetrievedAt: 1785850800000,
-            stale: false,
-            productCount: 149978,
-          }
+          return makeBuylistQuotesResponse({})
         },
         { method: 'POST' },
       )
-      await page.locator('.toolbar-sell-toggle').click()
+      const toggle = page.locator('.toolbar-sell-toggle')
+      await toggle.click()
       await expect(page.locator('#buylist-buyer')).toHaveCount(1)
       await expect.poll(() => asked.length).toBeGreaterThan(0)
+      await expect(toggle).toHaveAttribute('aria-busy', 'false')
 
       // A printing no line held: the card set changed, so it is asked about.
+      // The edit shows at once; the toggle is busy while its quote is out.
+      const held = await holdRoute(page, '**/api/buylist/quotes', { method: 'POST' })
       await searchBolt(page)
       await page.locator('.printing-select-card', { hasText: 'M10 #146' }).click()
       await expect(page.locator('.changes-badge')).toHaveText('1')
+      await expect(boltTile(page)).toBeVisible()
+      await expect(toggle).toHaveAttribute('aria-busy', 'true')
+      held.release()
       await expect
         .poll(() => asked.some((p) => p.set === 'm10' && p.collectorNumber === '146'))
         .toBe(true)
+      await expect(toggle).toHaveAttribute('aria-busy', 'false')
     })
 
     test('undoing a merged copy keeps the line’s id out of the pool', async ({ page }) => {

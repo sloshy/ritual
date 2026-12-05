@@ -1,27 +1,17 @@
 /**
- * The client's buylist quote store: one module-level map of printing key →
- * quote, read reactively by the card tiles, filters, grouping, sorting, and
- * totals.
+ * The quote book's pure half: the book's shape and the folds that put quotes
+ * into it, the request builders, the quote transport factory, and the buylist
+ * fields of a tile. The state is the pricing store's (`pricing.ts`): a list's
+ * loader folds its baked quotes in, and a surface that prices printings no
+ * list carried asks for what the book does not answer yet.
  *
- * Module-level rather than per-page: the same printing is quoted the same
+ * One book per app rather than per page: the same printing is quoted the same
  * everywhere, a combined view spans several lists, and quotes survive in-SPA
  * navigation so switching lists does not reload them.
- *
- * Two sources fill it:
- * - {@link seedBuylistQuotes} — the public site's lists, whose details carry
- *   the quotes baked in by `build-site` (or by the live server per request),
- *   so sell mode works on a static host with no quote round trip at all.
- * - {@link requestBuylistQuotes} — the admin site's lists, quoted on demand
- *   against its own credentialed API so they never need a rebuild to see a
- *   fresher feed, and on both sites the printings no list displays (the
- *   other-printings grid, the printing pickers) while a live backend answers.
  */
 
-import { createSignal, untrack, type Accessor } from 'solid-js'
-import { createLatestSignal } from '../ui/latest-signal'
 import {
-  DEFAULT_BUYER,
-  buylistFeedIsStale,
+  BUYERS,
   buylistRequestFor as buildBuylistRequest,
   isActiveOffer,
   isQuotableCard,
@@ -30,12 +20,10 @@ import {
   type BuylistQuote,
   type BuylistQuoteRequest,
   type BuylistQuotesResponse,
-  type BuylistFeedStamp,
   BUYLIST_CURRENCY,
   roundCents,
 } from '../buylist'
 import type { BakedBuylist } from '../list/site-data'
-import { apiUrl } from './api-base'
 import { displayFinish, type Finish } from '../card/finish-condition'
 import { isPricelessCard, type PricelessCard } from './priceless'
 import type { CardLanguage } from '../card/card-language'
@@ -43,18 +31,16 @@ import { sitePriceForFinish, type PriceReads } from './price-view'
 import type { ScryfallCard } from '../scryfall/types'
 import { syncRef, type SyncMessageRef } from '../sync/message'
 import { HttpStatusError } from './fetch-json'
+import { sameFields, sameItems } from '../ui/equals'
 
 /** Printings per request; the server caps a batch at 500. */
 const QUOTE_BATCH_SIZE = 400
 
-/**
- * How a quote request is issued. The pricing store installs one
- * ({@link setBuylistFetcher}) that asks the transport in force: the admin's
- * credentialed fetch, or a public backend's endpoint.
- */
+/** How a quote request is issued: the admin's credentialed fetch, or a public backend's endpoint. */
 export type BuylistFetcher = (
   buyer: BuyerId,
-  printings: BuylistQuoteRequest[],
+  printings: readonly BuylistQuoteRequest[],
+  signal?: AbortSignal,
 ) => Promise<BuylistQuotesResponse>
 
 /** What a {@link createBuylistFetcher} transport varies. */
@@ -70,108 +56,17 @@ export type BuylistFetcherOptions = {
  * the URL and credentials, rather than in two copies of the same request.
  */
 export function createBuylistFetcher(options: BuylistFetcherOptions): BuylistFetcher {
-  return async (buyer, printings) => {
+  return async (buyer, printings, signal) => {
     const response = await fetch(options.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ buyer, printings }),
       ...(options.credentials ? { credentials: options.credentials } : {}),
+      ...(signal ? { signal } : {}),
     })
     if (!response.ok) throw new HttpStatusError(response.status)
     return (await response.json()) as BuylistQuotesResponse
   }
-}
-
-// The same-origin endpoint: an app that has a backend elsewhere installs its own.
-const defaultFetcher: BuylistFetcher = createBuylistFetcher({
-  url: apiUrl(null, 'api/buylist/quotes'),
-})
-
-let fetcher: BuylistFetcher = defaultFetcher
-
-/**
- * Install the transport used for quote requests. Installed by the pricing
- * store (`pricing.ts`), which resolves each request against the transport in
- * force when it starts.
- */
-export function setBuylistFetcher(next: BuylistFetcher): void {
-  fetcher = next
-}
-
-/**
- * Put the built-in transport back — the counterpart to
- * {@link setBuylistFetcher}, for tests. The install is module-global and
- * `bun test` shares the module registry across files, so a suite that stubs the
- * transport and never restores it silently answers every later file's requests.
- */
-export function resetBuylistFetcher(): void {
-  fetcher = defaultFetcher
-}
-
-/** How fresh the loaded quotes are; null before any successful response. */
-export type BuylistFeedInfo = Omit<BuylistFeedStamp, 'productCount'>
-
-// Latest-valued: a buyer switch resets the store and reads it straight back in
-// the same call, before a plain signal would show the reset.
-const [quotes, setQuotes] = createLatestSignal<ReadonlyMap<string, BuylistQuote>>(new Map())
-const [feedInfo, setFeedInfo] = createLatestSignal<BuylistFeedInfo | null>(null)
-const [loading, setLoading] = createSignal(false)
-const [error, setError] = createLatestSignal<SyncMessageRef | null>(null)
-
-/** Outstanding requests. A bare boolean would be cleared by whichever of two
- * overlapping calls finished first, while the other was still running. */
-let outstanding = 0
-
-/**
- * Bumped by every {@link resetBuylistQuotes}. A request captures it on entry and
- * only touches {@link outstanding} on the way out if it still matches: the reset
- * already zeroed the count, so a straggler decrementing it would drive it
- * negative and pin {@link buylistLoading} on for the rest of the session (the
- * next request would go -1 → 0 → -1 and never reach the `=== 0` that clears the
- * spinner). The count belongs to a generation, not to the module.
- */
-let generation = 0
-
-/** Keys already answered for, whether or not the buyer had a product for them. */
-let resolved = new Set<string>()
-/** Keys with a request in flight, so overlapping pages don't re-ask. */
-const inFlight = new Set<string>()
-/** Which buyer the current store contents came from. */
-let loadedBuyer: BuyerId = DEFAULT_BUYER
-
-/** How fresh the loaded quotes are; null until the first successful response. */
-export const buylistFeedInfo: Accessor<BuylistFeedInfo | null> = feedInfo
-
-/** True while at least one quote request is outstanding. */
-export const buylistLoading: Accessor<boolean> = loading
-
-/**
- * Why quotes are missing, or null. Sticky until the next successful load so a UI
- * can explain an empty sell mode — a failed request on the admin site, or a list
- * with no baked quotes on the public one (usually: no feed downloaded).
- *
- * Sell mode is its only reader, but no longer its only writer: the printing
- * pickers quote on demand under the Card Kingdom *price source* with sell mode
- * off, so a failure there can leave a reason behind for a mode nobody entered.
- * Harmless — the message names the real problem either way — but it is why this
- * is worded as "quotes", not "sell mode".
- *
- * Held unrendered — a reason phrase for `site.stats.buylistUnavailable` — so
- * the notice that shows it relabels when the reader switches language.
- */
-export const buylistError: Accessor<SyncMessageRef | null> = error
-
-/**
- * Record a reason sell mode has nothing to show that the store did not produce
- * itself — the baked path's "this list carries no quotes". Surfaces through
- * {@link buylistError} exactly like a failed request, and is cleared by the
- * next successful seed or request.
- *
- * The reason is passed in unrendered, like the store's own, so it relabels
- * with the page.
- */
-export function reportBuylistUnavailable(reason: SyncMessageRef): void {
-  setError(reason)
 }
 
 /**
@@ -179,26 +74,13 @@ export function reportBuylistUnavailable(reason: SyncMessageRef): void {
  * server answered, else the error the request raised (a network failure, whose
  * text is the browser's own).
  */
-function quoteFailureReason(e: unknown): SyncMessageRef {
+export function quoteFailureReason(e: unknown): SyncMessageRef {
   if (e instanceof HttpStatusError)
     return syncRef('site.sell.quotesHttpFailed', { status: e.status })
   return syncRef('site.sell.quotesFailed', { detail: e instanceof Error ? e.message : String(e) })
 }
 
-/**
- * The buyer's offer for a printing, or undefined when the buyer has no product
- * for it (or it has not been requested yet). Reactive — reading this inside a
- * memo re-runs it when quotes arrive.
- */
-export function quoteFor(
-  set: string,
-  collectorNumber: string,
-  finish: Finish,
-): BuylistQuote | undefined {
-  return quotes().get(quoteKey(set, collectorNumber, finish))
-}
-
-/** The buylist half of a `CardData`, derived from the store. */
+/** The buylist half of a `CardData`, derived from the quote book. */
 export type BuylistCardFields = {
   /**
    * The active per-copy offer, or 0 when there is none. 0 is the "no price"
@@ -225,7 +107,9 @@ const NO_BUYLIST_FIELDS: Readonly<BuylistCardFields> = Object.freeze({
  * decks and wanted lists) is what keeps the buylist figure about the same copy
  * as the retail price shown beside it.
  *
- * `priceless` is required — build it with `pricelessFacts`. It carries the
+ * Takes the same {@link QuotableRow} the page's quote requests are built from,
+ * so the request side and the lookup side read one card, finish and language.
+ * Its `priceless` is required — build it with `pricelessFacts`. It carries the
  * entry's *effective* labels and its custom-art facts: a
  * proxy is not a real card and a custom-art copy is not the printing a quote
  * would be for, so no buyer is offering anything for either — the same rule the
@@ -236,15 +120,10 @@ const NO_BUYLIST_FIELDS: Readonly<BuylistCardFields> = Object.freeze({
  * Reads sell mode and the quotes through `reads`, so calling this inside a memo
  * makes that memo re-run when the mode flips or quotes arrive.
  */
-export function buylistFieldsFor(
-  reads: PriceReads,
-  card: ScryfallCard | null,
-  finish: Finish | undefined,
-  language: CardLanguage | undefined,
-  priceless: PricelessCard,
-): Readonly<BuylistCardFields> {
-  // Gated on the mode, not just on the store: quotes outlive a toggle-off (they
-  // are only cleared by a buyer switch), so without this a card would keep its
+export function buylistFieldsFor(reads: PriceReads, row: QuotableRow): Readonly<BuylistCardFields> {
+  const { card, finish, language, priceless } = row
+  // Gated on the mode, not just on the book: quotes outlive a toggle-off (they
+  // are only dropped when the feed is refreshed), so without this a card would keep its
   // buylist price — and its on-buylist grouping — after sell mode was turned off.
   if (!reads.sellActive()) return NO_BUYLIST_FIELDS
   if (isPricelessCard(priceless)) return NO_BUYLIST_FIELDS
@@ -299,176 +178,236 @@ export function buylistRequestFor(
   return buildBuylistRequest(card, finish, language)
 }
 
-/** `current` with `added` written over it, as a new map. */
-function withQuotes(
-  current: ReadonlyMap<string, BuylistQuote>,
-  added: readonly (readonly [string, BuylistQuote])[],
-): ReadonlyMap<string, BuylistQuote> {
-  const next = new Map(current)
-  for (const [key, quote] of added) next.set(key, quote)
-  return next
+/** One line of a page as the quote rule sees it: the card it shows and what is known about the copy, before any price. */
+export type QuotableRow = {
+  card: ScryfallCard | null
+  finish: Finish | undefined
+  language: CardLanguage | undefined
+  priceless: PricelessCard
 }
 
-/** Drop every loaded quote — on a buyer switch, and in tests. */
-export function resetBuylistQuotes(): void {
-  resolved = new Set()
-  loadedBuyer = DEFAULT_BUYER
-  inFlight.clear()
-  // Clear the count rather than leaving the spinner pinned on by a request
-  // nobody awaits. The generation bump is what stops an in-flight call's
-  // `finally` from decrementing the zero we just wrote.
-  generation++
-  outstanding = 0
-  setLoading(false)
-  setQuotes(new Map())
-  setFeedInfo(null)
-  setError(null)
+/** The quote requests for a page's lines, one per printing and finish. */
+export function quoteRequestsFor(rows: readonly QuotableRow[]): BuylistQuoteRequest[] {
+  // Both helpers are the canonical ones: rolling the key format by hand here
+  // would let the request side drift from the book's lookups. The entry's own
+  // language token goes through too: a `[ja]` copy resolving to the English
+  // card object must not be quoted at the English price.
+  const requests = new Map<string, BuylistQuoteRequest>()
+  for (const row of rows) {
+    // A proxy and a custom-art copy are never quoted (see `buylistFieldsFor`),
+    // so asking about the printing would spend a request on an answer nothing
+    // can display.
+    if (isPricelessCard(row.priceless)) continue
+    const request = buylistRequestFor(row.card, row.finish, row.language)
+    if (!request) continue
+    requests.set(quoteRequestKey(request), request)
+  }
+  return [...requests.values()]
+}
+
+/** One buyer's quotes. */
+export type QuoteShelf = {
+  /** The buyer's offers by quote key. Keeps its identity while no offer changes. */
+  readonly quotes: ReadonlyMap<string, BuylistQuote>
+  /** Keys answered for, with or without a product, so they are never asked again. */
+  readonly resolved: ReadonlySet<string>
+}
+
+/** The session's quotes. Immutable: a fold returns a new book, or the same one when nothing changed. */
+export type QuoteBookState = {
+  /** The feed generation these quotes belong to; `invalidate` starts the next. */
+  readonly epoch: number
+  readonly shelves: ReadonlyMap<BuyerId, QuoteShelf>
+}
+
+/** Nothing to ask. One shared array, so "nothing outstanding" is an identity. */
+export const NO_QUOTE_REQUESTS: readonly BuylistQuoteRequest[] = Object.freeze([])
+
+const NO_QUOTES: ReadonlyMap<string, BuylistQuote> = new Map()
+
+const EMPTY_SHELF: QuoteShelf = { quotes: NO_QUOTES, resolved: new Set() }
+
+/** A book holding no quotes, for the feed generation `epoch`. */
+export function emptyQuoteBook(epoch: number): QuoteBookState {
+  return { epoch, shelves: new Map() }
+}
+
+/** The buyer's offers; one shared empty map when the book holds none for them. */
+export function quotesOf(book: QuoteBookState, buyer: BuyerId): ReadonlyMap<string, BuylistQuote> {
+  return book.shelves.get(buyer)?.quotes ?? NO_QUOTES
+}
+
+/** `book` with `shelves` replaced; `book` itself when no shelf changed. */
+function withShelves(
+  book: QuoteBookState,
+  changed: ReadonlyMap<BuyerId, QuoteShelf>,
+): QuoteBookState {
+  if (changed.size === 0) return book
+  const shelves = new Map(book.shelves)
+  for (const [buyer, shelf] of changed) shelves.set(buyer, shelf)
+  return { epoch: book.epoch, shelves }
+}
+
+/** One offer against another, field by field; a field added to the type must be compared here. */
+const sameQuote = sameFields<BuylistQuote>({
+  priceBuy: Object.is,
+  qtyBuying: Object.is,
+  priceRetail: Object.is,
+  qtyRetail: Object.is,
+  finish: Object.is,
+  matchVia: Object.is,
+  ambiguous: Object.is,
+  productId: Object.is,
+  name: Object.is,
+  edition: Object.is,
+  variation: Object.is,
+  url: Object.is,
+  buying: Object.is,
+})
+
+/**
+ * `shelf` with `quotes` written over it and `keys` marked answered; `shelf`
+ * itself when nothing changed. A quote replaces the shelf's only when a field
+ * differs: the same offer parsed again (a list downloaded twice) folds to
+ * nothing, so the page that reads the shelf is not rebuilt.
+ */
+function foldIntoShelf(
+  shelf: QuoteShelf,
+  quotes: Iterable<readonly [string, BuylistQuote]>,
+  keys: Iterable<string>,
+): QuoteShelf {
+  let nextQuotes: Map<string, BuylistQuote> | null = null
+  for (const [key, quote] of quotes) {
+    const held = shelf.quotes.get(key)
+    if (held !== undefined && sameQuote(held, quote)) continue
+    nextQuotes ??= new Map(shelf.quotes)
+    nextQuotes.set(key, quote)
+  }
+  let nextResolved: Set<string> | null = null
+  for (const key of keys) {
+    if (shelf.resolved.has(key) || nextResolved?.has(key)) continue
+    nextResolved ??= new Set(shelf.resolved)
+    nextResolved.add(key)
+  }
+  if (nextQuotes === null && nextResolved === null) return shelf
+  return { quotes: nextQuotes ?? shelf.quotes, resolved: nextResolved ?? shelf.resolved }
+}
+
+/** `book` with a list's baked quotes folded in, for every buyer the payload names. */
+export function foldBakedQuotes(book: QuoteBookState, baked: BakedBuylist): QuoteBookState {
+  const changed = new Map<BuyerId, QuoteShelf>()
+  for (const buyer of BUYERS) {
+    const payload = baked[buyer]
+    if (!payload) continue
+    const shelf = book.shelves.get(buyer) ?? EMPTY_SHELF
+    // Every baked key counts as answered for, so the book never asks again for
+    // a printing a list already settled.
+    const next = foldIntoShelf(shelf, Object.entries(payload.quotes), Object.keys(payload.quotes))
+    if (next !== shelf) changed.set(buyer, next)
+  }
+  return withShelves(book, changed)
+}
+
+/** Whether the payload carries quotes for `buyer`; with no buyer, for any. */
+export function hasBakedQuotes(baked: BakedBuylist | undefined, buyer?: BuyerId): boolean {
+  if (buyer !== undefined) return baked?.[buyer] !== undefined
+  return BUYERS.some((each) => baked?.[each] !== undefined)
+}
+
+/** The quote key of a request. */
+export function quoteRequestKey(request: BuylistQuoteRequest): string {
+  return quoteKey(request.set, request.collectorNumber, request.finish)
+}
+
+/** The requests `book` has no answer for, one per quote key, in `requests`' order. */
+export function unresolvedRequests(
+  book: QuoteBookState,
+  buyer: BuyerId,
+  requests: readonly BuylistQuoteRequest[],
+): readonly BuylistQuoteRequest[] {
+  const resolved = book.shelves.get(buyer)?.resolved
+  const taken = new Set<string>()
+  const missing: BuylistQuoteRequest[] = []
+  for (const request of requests) {
+    const key = quoteRequestKey(request)
+    if (resolved?.has(key) || taken.has(key)) continue
+    taken.add(key)
+    missing.push(request)
+  }
+  return missing.length === 0 ? NO_QUOTE_REQUESTS : missing
+}
+
+/** One request against another, field by field; a field added to the type must be compared here. */
+const sameQuoteRequest = sameFields<BuylistQuoteRequest>({
+  set: Object.is,
+  collectorNumber: Object.is,
+  finish: Object.is,
+  scryfallId: Object.is,
+  language: Object.is,
+})
+
+/** The same requests in the same order (field by field). */
+export function sameQuoteRequests(
+  a: readonly BuylistQuoteRequest[],
+  b: readonly BuylistQuoteRequest[],
+): boolean {
+  return sameItems(a, b, sameQuoteRequest)
 }
 
 /**
- * Load a list's baked quotes into the store — the public site's only source.
+ * Whether a request for `inForce` still serves a demand whose outstanding
+ * printings are now `next`: something is left to ask, and all of it is in
+ * `inForce`. The equality of a demand's outstanding list, so a list that only
+ * shrank does not restart the request that already covers it.
  *
- * Idempotent by design: pages re-seed on every sell-mode engage, buyer change
- * and detail refetch, and a combined view seeds once per loaded list into the
- * same map. Writing the signals only when something actually differs is what
- * keeps those repeats from invalidating every card memo on the page.
- *
- * A `baked` payload with no entry for `buyer` (a buyer the build did not quote
- * against) seeds nothing and leaves the store exactly as it was — including
- * across a buyer switch, which is why the payload is looked up before anything
- * is cleared. The caller learns of it from the `false` return and explains it;
- * silently wiping the page's prices with nothing to replace them would leave
- * sell mode priceless with no reason given.
- *
- * @returns Whether the payload carried quotes for `buyer` at all.
+ * Deliberately not symmetric, and an empty `next` is never covered (unless it
+ * is `inForce` itself): "nothing left" must replace the list, which is what ends
+ * a request's loading and what cancels it when quotes stop being wanted.
  */
-export function seedBuylistQuotes(baked: BakedBuylist, buyer: BuyerId = DEFAULT_BUYER): boolean {
-  // Untracked throughout: this is a write, called from the pages' seeding
-  // effect. Without it the effect would take the very signals it writes as
-  // dependencies and re-run itself on every seed.
-  return untrack(() => seed(baked, buyer))
+export function coversQuoteRequests(
+  inForce: readonly BuylistQuoteRequest[],
+  next: readonly BuylistQuoteRequest[],
+): boolean {
+  if (inForce === next) return true
+  if (next.length === 0) return false
+  const keys = new Set(inForce.map(quoteRequestKey))
+  return next.every((request) => keys.has(quoteRequestKey(request)))
 }
 
-function seed(baked: BakedBuylist, buyer: BuyerId): boolean {
-  // Before the reset below, so a payload this buyer is not in cannot clear
-  // quotes the page is still showing and put nothing in their place.
-  const seeded = baked[buyer]
-  if (!seeded) return false
-  if (buyer !== loadedBuyer) {
-    // Reset first: `resetBuylistQuotes` restores the default buyer, so
-    // assigning before it would put the store back on the wrong one.
-    resetBuylistQuotes()
-    loadedBuyer = buyer
-  }
-
-  const current = quotes()
-  // Identity comparison, not a deep one: these objects come straight out of the
-  // detail's parsed JSON, so re-seeding the same detail compares equal and
-  // re-fetching it (live mode) yields fresh objects that correctly compare new.
-  const added = Object.entries(seeded.quotes).filter(([key, quote]) => current.get(key) !== quote)
-  const stamp: BuylistFeedInfo = {
-    feedCreatedAt: seeded.feedCreatedAt,
-    feedRetrievedAt: seeded.feedRetrievedAt,
-    // Derived here rather than baked: a built site is served for days, and a
-    // `stale` flag frozen at build time would keep claiming freshness.
-    stale: buylistFeedIsStale(seeded.feedRetrievedAt, Date.now()),
-  }
-  const previous = feedInfo()
-  const stampChanged =
-    previous === null ||
-    previous.feedCreatedAt !== stamp.feedCreatedAt ||
-    previous.feedRetrievedAt !== stamp.feedRetrievedAt ||
-    previous.stale !== stamp.stale
-  if (added.length === 0 && !stampChanged && error() === null) return true
-
-  // Every baked key counts as answered for, including ones already present, so
-  // the store never re-asks for a printing this list already settled.
-  for (const key of Object.keys(seeded.quotes)) resolved.add(key)
-  if (added.length > 0) setQuotes((prev) => withQuotes(prev, added))
-  if (stampChanged) setFeedInfo(stamp)
-  setError(null)
-  return true
+/** `book` with the answers to `asked` folded in; `book` itself when it is another epoch's. */
+export function foldQuoteResponses(
+  book: QuoteBookState,
+  epoch: number,
+  buyer: BuyerId,
+  asked: readonly BuylistQuoteRequest[],
+  responses: readonly BuylistQuotesResponse[],
+): QuoteBookState {
+  if (book.epoch !== epoch) return book
+  const shelf = book.shelves.get(buyer) ?? EMPTY_SHELF
+  // Every asked key is answered for, a printing the buyer has no product for
+  // included: a miss is an answer too.
+  const next = foldIntoShelf(
+    shelf,
+    responses.flatMap((response) => Object.entries(response.quotes)),
+    asked.map(quoteRequestKey),
+  )
+  return next === shelf ? book : withShelves(book, new Map([[buyer, next]]))
 }
 
 /**
- * Ensure quotes are loaded for these printings, fetching only the ones not
- * already answered for or in flight. Switching buyers clears the store first,
- * since keys are not buyer-qualified.
- *
- * The admin site's path for its lists, and both sites' path for printings no
- * list displays; the public site's lists seed from baked data instead.
- *
- * Failures are recorded in {@link buylistError} rather than thrown: a card
- * without a quote renders as an ordinary card, so a failed request degrades the
- * page instead of breaking it.
+ * Ask `fetcher` for `requests` in batches of {@link QUOTE_BATCH_SIZE}, one after
+ * another. Rejects with the first failure, or with the abort.
  */
-export async function requestBuylistQuotes(
-  printings: BuylistQuoteRequest[],
-  buyer: BuyerId = DEFAULT_BUYER,
-): Promise<void> {
-  if (buyer !== loadedBuyer) {
-    // Reset first: `resetBuylistQuotes` restores the default buyer, so
-    // assigning before it would put the store back on the wrong one.
-    resetBuylistQuotes()
-    loadedBuyer = buyer
+export async function fetchQuoteBatches(
+  fetcher: BuylistFetcher,
+  buyer: BuyerId,
+  requests: readonly BuylistQuoteRequest[],
+  signal: AbortSignal,
+): Promise<BuylistQuotesResponse[]> {
+  const responses: BuylistQuotesResponse[] = []
+  for (let i = 0; i < requests.length; i += QUOTE_BATCH_SIZE) {
+    signal.throwIfAborted()
+    responses.push(await fetcher(buyer, requests.slice(i, i + QUOTE_BATCH_SIZE), signal))
   }
-
-  const wanted = new Map<string, BuylistQuoteRequest>()
-  for (const printing of printings) {
-    const key = quoteKey(printing.set, printing.collectorNumber, printing.finish)
-    if (resolved.has(key) || inFlight.has(key) || wanted.has(key)) continue
-    wanted.set(key, printing)
-  }
-  if (wanted.size === 0) return
-
-  const keys = [...wanted.keys()]
-  for (const key of keys) inFlight.add(key)
-  const pending = [...wanted.values()]
-
-  const myGeneration = generation
-  outstanding++
-  setLoading(true)
-  try {
-    // Accumulated across batches and written once: each `setQuotes` invalidates
-    // every card memo on the page, so writing per batch re-renders a large list
-    // once per 400 printings for no visible benefit. Merged into the store's
-    // value at write time, not a copy taken now: a request that settles while
-    // this one awaits must keep its quotes.
-    const fetched: [string, BuylistQuote][] = []
-    let stamp: BuylistFeedInfo | null = null
-    for (let i = 0; i < pending.length; i += QUOTE_BATCH_SIZE) {
-      const slice = pending.slice(i, i + QUOTE_BATCH_SIZE)
-      const data = await fetcher(buyer, slice)
-      // A reset (or buyer switch, which resets) since this call started
-      // invalidates this response entirely: writing it would resurrect quotes
-      // the reset just cleared and re-mark their keys resolved, so the fresh
-      // feed would never be asked about them. Checked per batch — every write
-      // below runs synchronously after this guard.
-      if (myGeneration !== generation) return
-      fetched.push(...Object.entries(data.quotes))
-      for (const printing of slice) {
-        resolved.add(quoteKey(printing.set, printing.collectorNumber, printing.finish))
-      }
-      stamp = {
-        feedCreatedAt: data.feedCreatedAt,
-        feedRetrievedAt: data.feedRetrievedAt,
-        stale: data.stale,
-      }
-    }
-    setQuotes((prev) => withQuotes(prev, fetched))
-    if (stamp) setFeedInfo(stamp)
-    setError(null)
-  } catch (e) {
-    // A straggler's failure must not stick a sticky error onto the store a
-    // reset just gave a clean slate.
-    if (myGeneration === generation) setError(quoteFailureReason(e))
-  } finally {
-    // Only un-mark keys this call still owns: a reset (including the one a
-    // buyer switch performs) cleared `inFlight`, and a newer request may
-    // already have re-added the same keys.
-    if (myGeneration === generation) for (const key of keys) inFlight.delete(key)
-    // A reset since this call started already zeroed the count and cleared the
-    // spinner; decrementing here would underflow it. See {@link generation}.
-    if (myGeneration === generation && --outstanding === 0) setLoading(false)
-  }
+  return responses
 }

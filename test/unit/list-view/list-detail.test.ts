@@ -1,14 +1,25 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test'
 import type { NamedListRef } from '../../../src/list-view/combined-list'
-import { fetchData, fetchListDetail, fetchListDetails } from '../../../src/list-view/list-detail'
+import {
+  fetchData,
+  fetchListDetail,
+  fetchListDetails,
+  type ListDetailSinks,
+} from '../../../src/list-view/list-detail'
 import { createSessionCache, type SessionCache } from '../../../src/list-view/session-cache'
 import { HttpStatusError } from '../../../src/list-view/fetch-json'
-import type { CollectionDetail, DeckDetail, WantedListDetail } from '../../../src/list/site-data'
+import type {
+  BakedBuylist,
+  CollectionDetail,
+  DeckDetail,
+  WantedListDetail,
+} from '../../../src/list/site-data'
 import { LoadError } from '../../../src/ui/load-error'
 import { isAbortError } from '../../../src/util/errors'
 import { recordingConnection } from '../../helpers/data-connection'
 import { rejectionOf } from '../../helpers/rejection'
 import { stubFetch, type StubRoute, type StubbedFetch } from '../../helpers/stub-fetch'
+import { makeBakedBuylist, makeBuylistQuote } from '../../fixtures/cards'
 import { makeScryfallCard } from '../../test-utils'
 
 /**
@@ -60,10 +71,15 @@ const aborted: StubRoute = () => {
 
 let stubbed: StubbedFetch | undefined
 let cache: SessionCache
+/** What `fetchListDetails` handed its quote sink, one entry per call. */
+let absorbed: (BakedBuylist | undefined)[]
+let sinks: ListDetailSinks
 let consoleError: Mock<typeof console.error>
 
 beforeEach(() => {
   cache = createSessionCache()
+  absorbed = []
+  sinks = { cache, quotes: { absorb: (baked) => absorbed.push(baked) } }
   consoleError = spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -167,7 +183,7 @@ describe('fetchListDetails', () => {
       'collections/binder.json': notFound,
       'wanted/wants.json': notFound,
     })
-    const pending = fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    const pending = fetchListDetails(recordingConnection(null), sinks, [burn, binder, wants])
     // Let the two failures settle before the deck answers.
     await Bun.sleep(0)
     releaseBurn(Response.json(deckJson))
@@ -182,7 +198,7 @@ describe('fetchListDetails', () => {
   test('logs a failed list by its ref key', async () => {
     stubbed = stubFetch({ 'decks/burn.json': notFound })
 
-    await fetchListDetails(recordingConnection(null), cache, [burn])
+    await fetchListDetails(recordingConnection(null), sinks, [burn])
     expect(consoleError).toHaveBeenCalledTimes(1)
     expect(String(consoleError.mock.calls[0]![0])).toContain('deck:burn')
   })
@@ -194,7 +210,7 @@ describe('fetchListDetails', () => {
     })
     const connection = recordingConnection(REMOTE)
 
-    const load = await fetchListDetails(connection, cache, [burn])
+    const load = await fetchListDetails(connection, sinks, [burn])
     expect(load.lists.map((list) => list.ref)).toEqual([burn])
     expect(load.failed).toEqual([])
     expect(connection.failures).toHaveLength(1)
@@ -205,7 +221,7 @@ describe('fetchListDetails', () => {
     stubbed = stubFetch({ [`${REMOTE}/decks/burn.json`]: badGateway, 'decks/burn.json': notFound })
     const connection = recordingConnection(REMOTE)
 
-    const load = await fetchListDetails(connection, cache, [burn])
+    const load = await fetchListDetails(connection, sinks, [burn])
     expect(load).toEqual({ lists: [], failed: [burn] })
     expect(connection.failures).toHaveLength(1)
   })
@@ -213,9 +229,37 @@ describe('fetchListDetails', () => {
   test('seeds the loaded lists into the session cache before it resolves', async () => {
     stubbed = stubFetch({ 'decks/burn.json': () => Response.json(deckJson) })
 
-    await fetchListDetails(recordingConnection(null), cache, [burn])
+    await fetchListDetails(recordingConnection(null), sinks, [burn])
     expect(cache.cardById('bolt')).toEqual(bolt)
     expect(cache.printingsByName('Lightning Bolt')).toEqual([bolt])
+  })
+
+  test('hands the quote sink the loaded lists’ baked quotes merged, the fresher feed winning', async () => {
+    const older = makeBuylistQuote({ priceBuy: 1 })
+    const newer = makeBuylistQuote({ priceBuy: 2 })
+    const other = makeBuylistQuote({ priceBuy: 3 })
+    stubbed = stubFetch({
+      'decks/burn.json': () =>
+        Response.json({
+          ...deckJson,
+          buylist: makeBakedBuylist({ 'tst:1:nonfoil': older }, { feedRetrievedAt: 1 }),
+        }),
+      'collections/binder.json': () =>
+        Response.json({
+          ...collectionJson,
+          buylist: makeBakedBuylist(
+            { 'tst:1:nonfoil': newer, 'tst:2:nonfoil': other },
+            { feedRetrievedAt: 2 },
+          ),
+        }),
+    })
+
+    await fetchListDetails(recordingConnection(null), sinks, [burn, binder])
+    expect(absorbed).toHaveLength(1)
+    expect(absorbed[0]?.cardkingdom?.quotes).toEqual({
+      'tst:1:nonfoil': newer,
+      'tst:2:nonfoil': other,
+    })
   })
 
   test('a list whose body cannot be seeded is failed, beside the lists that loaded', async () => {
@@ -225,7 +269,7 @@ describe('fetchListDetails', () => {
       'wanted/wants.json': () => Response.json(wantedWithCardJson),
     })
 
-    const load = await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    const load = await fetchListDetails(recordingConnection(null), sinks, [burn, binder, wants])
     expect(load.lists.map((list) => list.ref)).toEqual([burn, wants])
     expect(load.failed).toEqual([binder])
     expect(consoleError).toHaveBeenCalledTimes(1)
@@ -239,7 +283,7 @@ describe('fetchListDetails', () => {
       'wanted/wants.json': () => Response.json(wantedWithCardJson),
     })
 
-    await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    await fetchListDetails(recordingConnection(null), sinks, [burn, binder, wants])
     expect(cache.cardById('bolt')).toEqual(bolt)
     expect(cache.cardById('counterspell')).toEqual(counterspell)
     expect(cache.printingsByName('Counterspell')).toEqual([counterspell])
@@ -252,7 +296,7 @@ describe('fetchListDetails', () => {
       'wanted/wants.json': () => Response.json(wantedWithCardJson),
     })
 
-    const load = await fetchListDetails(recordingConnection(null), cache, [burn, binder, wants])
+    const load = await fetchListDetails(recordingConnection(null), sinks, [burn, binder, wants])
     expect(load.lists.map((list) => list.ref)).toEqual([burn, wants])
     expect(load.failed).toEqual([binder])
     expect(cache.cardById('bolt')).toEqual(bolt)
@@ -272,7 +316,7 @@ describe('fetchListDetails', () => {
       'collections/binder.json': () => Response.json(binderWithBoltJson),
     })
 
-    await fetchListDetails(recordingConnection(null), cache, [burn, binder])
+    await fetchListDetails(recordingConnection(null), sinks, [burn, binder])
     expect(cache.printingsByName('Lightning Bolt')).toEqual([bolt, boltReprint])
   })
 
@@ -282,7 +326,7 @@ describe('fetchListDetails', () => {
     const controller = new AbortController()
 
     const error = await rejectionOf(
-      fetchListDetails(connection, cache, [burn, binder], controller.signal),
+      fetchListDetails(connection, sinks, [burn, binder], controller.signal),
     )
     expect(isAbortError(error)).toBeTrue()
     expect(connection.failures).toEqual([])

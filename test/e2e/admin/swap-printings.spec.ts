@@ -6,6 +6,10 @@ import type {
 } from '../../../src/admin/api/load-results'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
+import { makeBuylistQuotesResponse } from '../../fixtures/cards'
+import { fulfillJson } from '../helpers/fulfill'
+import { holdRoute } from '../helpers/hold'
+import { mockConfigApi } from '../helpers/mock-admin'
 import {
   SYNTHETIC_SWAP_COLLECTION_SLUG,
   SYNTHETIC_SWAP_DECK_SLUG,
@@ -103,5 +107,47 @@ test.describe('Swap Printings (admin deck editor)', () => {
     await expect
       .poll(async () => (await binderLines(page)).sort())
       .toEqual(['Dark Ritual|lea:98', 'Sol Ring|c21:263|proxy'].sort())
+  })
+})
+
+test.describe('Swap Printings under the Card Kingdom store', () => {
+  test('the Mode step waits for the wizard’s own quotes', async ({ page }) => {
+    await mockConfigApi(page, {
+      defaultPriceSource: 'cardkingdom',
+      priceSources: ['tcgplayer', 'cardkingdom'],
+    })
+    // The buyer stocks none of the printings asked about.
+    await fulfillJson(page, '**/api/buylist/quotes', makeBuylistQuotesResponse({}), {
+      method: 'POST',
+    })
+    // The page asks for its own printings on open; that answer lands first.
+    const pageQuoted = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/buylist/quotes') && response.request().method() === 'POST',
+    )
+    await gotoAdminDashboard(page)
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', SYNTHETIC_SWAP_DECK_SLUG)
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+    await pageQuoted
+
+    // Only the wizard's requests are held. It asks for the deck's printings
+    // first and, once the sources have loaded, for the binder's candidate too
+    // (LEA:270). An auto plan built before they are quoted would read every
+    // card unpriced, so Next waits for them.
+    const quotes = await holdRoute(page, '**/api/buylist/quotes', { method: 'POST' })
+    const candidatesAsked = page.waitForRequest(
+      (request) =>
+        request.url().includes('/api/buylist/quotes') &&
+        (request.postData() ?? '').includes('"lea"'),
+    )
+    await page.locator('.editor-action-bar .btn-swap-printings').click()
+    const wizard = wizardOf(page)
+    await goNext(wizard, 'Sources')
+    await goNext(wizard, 'Mode')
+    await candidatesAsked
+    await expect(footerButton(wizard, 'Next')).toBeDisabled()
+    quotes.release()
+    await expect(footerButton(wizard, 'Next')).toBeEnabled()
   })
 })

@@ -423,6 +423,7 @@ export function useMoveSession(): UseMoveSessionResult {
     if (id) setSearchSignal('')
   }
   const setSearch = (q: string) => setSearchSignal(q)
+  const pendingCount = createMemo(() => pending().length)
 
   return {
     error: notice.error,
@@ -440,7 +441,7 @@ export function useMoveSession(): UseMoveSessionResult {
     cardData,
     searchCards: () => extraCardData().cards,
     pending,
-    pendingCount: createMemo(() => pending().length),
+    pendingCount,
     destinationsFor,
     sourceEnabled,
     destEnabled,

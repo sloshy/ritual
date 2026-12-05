@@ -434,7 +434,7 @@ describe('merge helpers', () => {
 
 /**
  * The combined view's one source of quotes: every loaded list's baked payload
- * folded into the single store `seedBuylistQuotes` reads.
+ * folded into one payload the quote book absorbs.
  */
 describe('mergeBakedBuylists', () => {
   const older: BakedBuylistQuotes = {

@@ -1,4 +1,5 @@
-import { buylistFieldsFor } from '../list-view/buylist-quotes'
+import type { BuylistQuoteRequest } from '../buylist'
+import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
 import type { Component } from 'solid-js'
 import { useListCategories } from './list-categories'
 import { createSignal, createMemo, For, useContext } from 'solid-js'
@@ -209,8 +210,17 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   // record instead. See `useListCategories`.
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
+  // A line as the quote rule sees it: the same row asks for its quote and reads it.
+  const quoteRowOf = (entry: CollectionCardEntry): QuotableRow => ({
+    card: entryCard(entry),
+    finish: entry.finish,
+    language: entryLanguage(entry),
+    priceless: pricelessFacts(entry, entryLabels(entry)),
+  })
+
   const toCardData = (entry: CollectionCardEntry, quantity: number): CardData => {
-    const card = entryCard(entry)
+    const row = quoteRowOf(entry)
+    const card = row.card
     const labels = entryLabels(entry)
     return {
       name: entry.name,
@@ -235,14 +245,8 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       customArt: entry.customArt,
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
-      language: entryLanguage(entry),
-      ...buylistFieldsFor(
-        pricing.reads,
-        card,
-        entry.finish,
-        entry.language,
-        pricelessFacts(entry, labels),
-      ),
+      language: row.language,
+      ...buylistFieldsFor(pricing.reads, row),
       card,
     }
   }
@@ -258,6 +262,8 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
 
   const list: ListPageList = { kind: 'collection', name: () => props.name, slug: () => props.slug }
   const selection = useCardSelection(list)
+  // The printings this page shows, for a deployment that quotes on demand.
+  const quotable = (): BuylistQuoteRequest[] => quoteRequestsFor(props.entries.map(quoteRowOf))
   const page = useListPage<CollectionGroupBy, CardData>({
     selection,
     list,
@@ -279,7 +285,8 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     currency: () => props.currency,
     pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
-    bakedBuylist: props.bakedBuylist,
+    bakedBuylist: () => props.bakedBuylist,
+    quotable,
     enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,

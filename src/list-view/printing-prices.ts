@@ -11,9 +11,9 @@
  *
  * Source-aware by construction: every figure goes through
  * {@link sitePriceForFinish}, so the Card Kingdom view reads CK retail off the
- * quote store and the TCGplayer/Cardmarket views read Scryfall. Callers must
+ * quote book and the TCGplayer/Cardmarket views read Scryfall. Callers must
  * evaluate this inside a memo — it reads the source signal and (on the CK path)
- * the quote store, which is what re-prices an open picker when the source is
+ * the quote book, which is what re-prices an open picker when the source is
  * switched or quotes arrive.
  */
 

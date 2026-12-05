@@ -12,7 +12,8 @@ import type { CardContextInfo } from '../../src/list-view/card-context'
 import type { SelectedCard } from '../../src/list-view/useCardSelection'
 import type { CardKingdomCacheFile, CardKingdomProduct } from '../../src/cardkingdom'
 import type { PrintingQuoteFn, QuotePrinting } from '../../src/cardkingdom/quote'
-import type { BuylistQuote } from '../../src/buylist'
+import type { BuylistFeedProvenance, BuylistQuote, BuylistQuotesResponse } from '../../src/buylist'
+import type { BakedBuylist } from '../../src/list/site-data'
 import type { CardOverlay } from '../../src/list-view/session-cache'
 import { displayLanguage } from '../../src/card/card-language'
 
@@ -182,6 +183,41 @@ export function makeBuylistQuote(overrides: Partial<BuylistQuote> = {}): Buylist
     name: 'Test Card',
     edition: 'Test Set',
     ...overrides,
+  }
+}
+
+/** The feed generation stamp the buylist fixtures carry. */
+export const TEST_FEED_CREATED_AT = '2026-08-04 06:06:09'
+
+/** An answer to a quote request carrying `quotes`, from a fresh feed. */
+export function makeBuylistQuotesResponse(
+  quotes: Record<string, BuylistQuote>,
+  overrides: Partial<BuylistQuotesResponse> = {},
+): BuylistQuotesResponse {
+  return {
+    success: true,
+    buyer: 'cardkingdom',
+    quotes,
+    feedCreatedAt: TEST_FEED_CREATED_AT,
+    feedRetrievedAt: 1785850800000,
+    stale: false,
+    productCount: Object.keys(quotes).length,
+    ...overrides,
+  }
+}
+
+/** A list's baked quotes for Card Kingdom: `quotes`, stamped with `feed` over the fixture feed. */
+export function makeBakedBuylist(
+  quotes: Record<string, BuylistQuote>,
+  feed: Partial<BuylistFeedProvenance> = {},
+): BakedBuylist {
+  return {
+    cardkingdom: {
+      quotes,
+      feedCreatedAt: TEST_FEED_CREATED_AT,
+      feedRetrievedAt: 1785850800000,
+      ...feed,
+    },
   }
 }
 

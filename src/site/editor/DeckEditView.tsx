@@ -99,7 +99,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
           enablePriceRefresh={true}
           enableTrade={true}
           enableSellMode={props.enableSellMode}
-          bakedBuylist={() => baseline().buylist}
+          bakedBuylist={baseline().buylist}
           cardsCardKingdom={baseline().cardsCardKingdom}
           shareLists={props.shareLists}
         />
@@ -128,7 +128,7 @@ export const DeckEditView: Component<DeckEditViewProps> = (props) => {
           // is gated on the global mode, not on this page's own support flag, so
           // without these the view would show prices with nothing to turn off.
           enableSellMode={props.enableSellMode}
-          bakedBuylist={() => baseline().buylist}
+          bakedBuylist={baseline().buylist}
           // Forwarded so the "Original" toolbar offers the same share filters
           // as the edited side (still excluding this deck itself).
           shareLists={props.shareLists}

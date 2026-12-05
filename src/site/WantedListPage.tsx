@@ -1,4 +1,5 @@
-import { buylistFieldsFor } from '../list-view/buylist-quotes'
+import type { BuylistQuoteRequest } from '../buylist'
+import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
 import type { Component } from 'solid-js'
 import { useListCategories } from './list-categories'
 import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
@@ -176,10 +177,23 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     usdSource: pricing.reads.usdSource(),
   }))
 
+  // Reads the session overlay, so a caller re-runs after an in-session "Update Prices".
+  const entryCard = (entry: WantedListCardEntry): ScryfallCard | null =>
+    resolveWantedCardEntry(sessionCache.overlaid(), entry, cardMaps())
+
+  // A line as the quote rule sees it: the same row asks for its quote and reads it.
+  // Wanted lines carry no labels, so their art is the only way one can be
+  // priceless — and the sidecar fact, not the display URL, is what says so.
+  const quoteRowOf = (entry: WantedListCardEntry): QuotableRow => ({
+    card: entryCard(entry),
+    finish: entry.finish,
+    language: storedLanguage(entry.language),
+    priceless: pricelessFacts(entry),
+  })
+
   const currencyEntries = createMemo((): WantedListCardEntry[] => {
-    const overlay = sessionCache.overlaid() // re-price after an in-session "Update Prices"
     return props.entries.map((entry) => {
-      const card = resolveWantedCardEntry(overlay, entry, cardMaps())
+      const card = entryCard(entry)
       if (!card) return entry
 
       // A copy wearing custom art is not the printing a price would be for, so
@@ -205,9 +219,9 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
   const allCards = createMemo((): CardData[] => {
-    const overlay = sessionCache.overlaid()
     return currencyEntries().map((entry) => {
-      const card = resolveWantedCardEntry(overlay, entry, cardMaps())
+      const row = quoteRowOf(entry)
+      const card = row.card
       return {
         name: entry.name,
         quantity: 1,
@@ -231,16 +245,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         customArt: entry.customArt,
         hasCustomArt: entry.hasCustomArt,
         finish: entry.finish,
-        language: storedLanguage(entry.language),
-        // Wanted lines carry no labels, so their art is the only way one can be
-        // priceless — and the sidecar fact, not the display URL, is what says so.
-        ...buylistFieldsFor(
-          pricing.reads,
-          card,
-          entry.finish,
-          entry.language,
-          pricelessFacts(entry),
-        ),
+        language: row.language,
+        ...buylistFieldsFor(pricing.reads, row),
         card,
       }
     })
@@ -248,6 +254,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
 
   const list: ListPageList = { kind: 'wanted', name: () => props.name, slug: () => props.slug }
   const selection = useCardSelection(list)
+  // The printings this page shows, for a deployment that quotes on demand.
+  const quotable = (): BuylistQuoteRequest[] => quoteRequestsFor(props.entries.map(quoteRowOf))
   const page = useListPage<GroupBy, CardData>({
     selection,
     list,
@@ -270,7 +278,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     currency: () => props.currency,
     pricesDate: () => props.pricesDate,
     enableSellMode: () => Boolean(props.enableSellMode),
-    bakedBuylist: props.bakedBuylist,
+    bakedBuylist: () => props.bakedBuylist,
+    quotable,
     enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,
@@ -281,7 +290,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
 
   const modalCard = createMemo((): ScryfallCard | null => {
     if (!modalEntry()) return null
-    return resolveWantedCardEntry(sessionCache.overlaid(), modalEntry()!, cardMaps())
+    return entryCard(modalEntry()!)
   })
 
   const modalAddToTrade = createMemo(() => {

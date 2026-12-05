@@ -1,27 +1,17 @@
 {
-  "src/admin/site/hooks/useMoveSession.ts": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
   "src/site/CollectionPage.tsx": {
-    "solid/reactivity": {
-      "count": 3
-    }
-  },
-  "src/site/CombinedCardsView.tsx": {
     "solid/reactivity": {
       "count": 2
     }
   },
-  "src/site/DeckPage.tsx": {
+  "src/site/CombinedCardsView.tsx": {
     "solid/reactivity": {
       "count": 1
     }
   },
   "src/site/WantedListPage.tsx": {
     "solid/reactivity": {
-      "count": 4
+      "count": 3
     }
   },
   "src/site/useListPage.ts": {

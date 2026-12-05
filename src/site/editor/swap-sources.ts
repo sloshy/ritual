@@ -8,8 +8,7 @@
 import type { Accessor } from 'solid-js'
 import type { LoadedListDetail, NamedListRef } from '../../list-view/combined-list'
 import type { DataConnection } from '../../list-view/api-base'
-import { fetchListDetails } from '../../list-view/list-detail'
-import type { SessionCache } from '../../list-view/session-cache'
+import { fetchListDetails, type ListDetailSinks } from '../../list-view/list-detail'
 import type {
   SwapSourceList,
   SwapSourceLoad,
@@ -46,22 +45,23 @@ function toSwapSourceList(loaded: LoadedListDetail): SwapSourceList {
 /**
  * Build the provider over every list on the site (`lists`, normally the
  * site's `allNamedLists`), through the backend `connection` (read when each
- * request starts), seeding and reading the app's session cache (`cache`). The
+ * request starts), seeding and reading the app's session cache and feeding its
+ * quote book (`sinks`). The
  * edited list is not dropped here: the editor's swap controller filters it
  * out, since only it knows which list is open. A list that fails to load is
  * reported in `failed`, as `fetchListDetails` reports it.
  */
 export function createPublicSwapSourceProvider(
   connection: Accessor<DataConnection>,
-  cache: SessionCache,
+  sinks: ListDetailSinks,
   lists: () => readonly NamedListRef[],
 ): SwapSourceProvider {
   return {
     lists: () => [...lists()],
     load: async (refs): Promise<SwapSourceLoad> => {
-      const loaded = await fetchListDetails(connection(), cache, refs)
+      const loaded = await fetchListDetails(connection(), sinks, refs)
       return { lists: loaded.lists.map(toSwapSourceList), failed: loaded.failed }
     },
-    printings: (name) => fetchCardPrintings(connection(), cache, name),
+    printings: (name) => fetchCardPrintings(connection(), sinks.cache, name),
   }
 }

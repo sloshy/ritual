@@ -4,7 +4,6 @@ import {
   affects,
   createSignal,
   createMemo,
-  createEffect,
   isPending,
   onCleanup,
   refresh,
@@ -15,7 +14,6 @@ import {
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
 import { usePricing } from '../list-view/pricing'
-import { seedBuylistQuotes } from '../list-view/buylist-quotes'
 import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
 import { useT } from '../ui/i18n'
 import { LIST_TYPE_DISPLAY, listTypeTitle, type ListType } from '../list/list-type'
@@ -44,7 +42,6 @@ import {
   buildCombinedCards,
   listHref,
   listRefKey,
-  mergeBakedBuylists,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
 import { SiteBackendContext } from './site-backend'
@@ -114,7 +111,8 @@ export const FindPage: Component<FindPageProps> = (props) => {
   // search that has it in scope asks again. A download that adds no list (every
   // missing one failed again) answers the previous value itself, so nothing
   // downstream rebuilds. A superseded download, or one still out when the page
-  // unmounts, is aborted.
+  // unmounts, is aborted. Each download's baked quotes join the session's quote
+  // book as it lands, so the Card Kingdom view and sell mode price these cards.
   const loaded = createMemo((prev: readonly LoadedListDetail[] = NO_LOADED_LISTS) => {
     const connection = backend.connection()
     const missing = missingListRefs(
@@ -124,27 +122,17 @@ export const FindPage: Component<FindPageProps> = (props) => {
     if (missing.length === 0) return prev
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    return fetchListDetails(connection, sessionCache, missing, controller.signal).then(
-      (load): readonly LoadedListDetail[] =>
-        load.lists.length === 0 ? prev : [...prev, ...load.lists],
+    return fetchListDetails(
+      connection,
+      { cache: sessionCache, quotes: pricing.quotes },
+      missing,
+      controller.signal,
+    ).then((load): readonly LoadedListDetail[] =>
+      load.lists.length === 0 ? prev : [...prev, ...load.lists],
     )
   })
   /** A download is out: the results on screen are the previous search's. */
   const searching = (): boolean => isPending(() => loaded())
-
-  // The Card Kingdom price view (and sell mode, should it arrive here via the
-  // global toggle) reads the quote store, which this page must fill itself —
-  // it loads its list details directly rather than through a list page's
-  // sell-mode hook. Idempotent: `seedBuylistQuotes` skips what the store holds.
-  createEffect(
-    () =>
-      pricing.view.store() === 'cardkingdom' || pricing.sell.active()
-        ? mergeBakedBuylists(loaded())
-        : null,
-    (baked) => {
-      if (baked) seedBuylistQuotes(baked)
-    },
-  )
 
   const symbolMap = createMemo(() => mergeSymbolMaps(loaded()))
 

@@ -290,10 +290,9 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
         // the button is what shows that the click registered — so it reads the
         // engaging flag as well as the mode itself.
         const pressed = (): boolean => sell().active || sell().engaging()
-        // Gated on the mode, not just the global store: quotes keep loading
-        // after a toggle-off, and a button spinning for work whose result is no
-        // longer displayed is worse than no spinner.
-        const busy = (): boolean => pressed() && pricing.quotes.loading()
+        // The page also asks under the Card Kingdom view with sell mode off; the
+        // button is busy only for the mode it shows.
+        const busy = (): boolean => pressed() && sell().loading()
         return (
           <>
             <button

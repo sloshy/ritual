@@ -7,6 +7,7 @@ import { dataUrl, detailPath, isRemoteBase, type DataConnection } from './api-ba
 import {
   canSeedDetail,
   listRefKey,
+  mergeBakedBuylists,
   seedFromDetails,
   type CombinedListRef,
   type ListDetailResult,
@@ -15,6 +16,7 @@ import {
 } from './combined-list'
 import { fetchJson } from './fetch-json'
 import type { SessionCache } from './session-cache'
+import type { QuoteBook } from './pricing'
 import type { ListType } from '../list/list-type'
 
 /**
@@ -169,18 +171,29 @@ export async function loadListDetails(
   return { lists, failed }
 }
 
+/** Where {@link fetchListDetails} puts the baked data of the lists it loads. */
+export type ListDetailSinks = {
+  /** The session cache, seeded with the lists' cards and printings. */
+  cache: SessionCache
+  /** The quote book, given the lists' baked quotes. */
+  quotes: Pick<QuoteBook, 'absorb'>
+}
+
 /**
  * {@link loadListDetails}, then the loaded lists' baked cards and printings
- * seeded into the session cache together (which writes no signal) before it
- * resolves. The promise rejects only when aborted.
+ * seeded into the session cache together (which writes no signal), and their
+ * baked quotes folded into the quote book, before it resolves. Both run in the
+ * download's continuation. The promise rejects only when aborted.
  */
 export async function fetchListDetails(
   connection: DataConnection,
-  cache: SessionCache,
+  sinks: ListDetailSinks,
   refs: readonly NamedListRef[],
   signal?: AbortSignal,
 ): Promise<ListDetailsLoad> {
   const load = await loadListDetails(connection, refs, signal)
-  seedFromDetails(cache, load.lists)
+  seedFromDetails(sinks.cache, load.lists)
+  // Merged first: the fresher feed wins where two lists baked one key.
+  sinks.quotes.absorb(mergeBakedBuylists(load.lists))
   return load
 }

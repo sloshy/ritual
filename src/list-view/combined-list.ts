@@ -307,7 +307,12 @@ function buildDeckCards(
         // From the ENTRY, not the resolved card: under the default `en` cache no
         // `@lang` object is baked, so the card object cannot say (see CardData).
         language: entryLanguage(entry.language),
-        ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
+        ...buylistFieldsFor(reads, {
+          card,
+          finish: entry.finish,
+          language: entryLanguage(entry.language),
+          priceless: facts,
+        }),
         card,
         sourceName: name,
         sourceKind: 'deck',
@@ -400,7 +405,12 @@ function buildCollectionCards(
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
       language: entryLanguage(entry.language),
-      ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
+      ...buylistFieldsFor(reads, {
+        card,
+        finish: entry.finish,
+        language: entryLanguage(entry.language),
+        priceless: facts,
+      }),
       card,
       sourceName: name,
       sourceKind: 'collection',
@@ -491,7 +501,12 @@ function buildWantedCards(
       hasCustomArt: entry.hasCustomArt,
       finish: entry.finish,
       language: entryLanguage(entry.language),
-      ...buylistFieldsFor(reads, card, entry.finish, entry.language, facts),
+      ...buylistFieldsFor(reads, {
+        card,
+        finish: entry.finish,
+        language: entryLanguage(entry.language),
+        priceless: facts,
+      }),
       card,
       sourceName: name,
       sourceKind: 'wanted',
@@ -579,9 +594,7 @@ export function mergeBakedBuylists(loaded: readonly LoadedListDetail[]): BakedBu
       if (!quotes) continue
       const existing = merged[buyer]
       if (!existing) {
-        // Reuse the payload as-is where it is the only one: the seed store
-        // compares quote objects by identity, so preserving them keeps a
-        // re-render of this memo from looking like new data.
+        // Reuse the payload as-is where it is the only one: nothing to merge.
         merged[buyer] = quotes
         continue
       }

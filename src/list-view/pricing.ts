@@ -15,6 +15,7 @@
 
 import {
   createContext,
+  createDeferred,
   createMemo,
   createSignal,
   onCleanup,
@@ -22,20 +23,33 @@ import {
   type Accessor,
   type SignalOptions,
 } from 'solid-js'
-import { DEFAULT_BUYER, supportsCartCsv, type BuyerId } from '../buylist'
+import {
+  DEFAULT_BUYER,
+  quoteKey,
+  supportsCartCsv,
+  type BuyerId,
+  type BuylistQuoteRequest,
+} from '../buylist'
+import type { BakedBuylist } from '../list/site-data'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { sourceCurrency, type PriceSource, type UsdPriceSource } from '../pricing/price-source'
 import type { SyncMessageRef } from '../sync/message'
 import { sameItems } from '../ui/equals'
-import { apiUrl } from './api-base'
+import { isAbortError } from '../util/errors'
 import {
-  buylistError,
-  buylistLoading,
-  createBuylistFetcher,
-  quoteFor,
-  resetBuylistQuotes,
-  setBuylistFetcher,
+  NO_QUOTE_REQUESTS,
+  coversQuoteRequests,
+  emptyQuoteBook,
+  fetchQuoteBatches,
+  foldBakedQuotes,
+  foldQuoteResponses,
+  hasBakedQuotes,
+  quoteFailureReason,
+  quotesOf,
+  sameQuoteRequests,
+  unresolvedRequests,
   type BuylistFetcher,
+  type QuoteBookState,
 } from './buylist-quotes'
 import {
   offeredPick,
@@ -132,18 +146,46 @@ export type PriceView = {
   onPicked: (listener: () => void) => () => void
 }
 
-/** The quotes: reads, and the feed's invalidation. */
+/** A surface's standing request for quotes. */
+export type QuoteDemand = {
+  /** True from the change that asked until its answer, or its failure, has landed. */
+  loading: Accessor<boolean>
+}
+
+/** The session's quotes. */
 export type QuoteBook = {
   quoteFor: QuoteLookup
-  /** True while a quote request is out. */
-  loading: Accessor<boolean>
-  /** Why quotes are missing, or null. */
+  /**
+   * Why the last quote request failed, or null. Sticky until a request
+   * succeeds, a list arrives quoted or the feed is refreshed (`invalidate`);
+   * held unrendered, so the notice that shows it relabels with the page.
+   */
   error: Accessor<SyncMessageRef | null>
-  /** Whether quotes can be requested on demand. */
-  online: Accessor<boolean>
+  /** Whether this deployment's list pages arrive quoted or ask. */
   source: QuoteSourceKind
-  /** Drop every loaded quote; the server's feed changed. */
+  /**
+   * Fold a list's baked quotes in. Called where the list's detail arrives: its
+   * loader's continuation, never a computation or an effect.
+   */
+  absorb: (baked: BakedBuylist | undefined) => void
+  /**
+   * Keep the book supplied with offers for `requests` while the caller is
+   * mounted: whatever the book does not answer yet is asked for, when there is
+   * a backend to ask. Call it during a component's setup; the computations it
+   * creates are the caller's and go with it. `requests` answers
+   * `NO_QUOTE_REQUESTS` while nothing is wanted.
+   */
+  demand: (requests: Accessor<readonly BuylistQuoteRequest[]>) => QuoteDemand
+  /** Drop every quote and start the next feed generation; every mounted demand asks again. */
   invalidate: () => void
+}
+
+/** Everything a demand's request depends on. A new object whenever any of it moves. */
+type QuoteQuestion = {
+  readonly asked: readonly BuylistQuoteRequest[]
+  readonly fetcher: BuylistFetcher | null
+  readonly buyer: BuyerId
+  readonly epoch: number
 }
 
 export type Pricing = {
@@ -250,21 +292,96 @@ export function createPricing(inputs: PricingInputs): Pricing {
     }
   }
 
-  // --- quotes: transitional, until the quote book replaces the quote module ---
-  // The quote module still holds the quotes and issues the requests. Its one
-  // transport is installed here, resolved per call from the transport in force;
-  // with no backend it asks the same-origin endpoint, as it always has, so a
-  // static host's 404 is the failure it records.
-  // Mirrors the quote module's own default fetcher, until the quote book replaces both.
-  const sameOrigin = createBuylistFetcher({ url: apiUrl(null, 'api/buylist/quotes') })
-  setBuylistFetcher((asked, printings) => (inputs.transport() ?? sameOrigin)(asked, printings))
-  const quotes: QuoteBook = {
-    quoteFor,
-    loading: buylistLoading,
-    error: buylistError,
-    online: () => inputs.transport() !== null,
-    source: inputs.quoteSource,
-    invalidate: resetBuylistQuotes,
+  // --- quotes ---
+  // Plain state, written where quotes arrive (a list loader's continuation
+  // through `absorb`, a request's continuation in `demand`) and by `invalidate`.
+  // Nothing here is derived from a page: a page's data can be pending, or failed
+  // after a re-read, and this store sits above every page's boundary.
+  const [book, setBook] = createSignal<QuoteBookState>(emptyQuoteBook(0))
+  const [quoteError, setQuoteError] = createSignal<SyncMessageRef | null>(null)
+  // The buyer in force's offers. Its identity moves only when an offer does, so
+  // a landing that only marks printings answered wakes no tile.
+  const shelfQuotes = createMemo(() => quotesOf(book(), buyer()))
+  const feedEpoch = createMemo(() => book().epoch)
+  const quoteFor: QuoteLookup = (set, collectorNumber, finish) =>
+    shelfQuotes().get(quoteKey(set, collectorNumber, finish))
+
+  // Runs in a loader's continuation, so it reads no signal: the fold is over the
+  // setter's own previous value and covers every buyer the payload names.
+  const absorb = (baked: BakedBuylist | undefined): void => {
+    if (!baked) return
+    setBook((prev) => foldBakedQuotes(prev, baked))
+    if (hasBakedQuotes(baked)) setQuoteError(null)
+  }
+
+  const demand = (requests: Accessor<readonly BuylistQuoteRequest[]>): QuoteDemand => {
+    // Gated twice. `wanted` keeps the caller's walk from re-running on every
+    // book write.
+    const wanted = createMemo<readonly BuylistQuoteRequest[]>(
+      () => (inputs.transport() === null ? NO_QUOTE_REQUESTS : requests()),
+      { equals: sameQuoteRequests },
+    )
+    // What the request in force must cover. Replaced only when it is empty or
+    // holds a printing the list in force does not, so a write that answers none
+    // of this demand's printings, or answers some of them first (another
+    // surface's landing, an absorbed list), and a card removed from the page, do
+    // not restart a request that already covers what is left.
+    const outstanding = createMemo<readonly BuylistQuoteRequest[]>(
+      () => unresolvedRequests(book(), buyer(), wanted()),
+      { equals: coversQuoteRequests },
+    )
+    // Everything the request depends on, as one value: a new question whenever
+    // what is outstanding, the transport, the buyer or the feed epoch moves.
+    const question = createMemo<QuoteQuestion>(() => ({
+      asked: outstanding(),
+      fetcher: inputs.transport(),
+      buyer: buyer(),
+      epoch: feedEpoch(),
+    }))
+    // The question last answered: by its request landing or failing, or at once
+    // when it asks nothing. Deferred with a loading value, so nothing waits on
+    // it: the page renders unquoted and the figures fill in. Its own answer
+    // empties `outstanding`, which re-runs it to the synchronous "nothing asked".
+    // It reads the gated memos and the epoch, never `book()`: a read of the book
+    // here would restart the request on every write to it. The request never
+    // rejects, and its continuations use only the question's own fields.
+    const answered = createDeferred<QuoteQuestion | null>(
+      () => {
+        const q = question()
+        const fetcher = q.fetcher
+        if (q.asked.length === 0 || fetcher === null) return q
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        return (
+          fetchQuoteBatches(fetcher, q.buyer, q.asked, controller.signal)
+            .then((responses) => {
+              setBook((prev) => foldQuoteResponses(prev, q.epoch, q.buyer, q.asked, responses))
+              setQuoteError(null)
+            })
+            // A failed request degrades the page instead of breaking it: the
+            // reason is recorded and the flight ends on a value. A run that was
+            // superseded or unmounted records nothing.
+            .catch((failure: unknown) => {
+              if (!controller.signal.aborted && !isAbortError(failure))
+                setQuoteError(quoteFailureReason(failure))
+            })
+            .then(() => q)
+        )
+      },
+      { loadingValue: null },
+    )
+    const loading = (): boolean => {
+      const q = question()
+      // A question that asks nothing is never loading, whether or not the
+      // deferred has caught up with it.
+      return q.asked.length > 0 && q.fetcher !== null && answered() !== q
+    }
+    return { loading }
+  }
+
+  const invalidate = (): void => {
+    setBook((prev) => emptyQuoteBook(prev.epoch + 1))
+    setQuoteError(null)
   }
 
   return {
@@ -292,7 +409,14 @@ export function createPricing(inputs: PricingInputs): Pricing {
       pick,
       onPicked,
     },
-    quotes,
+    quotes: {
+      quoteFor,
+      error: quoteError,
+      source: inputs.quoteSource,
+      absorb,
+      demand,
+      invalidate,
+    },
     reads: { usdSource, sellActive: active, quoteFor },
     applyUrlSession: (session) => {
       if (session.sellMode) set(true)

@@ -10,6 +10,7 @@ import {
   type NamedListRef,
   buildCombinedCards,
   listHref,
+  mergeBakedBuylists,
   mergeSymbolMaps,
 } from '../list-view/combined-list'
 import { SiteSessionContext } from './site-session'
@@ -45,6 +46,10 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
   const { t, tSegments } = useI18n()
   const pricing = usePricing()
   const symbolMap = createMemo(() => mergeSymbolMaps(searchResults()?.loaded ?? []))
+  // The baked quotes of the lists the results came from, for the page's notice.
+  // The quotes themselves joined the quote book when the Find page downloaded
+  // those lists.
+  const bakedBuylist = createMemo(() => mergeBakedBuylists(searchResults()?.loaded ?? []))
 
   const cards = createMemo((): CombinedCardData[] => {
     const data = searchResults()
@@ -112,6 +117,7 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
         currency={props.currency}
         useScryfallImgUrls={props.useScryfallImgUrls}
         shareLists={props.shareLists}
+        bakedBuylist={bakedBuylist()}
         enableTrade
         title={t('site.searchResults.title')}
         emptyMessage={t('site.searchResults.empty')}

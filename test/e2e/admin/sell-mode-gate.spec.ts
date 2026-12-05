@@ -5,10 +5,11 @@ import type { ConfigResponse } from '../../../src/admin/api/config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import { quoteKey, type BuylistQuotesResponse } from '../../../src/buylist'
 import type { BuylistQuoteBody } from '../../../src/api/buylist'
-import { makeBuylistQuote } from '../../fixtures/cards'
+import { makeBuylistQuote, makeBuylistQuotesResponse } from '../../fixtures/cards'
 import { gotoAdminDashboard, TEST_PASS, TEST_USER } from '../helpers/auth-helper'
 import { openAdminPage, openDeckWithCards } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { failFirst } from '../helpers/fail-first'
 import { holdRoute } from '../helpers/hold'
 import {
   mockBuylistApi,
@@ -236,24 +237,93 @@ async function offerOnEveryPrinting(page: Page): Promise<void> {
     '**/api/buylist/quotes',
     (route): BuylistQuotesResponse => {
       const body = route.request().postDataJSON() as BuylistQuoteBody
-      return {
-        success: true,
-        buyer: 'cardkingdom',
-        quotes: Object.fromEntries(
+      return makeBuylistQuotesResponse(
+        Object.fromEntries(
           body.printings.map((asked) => [
             quoteKey(asked.set, asked.collectorNumber, asked.finish),
             makeBuylistQuote({ finish: asked.finish }),
           ]),
         ),
-        feedCreatedAt: '2026-08-04 06:06:09',
-        feedRetrievedAt: 1785850800000,
-        stale: false,
-        productCount: 149978,
-      }
+      )
     },
     { method: 'POST' },
   )
 }
+
+test.describe('Admin sell mode quotes', () => {
+  const QUOTES = '**/api/buylist/quotes'
+
+  test('the toggle is busy from the click until the quotes land, and asks once', async ({
+    page,
+  }) => {
+    await offerOnEveryPrinting(page)
+    const held = await holdRoute(page, QUOTES, { method: 'POST' })
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+
+    const toggle = page.locator(SELL_TOGGLE)
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(toggle).toHaveAttribute('aria-busy', 'true')
+    // The mode is on while its request is still held: the buyer select shows,
+    // and no tile is quoted yet.
+    await expect(page.locator('#buylist-buyer')).toHaveCount(1)
+    await expect(page.locator('.card-label-buylist')).toHaveCount(0)
+
+    held.release()
+    await expect(page.locator('.card-label-buylist').first()).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-busy', 'false')
+    expect(held.requests()).toBe(1)
+  })
+
+  test('a failed quote request explains itself, and off and on asks again', async ({ page }) => {
+    await offerOnEveryPrinting(page)
+    const quotes = await failFirst(page, QUOTES, { method: 'POST' })
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+
+    const toggle = page.locator(SELL_TOGGLE)
+    await toggle.click()
+    await expect(page.locator('.page-stats-warning')).toContainText(
+      'the quote request failed (HTTP 500)',
+    )
+    await expect(toggle).toHaveAttribute('aria-busy', 'false')
+
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    await expect(page.locator('.card-label-buylist').first()).toBeVisible()
+    await expect(page.locator('.page-stats-warning')).toHaveCount(0)
+    expect(quotes.reads()).toBe(2)
+  })
+
+  test('turning sell mode off while its quotes are out cancels the request', async ({ page }) => {
+    await offerOnEveryPrinting(page)
+    const held = await holdRoute(page, QUOTES, { method: 'POST' })
+    await gotoAdminDashboard(page)
+    await openSyntheticDeck(page)
+
+    const firstFailed = page.waitForEvent('requestfailed', (request) =>
+      request.url().includes('/api/buylist/quotes'),
+    )
+    const toggle = page.locator(SELL_TOGGLE)
+    await toggle.click()
+    await held.arrived
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(toggle).toHaveAttribute('aria-busy', 'false')
+    // The page aborted the first request rather than leaving it in flight.
+    expect((await firstFailed).failure()).not.toBeNull()
+
+    // On again: the cancelled request is not waited on, the quotes are asked
+    // anew, and the cancelled one left no failure behind.
+    await toggle.click()
+    await expect.poll(() => held.requests()).toBe(2)
+    await expect(page.locator('.page-stats-warning')).toHaveCount(0)
+    held.release()
+    await expect(page.locator('.card-label-buylist').first()).toBeVisible()
+  })
+})
 
 test.describe('Admin sell mode across the session', () => {
   test('a withdrawn offer turns sell mode off, and a returning one leaves it off', async ({

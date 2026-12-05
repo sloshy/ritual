@@ -370,16 +370,16 @@ export function SwapPrintingsWizard(props: SwapPrintingsWizardProps): JSX.Elemen
     for (const pick of picks().values()) cards.push(pick.card)
     return cards
   })
-  usePrintingQuotes(quoteCards)
+  const printingQuotes = usePrintingQuotes(quoteCards)
 
   /**
    * Whether prices are still arriving: under the Card Kingdom source the
    * quotes for the candidate cards are fetched on demand, and an auto plan
    * snapshotted before they land would flag every card unpriced. The Mode
-   * step's Next (the only place auto plans are built) waits for them.
+   * step's Next (the only place auto plans are built) waits for them. This
+   * wizard's own request: other surfaces' quotes do not hold it.
    */
-  const quotesSettling = (): boolean =>
-    pricing.view.store() === 'cardkingdom' && pricing.quotes.loading()
+  const quotesSettling = (): boolean => printingQuotes.loading()
 
   const planFor = (key: string): CardSwapPlan | undefined => {
     const existing = plans().get(key)

@@ -4,13 +4,12 @@
  * The chrome it feeds is `ListPageShell`.
  *
  * Reactivity contract: every config field that is read repeatedly is an
- * accessor, and every accessor is read where the original page read it. In
- * particular `cards` stays a thunk — {@link useSellMode} takes it deferred — and
- * the URL's list-view state is read once, before the toolbar and filters are
+ * accessor, and every accessor is read where the original page read it. The
+ * URL's list-view state is read once, before the toolbar and filters are
  * created, and seeds them (`readListViewUrlSeed`).
  *
- * One ordering constraint on callers: the memos behind `cards`, `filterSource`
- * and `valued` must be declared *above* the `useListPage` call. `createMemo`
+ * One ordering constraint on callers: the memos behind `cards`, `filterSource`,
+ * `valued` and `quotable` must be declared *above* the `useListPage` call. `createMemo`
  * evaluates eagerly, and the sell summary this hook builds reads through them
  * immediately — a memo declared after the call is in its temporal dead zone.
  */
@@ -24,7 +23,7 @@ import {
   type Accessor,
   type Setter,
 } from 'solid-js'
-import { buyerName, cartWarningRef } from '../buylist'
+import { buyerName, cartWarningRef, type BuylistQuoteRequest } from '../buylist'
 import type { CardLabelSelection } from '../card/card-labels'
 import {
   CARD_SIZE_WIDTHS,
@@ -90,7 +89,6 @@ import { useReadCardMenu, type UseReadCardMenuResult } from './useReadCardMenu'
 import {
   createSellSummary,
   useSellMode,
-  type QuoteSource,
   type SellModeDefaults,
   type UseSellModeResult,
 } from './useSellMode'
@@ -192,8 +190,14 @@ export type ListPageConfig<G extends GroupBy, C extends CardData> = {
   pricesDate?: Accessor<string | undefined>
   /** Whether the site was built with sell mode on. */
   enableSellMode: Accessor<boolean>
-  /** Quotes baked into the list detail; absent means quote live. */
-  bakedBuylist?: Accessor<BakedBuylist | undefined>
+  /** Quotes baked into the list's data, when it has any. Read only to explain a page without buylist prices. */
+  bakedBuylist: Accessor<BakedBuylist | undefined>
+  /**
+   * The printings the page shows, for a deployment that quotes on demand:
+   * from the list's lines and the cards they resolve to, before any price.
+   * Declared above this hook's call, like the card memos.
+   */
+  quotable: Accessor<readonly BuylistQuoteRequest[]>
   /** Mirror toolbar/filter state into the URL (public read view only). */
   enableUrlState: Accessor<boolean | undefined>
   /** Every list on the site, for the share filters; the page drops itself. */
@@ -375,17 +379,13 @@ export function useListPage<G extends GroupBy, C extends CardData>(
     seed: urlSeed,
   })
 
-  // Declared once, at setup: a page handed a baked payload never calls the quote
-  // API (public site, public editor); one without it quotes live (admin editors).
-  const quoteSource: QuoteSource = config.bakedBuylist
-    ? { kind: 'baked', quotes: config.bakedBuylist }
-    : { kind: 'live' }
   const sell = useSellMode({
     toolbar,
     supported: config.enableSellMode,
-    quotes: quoteSource,
-    // Deferred: the page's own card memo may read state declared below this call.
-    cards: () => config.cards(),
+    baked: config.bakedBuylist,
+    // Read by the notice alone, which feeds nothing the cards read.
+    hasCards: () => config.cards().length > 0,
+    quotable: config.quotable,
     selected: selection.selected,
     filters: cardFilters,
     defaults: config.options.defaults,

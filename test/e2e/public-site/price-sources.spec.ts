@@ -1,10 +1,12 @@
 import { test, expect } from '../helpers/test'
-import { type Page } from '@playwright/test'
+import { type Locator, type Page } from '@playwright/test'
 import {
   mockPublicSiteCollectionForPriceSources,
   mockPublicSiteDeckForPriceSources,
+  mockPublicSiteQuotedBinders,
+  QUOTED_BINDERS_CARD,
 } from '../helpers/mock-public-site'
-import { gotoList } from '../helpers/list-ui'
+import { gotoList, openFindPrintings } from '../helpers/list-ui'
 import type { SiteIndex } from '../../../src/list/site-data'
 
 /**
@@ -282,5 +284,120 @@ test.describe('per-store representative printings', () => {
     // CK does not stock, which would read N/A.
     await page.locator('.toolbar button.toolbar-toggle', { hasText: 'Lowest Price' }).click()
     await expect(row(page, 'Split Pick').locator('.list-price')).toHaveText('$1.50')
+  })
+})
+
+test.describe('Card Kingdom prices away from a list page', () => {
+  /** The list row, within `scope`, of the copy whose printing label is `printing` (`TST:1`, `TST:2`). */
+  function copyRow(scope: Page | Locator, printing: string): Locator {
+    return scope.locator('.card-list').filter({ hasText: new RegExp(`\\b${printing}\\b`) })
+  }
+
+  /** Search the Find page for the shared card and wait for both binders' copies. */
+  async function findSharedCard(page: Page): Promise<void> {
+    await page.goto('#/find')
+    await page.waitForSelector('.find-input', { timeout: 15_000 })
+    await page.locator('.find-input').fill(QUOTED_BINDERS_CARD)
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await expect(page.locator('.find-results .card-item')).toHaveCount(2)
+  }
+
+  /** From the Find page's results, open both copies as Search Results. */
+  async function viewBothAsSearchResults(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Select All', exact: true }).click()
+    await page.getByRole('button', { name: 'View Selected as List' }).click()
+    // Both pages have an `h1.page-title`: wait for the destination's own text
+    // and for the Find page's input to be gone before acting on the page.
+    await expect(page.locator('.page-title')).toHaveText('Search Results', { timeout: 15_000 })
+    await expect(page.locator('.find-input')).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(2)
+  }
+
+  /**
+   * Pick TCGplayer again and wait for its price: a round trip after the Card
+   * Kingdom checks, so a request or a notice they set off has had time to show.
+   */
+  async function backToTcgplayer(page: Page): Promise<void> {
+    await page.locator(SOURCE_SELECT).selectOption('tcgplayer')
+    await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$10.00')
+  }
+
+  test.describe('Search Results', () => {
+    // Picking a store rebuilds every tile on this page under an identity-keyed list, which prints UNSTABLE_LIST_IDENTITY.
+    test.use({ allowDiagnostics: ['UNSTABLE_LIST_IDENTITY'] })
+
+    test('prices from its lists’ quotes and asks no API', async ({ page }) => {
+      const watch = await mockPublicSiteQuotedBinders(page)
+      await findSharedCard(page)
+      await viewBothAsSearchResults(page)
+      await switchToListView(page)
+
+      await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+      await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$8.00')
+      await expect(copyRow(page, 'TST:2').locator('.list-price')).toHaveText('$18.00')
+      await backToTcgplayer(page)
+      await expect(page.locator('.page-stats-warning')).toHaveCount(0)
+      expect(watch.requests).toEqual([])
+    })
+
+    test('over lists built without quotes explains itself and asks no API', async ({ page }) => {
+      const watch = await mockPublicSiteQuotedBinders(page, { baked: false })
+      await findSharedCard(page)
+      await viewBothAsSearchResults(page)
+      await switchToListView(page)
+
+      await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+      await expect(page.locator('.page-stats-warning')).toContainText(
+        'this list was built without buylist data',
+      )
+      await backToTcgplayer(page)
+      expect(watch.requests).toEqual([])
+    })
+  })
+
+  test('Find Other Printings prices a copy from a list that was never opened', async ({ page }) => {
+    const watch = await mockPublicSiteQuotedBinders(page)
+    await gotoList(page, '#/collection/quote-binder-a')
+    await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+    const modal = await openFindPrintings(page, QUOTED_BINDERS_CARD)
+    await expect(modal.locator('.find-printings-summary')).toHaveText('2 copies across 2 lists')
+    await modal.locator('.view-toggle button', { hasText: 'List' }).click()
+
+    await expect(copyRow(modal, 'TST:1').locator('.list-price')).toHaveText('$8.00')
+    await expect(copyRow(modal, 'TST:2').locator('.list-price')).toHaveText('$18.00')
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await switchToListView(page)
+    await backToTcgplayer(page)
+    expect(watch.requests).toEqual([])
+  })
+
+  test('the Find page’s results follow a pick of Card Kingdom made after the search', async ({
+    page,
+  }) => {
+    const watch = await mockPublicSiteQuotedBinders(page)
+    await findSharedCard(page)
+    await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$10.00')
+
+    await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+    await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$8.00')
+    await expect(copyRow(page, 'TST:2').locator('.list-price')).toHaveText('$18.00')
+    await backToTcgplayer(page)
+    expect(watch.requests).toEqual([])
+  })
+
+  test('a combined view prices each copy from its own list’s quotes', async ({ page }) => {
+    const watch = await mockPublicSiteQuotedBinders(page)
+    await page.goto('#/combined?lists=collection:quote-binder-a,collection:quote-binder-b')
+    await expect(page.locator('.page-title')).toHaveText('Combined List', { timeout: 15_000 })
+    await switchToListView(page)
+
+    await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+    await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$8.00')
+    await expect(copyRow(page, 'TST:2').locator('.list-price')).toHaveText('$18.00')
+
+    await backToTcgplayer(page)
+    await expect(copyRow(page, 'TST:2').locator('.list-price')).toHaveText('$20.00')
+    expect(watch.requests).toEqual([])
   })
 })

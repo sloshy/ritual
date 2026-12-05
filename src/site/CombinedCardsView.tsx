@@ -2,6 +2,7 @@ import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
 import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
+import { NO_QUOTE_REQUESTS } from '../list-view/buylist-quotes'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
 import {
@@ -176,7 +177,9 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
     sectionOrder,
     currency: () => props.currency,
     enableSellMode: () => Boolean(props.enableSellMode),
-    bakedBuylist: props.bakedBuylist,
+    bakedBuylist: () => props.bakedBuylist,
+    // A combined view exists only on the public site, whose lists arrive quoted.
+    quotable: () => NO_QUOTE_REQUESTS,
     enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
   })

@@ -16,6 +16,8 @@ export type SellModeControl = {
    * whole control, and every toolbar read of it, on both edges of every engage.
    */
   engaging: Accessor<boolean>
+  /** Whether this page's quote request is out. An accessor for the same reason as `engaging`. */
+  loading: Accessor<boolean>
   onToggle: () => void
   buyer: BuyerId
   onBuyerChange: (buyer: BuyerId) => void
@@ -37,16 +39,15 @@ export type SellModeProps = {
    */
   enableSellMode?: boolean
   /**
-   * This list's baked buylist quotes, as an accessor. Passing it puts sell mode
-   * on the *baked* path — the public site, whose detail JSON carries the quotes
-   * — so the quote API is never called and an accessor that resolves to
-   * `undefined` explains itself through `usePricing().quotes.error`. The admin editors omit
-   * it and keep quoting live against their credentialed API.
+   * This list's baked buylist quotes, present on a deployment whose list data
+   * carries them (the public site). The quotes themselves reach the app's quote
+   * book where the list is loaded; this prop only lets the page say that a list
+   * was built without them.
    *
    * A card added during a public edit session has no baked quote (the build
    * never saw its printing) and therefore reads as "not on the buylist"; there
    * is deliberately no fallback request, since the public site must work with
    * no backend at all.
    */
-  bakedBuylist?: Accessor<BakedBuylist | undefined>
+  bakedBuylist?: BakedBuylist | undefined
 }

@@ -9,7 +9,7 @@ import { usePricing } from '../list-view/pricing'
 import { isEmptySellSummary, sellShortfallNote, type SellValueSummary } from './sell-value'
 import type { CardFiltersControl } from './useCardFilters'
 import { useI18n, useT, useTSegments } from '../ui/i18n'
-import { renderSyncMessage } from '../sync/message'
+import { renderSyncMessage, type SyncMessageRef } from '../sync/message'
 
 type PageStatProps = {
   /** Whether this stat contributes to the line at all. */
@@ -190,8 +190,8 @@ export const PageCountAndTotal: Component<PageCountAndTotalProps> = (props) => {
 }
 
 type SellModeNoticeProps = {
-  /** Whether sell mode is on; the notice is hidden entirely otherwise. */
-  sellMode: boolean
+  /** Why the page has no buylist prices, or null. */
+  reason: SyncMessageRef | null
 }
 
 /**
@@ -203,13 +203,8 @@ type SellModeNoticeProps = {
  */
 export const SellModeNotice: Component<SellModeNoticeProps> = (props) => {
   const { t, locale } = useI18n()
-  const pricing = usePricing()
   return (
-    <Show
-      when={
-        props.sellMode || pricing.view.store() === 'cardkingdom' ? pricing.quotes.error() : null
-      }
-    >
+    <Show when={props.reason}>
       {(reason) => (
         <p class="page-stats-warning" role="status">
           {t('site.stats.buylistUnavailable', { reason: renderSyncMessage(reason(), locale()) })}

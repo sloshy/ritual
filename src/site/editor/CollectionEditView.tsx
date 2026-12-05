@@ -105,7 +105,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
           enablePriceRefresh={true}
           enableTrade={true}
           enableSellMode={props.enableSellMode}
-          bakedBuylist={() => baseline().buylist}
+          bakedBuylist={baseline().buylist}
           shareLists={props.shareLists}
         />
       }
@@ -131,7 +131,7 @@ export const CollectionEditView: Component<CollectionEditViewProps> = (props) =>
           // is gated on the global mode, not on this page's own support flag, so
           // without these the view would show prices with nothing to turn off.
           enableSellMode={props.enableSellMode}
-          bakedBuylist={() => baseline().buylist}
+          bakedBuylist={baseline().buylist}
           // Forwarded so the "Original" toolbar offers the same share filters
           // as the edited side; the slug is what lets it exclude this
           // collection itself from the options.

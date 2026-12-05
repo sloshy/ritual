@@ -2,29 +2,23 @@
  * Sell mode's page-level wiring, shared by every list page.
  *
  * One hook owns the whole feature per page: whether it is offered at all, the
- * toolbar control, keeping the quote store loaded, and the selection's sell
- * value. A page adds sell mode by calling this and forwarding three values —
- * the Toolbar's `sell` prop, `sellMode()`, and the summary.
+ * toolbar control, the page's quote demand, and the selection's sell value. A
+ * page adds sell mode by calling this and forwarding three values: the
+ * Toolbar's `sell` prop, `sellMode()`, and the summary.
  *
- * Where the quotes come from is the page's choice, declared as
- * {@link UseSellModeInput.quotes}: the public site hands over the quotes baked
- * into its list detail, the admin editors let the store fetch them.
+ * Where a page's quotes come from is the app's (`usePricing().quotes.source`):
+ * the public site's lists arrive quoted, the admin editors ask. A page hands
+ * over what both kinds need.
  */
 
 import { createEffect, createMemo, type Accessor } from 'solid-js'
-import { quoteKey, type BuyerId, type BuylistQuoteRequest } from '../buylist'
-import {
-  buylistRequestFor,
-  reportBuylistUnavailable,
-  requestBuylistQuotes,
-  seedBuylistQuotes,
-} from '../list-view/buylist-quotes'
+import type { BuylistQuoteRequest } from '../buylist'
+import { NO_QUOTE_REQUESTS, hasBakedQuotes } from '../list-view/buylist-quotes'
 import type { BakedBuylist } from '../list/site-data'
 import type { QuoteReads } from '../list-view/price-view'
-import { usePricing, type QuoteSourceKind } from '../list-view/pricing'
-import { syncRef } from '../sync/message'
-import { isPricelessCard } from '../list-view/priceless'
-import type { CardData, SortBy, SortLayer } from '../list-view/card-sorting'
+import { usePricing } from '../list-view/pricing'
+import { syncRef, type SyncMessageRef } from '../sync/message'
+import type { SortBy, SortLayer } from '../list-view/card-sorting'
 import { SELL_GROUP_BYS, SELL_SORT_BYS } from '../list-view/card-sorting'
 import type { CardFilters } from './card-filters'
 import type { CardFiltersControl } from './useCardFilters'
@@ -50,37 +44,6 @@ export type SellModeDefaults<G extends string> = {
   sortBy: SortBy
 }
 
-/**
- * The quotes baked into a page's list detail — the public site's source.
- *
- * The quote API is never called on this path, and an accessor that resolves to
- * `undefined` (a list built or served without a buyer feed) reports through
- * `usePricing().quotes.error` rather than falling back to a request.
- *
- * A card *added* during a public edit session is a known consequence of that:
- * the build never quoted its printing, so it has no baked key and reads as
- * "not on the buylist" — indistinguishable from a printing the buyer genuinely
- * declines. There is no fallback request by design; the public site must work
- * with no backend at all.
- */
-export type BakedQuoteSource = {
-  kind: Extract<QuoteSourceKind, 'baked'>
-  quotes: Accessor<BakedBuylist | undefined>
-}
-
-/** Quote on demand against the server's API — the admin editors' path. */
-export type LiveQuoteSource = {
-  kind: Extract<QuoteSourceKind, 'live'>
-}
-
-/**
- * Where a page's quotes come from. A declared choice rather than one inferred
- * from whether an optional prop happened to be passed: the two paths behave
- * completely differently, and a call site that meant one and got the other
- * fails silently.
- */
-export type QuoteSource = BakedQuoteSource | LiveQuoteSource
-
 export type UseSellModeInput<G extends string> = {
   toolbar: SellToolbarState<G>
   /**
@@ -90,13 +53,20 @@ export type UseSellModeInput<G extends string> = {
    * withdraws or restores the offer.
    */
   supported: Accessor<boolean>
-  /** Baked (public site) or live (admin) quotes; see {@link QuoteSource}. */
-  quotes: QuoteSource
-  /** The page's resolved cards — every one is quoted, not just the visible ones,
-   * because filtering, grouping and sorting all read the quotes. The baked path
-   * arrives pre-quoted and only reads the count, to tell an unpriced page from
-   * an empty one. */
-  cards: Accessor<CardData[]>
+  /**
+   * The quotes baked into this page's list data: undefined on a deployment
+   * that quotes on demand, and for a list built without a buyer feed. Read
+   * only to explain a page that has no buylist prices.
+   */
+  baked: Accessor<BakedBuylist | undefined>
+  /** Whether the page has any card, so an empty page explains nothing. */
+  hasCards: Accessor<boolean>
+  /**
+   * The printings on the page, for a deployment that quotes on demand: built
+   * from the list's lines and the cards they resolve to, before any price.
+   * Read only there, and only while quotes are wanted.
+   */
+  quotable: Accessor<readonly BuylistQuoteRequest[]>
   /** The page's own selection scope (never the cross-list one). */
   selected: Accessor<SelectedCard[]>
   /** The page's filter store, so leaving sell mode can clear the buylist chips. */
@@ -112,31 +82,11 @@ export type UseSellModeResult = {
   control: Accessor<SellModeControl | undefined>
   /** The selection's budget-capped sell value and shortfall counts. */
   summary: Accessor<SellValueSummary>
+  /** Why this page has no buylist prices to show, or null. Null whenever neither sell mode nor the Card Kingdom view is on. */
+  unavailable: Accessor<SyncMessageRef | null>
 }
 
-/** The quote requests for a page's cards, deduplicated by printing. */
-function quoteRequests(cards: CardData[]): BuylistQuoteRequest[] {
-  // Both helpers are the canonical ones: rolling the key format by hand here
-  // would let the request side drift from the store's lookups. The entry's own
-  // language token goes through too — a `[ja]` copy resolving to the English
-  // card object must not be quoted at the English price.
-  const requests = new Map<string, BuylistQuoteRequest>()
-  for (const card of cards) {
-    // A proxy and a custom-art copy are never quoted (see `buylistFieldsFor`),
-    // so asking about the printing would spend a request on an answer nothing
-    // can display.
-    if (isPricelessCard(card)) continue
-    const request = buylistRequestFor(card.card, card.finish, card.language)
-    if (!request) continue
-    requests.set(quoteKey(request.set, request.collectorNumber, request.finish), request)
-  }
-  return [...requests.values()]
-}
-
-/** What the quote-loading effect hands its apply phase while quotes are wanted. */
-type SellModeLoad = { buyer: BuyerId; baked: BakedBuylist | undefined; cards: CardData[] }
-
-/** Why a baked page has no buylist prices: the build carried no buyer feed. */
+/** Why a quoted page has no buylist prices: the build carried no buyer feed. */
 const NOT_BAKED = syncRef('site.sell.notBaked')
 
 export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSellModeResult {
@@ -146,61 +96,39 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
   // consumer has to remember to check both.
   const active = createMemo(() => input.supported() && pricing.sell.active())
 
-  /**
-   * Ensure the store holds this page's quotes.
-   *
-   * The buyer, the baked payload and the cards are passed in rather than read
-   * here, so the caller decides whether those reads are tracked: the effect
-   * below takes them in its compute (making them dependencies — the live path
-   * must re-request when the card set changes, and the baked path must report
-   * a missing payload once cards arrive), while the click handler takes them
-   * once.
-   */
-  const loadQuotes = (buyer: BuyerId, baked: BakedBuylist | undefined, cards: CardData[]): void => {
-    if (input.quotes.kind === 'baked') {
-      // `seedBuylistQuotes` reports whether the payload carried anything for
-      // this buyer, so a detail quoted against a *different* buyer explains
-      // itself instead of showing a silently priceless page.
-      if (baked && seedBuylistQuotes(baked, buyer)) return
-      // Nothing baked. Say so only once there is something to price: a view
-      // with no cards (a combined view over an empty selection) has nothing to
-      // explain, and announcing missing prices there is noise.
-      if (cards.length > 0) reportBuylistUnavailable(NOT_BAKED)
-      return
-    }
-    const requests = quoteRequests(cards)
-    if (requests.length === 0) return
-    void requestBuylistQuotes(requests, buyer)
-  }
+  // Quotes are wanted from the click that engages sell mode, so the request is
+  // out before the page rebuilds and the toggle is busy on its first paint, and
+  // under the Card Kingdom price view, whose retail prices ride on the quotes
+  // with sell mode on or off. The view is not gated on `supported`: a site can
+  // offer the Card Kingdom store with sell mode off.
+  const quotesWanted = (): boolean =>
+    (input.supported() && (pricing.sell.active() || pricing.sell.engaging())) ||
+    pricing.view.store() === 'cardkingdom'
+  // A deployment whose lists arrive quoted asks nothing here: a card added in a
+  // public edit session has no baked quote and reads as "not on the buylist".
+  const quotesOnDemand = pricing.quotes.source === 'live'
+  const demand = pricing.quotes.demand(() =>
+    quotesOnDemand && quotesWanted() ? input.quotable() : NO_QUOTE_REQUESTS,
+  )
 
-  /** This page's baked payload, or undefined on the live path. */
-  const bakedQuotes = (): BakedBuylist | undefined =>
-    input.quotes.kind === 'baked' ? input.quotes.quotes() : undefined
+  const unavailable = createMemo<SyncMessageRef | null>(() => {
+    if (!active() && pricing.view.store() !== 'cardkingdom') return null
+    // A list built without the buyer's feed, said only once there is something to price.
+    if (!quotesOnDemand && !hasBakedQuotes(input.baked(), pricing.sell.buyer()) && input.hasCards())
+      return NOT_BAKED
+    return pricing.quotes.error()
+  })
 
-  // Turning sell mode on is the expensive direction, so the click does the two
-  // things that must not wait on the rebuild: it starts the fetch, and it hands
-  // the flip to `pricing.sell.engage` so the button paints first.
   const toggle = (): void => {
     // Reads the engaging flag too, so a second click during the deferral turns
-    // the mode back off — matching the pressed button the user is clicking,
+    // the mode back off, matching the pressed button the user is clicking
     // rather than the mode that has not landed yet. `set` cancels the pending
     // flip.
     if (pricing.sell.active() || pricing.sell.engaging()) {
       pricing.sell.set(false)
       return
     }
-    // Engage first so a throw from the card walk below cannot leave the mode
-    // permanently unreachable; both run in this same task either way, so the
-    // paint the deferral waits for is unaffected by the order.
     pricing.sell.engage()
-    // Loaded before the flip rather than from the effect below, which only runs
-    // once the whole page has rebuilt — that is the slowest possible moment to
-    // start a network request the rebuilt page is waiting on. Requesting here
-    // also raises `quotes.loading` in time for the toggle's first paint. On the
-    // baked path this is free: `buylistFieldsFor` short-circuits while the mode
-    // is off, so nothing on the page depends on the quote map yet and seeding
-    // it now costs one rebuild instead of two.
-    loadQuotes(pricing.sell.buyer(), bakedQuotes(), input.cards())
   }
 
   const control = createMemo((): SellModeControl | undefined =>
@@ -208,33 +136,12 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
       ? {
           active: pricing.sell.active(),
           engaging: pricing.sell.engaging,
+          loading: demand.loading,
           onToggle: toggle,
           buyer: pricing.sell.buyer(),
           onBuyerChange: pricing.sell.setBuyer,
         }
       : undefined,
-  )
-
-  // Quotes load when sell mode turns on and whenever the buyer, the card set,
-  // or the baked payload changes. Both loaders skip what they have already
-  // settled, so re-runs cost nothing once the page is warm — including the
-  // re-run that follows the flip `toggle` already loaded for.
-  //
-  // The Card Kingdom price *view* needs the same quotes (retail prices ride on
-  // them), whether or not sell mode is on — so the effect also fires while
-  // that source is selected. Deliberately not gated on `supported`: a site can
-  // enable the `cardkingdom` price source with sell mode off.
-  createEffect(
-    // The buyer, the baked payload and the cards are dependencies while quotes
-    // are wanted, so switching buyers, a detail that arrives (or is refetched
-    // from a live backend), or a card added in an editor re-seeds the store.
-    (): SellModeLoad | null =>
-      active() || pricing.view.store() === 'cardkingdom'
-        ? { buyer: pricing.sell.buyer(), baked: bakedQuotes(), cards: input.cards() }
-        : null,
-    (load) => {
-      if (load) loadQuotes(load.buyer, load.baked, load.cards)
-    },
   )
 
   const summary = createSellSummary(pricing.reads, active, input.selected)
@@ -245,6 +152,9 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
   // the list with no visible control to undo it. The filter and toolbar reads
   // below are deliberately in the apply phase: snapshots taken on the exit
   // edge, not dependencies that should re-run it.
+  // Until the page ignores stranded sell state where it reads it (the list
+  // page's filters, grouping and sort), this effect is also what unwinds a
+  // withdrawn offer.
   createEffect(active, (isActive, wasActive) => {
     if (isActive || wasActive !== true) return
     // Guarded per field, not written unconditionally: handing the store a
@@ -266,7 +176,7 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
     }
   })
 
-  return { active, control, summary }
+  return { active, control, summary, unavailable }
 }
 
 /**

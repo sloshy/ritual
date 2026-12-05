@@ -108,8 +108,7 @@ function withQuietLogger<T>(run: (logger: MemoryLogger) => Promise<T>): Promise<
 }
 
 // `buylistFeedIsStale` moved to src/buylist/freshness.ts; its max-age boundary
-// is pinned once, beside the module that owns it, in
-// test/unit/site/buylist-seed.test.ts.
+// is pinned once, in test/unit/buylist-freshness.test.ts.
 
 describe('ensureCardKingdomFeed', () => {
   test('a fresh cache is used without downloading or prompting', async () => {

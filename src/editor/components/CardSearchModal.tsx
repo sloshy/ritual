@@ -387,7 +387,7 @@ export const CardSearchModal: Component<CardSearchModalProps> = (props) => {
   // the dialog keeps its content while it fades out), and an ungated demand
   // would quote the last card looked at whenever the price source changed
   // somewhere else on the page. Deferred with a synchronous first value, so the
-  // quote effect waits on nothing: a newly picked card's printings still
+  // quote demand waits on nothing: a newly picked card's printings still
   // loading never hold the click that picked it.
   const quotablePrintings = createDeferred((): readonly ScryfallCard[] =>
     isOpen() && step() === 'printing' ? printings() : NO_PRINTINGS,
