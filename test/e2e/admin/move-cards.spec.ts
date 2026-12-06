@@ -1,17 +1,39 @@
 import { test, expect } from '../helpers/test'
 import { type Page, type Route } from '@playwright/test'
-import { fulfillJson } from '../helpers/fulfill'
+import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { selectCard } from '../helpers/list-ui'
+import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { BINDER_CARD_KEY, mockMoveCardsApi } from '../helpers/mock-admin'
+import { BINDER_CARD_KEY, MOVE_LISTS, mockMoveCardsApi, moveDeckLoad } from '../helpers/mock-admin'
 import { recordMainStates } from '../helpers/main-states'
 import { holdRoute } from '../helpers/hold'
 import { failFirst } from '../helpers/fail-first'
 import { apiMessage } from '../../../src/api/result'
 import type { MoveCommitRequest } from '../../../src/admin/api/move'
+import type { CardIndexResponse } from '../../../src/admin/api/card-index'
+import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
+import { moveCardKey, type MovePhysicalCard } from '../../../src/card/card-index-types'
+import type { ListType } from '../../../src/list/list-type'
 
 // The handler's own request type, so a mock can't drift from what it accepts.
 type CommitBody = MoveCommitRequest
+
+/** One card-index copy, keyed as the server keys it. */
+function moveCard(
+  listType: ListType,
+  listSlug: string,
+  name: string,
+  cardId: number | undefined,
+): MovePhysicalCard {
+  return {
+    key: moveCardKey(listType, listSlug, cardId, name, 0),
+    listType,
+    listSlug,
+    name,
+    cardId,
+    copyIndex: 0,
+  }
+}
 
 /** Queue the binder's one card for a move into the deck, leaving it unsaved. */
 async function queueBinderCardIntoDeck(page: Page): Promise<void> {
@@ -23,6 +45,15 @@ async function queueBinderCardIntoDeck(page: Page): Promise<void> {
   await expect(menu).toBeVisible()
   await menu.locator('.card-context-menu-item', { hasText: 'Move Deck' }).click()
   await expect(page.locator('.changes-badge')).toHaveText('1')
+}
+
+/** Remove the selection from the header's menu, confirming. */
+async function removeAllFromNavbar(page: Page): Promise<void> {
+  await page.locator('.selection-menu-btn--navbar').click()
+  await page
+    .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Remove all selected' })
+    .click()
+  await page.locator('.modal-shell[open] .confirm-dialog-actions .btn-danger').click()
 }
 
 test.describe('Move Cards page', () => {
@@ -124,6 +155,25 @@ test.describe('Move Cards page', () => {
     await page.locator('.modal-shell[open] .confirm-dialog-actions .btn-danger').click()
     await expect.poll(() => removeBody).not.toBeNull()
     expect(removeBody!.removes?.map((r) => r.listSlug)).toEqual(['move-trade'])
+  })
+
+  test('a navbar removal re-reads the lists', async ({ page }) => {
+    // Once the removal landed, the trade binder's one card is gone.
+    await mockMoveCardsApi(page, undefined, { secondBinder: true, removals: true })
+    let indexReads = 0
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/card-index')) indexReads += 1
+    })
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+    await page.locator('#move-list-select').selectOption('collection:move-trade')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+
+    await selectCard(page, 0)
+    await removeAllFromNavbar(page)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(0)
+    // The card index was read again too, not only the list on screen.
+    expect(indexReads).toBe(2)
   })
 
   test('leaving with moves still queued prompts before dropping them', async ({ page }) => {
@@ -330,7 +380,9 @@ test.describe('Move Cards page', () => {
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.btn-save')).toBeEnabled()
     await expect(page.locator('.alert-success')).toHaveCount(0)
-    expect(rereads).toBe(0)
+    // The server may have written before it failed: the card index and the
+    // list on screen are each read once more.
+    await expect.poll(() => rereads).toBe(2)
     // The source view still shows the card as moved out, the destination as moved in.
     await expect(page.locator('.edit-btn-move')).toHaveCount(0)
     await page.locator('#move-list-select').selectOption('deck:move-deck')
@@ -463,6 +515,219 @@ test.describe('Move Cards page', () => {
     await expect(page.locator('.move-page .is-pending')).toHaveCount(0)
     await growthMove.click()
     await expect(page.locator('.move-destination-menu')).toBeVisible()
+  })
+
+  test('a save that wrote and then failed drops the moves it made', async ({ page }) => {
+    await mockMoveCardsApi(page)
+    // The files were written; the auto-commit (or its push) then threw.
+    const commit = await failFirst(page, '**/api/move/commit', {
+      method: 'POST',
+      body: { success: false, error: 'internal', code: 'internal', message: 'git push failed' },
+    })
+    const written = (): boolean => commit.reads() > 0
+    await page.route('**/api/card-index', async (route: Route) => {
+      if (!written()) return route.fallback()
+      // One Giant Growth left in the deck; the other is on the wishlist.
+      await fulfillJsonRoute(route, {
+        success: true,
+        warnings: [],
+        lists: MOVE_LISTS,
+        cards: [
+          moveCard('deck', 'move-deck', 'Giant Growth', 5),
+          moveCard('wanted', 'move-wishlist', 'Giant Growth', 1),
+        ],
+      } satisfies CardIndexResponse)
+    })
+    await page.route('**/api/deck/move-deck', async (route: Route) => {
+      if (!written()) return route.fallback()
+      await fulfillJsonRoute(route, moveDeckLoad(1))
+    })
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+    await page.locator('#move-list-select').selectOption('deck:move-deck')
+    // One of the deck's two Giant Growth copies, queued to the wishlist.
+    const growth = page.locator('.card-item', { hasText: 'Giant Growth' })
+    await growth.locator('.edit-btn-move').click()
+    await page
+      .locator('.move-destination-menu .card-context-menu-item', { hasText: 'Move Wishlist' })
+      .click()
+    const qty = page.locator('#move-qty')
+    await expect(qty).toBeVisible()
+    await qty.fill('1')
+    await page.locator('dialog:has(#move-qty) button', { hasText: 'Move' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    await page.locator('.btn-save').click()
+    await expect(page.locator('.alert-error').first()).toContainText('git push failed')
+    await expect(page.locator('.alert-error', { hasText: 'queued move' })).toHaveText(
+      '1 queued move no longer matches the lists and will not be saved. Queue it again if it is still wanted.',
+    )
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    // Discard counts the stored queue, backed or not.
+    await expect(page.locator('.btn-danger', { hasText: 'Discard' })).toBeEnabled()
+    // The deck was read again as well: its line holds the one copy left.
+    await expect(growth).toHaveCount(1)
+    await expect(growth.locator('.qty-badge')).toHaveCount(0)
+    // The Pending dialog lists only the moves the lists still back.
+    await page.locator('.btn-changes:has-text("Pending")').click()
+    await expect(page.locator('.move-pending-dialog')).toBeVisible()
+    await expect(page.locator('.move-pending-row')).toHaveCount(0)
+  })
+
+  test('a save whose re-read fails too shows its error beside the load failure', async ({
+    page,
+  }) => {
+    await mockMoveCardsApi(page)
+    await failFirst(page, '**/api/move/commit', {
+      method: 'POST',
+      body: { success: false, error: 'internal', code: 'internal', message: 'git push failed' },
+    })
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+    await queueBinderCardIntoDeck(page)
+
+    // Registered after the first read: it fails the re-read that follows the failure.
+    await failFirst(page, '**/api/card-index')
+    await page.locator('.btn-save').click()
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Failed to load lists')
+    await expect(failed.locator('button', { hasText: 'Try again' })).toBeVisible()
+    await expect(page.locator('.alert-error')).toContainText('git push failed')
+  })
+
+  test('a search survives a failed save and a failed re-read, and previews after Try again', async ({
+    page,
+  }) => {
+    await mockMoveCardsApi(page, undefined, { secondBinder: true })
+    // A bolt with art, so hovering a search hit shows its looked-up preview.
+    const bolt = withImage(
+      makeMockScryfallCard({ name: 'Lightning Bolt', set: 'lea', collector_number: '161' }),
+    )
+    await fulfillJson(page, '**/api/card-printings*', {
+      success: true,
+      printings: [bolt],
+      complete: true,
+    })
+    await failFirst(page, '**/api/move/commit', {
+      method: 'POST',
+      body: { success: false, error: 'internal', code: 'internal', message: 'git push failed' },
+    })
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+
+    // The bolt is in both binders; queue the first binder's copy from the search.
+    await page.locator('#move-search-input').fill('bolt')
+    const rows = page.locator('.move-search-row')
+    await expect(rows).toHaveCount(2)
+    await rows.filter({ hasText: 'Move Binder' }).click()
+    await page
+      .locator('.move-destination-menu .card-context-menu-item', { hasText: 'Move Deck' })
+      .click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    const tradeRow = rows.filter({ hasText: 'Move Trade' })
+    await expect(rows).toHaveCount(1)
+    await expect(tradeRow).toHaveCount(1)
+    const preview = page.locator('.move-search-results .list-tooltip.visible img')
+    await tradeRow.hover()
+    await expect(preview).toHaveCount(1)
+    await page.locator('.section-heading').hover()
+    await expect(preview).toHaveCount(0)
+
+    // Registered after the first read: it fails the re-read that follows the failure.
+    await failFirst(page, '**/api/card-index')
+    await page.locator('.btn-save').click()
+    const failed = page.locator('main .load-failed')
+    await expect(failed).toContainText('Failed to load lists')
+    await expect(page.locator('.alert-error')).toContainText('git push failed')
+    await failed.locator('button', { hasText: 'Try again' }).click()
+
+    await expect(failed).toHaveCount(0)
+    await expect(page.locator('#move-search-input')).toHaveValue('bolt')
+    await expect(tradeRow).toHaveCount(1)
+    await tradeRow.hover()
+    await expect(preview).toHaveCount(1)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-changes:has-text("Pending")').click()
+    await expect(page.locator('.move-pending-row')).toContainText('Lightning Bolt')
+  })
+
+  test('a navbar removal is refused while a save is out', async ({ page }) => {
+    await mockMoveCardsApi(page)
+    let removes = 0
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/remove/commit')) removes += 1
+    })
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+    await page.locator('#move-list-select').selectOption('deck:move-deck')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await selectCard(page, 0)
+    await queueBinderCardIntoDeck(page)
+
+    const save = await holdRoute(page, '**/api/move/commit', { method: 'POST' })
+    await page.locator('.btn-save').click()
+    await save.arrived
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Remove all selected' })
+      .click()
+    const refused = page.locator('.modal-shell[open]', { hasText: 'Save in progress' })
+    await expect(refused).toContainText('A save is still in progress on this page')
+    await expect(page.locator('.confirm-dialog-actions .btn-danger')).toHaveCount(0)
+    await refused.locator('.btn-primary', { hasText: 'Close' }).click()
+    save.release()
+    await expect(page.locator('.alert-success')).toHaveText('Moved 1 card.')
+    expect(removes).toBe(0)
+  })
+
+  test('copies the server could not tell apart are refused with a message', async ({ page }) => {
+    await mockMoveCardsApi(page)
+    // Two hand-written lines with no id (nonfoil and foil): the server keys both
+    // `collection:move-binder:Lightning Bolt:0`.
+    const twin = {
+      ...moveCard('collection', 'move-binder', 'Lightning Bolt', undefined),
+      set: 'lea',
+      collectorNumber: '161',
+    }
+    await fulfillJson(page, '**/api/card-index', (): CardIndexResponse => ({
+      success: true,
+      warnings: [],
+      lists: MOVE_LISTS,
+      cards: [twin, { ...twin, finish: 'foil' }],
+    }))
+    const bolt = makeMockScryfallCard({
+      id: 'twin-bolt',
+      name: 'Lightning Bolt',
+      type_line: 'Instant',
+      finishes: ['nonfoil', 'foil'],
+      set: 'lea',
+      collector_number: '161',
+    })
+    const line = {
+      name: 'Lightning Bolt',
+      set: 'lea',
+      collectorNumber: '161',
+      section: 'Main',
+      effectiveLabels: [],
+    }
+    await fulfillJson(page, '**/api/collection/move-binder', (): CollectionFullLoadResult => ({
+      success: true,
+      view: 'full',
+      entries: [line, { ...line, finish: 'foil' }],
+      sectionOrder: ['Main'],
+      cards: { 'lea:161': bolt, 'Lightning Bolt': bolt },
+      printings: { 'Lightning Bolt': [bolt] },
+      symbolMap: {},
+      slug: 'move-binder',
+      contentHash: 'move-binder-hash',
+      totalCount: 2,
+      warnings: [],
+    }))
+    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
+    await page.locator('#move-list-select').selectOption('collection:move-binder')
+    const moveButtons = page.locator('.edit-btn-move')
+    await expect(moveButtons).toHaveCount(2)
+    await moveButtons.first().click()
+
+    await expect(page.locator('.alert-error')).toContainText('more than one line of Lightning Bolt')
+    await expect(page.locator('.move-destination-menu')).toHaveCount(0)
   })
 
   test('a move queued while another list loads still asks before leaving', async ({ page }) => {

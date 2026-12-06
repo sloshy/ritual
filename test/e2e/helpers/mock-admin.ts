@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test'
 import type { SyncEvent, UnreadableSource } from '../../../src/sync/common'
 import type { ImportCsvRequest, ImportCsvResponse } from '../../../src/admin/api/import-csv'
 import type { CsvRowFailure } from '../../../src/importers/csv'
-import type { MoveCommitResponse } from '../../../src/admin/api/move'
+import type { MoveCommitResponse, RemoveCommitResponse } from '../../../src/admin/api/move'
 import {
   syncList,
   syncMessage,
@@ -78,7 +78,8 @@ import { MOCK_COLLECTION_DETAIL, MOCK_WANTED_LIST_DETAIL, makeMockScryfallCard }
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { EXAMPLE_SOURCE_OFFER } from '../../helpers/source-offer'
 
-type MockDeck = {
+/** A deck as the admin's deck index lists it. */
+export type MockDeck = {
   slug: string
   name: string
 }
@@ -1381,7 +1382,8 @@ const MOVE_GROWTH_PRINTINGS = ['tst', 'pln'].map((set) =>
   }),
 )
 
-const MOVE_LISTS: ListInfo[] = [
+/** The three lists {@link mockMoveCardsApi} serves. */
+export const MOVE_LISTS: ListInfo[] = [
   { listType: 'deck', slug: 'move-deck', name: 'Move Deck' },
   { listType: 'collection', slug: 'move-binder', name: 'Move Binder' },
   { listType: 'wanted', slug: 'move-wishlist', name: 'Move Wishlist' },
@@ -1415,16 +1417,46 @@ const MOVE_DATA = {
   warnings: [],
 } satisfies CardIndexResponse
 
+/**
+ * The Move Cards deck's load body: its one printing-less Giant Growth line,
+ * holding `growthCopies` copies.
+ */
+export function moveDeckLoad(growthCopies: number): DeckFullLoadResult {
+  const growth = { quantity: growthCopies, name: 'Giant Growth', cardId: 5, effectiveLabels: [] }
+  return {
+    success: true,
+    view: 'full',
+    deck: { name: 'Move Deck', sections: [{ name: 'Main', cards: [growth] }] },
+    cards: { 'Giant Growth': MOVE_GROWTH_PRINTINGS[0]! },
+    printings: { 'Giant Growth': MOVE_GROWTH_PRINTINGS },
+    lowestPriceCards: {},
+    lowestPriceCardsEur: {},
+    lowestPriceCardsTix: {},
+    symbolMap: {},
+    frontMatter: {},
+    slug: 'move-deck',
+    contentHash: 'move-deck-hash',
+    totalCount: growthCopies,
+    warnings: [],
+  }
+}
+
 /** Options for {@link mockMoveCardsApi}. */
 export type MoveCardsMockOptions = {
   /** Add a second collection, holding the same one card as the first. */
   secondBinder?: boolean
   /** Refuse every commit with this body (HTTP 400) instead of accepting it. */
   commitFailure?: ApiErrorResponse
+  /**
+   * Accept `POST /api/remove/commit`; once one has been answered, the card index
+   * and the second collection answer without the second collection's card, as
+   * the server would after removing it. Takes effect with `secondBinder`.
+   */
+  removals?: boolean
 }
 
 /** The second collection {@link MoveCardsMockOptions.secondBinder} adds. */
-const SECOND_BINDER_INFO: ListInfo = {
+export const SECOND_BINDER_INFO: ListInfo = {
   listType: 'collection',
   slug: 'move-trade',
   name: 'Move Trade',
@@ -1473,6 +1505,7 @@ export async function mockMoveCardsApi(
   options: MoveCardsMockOptions = {},
 ): Promise<void> {
   let boltInDeck = false
+  let tradeCardRemoved = false
 
   await fulfillJson(page, '**/api/card-index', (): CardIndexResponse => {
     const lists = options.secondBinder ? [...MOVE_LISTS, SECOND_BINDER_INFO] : MOVE_LISTS
@@ -1490,7 +1523,7 @@ export async function mockMoveCardsApi(
           },
         ]
       : [...MOVE_DATA.cards]
-    if (options.secondBinder) {
+    if (options.secondBinder && !tradeCardRemoved) {
       cards.push({ ...binderCard, key: SECOND_BINDER_CARD_KEY, listSlug: SECOND_BINDER_INFO.slug })
     }
     return { ...MOVE_DATA, lists, cards }
@@ -1545,30 +1578,31 @@ export async function mockMoveCardsApi(
     boltInDeck ? { ...binder, entries: [], totalCount: 0 } : binder,
   )
   if (options.secondBinder) {
-    await fulfillJson(page, `**/api/collection/${SECOND_BINDER_INFO.slug}`, {
+    const trade: CollectionFullLoadResult = {
       ...binder,
       slug: SECOND_BINDER_INFO.slug,
       contentHash: 'move-trade-hash',
-    })
+    }
+    await fulfillJson(page, `**/api/collection/${SECOND_BINDER_INFO.slug}`, () =>
+      tradeCardRemoved
+        ? { ...trade, entries: [], totalCount: 0, contentHash: 'move-trade-hash-2' }
+        : trade,
+    )
+  }
+  if (options.removals) {
+    await fulfillJson(
+      page,
+      '**/api/remove/commit',
+      (): RemoveCommitResponse => {
+        tradeCardRemoved = true
+        return { success: true, removed: 1, requested: 1, skipped: 0, warnings: [], message: 'ok' }
+      },
+      { method: 'POST' },
+    )
   }
 
-  const growth = { quantity: 2, name: 'Giant Growth', cardId: 5, effectiveLabels: [] }
-  const deck: DeckFullLoadResult = {
-    success: true,
-    view: 'full',
-    deck: { name: 'Move Deck', sections: [{ name: 'Main', cards: [growth] }] },
-    cards: { 'Giant Growth': MOVE_GROWTH_PRINTINGS[0]! },
-    printings: { 'Giant Growth': MOVE_GROWTH_PRINTINGS },
-    lowestPriceCards: {},
-    lowestPriceCardsEur: {},
-    lowestPriceCardsTix: {},
-    symbolMap: {},
-    frontMatter: {},
-    slug: 'move-deck',
-    contentHash: 'move-deck-hash',
-    totalCount: 2,
-    warnings: [],
-  }
+  const deck = moveDeckLoad(2)
+  const growth = deck.deck.sections[0]!.cards[0]!
   await fulfillJson(page, '**/api/deck/move-deck', (): DeckFullLoadResult => {
     if (!boltInDeck) return deck
     const bolt = {

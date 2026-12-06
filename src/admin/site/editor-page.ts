@@ -1,10 +1,18 @@
 /**
  * What the three admin list editors share: the page's backend half (its
- * defaults, lists, pricing, prompts, selection and transport), and the state
- * of the Labels and Cover Image dialogs with the adoption of their answers.
+ * defaults, lists, pricing, prompts, selection and transport), the state of
+ * the Labels and Cover Image dialogs with the adoption of their answers, and
+ * the editor's place among the list views the shell's bulk actions see.
  */
 
-import { createMemo, createSignal, useContext, type Accessor, type Signal } from 'solid-js'
+import {
+  createMemo,
+  createSignal,
+  onCleanup,
+  useContext,
+  type Accessor,
+  type Signal,
+} from 'solid-js'
 import { apiMessage } from '../../api/result'
 import type { EditorHostConfig, PickedSelection, UseEditorResult } from '../../editor/editor-config'
 import type { LoadMarker, MetadataAdoption } from '../../editor/editor-model'
@@ -13,12 +21,14 @@ import { useEditorDefaults, type UseEditorDefaultsResult } from '../../editor/us
 import type { NamedListRef } from '../../list-view/combined-list'
 import { usePricing } from '../../list-view/pricing'
 import type { ListType } from '../../list/list-type'
+import { listIdentityKey, type ListIdentityKey } from '../../list/list-identity'
 import { PromptHostContext, type PromptHost } from '../../ui/prompt-host'
 import * as api from './api'
 import { createArtFlush } from './card-art'
 import { createAdminCommit } from './editor-commit'
 import { listInfosToNamedRefs, moveTargetsExcluding, useAdminLists } from './move-targets'
 import { createAdminSwapSourceProvider } from './swap-sources'
+import { ListWritesContext } from './list-writes'
 
 /** The members of {@link EditorHostConfig} that are optional there and every admin editor supplies. */
 type AdminTransport = Required<
@@ -157,4 +167,28 @@ export function createMetadataDialogs<TData, TCardEntry>(
     closeLabels: (load) => setLabelsOpenOn((on) => (on === load ? null : on)),
     adopt,
   }
+}
+
+/** What {@link useOpenList} reads of the editor. */
+type OpenListEditor = Pick<
+  UseEditorResult<unknown, unknown>,
+  'slug' | 'writeBlock' | 'rereadFromDisk'
+>
+
+/** Make the editor's list visible to the shell's bulk actions while the page is mounted. */
+export function useOpenList(listType: ListType, editor: OpenListEditor): void {
+  const writes = useContext(ListWritesContext)
+  const names = (lists: readonly ListIdentityKey[]): boolean => {
+    const slug = editor.slug()
+    return slug !== null && lists.includes(listIdentityKey({ listType, slug }))
+  }
+  // In the body, like the navigation guard: the release must exist before settle.
+  onCleanup(
+    writes.register({
+      blocksWriteTo: (lists) => (names(lists) ? editor.writeBlock() : null),
+      changed: (lists) => {
+        if (names(lists)) editor.rereadFromDisk()
+      },
+    }),
+  )
 }

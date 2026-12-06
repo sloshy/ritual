@@ -7,13 +7,19 @@ import {
   overlayDeck,
   overlayCollection,
   overlayWanted,
-  matchesTile,
   groupCards,
   needsPrintingFor,
   pendingMatchesTile,
   reconcilePendingMoves,
+  tileCopies,
+  indexCopies,
+  backedMoves,
+  ambiguousKeys,
+  moveLineKey,
   type PendingMove,
   type MoveDestPrinting,
+  type TileTarget,
+  type IndexCopies,
 } from '../../src/admin/site/move-overlay'
 import type { MovePhysicalCard } from '../../src/admin/api/move'
 import { listIdentityKey, type ListInfo } from '../../src/list/list-identity'
@@ -36,12 +42,18 @@ function physical(
   }
 }
 
+/** An index of `cards` alone, naming no list. */
+function cardIndex(cards: readonly MovePhysicalCard[]): IndexCopies {
+  return indexCopies({ lists: [], cards: [...cards] })
+}
+
 function move(
   over: Partial<PendingMove> & Pick<PendingMove, 'from' | 'to' | 'source'>,
 ): PendingMove {
   return {
     id: over.id ?? 'm1',
     cardKey: over.cardKey ?? 'k1',
+    lineCopies: over.lineCopies ?? 1,
     dest: over.dest ?? {
       set: over.source.set,
       collectorNumber: over.source.collectorNumber,
@@ -189,41 +201,6 @@ describe('overlayWanted', () => {
   })
 })
 
-describe('matchesTile', () => {
-  const card = physical({
-    name: 'Sol Ring',
-    set: 'c19',
-    collectorNumber: '221',
-    finish: 'nonfoil',
-    condition: 'NM',
-    cardId: 5,
-  })
-
-  test('matches by card id when the tile lists it', () => {
-    expect(matchesTile(card, { cardName: 'Sol Ring', cardIds: [5] })).toBe(true)
-    expect(matchesTile(card, { cardName: 'Sol Ring', cardIds: [9] })).toBe(false)
-  })
-
-  test('falls back to name + printing when no ids are available', () => {
-    const noId = physical({ name: 'Sol Ring', set: 'c19', collectorNumber: '221' })
-    expect(
-      matchesTile(noId, { cardName: 'Sol Ring', cardIds: [], set: 'c19', collectorNumber: '221' }),
-    ).toBe(true)
-    expect(
-      matchesTile(noId, { cardName: 'Sol Ring', cardIds: [], set: 'lea', collectorNumber: '1' }),
-    ).toBe(false)
-  })
-
-  test('a different name never matches', () => {
-    expect(matchesTile(card, { cardName: 'Brainstorm', cardIds: [5] })).toBe(false)
-  })
-
-  test('an id-less card does not match an id-based tile', () => {
-    const noId = physical({ name: 'Sol Ring', set: 'c19', collectorNumber: '221' })
-    expect(matchesTile(noId, { cardName: 'Sol Ring', cardIds: [5] })).toBe(false)
-  })
-})
-
 describe('groupCards', () => {
   test('collapses identical deck copies into one group with shared id', () => {
     const cards = [0, 1, 2].map((i) =>
@@ -291,6 +268,8 @@ describe('pendingMatchesTile', () => {
       pendingMatchesTile(m, {
         cardName: 'Sol Ring',
         cardIds: [],
+        quantity: 1,
+        queued: true,
         set: 'c19',
         collectorNumber: '221',
       }),
@@ -299,11 +278,15 @@ describe('pendingMatchesTile', () => {
       pendingMatchesTile(m, {
         cardName: 'Sol Ring',
         cardIds: [],
+        quantity: 1,
+        queued: true,
         set: 'lea',
         collectorNumber: '1',
       }),
     ).toBe(false)
-    expect(pendingMatchesTile(m, { cardName: 'Brainstorm', cardIds: [] })).toBe(false)
+    expect(
+      pendingMatchesTile(m, { cardName: 'Brainstorm', cardIds: [], quantity: 1, queued: true }),
+    ).toBe(false)
   })
 })
 
@@ -320,15 +303,29 @@ describe('reconcilePendingMoves', () => {
       collectorNumber: '221',
       cardId: 1,
     })
-  const binderTile = { cardName: 'Sol Ring', cardIds: [1], set: 'c19', collectorNumber: '221' }
+  const binderTile: TileTarget = {
+    cardName: 'Sol Ring',
+    cardIds: [1],
+    quantity: 1,
+    queued: true,
+    set: 'c19',
+    collectorNumber: '221',
+  }
   // The same card as it renders once moved into another list: no stable id, dest printing.
-  const movedInTile = { cardName: 'Sol Ring', cardIds: [], set: 'c19', collectorNumber: '221' }
+  const movedInTile: TileTarget = {
+    cardName: 'Sol Ring',
+    cardIds: [],
+    quantity: 1,
+    queued: true,
+    set: 'c19',
+    collectorNumber: '221',
+  }
 
   test('queues a fresh move for a native card', () => {
     const card = binderCard()
     const result = reconcilePendingMoves({
       pending: [],
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: collList,
       target: binderTile,
       count: 1,
@@ -345,7 +342,7 @@ describe('reconcilePendingMoves', () => {
     const card = binderCard()
     const afterMove = reconcilePendingMoves({
       pending: [],
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: collList,
       target: binderTile,
       count: 1,
@@ -356,7 +353,7 @@ describe('reconcilePendingMoves', () => {
     // The card now lives (virtually) in the deck; move it back to the collection.
     const afterUndo = reconcilePendingMoves({
       pending: afterMove,
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: deckList,
       target: movedInTile,
       count: 1,
@@ -370,7 +367,7 @@ describe('reconcilePendingMoves', () => {
     const card = binderCard()
     const afterFirst = reconcilePendingMoves({
       pending: [],
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: collList,
       target: binderTile,
       count: 1,
@@ -379,7 +376,7 @@ describe('reconcilePendingMoves', () => {
     })
     const afterChain = reconcilePendingMoves({
       pending: afterFirst,
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: deckList,
       target: movedInTile,
       count: 1,
@@ -395,7 +392,7 @@ describe('reconcilePendingMoves', () => {
     const pending: PendingMove[] = []
     const result = reconcilePendingMoves({
       pending,
-      allCards: [binderCard()],
+      copies: cardIndex([binderCard()]),
       sourceList: collList,
       target: binderTile,
       count: 1,
@@ -417,9 +414,9 @@ describe('reconcilePendingMoves', () => {
     )
     const result = reconcilePendingMoves({
       pending: [],
-      allCards: cards,
+      copies: cardIndex(cards),
       sourceList: deckList,
-      target: { cardName: 'Sol Ring', cardIds: [5] },
+      target: { cardName: 'Sol Ring', cardIds: [5], quantity: 3, queued: true },
       count: 2,
       dest: collList,
       newId,
@@ -432,9 +429,11 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
   let idCounter = 0
   const newId = () => `dest-${idCounter++}`
   /** The tile a list view shows for a copy: no printing tokens of its own beyond set and number. */
-  const tileFor = (card: MovePhysicalCard) => ({
+  const tileFor = (card: MovePhysicalCard): TileTarget => ({
     cardName: card.name,
     cardIds: card.cardId === undefined ? [] : [card.cardId],
+    quantity: 1,
+    queued: true,
     set: card.set,
     collectorNumber: card.collectorNumber,
     finish: card.finish ?? 'nonfoil',
@@ -443,7 +442,7 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
   const queueFresh = (card: MovePhysicalCard, dest: ListInfo, override?: MoveDestPrinting) =>
     reconcilePendingMoves({
       pending: [],
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: collList,
       target: tileFor(card),
       count: 1,
@@ -498,9 +497,16 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
     })
     const first = reconcilePendingMoves({
       pending: [],
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: wantedList,
-      target: { cardName: 'Sol Ring', cardIds: [3], set: 'c19', collectorNumber: '221' },
+      target: {
+        cardName: 'Sol Ring',
+        cardIds: [3],
+        quantity: 1,
+        queued: true,
+        set: 'c19',
+        collectorNumber: '221',
+      },
       count: 1,
       dest: collList,
       newId,
@@ -509,11 +515,13 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
     const landed = overlayCollection([], first, listIdentityKey(collList))[0]!
     return reconcilePendingMoves({
       pending: first,
-      allCards: [card],
+      copies: cardIndex([card]),
       sourceList: collList,
       target: {
         cardName: landed.name,
         cardIds: [],
+        quantity: 1,
+        queued: true,
         set: landed.set,
         collectorNumber: landed.collectorNumber,
         finish: landed.finish,
@@ -538,5 +546,345 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
   test('an override wins for a retargeted chain move', () => {
     const override: MoveDestPrinting = { set: 'pln', collectorNumber: '7', condition: 'LP' }
     expect(chainThroughCollection(override).dest).toEqual(override)
+  })
+})
+
+describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
+  const A: ListInfo = { listType: 'collection', slug: 'a', name: 'A' }
+  const B: ListInfo = { listType: 'collection', slug: 'b', name: 'B' }
+  const C: ListInfo = { listType: 'collection', slug: 'c', name: 'C' }
+  const bolt = (list: ListInfo, cardId: number | undefined, over: Partial<MovePhysicalCard> = {}) =>
+    physical({
+      name: 'Lightning Bolt',
+      listType: list.listType,
+      listSlug: list.slug,
+      set: 'lea',
+      collectorNumber: '161',
+      cardId,
+      ...over,
+    })
+  const boltTile = (over: Partial<TileTarget>): TileTarget => ({
+    cardName: 'Lightning Bolt',
+    cardIds: [],
+    quantity: 1,
+    queued: true,
+    set: 'lea',
+    collectorNumber: '161',
+    ...over,
+  })
+  let n = 0
+  const newId = () => `t${++n}`
+  const describeMoves = (moves: readonly PendingMove[]): string[] =>
+    moves.map((m) => `${m.cardKey} ${m.from.slug}->${m.to.slug}`)
+
+  // B holds its own Bolt &6; A's identical Bolt &1 is queued into B.
+  const allCards = [bolt(A, 1, { note: 'from A' }), bolt(B, 6, { note: 'B own' })]
+  const queuedIntoB = (): PendingMove[] =>
+    reconcilePendingMoves({
+      pending: [],
+      copies: cardIndex(allCards),
+      sourceList: A,
+      target: boltTile({ cardIds: [1] }),
+      count: 1,
+      dest: B,
+      newId,
+    })
+
+  test('a tile that names its own copy leaves a queued copy of the same printing alone', () => {
+    const pending = queuedIntoB()
+    const nativeTile = boltTile({ cardIds: [6] })
+    const copies = tileCopies({
+      pending,
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: nativeTile,
+    })
+    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(1)
+    const next = reconcilePendingMoves({
+      pending,
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: nativeTile,
+      count: 1,
+      dest: C,
+      newId,
+    })
+    expect(describeMoves(next)).toEqual(['collection:a:1:0 a->b', 'collection:b:6:0 b->c'])
+  })
+
+  test('a moved-in tile takes its queued copy and never the list’s own numbered copy', () => {
+    const pending = queuedIntoB()
+    const movedIn = boltTile({ cardIds: [] })
+    const copies = tileCopies({
+      pending,
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: movedIn,
+    })
+    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(1)
+    const next = reconcilePendingMoves({
+      pending,
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: movedIn,
+      count: 2,
+      dest: C,
+      newId,
+    })
+    expect(describeMoves(next)).toEqual(['collection:a:1:0 a->c'])
+  })
+
+  test('a merged tile takes the queued copy first and cancels it on the way back', () => {
+    const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
+    const cards = [
+      bolt(A, 1),
+      physical({
+        name: 'Lightning Bolt',
+        listSlug: 'd',
+        set: 'lea',
+        collectorNumber: '161',
+        cardId: 5,
+      }),
+    ]
+    const intoDeck = reconcilePendingMoves({
+      pending: [],
+      copies: cardIndex(cards),
+      sourceList: A,
+      target: boltTile({ cardIds: [1] }),
+      count: 1,
+      dest: deck,
+      newId,
+    })
+    // The deck merges the moved-in copy into its own line: one tile of 2, one id.
+    const merged = boltTile({ cardIds: [5], quantity: 2 })
+    expect(
+      tileCopies({ pending: intoDeck, copies: cardIndex(cards), sourceList: deck, target: merged })
+        .chain,
+    ).toHaveLength(1)
+    const back = reconcilePendingMoves({
+      pending: intoDeck,
+      copies: cardIndex(cards),
+      sourceList: deck,
+      target: merged,
+      count: 1,
+      dest: A,
+      newId,
+    })
+    expect(back).toEqual([])
+  })
+
+  test('a search row takes no queued copy', () => {
+    const pending = queuedIntoB()
+    const row = boltTile({ cardIds: [], queued: false })
+    const copies = tileCopies({ pending, copies: cardIndex(allCards), sourceList: B, target: row })
+    expect(copies.chain).toEqual([])
+    const next = reconcilePendingMoves({
+      pending,
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: row,
+      count: 1,
+      dest: C,
+      newId,
+    })
+    expect(next).toBe(pending)
+  })
+
+  test('a fresh move records its line’s copy count', () => {
+    const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
+    const deckCards = [0, 1, 2].map((copyIndex) =>
+      physical({ name: 'Sol Ring', listSlug: 'd', cardId: 5, copyIndex }),
+    )
+    const fromDeck = reconcilePendingMoves({
+      pending: [],
+      copies: cardIndex(deckCards),
+      sourceList: deck,
+      target: { cardName: 'Sol Ring', cardIds: [5], quantity: 3, queued: true },
+      count: 1,
+      dest: C,
+      newId,
+    })
+    expect(fromDeck.map((m) => m.lineCopies)).toEqual([3])
+    const fromFlat = reconcilePendingMoves({
+      pending: [],
+      copies: cardIndex(allCards),
+      sourceList: B,
+      target: boltTile({ cardIds: [6] }),
+      count: 1,
+      dest: C,
+      newId,
+    })
+    expect(fromFlat.map((m) => m.lineCopies)).toEqual([1])
+  })
+
+  test('two id-less lines under one key are not offered and are counted', () => {
+    // Hand-written lines with no id: both key as `collection:b:Lightning Bolt:0`.
+    const twins = [bolt(B, undefined), bolt(B, undefined)]
+    expect(twins[0]!.key).toBe(twins[1]!.key)
+    const tile = boltTile({ quantity: 2 })
+    const copies = tileCopies({
+      pending: [],
+      copies: cardIndex(twins),
+      sourceList: B,
+      target: tile,
+    })
+    expect(copies.unnumbered).toEqual([])
+    expect(copies.ambiguous).toBe(2)
+    const pending: PendingMove[] = []
+    expect(
+      reconcilePendingMoves({
+        pending,
+        copies: cardIndex(twins),
+        sourceList: B,
+        target: tile,
+        count: 2,
+        dest: C,
+        newId,
+      }),
+    ).toBe(pending)
+  })
+
+  test('id-less deck lines of one name are ambiguous by line, not only by shared key', () => {
+    // Lines of 1 and 2 copies with no id: their keys are `:0`, then `:0` and
+    // `:1`. Only `:0` is shared, but `:1` names a copy of a line that is.
+    const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
+    const sol = (copyIndex: number) => physical({ name: 'Sol Ring', listSlug: 'd', copyIndex })
+    const cards = [sol(0), sol(0), sol(1)]
+    const tile: TileTarget = { cardName: 'Sol Ring', cardIds: [], quantity: 3, queued: true }
+    const copies = tileCopies({
+      pending: [],
+      copies: cardIndex(cards),
+      sourceList: deck,
+      target: tile,
+    })
+    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(0)
+    expect(copies.ambiguous).toBe(3)
+  })
+
+  test('a lone id-less line is offered', () => {
+    const lone = [bolt(B, undefined)]
+    const copies = tileCopies({
+      pending: [],
+      copies: cardIndex(lone),
+      sourceList: B,
+      target: boltTile({}),
+    })
+    expect(copies.unnumbered.map((c) => c.key)).toEqual([lone[0]!.key])
+    expect(copies.ambiguous).toBe(0)
+  })
+})
+
+describe('moveLineKey / ambiguousKeys', () => {
+  test('a line is its list and id, or its name without one', () => {
+    expect(moveLineKey(physical({ name: 'Sol Ring', cardId: 5, copyIndex: 2 }))).toBe(
+      'deck:my-deck:&5',
+    )
+    expect(moveLineKey(physical({ name: 'Sol Ring' }))).toBe('deck:my-deck:Sol Ring')
+  })
+
+  test('only a key more than one copy carries is ambiguous', () => {
+    const cards = [
+      physical({ name: 'Sol Ring' }),
+      physical({ name: 'Sol Ring', finish: 'foil' }),
+      physical({ name: 'Brainstorm', cardId: 1 }),
+    ]
+    expect([...ambiguousKeys(cards)]).toEqual(['deck:my-deck:Sol Ring:0'])
+  })
+})
+
+describe('backedMoves', () => {
+  const src: ListInfo = { listType: 'deck', slug: 'src', name: 'Src' }
+  const dst: ListInfo = { listType: 'deck', slug: 'dst', name: 'Dst' }
+  const lists = [src, dst]
+  const growth = (copyIndex: number, over: Partial<MovePhysicalCard> = {}) =>
+    physical({ name: 'Giant Growth', listSlug: 'src', cardId: 5, copyIndex, ...over })
+  const queued = (copyIndex: number): PendingMove =>
+    move({
+      id: `q${copyIndex}`,
+      cardKey: `deck:src:5:${copyIndex}`,
+      from: src,
+      to: dst,
+      source: { name: 'Giant Growth', cardId: 5 },
+      lineCopies: 3,
+    })
+
+  test('a deck line of 3 with two queued copies drops both once the line holds 1', () => {
+    // The first commit wrote, then answered an error: the line is down to one copy.
+    const copies = indexCopies({ lists, cards: [growth(0)] })
+    expect(backedMoves([queued(0), queued(1)], copies)).toEqual([])
+  })
+
+  test('a line that grew keeps its moves', () => {
+    const copies = indexCopies({ lists, cards: [0, 1, 2, 3].map((i) => growth(i)) })
+    const pending = [queued(0), queued(1)]
+    expect(backedMoves(pending, copies)).toBe(pending)
+  })
+
+  test('a fully backed queue is returned as the same array', () => {
+    const copies = indexCopies({ lists, cards: [0, 1, 2].map((i) => growth(i)) })
+    const pending = [queued(0), queued(1)]
+    expect(backedMoves(pending, copies)).toBe(pending)
+  })
+
+  test('a flat key the index no longer holds is dropped', () => {
+    const coll: ListInfo = { listType: 'collection', slug: 'binder', name: 'Binder' }
+    const flat = move({
+      cardKey: 'collection:binder:1:0',
+      from: coll,
+      to: dst,
+      source: { name: 'Sol Ring', cardId: 1 },
+    })
+    const copies = indexCopies({ lists: [coll, dst], cards: [] })
+    expect(backedMoves([flat], copies)).toEqual([])
+  })
+
+  test('the key under another name is dropped', () => {
+    const copies = indexCopies({
+      lists,
+      cards: [0, 1, 2].map((i) => growth(i, { name: 'Shock' })),
+    })
+    expect(backedMoves([queued(0)], copies)).toEqual([])
+  })
+
+  test('the key under another printing is dropped', () => {
+    const copies = indexCopies({
+      lists,
+      cards: [0, 1, 2].map((i) => growth(i, { set: 'lea', collectorNumber: '1' })),
+    })
+    expect(backedMoves([queued(0)], copies)).toEqual([])
+  })
+
+  test('a destination list the index no longer lists is dropped', () => {
+    const copies = indexCopies({ lists: [src], cards: [0, 1, 2].map((i) => growth(i)) })
+    expect(backedMoves([queued(0)], copies)).toEqual([])
+  })
+
+  test('a shared key is dropped', () => {
+    // One printing, so only the shared key can drop the move.
+    const twins = [
+      physical({ name: 'Giant Growth', listSlug: 'src' }),
+      physical({ name: 'Giant Growth', listSlug: 'src' }),
+    ]
+    const shared = move({
+      cardKey: twins[0]!.key,
+      from: src,
+      to: dst,
+      source: { name: 'Giant Growth' },
+    })
+    expect(backedMoves([shared], indexCopies({ lists, cards: twins }))).toEqual([])
+  })
+
+  test('an unshared key on a line that holds a shared one is dropped', () => {
+    // Id-less lines of 1 and 2 copies: `:1` is carried once, but its line is ambiguous.
+    const cards = [0, 0, 1].map((copyIndex) =>
+      physical({ name: 'Giant Growth', listSlug: 'src', copyIndex }),
+    )
+    const second = move({
+      cardKey: cards[2]!.key,
+      from: src,
+      to: dst,
+      source: { name: 'Giant Growth' },
+    })
+    expect(backedMoves([second], indexCopies({ lists, cards }))).toEqual([])
   })
 })

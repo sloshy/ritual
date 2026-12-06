@@ -100,7 +100,7 @@ import { savedStatus } from './commit'
 import { useNavigationGuard } from './navigation-guard'
 import { clampQuantity } from '../ui/quantity'
 import { sameItems } from '../ui/equals'
-import { createRetry, reloaded } from '../ui/action'
+import { createRetry, reloaded, settled } from '../ui/action'
 import type { ListSource } from './list-source'
 import type {
   AddCardExtras,
@@ -333,8 +333,11 @@ export function useEditor<TData, TCardEntry = unknown>(
   let reasked: LoadMarker | null = null
   // A prompt can answer after its editor unmounted; a disposed editor edits nothing.
   let disposed = false
+  // Aborted with the editor: a wait for a load must not outlive it.
+  const disposal = new AbortController()
   onCleanup(() => {
     disposed = true
+    disposal.abort()
   })
 
   // Set while a transaction callback runs. The callback sees only its `tx`:
@@ -657,6 +660,11 @@ export function useEditor<TData, TCardEntry = unknown>(
    * reload do. Leaves the status slots alone. The handler's last step: the
    * re-read starts once the frame's writes have landed, and reads as pending
    * (`affects`) until the load does.
+   *
+   * Every caller holds "not while a save is out": `handleDiscard` and
+   * `handleUndo` refuse while `state.saving`, `settleAndReport` runs once the
+   * save has settled, and `rereadFromDisk` follows a write the shell refuses
+   * while `writeBlock` answers `'saving'`.
    */
   const reload = (): void => {
     // Never during a flight: `peek` would be an identity write of the session
@@ -667,6 +675,29 @@ export function useEditor<TData, TCardEntry = unknown>(
       affects(source)
       void reloaded(source)
     })
+  }
+
+  /** See `UseEditorResult.writeBlock`. */
+  const writeBlock = (): 'unsaved' | 'saving' | null =>
+    read((state, modelOps) => {
+      if (state.saving) return 'saving'
+      return isDirty(state, modelOps) ? 'unsaved' : null
+    }) ?? null
+
+  /** See `UseEditorResult.rereadFromDisk`. */
+  const rereadFromDisk = (): void => {
+    const slug = selected()
+    if (disposed || slug === null) return
+    if (isLoaded()) {
+      reload()
+      return
+    }
+    // A load is out, and may have read the file before the write: re-read
+    // once it has landed (or failed), if the same list is still selected.
+    const again = (): void => {
+      if (!disposed && selected() === slug) reload()
+    }
+    void settled(() => source(), disposal.signal).then(again, again)
   }
 
   const handleDiscard = (): void => {
@@ -1180,6 +1211,8 @@ export function useEditor<TData, TCardEntry = unknown>(
     shown,
     hasContent,
     isLoaded,
+    writeBlock,
+    rereadFromDisk,
     saving,
     error,
     saveStatus,

@@ -17,7 +17,7 @@ import {
   NO_IMAGE_CARDS,
   type AdminLoadExtras,
 } from '../editor-load'
-import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
+import { createMetadataDialogs, useAdminEditorPage, useOpenList } from '../editor-page'
 
 /** A collection's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
 type AdminCollectionLoad = FlatLoad<CollectionCardEntry> &
@@ -56,6 +56,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       onCardAdded: flatCardPriceLoader(cardActions.setPrices),
     }),
   })
+  useOpenList('collection', ctrl.editor)
   const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (

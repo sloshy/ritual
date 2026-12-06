@@ -1,5 +1,5 @@
 import { test, expect } from '../helpers/test'
-import { type Page, type Route } from '@playwright/test'
+import { type Page, type Request, type Route } from '@playwright/test'
 import type { ListInfo } from '../../../src/list/list-identity'
 import type { ListsResponse } from '../../../src/admin/api/lists'
 import type {
@@ -12,10 +12,16 @@ import { apiMessage } from '../../../src/api/result'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openAdminPage, openListEditor, selectList, SELECTOR_ID } from '../helpers/editor-nav'
 import { failFirst } from '../helpers/fail-first'
-import { fulfillJson } from '../helpers/fulfill'
-import { holdRoute } from '../helpers/hold'
+import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
+import { holdRoute, type HeldRoute } from '../helpers/hold'
 import { selectCard, selectTile } from '../helpers/list-ui'
-import { mockDeckEditorLoad } from '../helpers/mock-admin'
+import {
+  captureListSaves,
+  mockDeckEditorLoad,
+  mockDeckIndex,
+  type MockDeck,
+  type MockEditorDeck,
+} from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 
 /**
@@ -102,21 +108,53 @@ test.describe('Admin navbar bulk operations', () => {
     message: 'ok',
   }
 
+  const DECK_LOAD: MockEditorDeck = {
+    slug: DECK.slug,
+    name: DECK.name,
+    cards: [
+      { quantity: 1, name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 },
+      { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
+    ],
+    printings: { 'Sol Ring': [SOL_RING], 'Lightning Bolt': [BOLT] },
+    extra: { contentHash: 'hash-1' },
+  }
+  /** The deck as the server holds it once Sol Ring was removed from it. */
+  const DECK_WITHOUT_SOL_RING: MockEditorDeck = {
+    ...DECK_LOAD,
+    cards: DECK_LOAD.cards.filter((card) => card.name !== 'Sol Ring'),
+    extra: { contentHash: 'hash-2' },
+  }
+
+  /** A second deck, for a test that opens another list. */
+  const OTHER: ListInfo = { listType: 'deck', slug: 'other-deck', name: 'Other Deck' }
+  const COUNTERSPELL = makeMockScryfallCard({
+    id: 'counterspell',
+    name: 'Counterspell',
+    type_line: 'Instant',
+  })
+
   let lists: ListInfo[]
+  /** The decks `/api/decks` answers with. */
+  let deckIndex: MockDeck[]
+
+  /** Serve {@link OTHER} beside the bulk deck. */
+  async function serveOtherDeck(page: Page): Promise<void> {
+    await mockDeckEditorLoad(page, {
+      slug: OTHER.slug,
+      name: OTHER.name,
+      cards: [{ quantity: 1, name: 'Counterspell', cardId: 1 }],
+      printings: { Counterspell: [COUNTERSPELL] },
+    })
+    lists = [...lists, OTHER]
+    deckIndex = [...deckIndex, { slug: OTHER.slug, name: OTHER.name }]
+    await mockDeckIndex(page, deckIndex)
+  }
 
   test.beforeEach(async ({ page }) => {
     lists = [DECK, BINDER]
+    deckIndex = [{ slug: DECK.slug, name: DECK.name }]
     await fulfillJson(page, '**/api/lists', (): ListsResponse => ({ success: true, lists }))
-    await mockDeckEditorLoad(page, {
-      slug: DECK.slug,
-      name: DECK.name,
-      cards: [
-        { quantity: 1, name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 },
-        { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
-      ],
-      printings: { 'Sol Ring': [SOL_RING], 'Lightning Bolt': [BOLT] },
-      extra: { contentHash: 'hash-1' },
-    })
+    await mockDeckEditorLoad(page, DECK_LOAD)
     await gotoAdminDashboard(page)
     await openListEditor(page, 'deck')
     await selectList(page, 'deck', DECK.slug)
@@ -222,13 +260,280 @@ test.describe('Admin navbar bulk operations', () => {
     // The confirmation closed at once, and the selection is still there.
     await expect(page.locator('.modal-shell[open]')).toHaveCount(0)
     await expect(navbar(page)).toHaveText(/All Selected \(2\)/)
+    // The page takes no input meanwhile.
+    await expect(page.locator('main')).toHaveAttribute('inert', '')
     await navbar(page).click()
     await expect(menuItem(page, 'Remove all selected')).toBeDisabled()
     await expect(menuItem(page, 'Move all to list…')).toBeDisabled()
 
     held.release()
     await expect(navbar(page)).toHaveCount(0)
+    await expect(page.locator('main')).not.toHaveAttribute('inert')
   })
+
+  /** A removal that writes the deck's file, then fails as a failed push does. */
+  const FAILED_AFTER_WRITE = {
+    status: 500,
+    body: { success: false, error: 'internal', code: 'internal', message: 'git push failed' },
+  }
+
+  /**
+   * Answer each removal (with {@link REMOVE_ANSWER}, or `answer`) after making
+   * the deck read without Sol Ring from then on, as the server's write does.
+   */
+  async function removalDropsSolRing(
+    page: Page,
+    answer: { status: number; body: unknown } = { status: 200, body: REMOVE_ANSWER },
+  ): Promise<void> {
+    await page.route('**/api/remove/commit', async (route: Route) => {
+      await removeSolRingOnDisk(page)
+      await fulfillJsonRoute(route, answer.body, answer.status)
+    })
+  }
+
+  /** From now on the deck reads without Sol Ring; the deck index keeps every deck it served. */
+  async function removeSolRingOnDisk(page: Page): Promise<void> {
+    await mockDeckEditorLoad(page, DECK_WITHOUT_SOL_RING)
+    await mockDeckIndex(page, deckIndex)
+  }
+
+  /** Change the list open in the editor without saving it: one more Lightning Bolt. */
+  async function addOneBolt(page: Page): Promise<void> {
+    const bolt = tile(page, 'Lightning Bolt')
+    await bolt.hover()
+    await bolt.locator('.edit-btn-increment').click()
+    await expect(page.locator('.btn-save')).toBeEnabled()
+  }
+
+  /** Close the shell's notice titled `title`. */
+  async function closeNotice(page: Page, title: string): Promise<void> {
+    const notice = page.locator('.modal-shell[open]', { hasText: title })
+    await notice.locator('.btn-primary', { hasText: 'Close' }).click()
+    await expect(notice).toHaveCount(0)
+  }
+
+  /** Leave the editor, then come back to the deck with its load held. */
+  async function returnWithLoadHeld(page: Page): Promise<HeldRoute> {
+    await openAdminPage(page, 'Dashboard')
+    const load = await holdRoute(page, `**/api/deck/${DECK.slug}`, { method: 'GET' })
+    await page.evaluate(() => {
+      window.location.hash = '#/edit/deck/bulk-deck'
+    })
+    await load.arrived
+    return load
+  }
+
+  /** The deck's GETs and their answers, in order: `get`, then `finished` (or `failed`). */
+  function recordDeckReads(page: Page): () => readonly string[] {
+    const events: string[] = []
+    const ours = (request: Request): boolean =>
+      request.method() === 'GET' && request.url().endsWith(`/api/deck/${DECK.slug}`)
+    page.on('request', (request) => {
+      if (ours(request)) events.push('get')
+    })
+    page.on('requestfinished', (request) => {
+      if (ours(request)) events.push('finished')
+    })
+    page.on('requestfailed', (request) => {
+      if (ours(request)) events.push('failed')
+    })
+    return () => events
+  }
+
+  test('a landed removal re-reads the list open in the editor', async ({ page }) => {
+    await removalDropsSolRing(page)
+    const saves = await captureListSaves(page, 'deck', DECK.slug)
+    await keepOnlySolRing(page)
+
+    await removeAllSelected(page)
+    await expect(navbar(page)).toHaveCount(0)
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(tile(page, 'Sol Ring')).toHaveCount(0)
+
+    // The next save names the file as it is now.
+    await addOneBolt(page)
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.contentHash).toBe('hash-2')
+  })
+
+  test('a removal that wrote and then failed still re-reads the list open in the editor', async ({
+    page,
+  }) => {
+    await removalDropsSolRing(page, FAILED_AFTER_WRITE)
+    const saves = await captureListSaves(page, 'deck', DECK.slug)
+    await keepOnlySolRing(page)
+
+    await removeAllSelected(page)
+    const failed = page.locator('.modal-shell[open]', { hasText: 'That did not work' })
+    await expect(failed).toContainText('git push failed')
+    await closeNotice(page, 'That did not work')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(tile(page, 'Sol Ring')).toHaveCount(0)
+
+    await addOneBolt(page)
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    expect(saves()[0]!.contentHash).toBe('hash-2')
+  })
+
+  test('a bulk action is refused while the open list has unsaved changes', async ({ page }) => {
+    const removes = await capturePosts<RemoveCommitRequest, RemoveCommitResponse>(
+      page,
+      '**/api/remove/commit',
+      REMOVE_ANSWER,
+    )
+    const moves = await capturePosts<SelectedMoveRequest, SelectedMoveResponse>(
+      page,
+      '**/api/move/selected',
+      moveAnswer(),
+    )
+    await addOneBolt(page)
+
+    await navbar(page).click()
+    await menuItem(page, 'Remove all selected').click()
+    const refused = page.locator('.modal-shell[open]', { hasText: 'Unsaved changes' })
+    await expect(refused).toContainText('The list open in the editor has unsaved changes')
+    await expect(page.locator('.confirm-dialog-actions .btn-danger')).toHaveCount(0)
+    await closeNotice(page, 'Unsaved changes')
+
+    await moveAllTo(page, "Collection 'Binder'")
+    await expect(refused).toHaveCount(1)
+    await expect(page.locator('.trade-picker-modal')).toHaveCount(0)
+    await closeNotice(page, 'Unsaved changes')
+
+    await expect(navbar(page)).toHaveText(/All Selected \(2\)/)
+    expect(removes()).toEqual([])
+    expect(moves()).toEqual([])
+  })
+
+  test('a bulk action is refused while the open list’s save is out', async ({ page }) => {
+    const removes = await capturePosts<RemoveCommitRequest, RemoveCommitResponse>(
+      page,
+      '**/api/remove/commit',
+      REMOVE_ANSWER,
+    )
+    await captureListSaves(page, 'deck', DECK.slug)
+    const save = await holdRoute(page, `**/api/deck/${DECK.slug}/save`, { method: 'POST' })
+    await addOneBolt(page)
+    await page.locator('.btn-save').click()
+    await save.arrived
+
+    await navbar(page).click()
+    await menuItem(page, 'Remove all selected').click()
+    const refused = page.locator('.modal-shell[open]', { hasText: 'Save in progress' })
+    await expect(refused).toContainText('A save is still in progress on this page')
+    await expect(page.locator('.confirm-dialog-actions .btn-danger')).toHaveCount(0)
+    await closeNotice(page, 'Save in progress')
+
+    save.release()
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    expect(removes()).toEqual([])
+  })
+
+  test('a bulk action over other lists goes ahead while the open list has unsaved changes', async ({
+    page,
+  }) => {
+    const removes = await capturePosts<RemoveCommitRequest, RemoveCommitResponse>(
+      page,
+      '**/api/remove/commit',
+      REMOVE_ANSWER,
+    )
+    await serveOtherDeck(page)
+    // The selection is the bulk deck's; the other deck is the one with changes.
+    // The editor reads the deck index as it opens.
+    await openAdminPage(page, 'Dashboard')
+    await openListEditor(page, 'deck')
+    await selectList(page, 'deck', OTHER.slug)
+    await expect(tile(page, 'Counterspell')).toHaveCount(1)
+    const counterspell = tile(page, 'Counterspell')
+    await counterspell.hover()
+    await counterspell.locator('.edit-btn-increment').click()
+    await expect(page.locator('.btn-save')).toBeEnabled()
+
+    await removeAllSelected(page)
+    await expect(navbar(page)).toHaveCount(0)
+    expect(removes().map((body) => body.removes.map((item) => item.listSlug))).toEqual([
+      [DECK.slug, DECK.slug],
+    ])
+    // The open list keeps its changes.
+    await expect(page.locator('.btn-save')).toBeEnabled()
+  })
+
+  test('a removal that lands while the list is loading is followed by one re-read', async ({
+    page,
+  }) => {
+    await removalDropsSolRing(page)
+    await keepOnlySolRing(page)
+    const reads = recordDeckReads(page)
+    const load = await returnWithLoadHeld(page)
+
+    await removeAllSelected(page)
+    await expect(navbar(page)).toHaveCount(0)
+    load.release()
+
+    // The held load may have read the file before the removal: one more read
+    // follows it, after it has answered.
+    await expect.poll(reads).toEqual(['get', 'finished', 'get', 'finished'])
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(tile(page, 'Lightning Bolt')).toHaveCount(1)
+    // A later step reads nothing more.
+    await addOneBolt(page)
+    expect(reads()).toEqual(['get', 'finished', 'get', 'finished'])
+  })
+
+  test('a removal that lands while the list is loading re-reads nothing once another list is open', async ({
+    page,
+  }) => {
+    await removalDropsSolRing(page)
+    await serveOtherDeck(page)
+    await keepOnlySolRing(page)
+    const reads = recordDeckReads(page)
+    const load = await returnWithLoadHeld(page)
+
+    await removeAllSelected(page)
+    await expect(navbar(page)).toHaveCount(0)
+    await selectList(page, 'deck', OTHER.slug)
+    await expect(tile(page, 'Counterspell')).toHaveCount(1)
+    load.release()
+
+    await expect.poll(() => reads().length).toBe(2)
+    // A later step reads nothing more, of the deck that was left.
+    const counterspell = tile(page, 'Counterspell')
+    await counterspell.hover()
+    await counterspell.locator('.edit-btn-increment').click()
+    await expect(page.locator('.btn-save')).toBeEnabled()
+    expect(reads()[0]).toBe('get')
+    expect(reads()).toHaveLength(2)
+  })
+
+  for (const outcome of ['lands', 'fails'] as const) {
+    test(`a removal confirmed while the list loads re-reads it once the removal ${outcome}`, async ({
+      page,
+    }) => {
+      await keepOnlySolRing(page)
+      const load = await returnWithLoadHeld(page)
+      const removal = await holdRoute(page, '**/api/remove/commit', {
+        method: 'POST',
+        respond: async (route) => {
+          await removeSolRingOnDisk(page)
+          const answer =
+            outcome === 'lands' ? { status: 200, body: REMOVE_ANSWER } : FAILED_AFTER_WRITE
+          await fulfillJsonRoute(route, answer.body, answer.status)
+        },
+      })
+
+      await removeAllSelected(page)
+      await removal.arrived
+      load.release()
+      await expect(page.locator('.card-item')).toHaveCount(2)
+      removal.release()
+
+      if (outcome === 'fails') await closeNotice(page, 'That did not work')
+      await expect(page.locator('.card-item')).toHaveCount(1)
+      await expect(tile(page, 'Lightning Bolt')).toHaveCount(1)
+    })
+  }
 
   test('a move started from the Selected Cards dialog closes it and locks the bulk actions', async ({
     page,

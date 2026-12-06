@@ -573,6 +573,27 @@ release changes a file format or a generated file, it ships the change as a
 - Card tiles are kept when prices, buylist quotes or another card change: a tile's + / − / ⋯
   button keeps keyboard focus after it is used, a double-faced card stays flipped, and card images
   are not reloaded. After a line is removed, focus leaves the tile.
+- Admin: after **Remove all selected** or **Move all to list** in the header, the list open in the
+  editor and the Move Cards page are read again (also when the request failed, since the files may
+  have changed), so they no longer show cards that are gone (and the next save is no longer refused
+  as a conflict). The action is refused while the list open in the editor has unsaved changes or
+  a save of the same lists is still out on the page, and the page takes no input while the request
+  is out.
+- Move Cards: after a save that failed, the lists are read again and a queued move that no longer
+  names the same copy is dropped from the queue with a note, so saving again cannot move a copy
+  that was never queued (a deck line's remaining copies could be taken when the first save had
+  written before failing).
+- Move Cards: moving a list's own copy no longer redirects another, already queued copy of the
+  same printing, and a one-copy tile no longer asks how many of two.
+- Move Cards: a card on a hand-added line that has no id yet, in a list that holds another such
+  line of the same card, is no longer offered for a move (the move could take the other copy, and
+  write the wrong finish or language). Saving a change to that list in the editor, or restarting
+  the admin, numbers the lines.
+- Admin: **Move all to list** with a picked printing no longer sends the condition the card had
+  when it was selected; the line's own condition travels.
+- Admin: **Remove all selected** and **Move all to list** now say how many selected copies were
+  left because they are not saved in their list yet (a move still queued on the Move Cards page,
+  or a line with no id).
 
 ## [1.0.0] - 2026-11-25
 

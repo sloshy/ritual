@@ -5,7 +5,18 @@ import {
   type ListIdentityKey,
   type ListInfo,
 } from '../../../list/list-identity'
-import { type Accessor, action, createDeferred, createMemo, createSignal, latest } from 'solid-js'
+import {
+  type Accessor,
+  action,
+  createDeferred,
+  createMemo,
+  createOptimistic,
+  createSignal,
+  latest,
+  onCleanup,
+  onFlush,
+  useContext,
+} from 'solid-js'
 import type { ScryfallCard } from '../../../scryfall/types'
 import { compareData, compareDisplay } from '../../../i18n/collate'
 import type { CardIndexResponse } from '../../api/card-index'
@@ -21,14 +32,16 @@ import {
   type PendingMove,
   type MoveDestPrinting,
   type TileTarget,
+  type TileAvailability,
   type CardGroup,
   overlayDeck,
   overlayCollection,
   overlayWanted,
-  matchesTile,
-  pendingMatchesTile,
   reconcilePendingMoves,
   groupCards,
+  indexCopies,
+  backedMoves,
+  tileCopies,
 } from '../move-overlay'
 import {
   matchesNameTerms,
@@ -44,6 +57,7 @@ import type { MoveCardData, MoveListDetail, RichListData } from '../api'
 import { errorText } from '../api-client'
 import { createNotice } from '../notice'
 import { EMPTY_CARD_DATA, indexPrintingsByName, mergeCardData } from '../move-card-data'
+import { ListWritesContext } from '../list-writes'
 
 /**
  * What a committed batch of moves did, held as **data** rather than as the
@@ -77,14 +91,18 @@ export function moveStatusText(status: MoveCommitStatus): string {
  * The page's state. `lists`, `viewedList` and everything derived from the card
  * index pend until the index has loaded; `viewedData` and `cardData` also pend
  * while the viewed list loads, so they are read only inside that list's boundary.
+ * `pending`, `pendingCount` and `droppedCount` read the card index: inside its
+ * boundary. `queuedCount` reads the stored queue alone, for what sits outside.
  */
 export type UseMoveSessionResult = {
   /** The last commit's failure, held unrendered; render with `useApiText()` so a language switch relabels it. */
   error: Accessor<ApiActionMessage | null>
   /** The last commit's outcome, held as data; render it with {@link moveStatusText}. */
   status: Accessor<MoveCommitStatus | null>
-  /** True while a save is out: the queue is locked until it has answered. */
+  /** True while a save is out (the Save button's label). */
   saving: Accessor<boolean>
+  /** True while a save or a re-read of the lists is out: the queue is locked until it has answered. */
+  locked: Accessor<boolean>
 
   lists: Accessor<ListInfo[]>
   /**
@@ -108,8 +126,13 @@ export type UseMoveSessionResult = {
   /** Looked-up cards for the search view's hover previews (never pends). */
   searchCards: Accessor<Record<string, ScryfallCard | null>>
 
+  /** The queued moves the card index still backs: what is shown and sent. */
   pending: Accessor<PendingMove[]>
   pendingCount: Accessor<number>
+  /** How many moves are queued, backed or not (the navigation guard, Discard). */
+  queuedCount: Accessor<number>
+  /** Queued moves the card index no longer backs: held back from the view and the save. */
+  droppedCount: Accessor<number>
 
   /** Lists eligible as destinations for a card currently in `fromId` (dest filter + not self). */
   destinationsFor: (fromId: ListIdentityKey) => ListInfo[]
@@ -120,8 +143,10 @@ export type UseMoveSessionResult = {
   setAllSources: (on: boolean) => void
   setAllDests: (on: boolean) => void
 
-  /** How many copies of `target` in `sourceList` can still be moved (excludes already-queued). */
-  availableToMove: (sourceList: ListInfo, target: TileTarget) => number
+  /** How many copies of `target` in `sourceList` can still be moved, and how many were left out as ambiguous. */
+  availableToMove: (sourceList: ListInfo, target: TileTarget) => TileAvailability
+  /** Say that `cardName`'s copies could not be told apart, so none was offered. */
+  reportAmbiguous: (cardName: string) => void
   requestMove: (
     sourceList: ListInfo,
     target: TileTarget,
@@ -185,11 +210,19 @@ export function useMoveSession(): UseMoveSessionResult {
   const lists = (): ListInfo[] => index().lists
   const allCards = (): MovePhysicalCard[] => index().cards
 
-  const [pending, setPending] = createSignal<PendingMove[]>([])
+  // The queue as the user built it. What is shown and sent is the part the
+  // card index still backs, judged again whenever the index lands.
+  const [queue, setQueue] = createSignal<PendingMove[]>([])
+  const copies = createMemo(() => indexCopies(index()))
+  const pending = createMemo(() => backedMoves(queue(), copies()), { equals: sameItems })
+  const queuedCount = (): number => queue().length
+  const droppedCount = createMemo(() => queue().length - pending().length)
   const [viewedListId, setViewedListId] = createSignal<ListIdentityKey | null>(null)
   const [search, setSearchSignal] = createSignal('')
   const [committed, setCommitted] = createSignal<MoveCommitStatus | null>(null)
   const notice = createNotice()
+  const [rereading, setRereading] = createOptimistic(false)
+  const locked = (): boolean => notice.busy() || rereading()
 
   const [disabledSources, setDisabledSources] = createSignal<Set<ListIdentityKey>>(
     loadDisabled(SOURCES_KEY),
@@ -274,11 +307,15 @@ export function useMoveSession(): UseMoveSessionResult {
     return loading
   }
 
-  /** Cards the viewed list's own data may not cover: moved cards and search hits. */
+  /**
+   * Cards the viewed list's own data may not cover: moved cards and search
+   * hits. Named from the stored queue, not the moves the index backs, so the
+   * lookups below read the index only through the search.
+   */
   const previewNames = createMemo(
     () =>
       [
-        ...new Set([...pending().map((m) => m.source.name), ...searchResults().map((g) => g.name)]),
+        ...new Set([...queue().map((m) => m.source.name), ...searchResults().map((g) => g.name)]),
       ].sort(compareData),
     { equals: sameItems },
   )
@@ -286,8 +323,15 @@ export function useMoveSession(): UseMoveSessionResult {
   // Deferred with a placeholder so the previews may lag without holding or
   // suspending the page: typing in the search box updates the results at once.
   // A deferred source must never reject (its readers would see `undefined` after
-  // a retry); this one cannot: each lookup is caught in `loadPrintings`, and the
-  // chain ends in a catch that logs and answers no cards.
+  // a retry); this one's lookups cannot: each is caught in `loadPrintings`, and
+  // the chain ends in a catch that logs and answers no cards. It can throw the
+  // card index's error, though: with a search of two or more characters,
+  // `previewNames` reads `searchResults`, which reads the index, so a failed
+  // re-read (a failed save's, or one after a header action) throws here. That is
+  // harmless: every reader (the search rows' previews, `cardData`) sits inside
+  // the index's boundary, which shows the load failure in their place, and Try
+  // again re-reads the index, after which this recomputes from it (pinned by
+  // the Move Cards test "a search survives a failed save and a failed re-read").
   const extraCardData = createDeferred(
     (): MoveCardData | Promise<MoveCardData> => {
       const names = previewNames()
@@ -341,16 +385,18 @@ export function useMoveSession(): UseMoveSessionResult {
     lists().filter((l) => listIdentityKey(l) !== fromId && destEnabled(listIdentityKey(l)))
 
   // ── Moving ───────────────────────────────────────────────────────────────────
-  const availableToMove = (sourceList: ListInfo, target: TileTarget): number => {
-    const sourceId = listIdentityKey(sourceList)
-    const keys = pendingKeys()
-    const native = allCards().filter(
-      (c) => entryListKey(c) === sourceId && matchesTile(c, target) && !keys.has(c.key),
-    ).length
-    const chain = pending().filter(
-      (m) => listIdentityKey(m.to) === sourceId && pendingMatchesTile(m, target),
-    ).length
-    return native + chain
+  const availableToMove = (sourceList: ListInfo, target: TileTarget): TileAvailability => {
+    const tile = tileCopies({ pending: pending(), copies: copies(), sourceList, target })
+    return {
+      available: tile.named.length + tile.chain.length + tile.unnumbered.length,
+      ambiguous: tile.ambiguous,
+    }
+  }
+
+  const reportAmbiguous = (cardName: string): void => {
+    if (locked()) return
+    setCommitted(null)
+    notice.failWith(apiMessage('admin.moveCards.ambiguousCopies', { name: cardName }))
   }
 
   const requestMove = (
@@ -360,12 +406,12 @@ export function useMoveSession(): UseMoveSessionResult {
     dest: ListInfo,
     override?: MoveDestPrinting,
   ) => {
-    if (notice.busy()) return
-    const cards = allCards()
-    setPending((current) =>
+    if (locked()) return
+    const view = copies()
+    setQueue((current) =>
       reconcilePendingMoves({
-        pending: current,
-        allCards: cards,
+        pending: backedMoves(current, view),
+        copies: view,
         sourceList,
         target,
         count,
@@ -378,19 +424,23 @@ export function useMoveSession(): UseMoveSessionResult {
     notice.clear()
   }
 
-  // The queue is locked while a save is out: the server commits what was sent.
+  // The queue is locked while a save or a re-read is out: the server commits
+  // what was sent. A change to the queue drops what the index no longer backs.
   const removePending = (id: string) => {
-    if (notice.busy()) return
-    setPending((current) => current.filter((m) => m.id !== id))
+    if (locked()) return
+    const view = copies()
+    setQueue((current) => backedMoves(current, view).filter((m) => m.id !== id))
   }
   const discardAll = () => {
-    if (notice.busy()) return
-    setPending([])
+    if (locked()) return
+    setQueue([])
   }
 
   // The queue, the badge and the overlaid view stay as they are until the
   // server has answered and both re-reads have settled; then they change in one
-  // frame. On a failure nothing moves and the error shows.
+  // frame. On a failure the error shows and the lists are read again (the
+  // server may have written before it failed): a queued move they no longer
+  // back leaves the view and the next save.
   const saveMoves = action(function* (moves: PendingMove[]) {
     notice.begin()
     let result: MoveCommitResponse
@@ -398,12 +448,13 @@ export function useMoveSession(): UseMoveSessionResult {
       result = yield* call(api.commitMoves(moves.map(toCommitItem)))
     } catch (error) {
       notice.fail(error, apiMessage('admin.move.saveFailed', { reason: errorText(error) }))
+      yield reloaded(index, viewedBase)
       return
     }
     yield reloaded(index, viewedBase)
     // Removed by id: what the server committed is what was sent.
     const sent = new Set(moves.map((move) => move.id))
-    setPending((current) => current.filter((move) => !sent.has(move.id)))
+    setQueue((current) => current.filter((move) => !sent.has(move.id)))
     setCommitted({
       moved: result.moved,
       skipped: result.skipped,
@@ -414,9 +465,26 @@ export function useMoveSession(): UseMoveSessionResult {
 
   const commit = (): void => {
     const moves = pending()
-    if (moves.length === 0 || notice.busy()) return
+    if (moves.length === 0 || locked()) return
     void saveMoves(moves)
   }
+
+  // A list was written from outside the page (the header's bulk actions): read
+  // the index and the viewed list again; the queue is judged against them.
+  const rereadLists = action(function* () {
+    setRereading(true)
+    yield reloaded(index, viewedBase)
+  })
+  const writes = useContext(ListWritesContext)
+  // In the body: the registration must exist before the page settles. The
+  // queue holds no unsaved work a write could strand (it is judged against the
+  // index as re-read), but a save of its own must answer before another write.
+  onCleanup(
+    writes.register({
+      blocksWriteTo: () => (notice.busy() ? 'saving' : null),
+      changed: () => onFlush(() => void rereadLists()),
+    }),
+  )
 
   const selectList = (id: ListIdentityKey | null) => {
     setViewedListId(id)
@@ -429,6 +497,7 @@ export function useMoveSession(): UseMoveSessionResult {
     error: notice.error,
     status: () => (notice.busy() ? null : committed()),
     saving: notice.busy,
+    locked,
     lists,
     viewedListId,
     viewedListIdNow: () => latest(viewedListId),
@@ -442,6 +511,8 @@ export function useMoveSession(): UseMoveSessionResult {
     searchCards: () => extraCardData().cards,
     pending,
     pendingCount,
+    queuedCount,
+    droppedCount,
     destinationsFor,
     sourceEnabled,
     destEnabled,
@@ -450,6 +521,7 @@ export function useMoveSession(): UseMoveSessionResult {
     setAllSources,
     setAllDests,
     availableToMove,
+    reportAmbiguous,
     requestMove,
     removePending,
     discardAll,

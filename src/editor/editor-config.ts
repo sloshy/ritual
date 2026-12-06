@@ -297,6 +297,12 @@ export type ImportResult =
   /** A save of this list is in flight: nothing was loaded. */
   | { kind: 'saving' }
 
+/**
+ * Why a mounted view will not have its lists written from outside right now:
+ * it holds changes a re-read would throw away, or a save of its own is out.
+ */
+export type ListWriteBlock = 'unsaved' | 'saving'
+
 export type UseEditorResult<TData, TCardEntry> = {
   /**
    * The selected list's slug: a memo of the host's selection, so its readers
@@ -335,6 +341,21 @@ export type UseEditorResult<TData, TCardEntry> = {
    * form of `hasContent` (it reads no computation over the load).
    */
   isLoaded: () => boolean
+  /**
+   * Why the list on screen must not be written from outside the editor now:
+   * `'saving'` while a save is out, else `'unsaved'` while it has pending
+   * changes, else null. For a caller about to write the list's file (a
+   * handler). The shell's list-writes registry answers with the same words.
+   */
+  writeBlock: () => ListWriteBlock | null
+  /**
+   * Re-read the selected list because its file was written from outside the
+   * editor. The session is replaced when the load lands (a caller checks
+   * `writeBlock` first). While a load is out it waits for it and re-reads
+   * once after, since that load may have been read before the write. For
+   * handlers and promise continuations.
+   */
+  rereadFromDisk: () => void
   /** A save's request for the list on screen is out (the model's flag). For rendering. */
   saving: Accessor<boolean>
   /**

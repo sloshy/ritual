@@ -19,6 +19,7 @@ import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
 import { createPricing, PricingContext } from '../../list-view/pricing'
 import { adminBuylistFetcher } from './editor-backend'
 import { createEditorSettings, EditorSettingsContext } from '../../editor/editor-settings'
+import { createListWrites, ListWritesContext } from './list-writes'
 
 /**
  * The admin app's root stores, created once and provided to the whole app. The
@@ -72,6 +73,8 @@ export function AdminProviders(props: ParentProps): JSX.Element {
     transport: () => adminBuylistFetcher,
     quoteSource: 'live',
   })
+  // The list views mounted now, for the header's bulk actions.
+  const listWrites = createListWrites()
   return (
     <AdminSessionContext value={session}>
       <AdminConfigContext value={admin}>
@@ -85,7 +88,9 @@ export function AdminProviders(props: ParentProps): JSX.Element {
                     <SiteSessionContext value={siteSession}>
                       {/* The shared list pages read the trade board at setup; the admin never offers trade. */}
                       <TradeBoardContext value={tradeBoard}>
-                        <PricingContext value={pricing}>{props.children}</PricingContext>
+                        <PricingContext value={pricing}>
+                          <ListWritesContext value={listWrites}>{props.children}</ListWritesContext>
+                        </PricingContext>
                       </TradeBoardContext>
                     </SiteSessionContext>
                   </ListShareContext>

@@ -17,7 +17,7 @@ import {
   NO_IMAGE_CARDS,
   type AdminLoadExtras,
 } from '../editor-load'
-import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
+import { createMetadataDialogs, useAdminEditorPage, useOpenList } from '../editor-page'
 
 /**
  * A wanted list's load as the admin editor holds it: the editor's, plus what
@@ -70,6 +70,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       onCardAdded: flatCardPriceLoader(cardActions.setPrices),
     }),
   })
+  useOpenList('wanted', ctrl.editor)
   const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (

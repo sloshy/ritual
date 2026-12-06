@@ -81,7 +81,7 @@ export function MoveCards(): JSX.Element {
   // go through this guard.
   const guard = useNavigationGuard()
   const guardedNavigate = (proceed: () => void, onCancel?: () => void) => {
-    if (session.pendingCount() === 0) {
+    if (session.queuedCount() === 0) {
       proceed()
       return
     }
@@ -92,10 +92,10 @@ export function MoveCards(): JSX.Element {
   }
   // Registered in the body, not at settle: a navigation attempted before the
   // page settles must already be guarded.
-  onCleanup(guard.register({ attempt: guardedNavigate, isDirty: () => session.pendingCount() > 0 }))
+  onCleanup(guard.register({ attempt: guardedNavigate, isDirty: () => session.queuedCount() > 0 }))
 
   const leaveMessage = createMemo(() =>
-    t('admin.move.unsavedWarning', { count: session.pendingCount() }),
+    t('admin.move.unsavedWarning', { count: session.queuedCount() }),
   )
 
   const listNameOf = (listType: ListInfo['listType'], slug: string): string =>
@@ -103,10 +103,13 @@ export function MoveCards(): JSX.Element {
 
   // ── Move flow ────────────────────────────────────────────────────────────────
   const openMoveMenu = (sourceList: ListInfo, target: TileTarget, anchorRect: DOMRect) => {
-    // The queue is locked while a save is out.
-    if (session.saving()) return
-    const available = session.availableToMove(sourceList, target)
-    if (available <= 0) return
+    // The queue is locked while a save or a re-read is out.
+    if (session.locked()) return
+    const { available, ambiguous } = session.availableToMove(sourceList, target)
+    if (available <= 0) {
+      if (ambiguous > 0) session.reportAmbiguous(target.cardName)
+      return
+    }
     setFlow({ sourceList, target, available, anchorRect, step: 'menu' })
   }
 
@@ -167,7 +170,17 @@ export function MoveCards(): JSX.Element {
   const handleCardMove = (info: CardContextInfo, rect: DOMRect) => {
     const source = session.viewedList()
     if (!source) return
-    openMoveMenu(source, info, rect)
+    const target: TileTarget = {
+      cardName: info.cardName,
+      cardIds: info.cardIds,
+      quantity: info.quantity,
+      queued: true,
+      set: info.set,
+      collectorNumber: info.collectorNumber,
+      finish: info.finish,
+      condition: info.condition,
+    }
+    openMoveMenu(source, target, rect)
   }
 
   const handleSearchMove = (group: CardGroup, rect: DOMRect) => {
@@ -179,6 +192,8 @@ export function MoveCards(): JSX.Element {
     const target: TileTarget = {
       cardName: group.name,
       cardIds: group.cardIds,
+      quantity: group.keys.length,
+      queued: false,
       set: group.set,
       collectorNumber: group.collectorNumber,
       finish: group.finish,
@@ -234,6 +249,10 @@ export function MoveCards(): JSX.Element {
   return (
     <div class="move-page">
       <PageHeading page="move-cards" />
+
+      {/* The save's outcome, above the index's boundary: it reads no list data,
+          and a failed save re-reads the index, whose failure must not hide it. */}
+      <StatusAlerts status={statusText()} error={heldText(session.error())} />
 
       <LoadBoundary fallback={<LoadingNote>{t('admin.moveCards.loadingLists')}</LoadingNote>}>
         <div class="move-toolbar">
@@ -294,7 +313,7 @@ export function MoveCards(): JSX.Element {
             <button
               type="button"
               class="btn-save"
-              disabled={session.pendingCount() === 0 || session.saving()}
+              disabled={session.pendingCount() === 0 || session.locked()}
               onClick={() => session.commit()}
             >
               {session.saving() ? t('admin.moveCards.saving') : t('admin.moveCards.save')}
@@ -302,7 +321,7 @@ export function MoveCards(): JSX.Element {
             <button
               type="button"
               class="btn btn-danger"
-              disabled={session.pendingCount() === 0 || session.saving()}
+              disabled={session.queuedCount() === 0 || session.locked()}
               onClick={() => session.discardAll()}
             >
               {t('admin.moveCards.discard')}
@@ -324,10 +343,14 @@ export function MoveCards(): JSX.Element {
           </div>
         </Show>
 
-        <StatusAlerts status={statusText()} error={heldText(session.error())} />
+        <Show when={session.droppedCount() > 0}>
+          <div class="alert alert-error">
+            {t('admin.moveCards.queueDropped', { count: session.droppedCount() })}
+          </div>
+        </Show>
 
-        {/* Dimmed while a save is out: the queue is locked until it answers. */}
-        <div class={{ 'is-pending': session.saving() }}>
+        {/* Dimmed while a save or a re-read is out: the queue is locked until it answers. */}
+        <div class={{ 'is-pending': session.locked() }}>
           <Switch fallback={<p class="text-muted move-empty">{t('admin.moveCards.empty')}</p>}>
             <Match when={showSearch()}>
               <MoveSearchResults
@@ -461,19 +484,20 @@ export function MoveCards(): JSX.Element {
           onConfirm={onQuantity}
           onCancel={cancelFlow}
         />
-      </LoadBoundary>
 
-      <MovePendingDialog
-        open={pendingOpen()}
-        pending={session.pending()}
-        locked={session.saving()}
-        onRemove={session.removePending}
-        onDiscardAll={() => {
-          session.discardAll()
-          setPendingOpen(false)
-        }}
-        onClose={() => setPendingOpen(false)}
-      />
+        {/* Inside the index's boundary: it shows the moves the index still backs. */}
+        <MovePendingDialog
+          open={pendingOpen()}
+          pending={session.pending()}
+          locked={session.locked()}
+          onRemove={session.removePending}
+          onDiscardAll={() => {
+            session.discardAll()
+            setPendingOpen(false)
+          }}
+          onClose={() => setPendingOpen(false)}
+        />
+      </LoadBoundary>
 
       {/* Leaving the page with moves still queued. The queue lives in this page's
           session, so navigating away is what discards it. */}

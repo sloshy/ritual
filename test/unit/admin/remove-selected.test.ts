@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  selectionLists,
   selectionToMoveItems,
   selectionToRemoveItems,
 } from '../../../src/admin/site/remove-selected'
@@ -25,6 +26,7 @@ describe('selectionToRemoveItems', () => {
         { listType: 'deck', listSlug: 'my-deck', name: 'Sol Ring', cardId: 5, copyIndex: 2 },
       ],
       sent: [solRing],
+      unaddressed: 0,
     })
   })
 
@@ -41,6 +43,7 @@ describe('selectionToRemoveItems', () => {
         { listType: 'collection', listSlug: 'my-cards', name: 'Island', cardId: 9, copyIndex: 0 },
       ],
       sent: [island],
+      unaddressed: 0,
     })
   })
 
@@ -61,6 +64,35 @@ describe('selectionToRemoveItems', () => {
     const plan = selectionToRemoveItems([unaddressed, island, idless])
     expect(plan.removes.map((item) => item.name)).toEqual(['Island'])
     expect(plan.sent).toEqual([island])
+    // The id-less copy is counted; the card with no source slug is not.
+    expect(plan.unaddressed).toBe(1)
+  })
+
+  test('copies with no id are counted and not sent', () => {
+    const grouped = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'collection',
+      sourceSlug: 'my-cards',
+      groupSize: 3,
+      cardIds: [8, 9],
+    })
+    const flat = selectionToRemoveItems([grouped])
+    expect(flat.removes.map((item) => item.cardId)).toEqual([8, 9])
+    expect(flat.sent).toEqual([grouped])
+    expect(flat.unaddressed).toBe(1)
+
+    const idlessDeck = makeSelectedCard({
+      name: 'Sol Ring',
+      sourceKind: 'deck',
+      sourceSlug: 'my-deck',
+      groupSize: 2,
+      cardIds: [],
+    })
+    expect(selectionToRemoveItems([idlessDeck])).toEqual({
+      removes: [],
+      sent: [],
+      unaddressed: 2,
+    })
   })
 
   test('nothing addressable gives an empty plan', () => {
@@ -68,7 +100,7 @@ describe('selectionToRemoveItems', () => {
       selectionToRemoveItems([
         makeSelectedCard({ name: 'Forest', sourceKind: 'wanted', cardIds: [3] }),
       ]),
-    ).toEqual({ removes: [], sent: [] })
+    ).toEqual({ removes: [], sent: [], unaddressed: 0 })
   })
 })
 
@@ -113,7 +145,7 @@ describe('selectionToMoveItems', () => {
     ])
   })
 
-  test('a picked printing rides on every copy with the card’s condition, the set lowercased', async () => {
+  test('a picked printing rides on every copy with no condition: the line keeps its own', async () => {
     const prompts = fakePromptHost([PRINTING_PROMPT])
     const plan = selectionToMoveItems(prompts, [NAME_ONLY], BINDER)
     const bolt = makeScryfallCard({ name: 'Lightning Bolt', set: 'LEA', collector_number: '161' })
@@ -131,7 +163,6 @@ describe('selectionToMoveItems', () => {
       set: 'lea',
       collectorNumber: '161',
       finish: 'foil',
-      condition: 'LP',
       language: undefined,
     }
     expect(moves).toEqual([
@@ -156,19 +187,67 @@ describe('selectionToMoveItems', () => {
 
   test('a card that produces no item is not sent', async () => {
     const prompts = fakePromptHost([PRINTING_PROMPT])
+    // Name-only: it would be prompted for a printing if it were addressed.
     const idless = makeSelectedCard({
       name: 'Swamp',
       sourceKind: 'wanted',
       sourceSlug: 'wishes',
       cardIds: [],
-      set: 'lea',
-      collectorNumber: '280',
     })
     expect(await selectionToMoveItems(prompts, [idless], BINDER)).toEqual({
       moves: [],
       sent: [],
       declined: 0,
+      unaddressed: 1,
     })
+    expect(prompts.calls).toEqual([])
+  })
+
+  test('a dismissed prompt counts the card as declined only', async () => {
+    const prompts = fakePromptHost([PRINTING_PROMPT])
+    const grouped = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'wanted',
+      sourceSlug: 'wishes',
+      groupSize: 3,
+      cardIds: [8, 9],
+    })
+    const plan = selectionToMoveItems(prompts, [grouped], BINDER)
+    prompts.pending(PRINTING_PROMPT)!.onSkip()
+    expect(await plan).toEqual({ moves: [], sent: [], declined: 1, unaddressed: 0 })
+  })
+
+  test('copies with no id are counted and not sent', async () => {
+    const prompts = fakePromptHost([PRINTING_PROMPT])
+    const grouped = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'wanted',
+      sourceSlug: 'wishes',
+      groupSize: 3,
+      cardIds: [8, 9],
+      set: 'lea',
+      collectorNumber: '290',
+    })
+    const flat = await selectionToMoveItems(prompts, [grouped], BINDER)
+    expect(flat.moves.map((item) => item.cardId)).toEqual([8, 9])
+    expect(flat.sent).toEqual([grouped])
+    expect(flat.unaddressed).toBe(1)
+
+    // Name-only: it would be prompted for a printing if it were addressed.
+    const idlessDeck = makeSelectedCard({
+      name: 'Sol Ring',
+      sourceKind: 'deck',
+      sourceSlug: 'my-deck',
+      groupSize: 2,
+      cardIds: [],
+    })
+    expect(await selectionToMoveItems(prompts, [idlessDeck], BINDER)).toEqual({
+      moves: [],
+      sent: [],
+      declined: 0,
+      unaddressed: 2,
+    })
+    expect(prompts.calls).toEqual([])
   })
 
   test('cards already on the destination or without a source slug are not sent', async () => {
@@ -184,7 +263,25 @@ describe('selectionToMoveItems', () => {
       moves: [],
       sent: [],
       declined: 0,
+      unaddressed: 0,
     })
     expect(prompts.calls).toEqual([])
+  })
+})
+
+describe('selectionLists', () => {
+  test('the distinct lists of the cards that name one, then the destination', () => {
+    const cards = [
+      makeSelectedCard({ name: 'A', sourceKind: 'deck', sourceSlug: 'd' }),
+      makeSelectedCard({ name: 'B', sourceKind: 'deck', sourceSlug: 'd' }),
+      makeSelectedCard({ name: 'C', sourceKind: 'collection', sourceSlug: 'binder' }),
+      makeSelectedCard({ name: 'D', sourceKind: 'wanted' }),
+    ]
+    expect(selectionLists(cards)).toEqual(['deck:d', 'collection:binder'])
+    expect(selectionLists(cards, { type: 'wanted', slug: 'w', name: 'W' })).toEqual([
+      'deck:d',
+      'collection:binder',
+      'wanted:w',
+    ])
   })
 })

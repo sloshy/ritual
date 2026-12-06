@@ -230,6 +230,30 @@ export const adminMeta = {
     description:
       'Body of the nothing-to-move notice: every selected card is already on the chosen list, or has no list it can be moved from.',
   },
+  'admin.layout.unsavedListTitle': {
+    description:
+      'Title of the notice shown when a header bulk action (Remove all selected, Move all to list) is refused because the list open in the editor has unsaved changes.',
+  },
+  'admin.layout.unsavedList': {
+    description:
+      'Body of the "Unsaved changes" notice (admin.layout.unsavedListTitle): the bulk action would rewrite the file of the list open in the editor, which has unsaved changes, so nothing was sent; the user saves or discards first.',
+  },
+  'admin.layout.saveOutTitle': {
+    description:
+      'Title of the notice shown when a header bulk action (Remove all selected, Move all to list) is refused because a save of the same lists is still out on the page on screen (the list editor or Move Cards).',
+  },
+  'admin.layout.saveOut': {
+    description:
+      'Body of the "Save in progress" notice (admin.layout.saveOutTitle): the page on screen is still saving changes to lists the bulk action would rewrite, so nothing was sent; the user tries again once the save has finished.',
+  },
+  'admin.layout.copiesLeftTitle': {
+    description:
+      'Title of the notice after a header bulk remove or move that left some selected copies alone because they could not be addressed.',
+  },
+  'admin.layout.copiesLeft': {
+    description:
+      'Says how many selected copies a header bulk remove or move left as they were, because they are not saved in their list yet: a move still queued on the Move Cards page, or a hand-added line that has no id. {count} is the number of copies.',
+  },
 
   // ── Shared controls ───────────────────────────────────────────────────
   'admin.select.chooseList': {
@@ -1145,6 +1169,14 @@ export const adminMeta = {
   },
   'admin.moveCards.leaveConfirm': {
     description: 'Confirm button that leaves the page and drops the queued moves.',
+  },
+  'admin.moveCards.queueDropped': {
+    description:
+      'Move Cards alert after the lists were read again (after a failed save, or a change made elsewhere): {count} queued moves no longer name the same copy in the lists, so they are hidden and will not be saved. The user may queue them again.',
+  },
+  'admin.moveCards.ambiguousCopies': {
+    description:
+      'Move Cards error when a card cannot be offered for a move: its list has several hand-added lines of {name} (a card name) that have no id yet, which the server cannot tell apart. Saving a change to that list in the editor, or restarting the admin, gives the lines ids.',
   },
   'admin.moveMenu.label': {
     description: 'Accessible name of the destination popup for one card. {name} is the card.',

@@ -18,7 +18,7 @@ import {
   NO_IMAGE_CARDS,
   type AdminLoadExtras,
 } from '../editor-load'
-import { createMetadataDialogs, useAdminEditorPage } from '../editor-page'
+import { createMetadataDialogs, useAdminEditorPage, useOpenList } from '../editor-page'
 
 /** A deck's load as the admin editor holds it: the editor's, plus what the page shows beside the list. */
 type AdminDeckLoad = DeckLoad &
@@ -67,6 +67,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       onCardAdded: deckCardPriceLoader(cardActions.setPrices),
     }),
   })
+  useOpenList('deck', ctrl.editor)
   const dialogs = createMetadataDialogs(ctrl.editor)
 
   return (

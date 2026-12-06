@@ -40,11 +40,14 @@ import {
   type SelectionBulkActions,
 } from '../../../list-view/useCardSelection'
 import {
+  selectionLists,
   selectionToMoveItems,
   selectionToRemoveItems,
   type SelectionMovePlan,
   type SelectionRemovePlan,
 } from '../remove-selected'
+import { ListWritesContext } from '../list-writes'
+import type { ListIdentityKey } from '../../../list/list-identity'
 import * as api from '../api'
 import { failureMessage } from '../api-client'
 import type { RemoveCommitResponse, SelectedMoveResponse } from '../../api/move'
@@ -97,7 +100,7 @@ type LayoutNotice = {
   title: ParameterlessKey
   message: ApiActionMessage
   /** Extra lines listed under the message, one per row. */
-  details?: ApiActionMessage[]
+  details?: readonly ApiActionMessage[]
 }
 
 /** What a landed navbar remove or move reports beyond the cards it took. */
@@ -109,6 +112,8 @@ type BulkReport = {
   warnings: readonly string[]
   droppedNotes: readonly DroppedNote[]
   prunedCategories?: readonly string[]
+  /** Selected copies no item could address (no id yet), left as they were. */
+  readonly unaddressed: number
 }
 
 type NoticeDialogProps = {
@@ -187,8 +192,45 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   // time would let the removal act on something other than what the title named.
   const [removeConfirm, setRemoveConfirm] = createSignal<RemoveAllTarget | null>(null)
   const [notice, setNotice] = createSignal<LayoutNotice | null>(null)
+  // The list views mounted now: a bulk action asks them first and tells them
+  // once its request was sent. Called only from handlers and promise continuations.
+  const writes = useContext(ListWritesContext)
+
+  /**
+   * Refuse a bulk action that would write the file of a list a mounted view
+   * will not have written from outside now: re-reading a list with unsaved
+   * changes would throw them away (and keeping them would leave them
+   * unsaveable), and a save of the view's own is still out. Says which, and
+   * answers true.
+   */
+  const refusedByOpenView = (lists: readonly ListIdentityKey[]): boolean => {
+    const block = writes.blocksWriteTo(lists)
+    if (block === null) return false
+    setNotice(
+      block === 'saving'
+        ? { title: 'admin.layout.saveOutTitle', message: apiMessage('admin.layout.saveOut') }
+        : {
+            title: 'admin.layout.unsavedListTitle',
+            message: apiMessage('admin.layout.unsavedList'),
+          },
+    )
+    return true
+  }
+
+  const copiesLeftMessage = (count: number): ApiActionMessage =>
+    apiMessage('admin.layout.copiesLeft', { count })
+
+  /** The notice for selected copies no item could address, when that is all there is to say. */
+  const showCopiesLeft = (count: number, details: readonly ApiActionMessage[] = []): void => {
+    setNotice({
+      title: 'admin.layout.copiesLeftTitle',
+      message: copiesLeftMessage(count),
+      ...(details.length > 0 ? { details } : {}),
+    })
+  }
 
   const handleRemoveAll = (cards: SelectedCard[]) => {
+    if (refusedByOpenView(selectionLists(cards))) return
     const target = snapshotRemoval(cards)
     if (target !== null) setRemoveConfirm(target)
   }
@@ -210,8 +252,11 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
     const notesMessage = apiMessage('admin.layout.notesDropped', {
       count: report.droppedNotes.length,
     })
+    const leftLines: ApiActionMessage[] =
+      report.unaddressed > 0 ? [copiesLeftMessage(report.unaddressed)] : []
     if (report.skipped > 0) {
       const details: ApiActionMessage[] = [
+        ...leftLines,
         ...report.warnings,
         ...(noteLines.length > 0 ? [notesMessage, ...noteLines] : []),
         ...prunedLines,
@@ -230,16 +275,21 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       setNotice({
         title: 'admin.layout.notesDroppedTitle',
         message: notesMessage,
-        details: [...noteLines, ...prunedLines],
+        details: [...noteLines, ...prunedLines, ...leftLines],
       })
+      return
+    }
+    if (report.unaddressed > 0) {
+      showCopiesLeft(report.unaddressed, prunedLines)
       return
     }
     if (pruned) setNotice({ title: 'admin.layout.categoriesPrunedTitle', message: pruned })
   }
 
   // Up from the start of a navbar remove or move until it settles: the menu's
-  // "Remove all" and "Move all" are disabled meanwhile. The cards stay
-  // selectable; the actions write the selection only once the server answered.
+  // "Remove all" and "Move all" are disabled meanwhile, and the page column
+  // takes no input, so nothing can give the lists being written unsaved work
+  // between the check and the answer.
   const [bulkBusy, setBulkBusy] = createOptimistic(false)
 
   const showFailure = (error: unknown): void => {
@@ -260,7 +310,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       return
     }
     selection.deselect(plan.sent)
-    reportSideEffects({ ...result, droppedNotes: [] })
+    reportSideEffects({ ...result, droppedNotes: [], unaddressed: plan.unaddressed })
   })
 
   /** Send the planned moves; only the cards that produced a move are deselected. */
@@ -274,19 +324,42 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       return
     }
     selection.deselect(plan.sent)
-    reportSideEffects(result)
+    reportSideEffects({ ...result, unaddressed: plan.unaddressed })
   })
+
+  // The request was sent: whatever it answered, the files may have changed (a
+  // route can write and then fail, or its answer can be lost), so the views
+  // are told either way. Run in the action promise's continuation, once the
+  // action's writes have landed. The action catches its request's failure
+  // itself, so a rejection is something unexpected thrown after that: it is
+  // reported as well.
+  const tellViews = (lists: readonly ListIdentityKey[]) => (): void => writes.changed(lists)
 
   const confirmRemoveAll = () => {
     const target = removeConfirm()
-    // On its own frame: a write in the frame that starts the action is held
-    // with it, which would keep the dialog up for the whole request.
-    onFlush(() => setRemoveConfirm(null))
+    setRemoveConfirm(null)
     if (target === null || bulkBusy()) return
+    const lists = selectionLists(target.cards)
+    // Checked again for the selection the dialog named. Probably unreachable:
+    // the confirmation is modal, so nothing on the page changed while it was open.
+    if (refusedByOpenView(lists)) return
     const plan = selectionToRemoveItems(target.cards)
-    // Nothing addressable: nothing is requested, and nothing deselected.
-    if (plan.removes.length === 0) return
-    void removeSelected(plan)
+    // Nothing addressable: nothing is requested, nothing deselected, no view told.
+    if (plan.removes.length === 0) {
+      if (plan.unaddressed > 0) showCopiesLeft(plan.unaddressed)
+      return
+    }
+    // Started after the flush, on its own frame, as `moveAll` starts its move:
+    // a write in the frame that starts the action is held with it (the
+    // dialog's close above would stay up for the whole request), and the check
+    // above reached the editor's session through its updater door.
+    onFlush(() => {
+      const tell = tellViews(lists)
+      void removeSelected(plan).then(tell, (error: unknown) => {
+        tell()
+        showFailure(error)
+      })
+    })
   }
 
   // A plain handler, not the action: the printing prompts are answered before
@@ -294,6 +367,8 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
   // card was dropped; that is said unless the user dismissed the prompts.
   const moveAll = async (dest: NamedListRef, cards: SelectedCard[]) => {
     if (bulkBusy()) return
+    const lists = selectionLists(cards, dest)
+    if (refusedByOpenView(lists)) return
     let plan: SelectionMovePlan
     try {
       plan = await selectionToMoveItems(prompts, cards, dest)
@@ -302,7 +377,9 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       return
     }
     if (plan.moves.length === 0) {
-      if (plan.declined === 0) {
+      if (plan.unaddressed > 0) {
+        showCopiesLeft(plan.unaddressed)
+      } else if (plan.declined === 0) {
         setNotice({
           title: 'admin.layout.nothingToMoveTitle',
           message: apiMessage('admin.layout.nothingToMove'),
@@ -310,11 +387,19 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       }
       return
     }
-    if (bulkBusy()) return
+    // Checked again after the prompts. Probably unreachable: the printing
+    // prompts are modal, so nothing on the page changed while they were open.
+    if (bulkBusy() || refusedByOpenView(lists)) return
     // This runs in an `await` continuation, not the click's own frame: started
     // after the flush, the action never holds a close its caller wrote around
     // this call (the move picker's, the Selected Cards dialog's).
-    onFlush(() => void moveSelected(plan))
+    onFlush(() => {
+      const tell = tellViews(lists)
+      void moveSelected(plan).then(tell, (error: unknown) => {
+        tell()
+        showFailure(error)
+      })
+    })
   }
 
   const handleMoveAll = (dest: NamedListRef, cards: SelectedCard[]) => void moveAll(dest, cards)
@@ -421,10 +506,13 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
           </div>
         </Show>
         {/* Main content */}
+        {/* Inert and dimmed while a navbar remove or move is out. */}
         <main
-          class={
-            FULL_WIDTH_PAGES.includes(currentPage()) ? 'main-content' : 'main-content-constrained'
-          }
+          inert={bulkBusy()}
+          class={[
+            FULL_WIDTH_PAGES.includes(currentPage()) ? 'main-content' : 'main-content-constrained',
+            { 'is-pending': bulkBusy() },
+          ]}
         >
           {/* A safety net, not the design: pages declare their own boundaries.
               A read one left uncovered blanks only this column, shows the

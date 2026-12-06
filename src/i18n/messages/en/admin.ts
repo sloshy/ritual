@@ -44,6 +44,19 @@ export const adminMessages = {
   'admin.layout.nothingToMoveTitle': 'No cards to move',
   'admin.layout.nothingToMove':
     'Every selected card is already on that list, or cannot be moved from here.',
+  'admin.layout.unsavedListTitle': 'Unsaved changes',
+  'admin.layout.unsavedList':
+    'The list open in the editor has unsaved changes, and this would change its file. Save or discard them first.',
+  'admin.layout.saveOutTitle': 'Save in progress',
+  'admin.layout.saveOut':
+    'A save is still in progress on this page, and this would change the same lists. Try again when it has finished.',
+  'admin.layout.copiesLeftTitle': 'Some copies were left',
+  'admin.layout.copiesLeft': {
+    $plural: 'count',
+    one: '{count} selected copy is not saved in its list yet (a queued move, or a line with no id) and was left as it was.',
+    other:
+      '{count} selected copies are not saved in their lists yet (queued moves, or lines with no id) and were left as they were.',
+  },
 
   // ── Shared controls ───────────────────────────────────────────────────
   'admin.select.chooseList': '— Choose a list —',
@@ -584,6 +597,14 @@ export const adminMessages = {
   'admin.moveCards.moveConfirm': 'Move',
   'admin.moveCards.leaveTitle': 'Discard queued moves?',
   'admin.moveCards.leaveConfirm': 'Discard',
+  'admin.moveCards.queueDropped': {
+    $plural: 'count',
+    one: '{count} queued move no longer matches the lists and will not be saved. Queue it again if it is still wanted.',
+    other:
+      '{count} queued moves no longer match the lists and will not be saved. Queue them again if they are still wanted.',
+  },
+  'admin.moveCards.ambiguousCopies':
+    'This list holds more than one line of {name} with no id yet, so a move could take the wrong copy. Save a change to that list in the editor, or restart the admin, then move it.',
   'admin.moveMenu.label': 'Move {name} to',
   'admin.moveMenu.empty': 'No eligible destinations',
   'admin.moveFilters.help':

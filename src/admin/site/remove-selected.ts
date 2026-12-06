@@ -1,14 +1,21 @@
 import type { SelectedCard } from '../../list-view/useCardSelection'
-import type { PrintingTuple } from '../../changes/change-event'
 import type { NamedListRef } from '../../list-view/combined-list'
-import { pickedPrintingLanguage, promptForPrinting } from '../../list-view/printing-prompt'
+import { printingForMove } from '../../list-view/printing-prompt'
+import { printingOf } from '../../list-view/printing-of'
 import type { PromptHost } from '../../ui/prompt-host'
+import { listIdentityKey, type ListIdentityKey } from '../../list/list-identity'
 import type { RemoveCommitItem, SelectedMoveItem } from '../api/move'
+
+/**
+ * A picked printing as a move item sends it. No condition: the server keeps
+ * the line's own, which a selection snapshot may no longer match.
+ */
+type PickedOverride = Pick<SelectedMoveItem, 'set' | 'collectorNumber' | 'finish' | 'language'>
 
 /** Destination + resolved printing shared by every per-copy {@link SelectedMoveItem} of one card. */
 type MoveDestination = Pick<
   SelectedMoveItem,
-  'toListType' | 'toSlug' | 'set' | 'collectorNumber' | 'finish' | 'condition' | 'language'
+  'toListType' | 'toSlug' | 'set' | 'collectorNumber' | 'finish' | 'language'
 >
 
 /** A selection expanded into remove items, and the selected cards they came from. */
@@ -17,6 +24,8 @@ export type SelectionRemovePlan = {
   readonly removes: readonly RemoveCommitItem[]
   /** The selected cards that produced at least one item: what a landed removal deselects. */
   readonly sent: readonly SelectedCard[]
+  /** Selected copies with no id, which no item can address: left as they are. */
+  readonly unaddressed: number
 }
 
 /** A selection expanded into move items, and the selected cards they came from. */
@@ -27,6 +36,58 @@ export type SelectionMovePlan = {
   readonly sent: readonly SelectedCard[]
   /** How many cards were dropped because their printing prompt was dismissed. */
   readonly declined: number
+  /** Selected copies with no id, which no item can address: left as they are. */
+  readonly unaddressed: number
+}
+
+/**
+ * The lists a bulk action over `cards` writes: the distinct lists of the cards
+ * that name one, then `dest` when given.
+ */
+export function selectionLists(
+  cards: readonly SelectedCard[],
+  dest?: NamedListRef,
+): ListIdentityKey[] {
+  const lists = new Set<ListIdentityKey>()
+  for (const c of cards) {
+    if (c.sourceSlug) lists.add(listIdentityKey({ listType: c.sourceKind, slug: c.sourceSlug }))
+  }
+  if (dest !== undefined) lists.add(listIdentityKey({ listType: dest.type, slug: dest.slug }))
+  return [...lists]
+}
+
+/** One copy of a selected card as the cross-list routes address it. */
+type CopyAddress = Pick<RemoveCommitItem, 'listType' | 'listSlug' | 'name' | 'cardId' | 'copyIndex'>
+
+/** A selected card's copies split into what an item can address and what it cannot. */
+type CardCopies = { readonly addressed: readonly CopyAddress[]; readonly unaddressed: number }
+
+/**
+ * The copies of `c`, in `listSlug`, that an item can address. A deck line is
+ * its id with one copy per `copyIndex`; a deck tile with no id is not acted on
+ * (a line with no id is never addressed by name). A flat tile is one copy per
+ * id; the copies it shows beyond its ids have none.
+ */
+function copiesOf(c: SelectedCard, listSlug: string): CardCopies {
+  if (c.sourceKind === 'deck') {
+    const cardId = c.cardIds[0]
+    if (cardId === undefined) return { addressed: [], unaddressed: c.groupSize }
+    const addressed: CopyAddress[] = []
+    for (let copyIndex = 0; copyIndex < c.groupSize; copyIndex++) {
+      addressed.push({ listType: 'deck', listSlug, name: c.name, cardId, copyIndex })
+    }
+    return { addressed, unaddressed: 0 }
+  }
+  return {
+    addressed: c.cardIds.map((cardId) => ({
+      listType: c.sourceKind,
+      listSlug,
+      name: c.name,
+      cardId,
+      copyIndex: 0,
+    })),
+    unaddressed: Math.max(0, c.groupSize - c.cardIds.length),
+  }
 }
 
 /**
@@ -34,32 +95,21 @@ export type SelectionMovePlan = {
  * Deck copies are keyed by `copyIndex` (0..groupSize-1) sharing one cardId, while
  * collection/wanted entries are one item per cardId. Cards lacking a `sourceSlug`
  * cannot be targeted and are dropped: they produce no item and are not in `sent`.
+ * Copies with no id produce no item either, and are counted in `unaddressed`.
  */
 export function selectionToRemoveItems(cards: readonly SelectedCard[]): SelectionRemovePlan {
-  const items: RemoveCommitItem[] = []
+  const removes: RemoveCommitItem[] = []
   const sent: SelectedCard[] = []
+  let unaddressed = 0
   for (const c of cards) {
     if (!c.sourceSlug) continue
-    const before = items.length
-    if (c.sourceKind === 'deck') {
-      const cardId = c.cardIds[0]
-      for (let copyIndex = 0; copyIndex < c.groupSize; copyIndex++) {
-        items.push({ listType: 'deck', listSlug: c.sourceSlug, name: c.name, cardId, copyIndex })
-      }
-    } else {
-      for (const cardId of c.cardIds) {
-        items.push({
-          listType: c.sourceKind,
-          listSlug: c.sourceSlug,
-          name: c.name,
-          cardId,
-          copyIndex: 0,
-        })
-      }
-    }
-    if (items.length > before) sent.push(c)
+    const copies = copiesOf(c, c.sourceSlug)
+    unaddressed += copies.unaddressed
+    if (copies.addressed.length === 0) continue
+    removes.push(...copies.addressed)
+    sent.push(c)
   }
-  return { removes: items, sent }
+  return { removes, sent, unaddressed }
 }
 
 /**
@@ -67,8 +117,9 @@ export function selectionToRemoveItems(cards: readonly SelectedCard[]): Selectio
  * printing on each name-only card bound for a collection (which requires one). A
  * card already on the destination list, lacking a `sourceSlug`, or whose required
  * printing prompt is skipped is dropped: it produces no item and is not in `sent`
- * (a skipped prompt counts in `declined`). When every card is dropped, both
- * arrays are empty.
+ * (a skipped prompt counts in `declined`). Copies with no id produce no item and
+ * are counted in `unaddressed`; a card with no addressable copy is never
+ * prompted for. When every card is dropped, both arrays are empty.
  */
 export async function selectionToMoveItems(
   prompts: PromptHost,
@@ -78,53 +129,35 @@ export async function selectionToMoveItems(
   const moves: SelectedMoveItem[] = []
   const sent: SelectedCard[] = []
   let declined = 0
+  let unaddressed = 0
   for (const c of cards) {
     if (!c.sourceSlug) continue
     if (c.sourceKind === dest.type && c.sourceSlug === dest.slug) continue
-
-    let printing: PrintingTuple = {}
-    if (dest.type === 'collection' && !(c.set && c.collectorNumber)) {
-      const picked = await promptForPrinting(prompts, c.name, c.printings ?? [])
-      if (!picked) {
-        declined++
-        continue
-      }
-      printing = {
-        set: picked.printing.set.toLowerCase(),
-        collectorNumber: picked.printing.collector_number,
-        finish: picked.finish,
-        condition: c.condition,
-        language: pickedPrintingLanguage(picked.printing),
-      }
+    const copies = copiesOf(c, c.sourceSlug)
+    if (copies.addressed.length === 0) {
+      unaddressed += copies.unaddressed
+      continue
     }
+
+    const decided = await printingForMove(prompts, c.name, dest, printingOf(c), c.printings ?? [])
+    if (decided === null) {
+      declined++
+      continue
+    }
+    unaddressed += copies.unaddressed
+    const printing: PickedOverride =
+      decided.kind === 'picked'
+        ? {
+            set: decided.tuple.set,
+            collectorNumber: decided.tuple.collectorNumber,
+            finish: decided.tuple.finish,
+            language: decided.tuple.language,
+          }
+        : {}
 
     const base: MoveDestination = { toListType: dest.type, toSlug: dest.slug, ...printing }
-    const before = moves.length
-    if (c.sourceKind === 'deck') {
-      const cardId = c.cardIds[0]
-      for (let copyIndex = 0; copyIndex < c.groupSize; copyIndex++) {
-        moves.push({
-          listType: 'deck',
-          listSlug: c.sourceSlug,
-          name: c.name,
-          cardId,
-          copyIndex,
-          ...base,
-        })
-      }
-    } else {
-      for (const cardId of c.cardIds) {
-        moves.push({
-          listType: c.sourceKind,
-          listSlug: c.sourceSlug,
-          name: c.name,
-          cardId,
-          copyIndex: 0,
-          ...base,
-        })
-      }
-    }
-    if (moves.length > before) sent.push(c)
+    for (const copy of copies.addressed) moves.push({ ...copy, ...base })
+    sent.push(c)
   }
-  return { moves, sent, declined }
+  return { moves, sent, declined, unaddressed }
 }
