@@ -1,7 +1,8 @@
 import type { Accessor } from 'solid-js'
+import { cardNamesById, deckCardNamesById } from '../../card/card-id'
 import type { ChangeEvent } from '../../changes/change-event'
 import type { EditorConfig } from '../../editor/editor-config'
-import type { RememberedSession } from '../../editor/editor-model'
+import type { EndedLine, RememberedSession } from '../../editor/editor-model'
 import { t } from '../../i18n/t'
 import type { DeckData } from '../../list/deck'
 import type { ListType } from '../../list/list-type'
@@ -21,7 +22,7 @@ export type EditorDataByType = {
  * dormant category events (a `set-categories` whose card has no line), which
  * a resume keeps and nothing exports. Beside them, the list the changes were
  * recorded against (its baseline, held untyped here and typed again by the
- * list type in {@link sessionMemoryFor}) and its default labels; a null
+ * list type in {@link baselineOf}) and its default labels; a null
  * baseline for edits appended to a list that was not open.
  */
 type EditSession = RememberedSession<unknown> & {
@@ -52,6 +53,29 @@ export type EditSessionSnapshot = {
 const sessions = new Map<string, EditSession>()
 
 const keyOf = (kind: ListType, slug: string): string => `${kind}:${slug}`
+
+/** A remembered list as its session key names it. */
+type SessionKey = { kind: ListType; slug: string }
+
+/** The list type and slug a session key names: the inverse of {@link keyOf}. */
+function listOfKey(key: string): SessionKey {
+  const separator = key.indexOf(':')
+  return { kind: key.slice(0, separator) as ListType, slug: key.slice(separator + 1) }
+}
+
+/**
+ * A session's baseline, typed again by its list type (`kind`, the key's, picks
+ * `K`). The one place the stored baseline is typed: sound because the key's list type fixes the data type, as
+ * only `rememberEditSession` with the same `K` writes under it (an append
+ * writes a null baseline). A baseline of another shape would make `sameLines`
+ * throw, not answer false.
+ */
+function baselineOf<K extends ListType>(
+  _kind: K,
+  session: EditSession,
+): EditorDataByType[K] | null {
+  return session.baseline as EditorDataByType[K] | null
+}
 
 /**
  * Replace a list's remembered edits: `session` the whole pending list with
@@ -99,13 +123,8 @@ export function sessionMemoryFor<K extends ListType>(
     resume: (slug) => {
       const session = sessions.get(keyOf(kind, slug))
       if (session === undefined) return undefined
-      const { changes, baseline, listLabels } = session
-      // The one place the stored baseline is typed again. Sound because the
-      // key's list type fixes the data type: only `rememberEditSession` with
-      // the same `K` writes under it (an append writes a null baseline). A
-      // baseline of another shape would make `sameLines` throw, not answer
-      // false.
-      return { changes, baseline: baseline as EditorDataByType[K] | null, listLabels }
+      const { changes, listLabels } = session
+      return { changes, baseline: baselineOf(kind, session), listLabels }
     },
     remember: (slug, session, live) => rememberEditSession(kind, slug, name(), session, live),
   }
@@ -153,15 +172,53 @@ export function listEditSessions(): EditSessionSnapshot[] {
   const snapshots: EditSessionSnapshot[] = []
   for (const [key, session] of sessions) {
     if (session.live.length === 0) continue
-    const separator = key.indexOf(':')
     snapshots.push({
-      kind: key.slice(0, separator) as ListType,
-      slug: key.slice(separator + 1),
+      ...listOfKey(key),
       name: session.name,
       changes: [...session.live],
     })
   }
   return snapshots
+}
+
+/** A remembered list (its type and display name) and the lines its pending changes made. */
+export type MadeLines = {
+  readonly list: { readonly kind: ListType; readonly name: string }
+  readonly lines: readonly EndedLine[]
+}
+
+/**
+ * The lines each remembered session's pending changes made: the `&N` and card
+ * of each `add` / `move-to` whose `&N` the session's baseline does not hold
+ * under that card. A `+` on a line the baseline holds made no line, and a
+ * session without a baseline (edits appended to a list that was not open) made
+ * none. One entry per session that made a line, in insertion order.
+ */
+export function rememberedMadeLines(): MadeLines[] {
+  const made: MadeLines[] = []
+  for (const [key, session] of sessions) {
+    const { kind } = listOfKey(key)
+    const names = baselineNamesById(kind, session)
+    if (names === null) continue
+    const lines: EndedLine[] = []
+    for (const change of session.changes) {
+      if (change.action !== 'add' && change.action !== 'move-to') continue
+      if (change.cardId === undefined || names.get(change.cardId) === change.cardName) continue
+      lines.push({ name: change.cardName, cardId: change.cardId })
+    }
+    if (lines.length > 0) made.push({ list: { kind, name: session.name }, lines })
+  }
+  return made
+}
+
+/** The card each `&N` of a session's baseline names, by the list type's own lookup; null without a baseline. */
+function baselineNamesById(kind: ListType, session: EditSession): Map<number, string> | null {
+  if (kind === 'deck') {
+    const deck = baselineOf(kind, session)
+    return deck === null ? null : deckCardNamesById(deck)
+  }
+  const entries = baselineOf(kind, session)
+  return entries === null ? null : cardNamesById(entries)
 }
 
 /** Forget every remembered session — called when edit mode is turned off. */

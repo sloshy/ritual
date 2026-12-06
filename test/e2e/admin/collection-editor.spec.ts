@@ -15,7 +15,7 @@ import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { captureListSaves, type CapturedSave } from '../helpers/mock-admin'
 import { holdRoute } from '../helpers/hold'
-import { groupSelect, openCardMenu } from '../helpers/list-ui'
+import { groupSelect, openCardMenu, selectTile } from '../helpers/list-ui'
 
 /**
  * Add `section` in Manage Sections, then move `cardName`'s tile into it from
@@ -1171,6 +1171,22 @@ test.describe('Collection Editor — the load body as the route sends it', () =>
     await tileById(page, 3).locator('.edit-btn-decrement').click()
     await expect(page.locator('.card-item')).toHaveCount(2)
     await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+
+  test('a ticked line whose last copy the stepper takes leaves the selection, under the list’s name', async ({
+    page,
+  }) => {
+    // The list is named "Twin Binder" and keyed `twin-binder`: the selection
+    // holds its rows under the name.
+    const menu = page.locator('.toolbar .selection-menu-btn')
+    await selectTile(tileById(page, 1))
+    await selectTile(tileById(page, 2))
+    await expect(menu).toHaveText(/Selected \(2\)/)
+
+    await tileById(page, 1).hover()
+    await tileById(page, 1).locator('.edit-btn-decrement').click()
+    await expect(tileById(page, 1)).toHaveCount(0)
+    await expect(menu).toHaveText(/Selected \(1\)/)
   })
 })
 

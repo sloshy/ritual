@@ -7,7 +7,7 @@ import { DeckPage } from '../DeckPage'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
-import { deckLineCopies } from '../../list-view/useCardSelection'
+import { CardSelectionContext, deckLineCopies } from '../../list-view/useCardSelection'
 import { removedCards, type DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
 import { bulkMoveToList, printingForMove } from '../../list-view/printing-prompt'
 import { printingOf, type PrintingFields } from '../../list-view/printing-of'
@@ -125,10 +125,16 @@ type DeckEditControllerParams = EditorControllerParams<DeckLoad, DeckData, DeckC
 export function useDeckEditController(params: DeckEditControllerParams): DeckEditController {
   const [cardData, cardActions] = useDeckCardData(() => params.source()?.cards)
 
+  // The app's selection: a line an edit ended leaves it, under the name the
+  // deck page keys its selection by (the deck's own).
+  const selectionStore = useContext(CardSelectionContext)
+
   const editor = useEditor<DeckData, Card>(
     {
       ...params.host(cardActions),
       ...DECK_EDITOR_KIND,
+      linesEnded: (lines, deck) =>
+        selectionStore.dropLines({ kind: DECK_EDITOR_KIND.listType, name: deck.name }, lines),
       addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
       // The deck reducer takes its landing options as required; the model
       // passes the deck's default labels on every apply, and they win.

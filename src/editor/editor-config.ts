@@ -26,6 +26,7 @@ import type {
   CopyModel,
   EditorModelOps,
   EditorState,
+  EndedLine,
   LoadMarker,
   RememberedSession,
   TransactBinding,
@@ -161,10 +162,23 @@ export type EditorConfig<TData> = {
    */
   resume?: (slug: string) => RememberedSession<TData> | undefined
   /**
-   * Called from the handler frame that published a new session, with what a
-   * resume needs and its live changes. Never called from a computation.
+   * Called from the frame that published a new session (a handler frame, a
+   * promise continuation or an action's body; so it never opens a prompt and
+   * never calls `flush()`), with what a resume needs and its live changes.
+   * Never called from a computation.
    */
   remember?: (slug: string, session: RememberedSession<TData>, live: readonly ChangeEvent[]) => void
+  /**
+   * Called from the frame that published a session in which lines of the list
+   * ended (their `&N` left it, or went to another card), with those lines and
+   * the list's data as published: a handler frame, a promise continuation or
+   * an action's body; so it never opens a prompt and never calls `flush()`.
+   * Supplied by the deck / flat-list controller. Never called from a
+   * computation, and not for a load: a load, a re-read from disk and a save's
+   * settle (its reload, or a renumbering of the lines it gave an `&N`) replace
+   * the session outside a gesture, so they never call it.
+   */
+  linesEnded?: (lines: readonly EndedLine[], data: TData) => void
   /**
    * Persist the pending edits. See {@link CommitSink}. Omitted where there is
    * no server (the public editor exports instead).

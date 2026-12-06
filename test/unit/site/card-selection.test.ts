@@ -16,6 +16,7 @@ import {
   toggledSelection,
   withoutCards,
   withoutLines,
+  withoutListLines,
   withoutOneCopy,
   type SelectedCard,
   type SelectionListId,
@@ -337,6 +338,21 @@ describe('withoutLines', () => {
     expect(row!.cardIds).toEqual([3, 4])
     expect(row!.quantity).toBe(2)
     expect(row!.groupSize).toBe(2)
+  })
+})
+
+describe('withoutListLines', () => {
+  test("drops one ended line of a list's duplicate-group row, and nothing on another list", () => {
+    const elsewhere = card(
+      COLLECTION,
+      selectionKey(COLLECTION, lineSelectKey({ name: 'Card A', cardId: 2 }, 0)),
+    )
+    const kept = withoutListLines([copies([2, 3]), elsewhere], BOX, [{ name: 'Card A', cardId: 2 }])
+    expect(kept).toHaveLength(2)
+    const [row, other] = kept
+    expect(row!.cardIds).toEqual([3])
+    expect(row!.quantity).toBe(1)
+    expect(other).toEqual(elsewhere)
   })
 })
 

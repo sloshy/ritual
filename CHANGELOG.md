@@ -641,6 +641,10 @@ release changes a file format or a generated file, it ships the change as a
   that changed: a copy added with a deck card's `+` joins its line. It used to become a
   second line of the card with no printing when the line names one. The same holds for
   `ritual import-changes`, the admin Import Changes page and the MCP `import_change_bundle` tool.
+- Editors: a selected card that is removed from the list (its last copy taken with the stepper,
+  **Remove from list**, a move to another list, an undo, or leaving edit mode with unsaved changes)
+  leaves the selection. It used to stay counted in the header's selection menu, and the same card
+  added again could show as selected.
 
 ## [1.0.0] - 2026-11-25
 

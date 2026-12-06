@@ -18,9 +18,11 @@ import {
   makeDeckSummary,
   makeSiteIndex,
   mockPublicSiteDeckForFilters,
+  mockPickerPrintings,
   mockPublicSiteDeckWithMultipleSections,
 } from '../helpers/mock-public-site'
 import { pickLanguage, pseudoCatalog, PSEUDO_LOCALE } from '../helpers/i18n'
+import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 
 test.describe('Public deck editor', () => {
@@ -812,6 +814,58 @@ test.describe('Public deck editor', () => {
       })
       expect(closing).toEqual({ closing: true, tiles: 1 })
     })
+  })
+})
+
+test.describe('Public deck editor — a line that ends leaves the selection', () => {
+  // One finish, so the add dialog has no finish step.
+  const CREATURE = makeMockScryfallCard({
+    id: 'creature-again',
+    name: 'Test Creature',
+    set: 'tst',
+    collector_number: '1',
+    finishes: ['nonfoil'],
+  })
+  const creature = (page: Page) => page.locator('.card-item[data-name="test creature"]')
+  const alpha = (page: Page) => page.locator('.card-item[data-name="alpha creature"]')
+  const navbar = (page: Page) => page.locator('.selection-menu-btn--navbar')
+
+  test.beforeEach(async ({ page }) => {
+    await disableSearchDebounce(page)
+    await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+      object: 'catalog',
+      total_values: 1,
+      data: [CREATURE.name],
+    })
+    await mockPickerPrintings(page, [CREATURE])
+    await mockPublicSiteDeckWithMultipleSections(page)
+    await enterEditMode(page, '#/deck/test-multi-section-deck')
+  })
+
+  test('its last copy taken with the stepper, and the card added again under its freed id', async ({
+    page,
+  }) => {
+    await creature(page).hover()
+    await creature(page).locator('.edit-btn-increment').click()
+    await expect(creature(page).locator('.qty-badge')).toHaveText('2x')
+    await selectTile(creature(page))
+    await selectTile(alpha(page))
+    await expect(navbar(page)).toHaveText(/All Selected \(3\)/)
+
+    // One copy taken: the line stays, and so does its row.
+    await creature(page).locator('.edit-btn-decrement').click()
+    await expect(creature(page).locator('.qty-badge')).toHaveCount(0)
+    await expect(navbar(page)).toHaveText(/All Selected \(3\)/)
+    await creature(page).locator('.edit-btn-decrement').click()
+    await expect(creature(page)).toHaveCount(0)
+    await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
+
+    // The line added again takes the freed `&1`: it is a new line, not the one ticked.
+    await addCardFromSearch(page, CREATURE.name, { finishStep: false })
+    await expect(creature(page)).toHaveCount(1)
+    await expect(creature(page)).toHaveAttribute('data-card-id', '1')
+    await expect(creature(page)).not.toHaveClass(/is-selected/)
+    await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
   })
 })
 

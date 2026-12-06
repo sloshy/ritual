@@ -8,6 +8,7 @@ import {
   NO_IN_FLIGHT_IDS,
   createEditorState,
   discard,
+  endedLines,
   importChanges,
   importableCount,
   isDirty,
@@ -2632,6 +2633,48 @@ describe('no operation writes into the state it is given', () => {
       expect(input.pool.nextSequential).toBe(before.pool.nextSequential)
     })
   }
+})
+
+describe('endedLines', () => {
+  const names = (entries: [number, string][]): ReadonlyMap<number, string> => new Map(entries)
+
+  test('an id that is gone ends its line', () => {
+    const before = names([
+      [1, 'Sol Ring'],
+      [2, 'Lightning Bolt'],
+    ])
+    expect(endedLines(before, names([[1, 'Sol Ring']]))).toEqual([
+      { name: 'Lightning Bolt', cardId: 2 },
+    ])
+  })
+
+  test('an id that now names another card ends the old line', () => {
+    const before = names([[3, 'Sol Ring']])
+    expect(endedLines(before, names([[3, 'Counterspell']]))).toEqual([
+      { name: 'Sol Ring', cardId: 3 },
+    ])
+  })
+
+  test('an unchanged map ends nothing', () => {
+    const before = names([
+      [1, 'Sol Ring'],
+      [2, 'Lightning Bolt'],
+    ])
+    expect(endedLines(before, new Map(before))).toEqual([])
+  })
+
+  test('an id added ends nothing', () => {
+    const before = names([[1, 'Sol Ring']])
+    expect(
+      endedLines(
+        before,
+        names([
+          [1, 'Sol Ring'],
+          [2, 'Lightning Bolt'],
+        ]),
+      ),
+    ).toEqual([])
+  })
 })
 
 describe('bindingIsCurrent', () => {

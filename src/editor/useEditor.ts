@@ -51,6 +51,7 @@ import {
   bindingIsCurrent,
   bindingOf,
   createEditorState,
+  endedLines,
   isDirty,
   isLineRefusal,
   lineIsInFile,
@@ -415,6 +416,10 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (next !== prev) {
       setSession(() => next)
       config.remember?.(next.load.slug, rememberedOf(next), liveChangesOf(next, ops))
+      if (config.linesEnded && next.data !== prev.data) {
+        const ended = endedLines(ops.cardNamesById(prev.data), ops.cardNamesById(next.data))
+        if (ended.length > 0) config.linesEnded(ended, next.data)
+      }
     }
     return true
   }

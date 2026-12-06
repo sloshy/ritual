@@ -59,6 +59,7 @@ import {
   clearEditSessions,
   confirmDiscardOnExit,
   listEditSessions,
+  rememberedMadeLines,
 } from './editor/edit-session-memory'
 import { PRINTING_PROMPT } from '../list-view/printing-prompt'
 import { KEEP_TRADE_PROMPT } from './keep-trade-prompt'
@@ -376,8 +377,10 @@ function App() {
   }
 
   // Leave edit mode entirely: discard every list's in-memory session (the edits
-  // that were surviving navigation) and drop back to the read-only views.
+  // that were surviving navigation) and drop back to the read-only views. The
+  // lines those edits made go with them, so they leave the selection first.
   const exitEditMode = () => {
+    for (const { list, lines } of rememberedMadeLines()) selection.dropLines(list, lines)
     clearEditSessions()
     setEditMode(false)
   }

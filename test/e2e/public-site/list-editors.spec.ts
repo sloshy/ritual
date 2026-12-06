@@ -21,6 +21,7 @@ import {
   mockPublicSiteCollectionWithDuplicates,
   mockPublicSiteWantedList,
   mockSingleList,
+  makeTstCard,
 } from '../helpers/mock-public-site'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
@@ -229,6 +230,131 @@ test('identical copies ticked one by one all go to the trade', async ({ page }) 
   const rows = page.locator('.trade-col[data-side="left"] .trade-row')
   await expect(rows).toHaveCount(1)
   await expect(rows.first().locator('.qty-val')).toHaveText('2')
+})
+
+test.describe('A ticked line that ends leaves the selection', () => {
+  const menu = (page: Page) => page.locator('.toolbar .selection-menu-btn')
+
+  test('a copy of a ticked group taken with the stepper', async ({ page }) => {
+    await mockGroupCollection(page, [
+      groupEntry('Card B', 1),
+      groupEntry('Card A', 2),
+      groupEntry('Card A', 3),
+    ])
+    await enterEditMode(page, '#/collection/groups')
+    await groupToggleOf(page).click()
+    await expect(cardA(page)).toHaveCount(1)
+    await selectTile(cardA(page))
+    await expect(menu(page)).toHaveText(/Selected \(2\)/)
+    await expect(cardA(page).locator('.qty-badge')).toHaveText('2x')
+
+    await cardA(page).hover()
+    await cardA(page).locator('.edit-btn-decrement').click()
+    await expect(cardA(page).locator('.qty-badge')).toHaveCount(0)
+    await expect(menu(page)).toHaveText(/Selected \(1\)/)
+    await expect(cardA(page)).toHaveClass(/is-selected/)
+  })
+
+  test('an undo of the add that made a ticked line', async ({ page }) => {
+    await mockGroupCollection(page, [groupEntry('Card A', 1)])
+    await enterEditMode(page, '#/collection/groups')
+    await cardA(page).hover()
+    await cardA(page).locator('.edit-btn-increment').click()
+    await expect(cardA(page)).toHaveCount(2)
+    await selectTile(cardA(page).nth(0))
+    await selectTile(cardA(page).nth(1))
+    await expect(menu(page)).toHaveText(/Selected \(2\)/)
+
+    await page.locator('.btn-undo').click()
+    await expect(cardA(page)).toHaveCount(1)
+    await expect(menu(page)).toHaveText(/Selected \(1\)/)
+  })
+  test.describe('a line made in edit mode, when leaving edit mode discards it', () => {
+    const navbar = (page: Page) => page.locator('.selection-menu-btn--navbar')
+    const cardB = (page: Page) => page.locator('.card-item[data-name="card b"]')
+    const tileById = (page: Page, cardId: number) =>
+      page.locator(`.card-item[data-card-id="${cardId}"]`)
+
+    /** Tick Card B (`&2`), then add a copy of Card A (it takes `&3`) and tick that line. */
+    async function tickAnAddedLine(page: Page): Promise<void> {
+      await selectTile(cardB(page))
+      await cardA(page).hover()
+      await cardA(page).locator('.edit-btn-increment').click()
+      await expect(tileById(page, 3)).toHaveCount(1)
+      await selectTile(tileById(page, 3))
+      await expect(navbar(page)).toHaveText(/All Selected \(2\)/)
+    }
+
+    /** Leave edit mode by Done, confirming the discard. */
+    async function leaveDiscarding(page: Page): Promise<void> {
+      await page.locator('.btn-edit', { hasText: 'Done' }).click()
+      await page.locator('.confirm-dialog-actions .btn-danger').click()
+      await expect(page.locator('.edit-banner')).toHaveCount(0)
+    }
+
+    /** Back in edit mode, Card A added again takes `&3`: a new line, not the one ticked. */
+    async function addAgainUnticked(page: Page): Promise<void> {
+      await enterEditMode(page)
+      await cardA(page).hover()
+      await cardA(page).locator('.edit-btn-increment').click()
+      await expect(tileById(page, 3)).toHaveCount(1)
+      await expect(tileById(page, 3)).not.toHaveClass(/is-selected/)
+      await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
+    }
+
+    test('on the list it was made on', async ({ page }) => {
+      await mockGroupCollection(page, [groupEntry('Card A', 1), groupEntry('Card B', 2)])
+      await enterEditMode(page, '#/collection/groups')
+      await tickAnAddedLine(page)
+
+      await leaveDiscarding(page)
+      await expect(cardA(page)).toHaveCount(1)
+      await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
+
+      await addAgainUnticked(page)
+    })
+
+    test('from another list', async ({ page }) => {
+      await mockGroupCollection(page, [groupEntry('Card A', 1), groupEntry('Card B', 2)])
+      await fulfillJson(
+        page,
+        '**/index.json',
+        makeSiteIndex({
+          collections: [
+            makeCollectionSummary({ slug: 'groups', name: 'Groups', cardCount: 2 }),
+            makeCollectionSummary({ slug: 'other', name: 'Other', cardCount: 1 }),
+          ],
+        }),
+      )
+      const other = makeCollectionEntry({ name: 'Card C', collectorNumber: '3', cardId: 1 })
+      await fulfillJson(
+        page,
+        '**/collections/other.json',
+        makeCollectionDetail({
+          name: 'Other',
+          entries: [other],
+          cards: { 'tst:3': makeTstCard('Card C', '3') },
+          printings: { 'Card C': [makeTstCard('Card C', '3')] },
+        }),
+      )
+      await enterEditMode(page, '#/collection/groups')
+      await tickAnAddedLine(page)
+
+      // The edited list's editor is gone when edit mode is left.
+      await page.evaluate(() => {
+        window.location.hash = '#/collection/other'
+      })
+      await expect(page.locator('h1.page-title')).toHaveText('Other')
+      await leaveDiscarding(page)
+      await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
+
+      await page.evaluate(() => {
+        window.location.hash = '#/collection/groups'
+      })
+      await expect(page.locator('h1.page-title')).toHaveText('Groups')
+      await addAgainUnticked(page)
+    })
+  })
 })
 
 test.describe('A bulk action on part of a duplicate group acts on those copies', () => {

@@ -10,6 +10,7 @@ import { sectionOrderOf, type ListLoad } from './editor-model'
 import type { FlatEditorKind, FlatEntry } from './flat-entry'
 import type { CardContextInfo, ContextMenuState } from '../list-view/card-context'
 import { removedCards, type BulkEditBundle } from '../list-view/selection-edit-actions'
+import { CardSelectionContext } from '../list-view/useCardSelection'
 import type { EditorControllerParams, Transact, UseEditorResult } from './editor-config'
 import type { ListType } from '../list/list-type'
 import { bulkMoveToList, printingForMove } from '../list-view/printing-prompt'
@@ -60,6 +61,8 @@ export type FlatBulkEdit = Omit<BulkEditBundle, 'setCommander'>
  */
 export type FlatListController<E extends FlatEntry> = SwapController & {
   editor: UseEditorResult<E[], E>
+  /** The name this list's page keys its selection by: the selected list's name, else its slug. */
+  listName: Accessor<string>
   cardData: EntryCardData
   cardActions: EntryCardDataActions
   modalCardKey: Accessor<string | null>
@@ -115,9 +118,15 @@ export function useFlatListEditController<E extends FlatEntry>(
 ): FlatListController<E> {
   const [cardData, cardActions] = useEntryCardData(() => params.source()?.cards)
 
+  // The app's selection: a line an edit ended leaves it, under the name the
+  // list's page keys its selection by (`listName`).
+  const selectionStore = useContext(CardSelectionContext)
+
   const editor = useEditor<E[], E>(
     {
       ...params.host(cardActions),
+      linesEnded: (lines) =>
+        selectionStore.dropLines({ kind: params.kind.listType, name: listName() }, lines),
       // Spelled out, not spread: a spread would carry `printingOf` into the config unchecked.
       listType: params.kind.listType,
       model: params.kind.model,
@@ -130,6 +139,7 @@ export function useFlatListEditController<E extends FlatEntry>(
     params.source,
     params.selection,
   )
+  const listName = (): string => editor.selectedName() ?? editor.slug() ?? ''
   const [modalCardKey, setModalCardKey] = createSignal<string | null>(() => {
     editor.slug()
     return null
@@ -302,6 +312,7 @@ export function useFlatListEditController<E extends FlatEntry>(
 
   return {
     editor,
+    listName,
     cardData,
     cardActions,
     modalCardKey,

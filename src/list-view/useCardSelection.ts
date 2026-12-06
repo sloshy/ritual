@@ -312,6 +312,21 @@ export function withoutLines(
 }
 
 /**
+ * `cards` without the given lines of `list` (each its card and its `&N`):
+ * {@link withoutLines} over their global keys.
+ */
+export function withoutListLines(
+  cards: readonly SelectedCard[],
+  list: SelectionListId,
+  lines: readonly Required<SelectableLine>[],
+): SelectedCard[] {
+  return withoutLines(
+    cards,
+    new Set(lines.map((line) => selectionKey(list, lineSelectKey(line, 0)))),
+  )
+}
+
+/**
  * Tri-state toggle of a tile. `card.key` is the global key, `card.cardIds` the
  * lines behind the tile and `card.groupSize` its copies: when every line is
  * already held in full they are all let go, otherwise the tile is selected in
@@ -454,6 +469,12 @@ export type SelectionStore = {
    * anything outside that snapshot stays selected.
    */
   deselect: (cards: readonly SelectedCard[]) => void
+  /**
+   * Let go of the given lines of `list` (each its card and its `&N`), lines
+   * an edit took out of the list: a row all of whose lines go is dropped,
+   * and one that keeps some shrinks to them.
+   */
+  dropLines: (list: SelectionListId, lines: readonly Required<SelectableLine>[]) => void
   clearWhere: (drop: (card: SelectedCard) => boolean) => void
   clearAll: () => void
   /** The "Selected Cards" dialog: its scope while open, else null. */
@@ -510,6 +531,7 @@ export function createSelectionStore(): SelectionStore {
     toggle: (card) => write((prev) => toggledSelection(prev, card)),
     removeOne: (globalKey) => write((prev) => withoutOneCopy(prev, globalKey)),
     deselect: (cards) => write((prev) => withoutCards(prev, cards)),
+    dropLines: (list, lines) => write((prev) => withoutListLines(prev, list, lines)),
     clearWhere: (drop) => write((prev) => prev.filter((c) => !drop(c))),
     clearAll: () => write(() => []),
     view,

@@ -4,6 +4,7 @@ import type { RememberedSession } from '../../src/editor/editor-model'
 import type { DeckData } from '../../src/list/deck'
 import type { ListType } from '../../src/list/list-type'
 import type { CollectionCardEntry } from '../../src/list/site-data'
+import { makeCollectionEntry } from '../fixtures/lists'
 import {
   rememberEditSession,
   appendEditSession,
@@ -11,6 +12,7 @@ import {
   listEditSessions,
   clearEditSessions,
   needsDiscardConfirm,
+  rememberedMadeLines,
   sessionMemoryFor,
 } from '../../src/site/editor/edit-session-memory'
 
@@ -242,6 +244,47 @@ describe('edit-session-memory', () => {
       expect(resumed?.changes).toEqual([add('1', 5)])
       expect(resumed?.baseline).toBe(DECK_BASELINE)
       expect(resumed?.listLabels).toEqual(['proxy'])
+    })
+  })
+
+  describe('rememberedMadeLines', () => {
+    /** A deck holding Sol Ring under `&5`: the list a session was recorded against. */
+    const RING_DECK: DeckData = {
+      name: 'Ring Deck',
+      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] }],
+    }
+    const plusOne = add('1', 5)
+    const added = (id: string, cardName: string, cardId: number): ChangeEvent => ({
+      id,
+      timestamp: Number(id),
+      action: 'add',
+      cardName,
+      cardId,
+    })
+
+    it('answers a card added under an `&N` the baseline does not hold, and not a `+` on a held line', () => {
+      const changes = [plusOne, added('2', 'Mana Vault', 6)]
+      rememberEditSession('deck', 'ring', 'Ring Deck', session(changes, RING_DECK), changes)
+
+      expect(rememberedMadeLines()).toEqual([
+        { list: { kind: 'deck', name: 'Ring Deck' }, lines: [{ name: 'Mana Vault', cardId: 6 }] },
+      ])
+    })
+
+    it('answers an `&N` the baseline holds under another card, read through the flat lookup', () => {
+      const binder = [makeCollectionEntry({ name: 'Island', cardId: 5 })]
+      const changes = [plusOne]
+      rememberEditSession('collection', 'binder', 'Binder', session(changes, binder), changes)
+
+      expect(rememberedMadeLines()).toEqual([
+        { list: { kind: 'collection', name: 'Binder' }, lines: [{ name: 'Sol Ring', cardId: 5 }] },
+      ])
+    })
+
+    it('answers nothing for a session without a baseline', () => {
+      appendEditSession('deck', 'elsewhere', 'Elsewhere', [added('3', 'Mana Vault', 9)])
+
+      expect(rememberedMadeLines()).toEqual([])
     })
   })
 })

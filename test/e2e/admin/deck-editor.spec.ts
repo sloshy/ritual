@@ -1181,6 +1181,16 @@ test.describe('Deck Editor — a card on two lines', () => {
   })
 })
 
+/** A deck of one Lightning Bolt (`&1`) and one Sol Ring (`&2`), served under its own slug and name. */
+const BOLT_AND_RING: Omit<MockEditorDeck, 'slug' | 'name'> = {
+  cards: [
+    { quantity: 1, name: 'Lightning Bolt', cardId: 1 },
+    { quantity: 1, name: 'Sol Ring', cardId: 2 },
+  ],
+  printings: { 'Lightning Bolt': [BOLT_LEA], 'Sol Ring': [RING_C21] },
+  extra: { contentHash: 'hash-1' },
+}
+
 test.describe('Deck Editor — bulk remove of a line whose quantity changed', () => {
   /** One posted event: its stamps, and the rest compared whole. */
   type SavedStep = { id: string; timestamp: number } & Record<string, unknown>
@@ -1190,12 +1200,7 @@ test.describe('Deck Editor — bulk remove of a line whose quantity changed', ()
     await openMockedDeck(page, {
       slug: 'bulk-remove',
       name: 'Bulk Remove',
-      cards: [
-        { quantity: 1, name: 'Lightning Bolt', cardId: 1 },
-        { quantity: 1, name: 'Sol Ring', cardId: 2 },
-      ],
-      printings: { 'Lightning Bolt': [BOLT_LEA], 'Sol Ring': [RING_C21] },
-      extra: { contentHash: 'hash-1' },
+      ...BOLT_AND_RING,
     })
     const saves = await captureListSaves<SavedStep>(page, 'deck', 'bulk-remove')
     const bolt = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' })
@@ -1216,6 +1221,27 @@ test.describe('Deck Editor — bulk remove of a line whose quantity changed', ()
     expect(saves()[0]?.changes.map(({ id: _id, timestamp: _ts, ...rest }) => rest)).toEqual([
       { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
     ])
+  })
+})
+
+test.describe('Deck Editor — a ticked line that ends leaves the selection', () => {
+  test('its last copy taken with the stepper', async ({ page }) => {
+    await openMockedDeck(page, {
+      slug: 'ended-line',
+      name: 'Ended Line',
+      ...BOLT_AND_RING,
+    })
+    const menu = page.locator('.toolbar .selection-menu-btn')
+    const bolt = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' })
+    const ring = page.locator('.card-item').filter({ hasText: 'Sol Ring' })
+    await selectTile(bolt)
+    await selectTile(ring)
+    await expect(menu).toHaveText(/Selected \(2\)/)
+
+    await bolt.hover()
+    await bolt.locator('.edit-btn-decrement').click()
+    await expect(bolt).toHaveCount(0)
+    await expect(menu).toHaveText(/Selected \(1\)/)
   })
 })
 

@@ -68,7 +68,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       enableImport={true}
       enableSellMode={page.sellOffered()}
       shareLists={page.shareLists()}
-      name={ctrl.editor.selectedName() ?? ctrl.editor.slug() ?? ''}
+      name={ctrl.listName()}
       description={source()?.description}
       onEditLabels={dialogs.openLabels}
       onEditImage={dialogs.openImage}

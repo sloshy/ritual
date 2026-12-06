@@ -779,6 +779,25 @@ export function idNamesNoLine<TData>(
   )
 }
 
+/** A list line as the selection names it: its card and its `&N`. */
+export type EndedLine = { readonly name: string; readonly cardId: number }
+
+/**
+ * The lines of `before` that `after` no longer holds: an `&N` that is gone,
+ * or that now names another card. Both maps are `ops.cardNamesById` of a
+ * list's data.
+ */
+export function endedLines(
+  before: ReadonlyMap<number, string>,
+  after: ReadonlyMap<number, string>,
+): EndedLine[] {
+  const ended: EndedLine[] = []
+  for (const [cardId, name] of before) {
+    if (after.get(cardId) !== name) ended.push({ name, cardId })
+  }
+  return ended
+}
+
 /**
  * Whether a card event aimed at `cardId` would miss its line
  * ({@link idNamesAnotherCard}, {@link idNamesNoLine}).

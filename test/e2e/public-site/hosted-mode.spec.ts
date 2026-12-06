@@ -847,18 +847,21 @@ test.describe('Hosted public site', () => {
     expect(visits()).toBe(2)
   })
 
-  test('a removal appended to a remembered session that already reused its number is reported', async ({
+  test('a removal appended to an unchanged list whose remembered session reused its number is refused, and said', async ({
     page,
   }) => {
     await disableSearchDebounce(page)
-    const otherIndex = makeSiteIndex({
-      decks: [
-        makeDeckSummary({ slug: 'hosted-deck', name: 'Hosted Deck' }),
-        makeDeckSummary({ slug: 'other-deck', name: 'Other Deck' }),
-      ],
-      apiBaseUrl: '',
-    })
-    await fulfillJson(page, '**/index.json', otherIndex)
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        decks: [
+          makeDeckSummary({ slug: 'hosted-deck', name: 'Hosted Deck' }),
+          makeDeckSummary({ slug: 'other-deck', name: 'Other Deck' }),
+        ],
+        apiBaseUrl: '',
+      }),
+    )
     await fulfillJson(page, '**/decks/hosted-deck.json', (): DeckDetail => ({
       ...deckDetail('Hosted Deck', CREATURE),
       deck: {
@@ -880,11 +883,10 @@ test.describe('Hosted public site', () => {
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: [MANA_VAULT.name] })
     await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [MANA_VAULT] })
 
+    // Trenches removed through its own stepper, and the next card added takes
+    // its `&2`.
     await enterEditMode(page, '#/deck/hosted-deck')
-    // Selected, then removed through its own stepper: the selection keeps
-    // Trenches' `&2`, and the next card added takes that number.
     const trenches = page.locator('.card-item', { hasText: TRENCHES.name })
-    await selectTile(trenches)
     await trenches.hover()
     await trenches.locator('.edit-btn-decrement').click()
     await expect(trenches).toHaveCount(0)
@@ -892,27 +894,31 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
     await expect(page.locator('.changes-badge')).toHaveText('2')
 
+    // The Original view still shows Trenches under `&2`: ticked there.
+    await page.locator('.edit-banner-toggle-btn', { hasText: 'Original' }).click()
+    await selectTile(trenches)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+
     // From another deck, remove every selected card: Trenches' removal is
     // appended to the hosted deck's remembered session.
     await page.evaluate(() => {
       window.location.hash = '#/deck/other-deck'
     })
-    // By its title: both decks hold Mana Vault and the navbar keeps the
-    // selection, so neither says the other deck is on screen. Until it is
-    // (the route changes after the page's fade-out), the hosted deck's editor
-    // is still the open one and would take the removal itself.
+    // By its title: both decks hold Mana Vault, so no card says the other deck
+    // is on screen. Until it is (the route changes after the page's fade-out),
+    // the hosted deck's editor is still the open one and would take the removal itself.
     await expect(page.locator('h1.page-title')).toHaveText('Other Deck')
-    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
     await page.locator('.selection-menu-btn--navbar').click()
     await page.locator('.selection-menu-item', { hasText: 'Remove all selected' }).click()
     await page.locator('.confirm-dialog-actions .btn-danger').click()
     // The removal was appended: nothing is selected any more.
     await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
 
+    // The list is unchanged, so the session resumes verbatim; its appended
+    // removal names `&2`, which Mana Vault holds in it: refused, and said.
     await page.evaluate(() => {
       window.location.hash = '#/deck/hosted-deck'
     })
-    // The appended removal names `&2`, which Mana Vault holds now: refused, and said.
     await expect(page.locator('h1.page-title')).toHaveText('Hosted Deck')
     await expect(page.locator('.card-item', { hasText: MANA_VAULT.name })).toHaveCount(1)
     await expect(page.locator('.changes-badge')).toHaveText('2')
