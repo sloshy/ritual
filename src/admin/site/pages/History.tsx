@@ -195,11 +195,14 @@ export function History(): JSX.Element {
               onChange={onSelectChange}
             >
               <option value="">{t('admin.select.chooseList')}</option>
-              <For each={listsByType()}>
+              {/* The index is read once per visit, so these rows do not change
+                  today; keyed as the move page's picker is, so a re-read would
+                  keep the options under the bound value. */}
+              <For each={listsByType()} keyed={(group) => group.type}>
                 {(group) => (
-                  <optgroup label={tKey(group.labelKey)}>
-                    <For each={group.lists}>
-                      {(list) => <option value={listIdentityKey(list)}>{list.name}</option>}
+                  <optgroup label={tKey(group().labelKey)}>
+                    <For each={group().lists} keyed={(list) => listIdentityKey(list)}>
+                      {(list) => <option value={listIdentityKey(list())}>{list().name}</option>}
                     </For>
                   </optgroup>
                 )}

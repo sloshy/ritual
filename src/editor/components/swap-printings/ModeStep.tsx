@@ -125,9 +125,14 @@ export type ModeStepProps = {
 /** Step 3: how replacements are chosen, and where the displaced copies go. */
 export const ModeStep: Component<ModeStepProps> = (props) => {
   const t = useT()
+  // The list the override select shows: the chosen one, and while another
+  // policy is in force (the select is disabled) the first target, which is the
+  // one choosing "override" starts on.
   const overrideKey = (): ListRefKey | '' => {
     const policy = props.displaced()
-    return policy.kind === 'override' ? listRefKey(policy.to) : ''
+    if (policy.kind === 'override') return listRefKey(policy.to)
+    const first = props.displacedTargets()[0]
+    return first ? listRefKey(first) : ''
   }
   const selectOverride = (key: string): void => {
     const to = props.displacedTargets().find((ref) => listRefKey(ref) === key)
@@ -208,17 +213,16 @@ export const ModeStep: Component<ModeStepProps> = (props) => {
                 class="swap-wizard-select"
                 aria-label={t('ui.swap.displaced.override')}
                 disabled={props.displaced().kind !== 'override'}
+                value={overrideKey()}
                 onChange={(e) => selectOverride(e.currentTarget.value)}
               >
-                {/* `selected` per option (not `value` on the select): a rebuilt
-                    option list resets the select, and the key binding alone
-                    would not re-run to put it back. */}
-                <For each={props.displacedTargets()}>
-                  {(ref) => (
-                    <option value={listRefKey(ref)} selected={listRefKey(ref) === overrideKey()}>
-                      {ref.name}
-                    </option>
-                  )}
+                {/* The select's `value` owns the selection; no option marks
+                    itself. The targets are rebuilt objects, so the rows are
+                    keyed by the list key they send: an option keeps its element
+                    across a rebuild, and a value whose option is not there yet
+                    is applied when it is inserted. */}
+                <For each={props.displacedTargets()} keyed={(ref) => listRefKey(ref)}>
+                  {(ref) => <option value={listRefKey(ref())}>{ref().name}</option>}
                 </For>
               </select>
             </span>

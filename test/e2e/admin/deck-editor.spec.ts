@@ -5,13 +5,18 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { hash, openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
-import { makeBuylistQuotesResponse } from '../../fixtures/cards'
-import type { BuylistQuoteRequest, BuylistQuotesResponse } from '../../../src/buylist'
+import { makeBuylistQuote, makeBuylistQuotesResponse } from '../../fixtures/cards'
+import {
+  quoteKey,
+  type BuylistQuoteRequest,
+  type BuylistQuotesResponse,
+} from '../../../src/buylist'
 import type { BuylistQuoteBody } from '../../../src/api/buylist'
 import {
   captureDeckSaves,
   captureListSaves,
   mockBuylistApi,
+  mockCardLookups,
   mockCollectionsApi,
   mockDeckEditorLoad,
   mockConfigApi,
@@ -21,7 +26,9 @@ import {
 import { disableSearchDebounce } from '../helpers/search-modal'
 import { languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
 import { holdRoute, type HeldRoute } from '../helpers/hold'
+import { afterFrames } from '../helpers/frames'
 import { failFirst } from '../helpers/fail-first'
+import { attributionRequested, diagnosticsMode } from '../helpers/solid-diagnostics'
 import { openSelectionMenu, selectTile } from '../helpers/list-ui'
 import { apiMessage } from '../../../src/api/result'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
@@ -197,11 +204,7 @@ test.describe('Deck Editor Page', () => {
         success: true,
         names: ['Lightning Bolt', 'Lightning Helix'],
       })
-      await fulfillJson(page, '**/api/card-printings*', {
-        success: true,
-        printings: [MOCK_BOLT_CARD],
-        complete: true,
-      })
+      await mockCardLookups(page, [MOCK_BOLT_CARD])
       await openMockedDeck(page, {
         slug: 'test-modal-deck',
         name: 'Test Modal Deck',
@@ -551,11 +554,7 @@ test.describe('Deck Editor Page', () => {
 
     test.beforeEach(async ({ page }) => {
       await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
-      await fulfillJson(page, '**/api/card-printings*', {
-        success: true,
-        printings: [BOLT_LEA],
-        complete: true,
-      })
+      await mockCardLookups(page, [BOLT_LEA])
       await openMockedDeck(page, {
         slug: 'merge-deck',
         name: 'Merge Deck',
@@ -624,41 +623,61 @@ test.describe('Deck Editor Page', () => {
     })
 
     test('in sell mode, an added printing is quoted', async ({ page }) => {
-      await fulfillJson(page, '**/api/card-printings*', {
-        success: true,
-        printings: [BOLT_LEA, BOLT_M10],
-        complete: true,
-      })
+      // The picker and the price lookup the add starts offer the same printings,
+      // as they do from the server's one cache.
+      await mockCardLookups(page, [BOLT_LEA, BOLT_M10])
       await mockBuylistApi(page)
+      // Every printing asked about has an offer; the M10 printing's is its own figure.
       const asked: BuylistQuoteRequest[] = []
       await fulfillJson(
         page,
         '**/api/buylist/quotes',
         (route): BuylistQuotesResponse => {
-          asked.push(...(route.request().postDataJSON() as BuylistQuoteBody).printings)
-          return makeBuylistQuotesResponse({})
+          const { printings } = route.request().postDataJSON() as BuylistQuoteBody
+          asked.push(...printings)
+          return makeBuylistQuotesResponse(
+            Object.fromEntries(
+              printings.map((printing) => [
+                quoteKey(printing.set, printing.collectorNumber, printing.finish),
+                makeBuylistQuote({
+                  finish: printing.finish,
+                  priceBuy: printing.set === 'm10' ? 7 : 4,
+                }),
+              ]),
+            ),
+          )
         },
         { method: 'POST' },
       )
       const toggle = page.locator('.toolbar-sell-toggle')
+      const offers = page.locator('.card-label-buylist')
       await toggle.click()
       await expect(page.locator('#buylist-buyer')).toHaveCount(1)
-      await expect.poll(() => asked.length).toBeGreaterThan(0)
+      await expect(offers).toHaveText(['Buy $4.00', 'Buy $4.00'])
       await expect(toggle).toHaveAttribute('aria-busy', 'false')
 
       // A printing no line held: the card set changed, so it is asked about.
       // The edit shows at once; the toggle is busy while its quote is out.
       const held = await holdRoute(page, '**/api/buylist/quotes', { method: 'POST' })
       await searchBolt(page)
+      const priced = page.waitForResponse('**/api/card-price*')
       await page.locator('.printing-select-card', { hasText: 'M10 #146' }).click()
       await expect(page.locator('.changes-badge')).toHaveText('1')
-      await expect(boltTile(page)).toBeVisible()
+      await expect(page.locator('.card-item')).toHaveCount(3)
+      // The price lookup lands while the quote is held, and the page applies it
+      // within a frame: the line still shows the printing that was picked, so
+      // its quote is still out.
+      await (await priced).finished()
+      await afterFrames(page, 2)
       await expect(toggle).toHaveAttribute('aria-busy', 'true')
+      await expect(offers).toHaveCount(2)
       held.release()
-      await expect
-        .poll(() => asked.some((p) => p.set === 'm10' && p.collectorNumber === '146'))
-        .toBe(true)
+      await expect(offers.filter({ hasText: 'Buy $7.00' })).toHaveCount(1)
+      await expect(offers).toHaveCount(3)
       await expect(toggle).toHaveAttribute('aria-busy', 'false')
+      expect(asked.filter((printing) => printing.set === 'm10')).toMatchObject([
+        { set: 'm10', collectorNumber: '146' },
+      ])
     })
 
     test('undoing a merged copy keeps the line’s id out of the pool', async ({ page }) => {
@@ -684,6 +703,83 @@ test.describe('Deck Editor Page', () => {
       await page.locator('.btn-save').click()
       await expect.poll(() => saved()?.length).toBe(1)
       expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 3 })
+    })
+  })
+
+  test.describe('add card — a price lookup that names another cheapest printing', () => {
+    // A slot that takes another printing of the same card is assigned, not
+    // merged (see `putCard`), and Solid's leaf count reads two printings of one
+    // card as a mostly identical copy.
+    test.use({ allowDiagnostics: ['IMMUTABLE_UPDATE_IN_STORE'] })
+
+    /** What every printing of the card shares, as real printings of one card do. */
+    const ORACLE = {
+      oracle_id: 'moved-bolt-oracle',
+      name: 'Lightning Bolt',
+      cmc: 1,
+      mana_cost: '{R}',
+      type_line: 'Instant',
+      oracle_text: 'Lightning Bolt deals 3 damage to any target.',
+      layout: 'normal',
+      lang: 'en',
+    }
+    const HELD = makeMockScryfallCard({
+      ...ORACLE,
+      id: 'moved-bolt-lea',
+      set: 'lea',
+      set_name: 'Limited Edition Alpha',
+      collector_number: '161',
+      prices: { usd: '2.00' },
+    })
+    const CHEAPER = makeMockScryfallCard({
+      ...ORACLE,
+      id: 'moved-bolt-m10',
+      set: 'm10',
+      set_name: 'Magic 2010',
+      collector_number: '146',
+      prices: { usd: '0.50' },
+    })
+
+    test('the line keeps its representative and price once the lookup lands', async ({
+      page,
+      solidDiagnostics,
+    }) => {
+      await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
+      // Prices moved since the load: the lookup names M10 cheapest, the load LEA.
+      await mockCardLookups(page, [HELD, CHEAPER], { cheapest: CHEAPER })
+      await openMockedDeck(page, {
+        slug: 'moved-deck',
+        name: 'Moved Deck',
+        cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }],
+        printings: { 'Lightning Bolt': [HELD, CHEAPER] },
+        extra: { lowestPriceCards: { 'Lightning Bolt': HELD } },
+      })
+      const tile = page.locator('.card-item').filter({ hasText: 'Lightning Bolt' })
+      await expect(tile).toContainText('2.00')
+
+      // A name-only copy folds onto the line and starts the price lookup.
+      await page.keyboard.press('Control+Enter')
+      const searchInput = page.locator('.search-modal input[type="text"]')
+      await searchInput.fill('Lightning Bolt')
+      await expect(page.locator('.search-result-item', { hasText: 'Lightning Bolt' })).toBeVisible()
+      await page.keyboard.press('Enter')
+      const priced = page.waitForResponse('**/api/card-price*')
+      await page.getByRole('button', { name: 'No specific printing' }).click()
+      await (await priced).finished()
+      await afterFrames(page, 2)
+
+      await expect(tile).toHaveCount(1)
+      await expect(tile.locator('.qty-badge')).toHaveText('2x')
+      await expect(tile).toContainText('2.00')
+      await expect(tile).not.toContainText('0.50')
+      // The lookup's cheapest printing was assigned over the slot the load
+      // filled: the dev check that reads it as a copy says so. The code is the
+      // attribution engine's, so it is heard only while that engine runs.
+      if (diagnosticsMode() === 'report' || attributionRequested()) {
+        await expect
+          .poll(() => solidDiagnostics.findings().map((finding) => finding.code))
+          .toContain('IMMUTABLE_UPDATE_IN_STORE')
+      }
     })
   })
 
@@ -751,11 +847,7 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
   test('does not free the other line’s id', async ({ page }) => {
     await disableSearchDebounce(page)
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Opt'] })
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [OPT],
-      complete: true,
-    })
+    await mockCardLookups(page, [OPT])
     const line = { name: 'Shock', set: 'm21', collectorNumber: '159' }
     await openMockedDeck(page, {
       slug: 'two-lines',

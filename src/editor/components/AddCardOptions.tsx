@@ -144,18 +144,15 @@ export const AddCardOptions: Component<AddCardOptionsProps> = (props) => {
                 props.setLabels(picked ? picked.labels : 'default')
               }}
             >
-              <For each={choices()}>
+              {/* The select's `value` owns the selection; no option marks
+                  itself. A change of the list default rebuilds the rows (the
+                  empty row comes and goes), so they are keyed by the value they
+                  send: an option keeps its element across the rebuild, and a
+                  value whose option is not there yet is applied when it is
+                  inserted. */}
+              <For each={choices()} keyed={(choice) => labelChoiceKey(choice.labels)}>
                 {(choice) => (
-                  // `selected` as well as the select's own `value`: a fresh
-                  // option list is rendered before the value is applied, so
-                  // without it the first row would show while the state says
-                  // otherwise.
-                  <option
-                    value={labelChoiceKey(choice.labels)}
-                    selected={labelChoiceKey(choice.labels) === selected()}
-                  >
-                    {t(choice.label)}
-                  </option>
+                  <option value={labelChoiceKey(choice().labels)}>{t(choice().label)}</option>
                 )}
               </For>
             </select>

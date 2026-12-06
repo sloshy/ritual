@@ -17,6 +17,18 @@ import { buildPrintingKeys, type PutCard } from './card-data-utils'
  * roots but share its nested objects, so a later arrival for one also shows
  * its prices under the other: the same card's fresher prices.
  *
+ * A different card is assigned, never merged leaf by leaf: a slot's root and
+ * its nested objects may be shared with other slots, which a merge of another
+ * card would rewrite too. That assignment is routine: an ordinary add runs it
+ * when the placeholder a just-added card was seeded with (the picked printing,
+ * filed into every empty by-name lowest-price slot by `useDeckCardData.addCard`)
+ * gives way to the cheapest printing the price lookup names (`setPrices`), as
+ * it does when a cheapest printing changed because prices moved. When the two
+ * are printings of one card, Solid's dev check `IMMUTABLE_UPDATE_IN_STORE` can
+ * print for the assignment, since real printings of one card share most of
+ * their fields; the admin deck editor's e2e spec pins that case ("a price
+ * lookup that names another cheapest printing").
+ *
  * In the browser build the slot is a store proxy and the merge writes the
  * store, leaving `card` and the object the slot was loaded from untouched.
  * Solid's server build (what `bun test` runs) has no proxies: its merge copies

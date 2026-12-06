@@ -11,6 +11,7 @@ import {
   type TwoCollections,
 } from '../helpers/admin-dialogs'
 import { failFirst } from '../helpers/fail-first'
+import { mockCardLookups } from '../helpers/mock-admin'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute, type HeldRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
@@ -491,7 +492,7 @@ test.describe('Deck Editor — a new default label lands the pending adds under 
       contentHash: 'hash-2',
     })
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Sol Ring'] })
-    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [RING] })
+    await mockCardLookups(page, [RING])
 
     await openListEditor(page, 'deck')
     await selectList(page, 'deck', 'proxy-deck')

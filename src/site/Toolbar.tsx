@@ -319,8 +319,10 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
                   value={sell().buyer}
                   onChange={(e) => sell().onBuyerChange(parseBuyerId(e.currentTarget.value))}
                 >
-                  <For each={buyerOptions()}>
-                    {(buyer) => <option value={buyer.id}>{buyer.name}</option>}
+                  {/* A language switch rebuilds the rows, so they are keyed by
+                      the buyer they send and keep their elements. */}
+                  <For each={buyerOptions()} keyed={(buyer) => buyer.id}>
+                    {(buyer) => <option value={buyer().id}>{buyer().name}</option>}
                   </For>
                 </select>
               </div>

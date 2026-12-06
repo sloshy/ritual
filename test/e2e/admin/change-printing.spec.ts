@@ -6,6 +6,7 @@ import { openDeckWithCards } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 import { failFirst } from '../helpers/fail-first'
+import { mockCardLookups } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { selectCard } from '../helpers/list-ui'
 import { disableSearchDebounce } from '../helpers/search-modal'
@@ -120,10 +121,7 @@ test.describe('Deck Editor — change printing', () => {
       frontMatter: {},
     })
 
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [LEA_BOLT, M10_BOLT, XM2_BOLT],
-    })
+    await mockCardLookups(page, [LEA_BOLT, M10_BOLT, XM2_BOLT])
 
     await openDeckWithCards(page, 'test-change-printing')
   })
@@ -347,11 +345,7 @@ test.describe('Deck Editor — bulk change printing', () => {
       frontMatter: {},
     })
 
-    await fulfillJson(page, '**/api/card-printings*', (route) => ({
-      success: true,
-      printings:
-        BULK_PRINTINGS[new URL(route.request().url()).searchParams.get('name') ?? ''] ?? [],
-    }))
+    await mockCardLookups(page, (name) => BULK_PRINTINGS[name] ?? [])
 
     await openDeckWithCards(page, 'test-bulk-printing')
   })
@@ -492,10 +486,7 @@ test.describe('Deck Editor — bulk change printing of one card twice', () => {
       symbolMap: {},
       frontMatter: {},
     })
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: TWIN_PRINTINGS,
-    })
+    await mockCardLookups(page, TWIN_PRINTINGS)
 
     await openDeckWithCards(page, 'test-twin-printing')
   })
@@ -611,11 +602,7 @@ test.describe('Deck Editor — bulk change printing with a narrowing set default
       symbolMap: {},
       frontMatter: {},
     })
-    await fulfillJson(page, '**/api/card-printings*', (route) => ({
-      success: true,
-      printings:
-        NARROWED_PRINTINGS[new URL(route.request().url()).searchParams.get('name') ?? ''] ?? [],
-    }))
+    await mockCardLookups(page, (name) => NARROWED_PRINTINGS[name] ?? [])
 
     await openDeckWithCards(page, 'test-narrowed-printing')
   })
@@ -687,10 +674,7 @@ test.describe('Deck Editor — a line with no printing pinned', () => {
       frontMatter: {},
     })
 
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [LEA_BOLT, M10_BOLT, XM2_BOLT],
-    })
+    await mockCardLookups(page, [LEA_BOLT, M10_BOLT, XM2_BOLT])
 
     await openDeckWithCards(page, 'test-unpinned-printing')
   })
@@ -751,10 +735,7 @@ test.describe('Deck Editor — change printing on a name-only entry', () => {
       frontMatter: {},
     })
 
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [LEA_BOLT, M10_BOLT, XM2_BOLT],
-    })
+    await mockCardLookups(page, [LEA_BOLT, M10_BOLT, XM2_BOLT])
 
     await openDeckWithCards(page, 'test-name-only-printing')
   })

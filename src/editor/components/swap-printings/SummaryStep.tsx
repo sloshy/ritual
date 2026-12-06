@@ -47,17 +47,17 @@ export const SummaryStep: Component<SummaryStepProps> = (props) => {
           <select
             id="swap-wizard-fallback"
             class="swap-wizard-select"
+            value={fallbackKey()}
             onChange={(e) => selectFallback(e.currentTarget.value)}
           >
-            <option value="" selected={fallbackKey() === ''}>
-              {t('ui.swap.displaced.choose')}
-            </option>
-            <For each={props.displacedTargets()}>
-              {(ref) => (
-                <option value={listRefKey(ref)} selected={listRefKey(ref) === fallbackKey()}>
-                  {ref.name}
-                </option>
-              )}
+            {/* The select's `value` owns the selection; no option marks itself.
+                The targets are rebuilt objects, so the rows are keyed by the
+                list key they send: an option keeps its element across a
+                rebuild, and a value whose option is not there yet is applied
+                when it is inserted. */}
+            <option value="">{t('ui.swap.displaced.choose')}</option>
+            <For each={props.displacedTargets()} keyed={(ref) => listRefKey(ref)}>
+              {(ref) => <option value={listRefKey(ref())}>{ref().name}</option>}
             </For>
           </select>
           <Show when={!props.fallback()}>

@@ -3,6 +3,7 @@ import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
+import { mockCardLookups } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -85,19 +86,7 @@ test.describe('Admin Editor — Add Card Defaults', () => {
 
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
 
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [FOIL_BOLT, FOIL_BOLT_FDN],
-    })
-
-    await fulfillJson(page, '**/api/card-price*', {
-      success: true,
-      printings: [FOIL_BOLT],
-      representative: FOIL_BOLT,
-      lowestPriceCard: FOIL_BOLT,
-      lowestPriceCardEur: FOIL_BOLT,
-      lowestPriceCardTix: null,
-    })
+    await mockCardLookups(page, [FOIL_BOLT, FOIL_BOLT_FDN])
 
     await openListEditor(page, 'deck')
 

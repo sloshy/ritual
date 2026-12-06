@@ -4,7 +4,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
-import { captureListSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
+import { captureListSaves, mockCardLookups, mockDeckEditorLoad } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -119,10 +119,7 @@ test.describe('Deck Editor — set as foil', () => {
       frontMatter: {},
     })
 
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [COUNTERSPELL, COUNTERSPELL_3ED],
-    })
+    await mockCardLookups(page, [COUNTERSPELL, COUNTERSPELL_3ED])
 
     await openListEditor(page, 'deck')
 

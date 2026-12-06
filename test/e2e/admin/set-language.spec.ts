@@ -6,7 +6,13 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openAdminPage, openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
-import { mockConfigApi, mockStatusApi, mockTotpApi, serveConfigApi } from '../helpers/mock-admin'
+import {
+  mockCardLookups,
+  mockConfigApi,
+  mockStatusApi,
+  mockTotpApi,
+  serveConfigApi,
+} from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -159,7 +165,7 @@ test.describe('Collection Editor — card languages', () => {
     page,
   }) => {
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
-    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [BOLT_JA] })
+    await mockCardLookups(page, [BOLT_JA])
 
     // Two CardSearchModals are mounted (add + change-printing); scope to the
     // open dialog rather than the panel class, which matches both.
@@ -201,10 +207,7 @@ test.describe('Collection Editor — card languages', () => {
  */
 async function addBilingualBolt(page: Page): Promise<Locator> {
   await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
-  await fulfillJson(page, '**/api/card-printings*', {
-    success: true,
-    printings: [BOLT_EN, BOLT_JA],
-  })
+  await mockCardLookups(page, [BOLT_EN, BOLT_JA])
 
   await page.locator('.btn-add').click()
   const modal = page.locator('dialog[open] .search-modal')

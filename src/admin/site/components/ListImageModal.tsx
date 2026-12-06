@@ -217,16 +217,8 @@ export const ListImageModal: Component<ListImageModalProps> = (props) => {
               }
             >
               <option value="" />
-              <For each={props.cards}>
-                {(card) => (
-                  // `selected` is load-bearing: rebuilding the option list (a
-                  // fresh load) resets the element to its first option, and the
-                  // `value` binding above does not re-run when the id it holds
-                  // did not change.
-                  <option value={String(card.cardId)} selected={card.cardId === cardId()}>
-                    {card.label}
-                  </option>
-                )}
+              <For each={props.cards} keyed={(card) => card.cardId}>
+                {(card) => <option value={String(card().cardId)}>{card().label}</option>}
               </For>
             </select>
           </div>

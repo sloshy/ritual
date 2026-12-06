@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page } from '@playwright/test'
 import type { ListImageRef } from '../../../src/list/list-image'
+import type { WantedFullLoadResult } from '../../../src/admin/api/load-results'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList, selectListFromPage } from '../helpers/editor-nav'
@@ -79,10 +80,39 @@ async function openImageModal(page: Page): Promise<Locator> {
   return modal
 }
 
+/** A wanted list's load body holding `card` once, as `&1`, at `contentHash`. */
+function wantedLoadBody(
+  slug: string,
+  contentHash: string,
+  card: ScryfallCard,
+): WantedFullLoadResult {
+  return {
+    success: true,
+    view: 'full',
+    slug,
+    contentHash,
+    totalCount: 1,
+    warnings: [],
+    sectionOrder: ['Main'],
+    entries: [
+      {
+        name: card.name,
+        set: card.set,
+        collectorNumber: card.collector_number,
+        cardId: 1,
+        section: 'Main',
+      },
+    ],
+    cards: { [`${card.set}:${card.collector_number}`]: card, [card.name]: card },
+    printings: { [card.name]: [card] },
+    symbolMap: {},
+  }
+}
+
 /**
  * Mock a flat list's index and load routes and open its editor on `slug`. The
- * two flat types differ only in their route names and the plural the index uses,
- * so one helper serves both — and a third would cost three lines.
+ * two flat types differ in their route names, the key their index uses and the
+ * load body their route sends, so one helper serves both.
  */
 async function openFlatListEditor(
   page: Page,
@@ -96,7 +126,13 @@ async function openFlatListEditor(
   const index = type === 'collection' ? 'collections' : 'wanted'
   const listsKey = type === 'collection' ? 'collections' : 'wantedLists'
   await fulfillJson(page, `**/api/${index}`, { [listsKey]: [{ slug, name }] }, { method: 'GET' })
-  await fulfillJson(page, `**/api/${type}/${slug}`, collectionLoadBody(slug, 'hash-1', RING))
+  await fulfillJson(
+    page,
+    `**/api/${type}/${slug}`,
+    type === 'collection'
+      ? collectionLoadBody(slug, 'hash-1', RING)
+      : wantedLoadBody(slug, 'hash-1', RING),
+  )
 
   await openListEditor(page, type)
   await selectList(page, type, slug)

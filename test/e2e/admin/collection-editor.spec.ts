@@ -11,6 +11,7 @@ import { describeUnmatchedChanges } from '../../../src/changes/apply-batch'
 import { createAddChange, type ChangeInput } from '../../../src/changes/change-event'
 import { applyChangeToCollection } from '../../../src/changes/collection-changes'
 import type { CollectionCardEntry } from '../../../src/list/site-data'
+import type { ScryfallCard } from '../../../src/scryfall/types'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { holdRoute } from '../helpers/hold'
@@ -20,6 +21,7 @@ import {
   collectionBody,
   collectionLine,
   collectionLoadEntry,
+  mockCardLookups,
   type CapturedSave,
   type CollectionLine,
 } from '../helpers/mock-admin'
@@ -420,10 +422,7 @@ test.describe('Collection Editor — add card from search', () => {
     })
 
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Static Orb'] })
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [MOCK_STATIC_ORB],
-    })
+    await mockCardLookups(page, [MOCK_STATIC_ORB])
 
     await openListEditor(page, 'collection')
     await page.waitForFunction(
@@ -660,10 +659,11 @@ test.describe('Collection Editor — the screen holds what the save writes', () 
         ),
       }
     })
-    await fulfillJson(page, '**/api/card-printings*', (route: Route) => {
-      const name = new URL(route.request().url()).searchParams.get('name')
-      return { success: true, printings: [name === 'Sol Ring' ? MOCK_SOL_RING : MOCK_BOLT] }
-    })
+    const lookups: Record<string, readonly ScryfallCard[]> = {
+      'Sol Ring': [MOCK_SOL_RING],
+      'Lightning Bolt': [MOCK_BOLT],
+    }
+    await mockCardLookups(page, (name) => lookups[name] ?? [])
 
     await openListEditor(page, 'collection')
     await selectList(page, 'collection', 'binder')

@@ -4,7 +4,13 @@ import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { selectCard } from '../helpers/list-ui'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { BINDER_CARD_KEY, MOVE_LISTS, mockMoveCardsApi, moveDeckLoad } from '../helpers/mock-admin'
+import {
+  BINDER_CARD_KEY,
+  MOVE_LISTS,
+  mockCardLookups,
+  mockMoveCardsApi,
+  moveDeckLoad,
+} from '../helpers/mock-admin'
 import { recordMainStates } from '../helpers/main-states'
 import { holdRoute } from '../helpers/hold'
 import { failFirst } from '../helpers/fail-first'
@@ -602,11 +608,7 @@ test.describe('Move Cards page', () => {
     const bolt = withImage(
       makeMockScryfallCard({ name: 'Lightning Bolt', set: 'lea', collector_number: '161' }),
     )
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [bolt],
-      complete: true,
-    })
+    await mockCardLookups(page, [bolt])
     await failFirst(page, '**/api/move/commit', {
       method: 'POST',
       body: { success: false, error: 'internal', code: 'internal', message: 'git push failed' },

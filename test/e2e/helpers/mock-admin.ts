@@ -76,6 +76,9 @@ import { LIST_TYPES, type ListType } from '../../../src/list/list-type'
 import { DEFAULT_SEARCH_DEBOUNCE_MS } from '../../../src/config/search-debounce'
 import { fulfillJson, fulfillJsonRoute } from './fulfill'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import type { CardPriceFailure, CardPriceSuccess } from '../../../src/api/card-price'
+import type { CardPrintingsSuccess } from '../../../src/api/card-printings'
+import { scryfallCardLanguage, sortLanguages } from '../../../src/card/card-language'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
 import { MOCK_COLLECTION_DETAIL, makeMockScryfallCard } from './mock-cards'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
@@ -240,6 +243,115 @@ export async function mockDeckEditorLoad(page: Page, deck: MockEditorDeck): Prom
     ...deck.extra,
   }
   await fulfillJson(page, `**/api/deck/${slug}`, body)
+}
+
+/**
+ * The printings {@link mockCardLookups} answers with: one list for every name,
+ * or a list per name (the request's `name` parameter).
+ */
+export type MockCardPrintings =
+  readonly ScryfallCard[] | ((name: string) => readonly ScryfallCard[])
+
+/** Options of {@link mockCardLookups}. */
+export type MockCardLookupsOptions = {
+  /**
+   * The printing the price lookup names cheapest in every currency, when it is
+   * not the first: prices that moved since the list's load. One of the
+   * printings answered.
+   */
+  cheapest?: ScryfallCard
+}
+
+/**
+ * Answer both card lookups the admin makes from the same `printings`:
+ * `GET /api/card-printings`, the printing picker's list, and
+ * `GET /api/card-price`, the lookup an editor makes for a card it just added
+ * (the first printing is the card's representative, and its cheapest in every
+ * currency unless `options.cheapest` names another; a name with no printings
+ * is refused as the server refuses it).
+ *
+ * The server answers both routes from one cache entry, and the deck editor
+ * replaces the name's printing list with the price lookup's answer. Mocking
+ * only the picker leaves that lookup to the suite's server, whose cache has
+ * never heard of a made-up printing: its answer takes that printing away from
+ * a line that was just pinned to it, and the line shows (and is quoted as) the
+ * name's representative instead. A name the synthetic cache lacks sends the
+ * server to Scryfall. A test that needs one route to answer differently (a
+ * hold, a failure, a counter) registers its own handler for it after this one.
+ *
+ * The server answers a list's load and these lookups from one cache, so a mock
+ * world agrees on which printing is cheapest: put first the printing the
+ * list's load names cheapest for the card, unless the test is about prices
+ * that moved since the load (`options.cheapest`).
+ */
+export async function mockCardLookups(
+  page: Page,
+  printings: MockCardPrintings,
+  options: MockCardLookupsOptions = {},
+): Promise<void> {
+  const { cheapest } = options
+  /** Refuse a `cheapest` that is not one of the printings answered: no server could name it. */
+  const checkCheapest = (found: readonly ScryfallCard[]): void => {
+    if (cheapest === undefined || found.length === 0) return
+    if (found.some((printing) => printing.id === cheapest.id)) return
+    throw new Error(
+      `mockCardLookups: cheapest ${cheapest.id} is not among the printings answered (${found.map((printing) => printing.id).join(', ')})`,
+    )
+  }
+  if (typeof printings !== 'function') checkCheapest(printings)
+  const printingsFor = (route: Route): readonly ScryfallCard[] => {
+    if (typeof printings !== 'function') return printings
+    const found = printings(new URL(route.request().url()).searchParams.get('name') ?? '')
+    checkCheapest(found)
+    return found
+  }
+  await fulfillJson(
+    page,
+    '**/api/card-printings*',
+    (route): CardPrintingsSuccess => {
+      const found = printingsFor(route)
+      return {
+        success: true,
+        printings: [...found],
+        languages: sortLanguages(new Set(found.map(scryfallCardLanguage))),
+        // As the route answers: no printings is not a complete list.
+        complete: found.length > 0,
+      }
+    },
+    { method: 'GET' },
+  )
+  await page.route('**/api/card-price*', async (route: Route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback()
+      return
+    }
+    const found = printingsFor(route)
+    const [first] = found
+    if (first === undefined) {
+      const name = new URL(route.request().url()).searchParams.get('name') ?? ''
+      const refusal: CardPriceFailure = {
+        success: false,
+        printings: [],
+        representative: null,
+        lowestPriceCard: null,
+        lowestPriceCardEur: null,
+        lowestPriceCardTix: null,
+        ...apiMessage('admin.api.card.noPrintings', { name }),
+      }
+      await fulfillJsonRoute(route, refusal, 404)
+      return
+    }
+    const lowest = cheapest ?? first
+    const body: CardPriceSuccess = {
+      success: true,
+      printings: [...found],
+      representative: first,
+      lowestPriceCard: lowest,
+      lowestPriceCardEur: lowest,
+      lowestPriceCardTix: lowest,
+    }
+    await fulfillJsonRoute(route, body)
+  })
 }
 
 /**
@@ -1685,14 +1797,11 @@ export async function mockMoveCardsApi(
   }
   await fulfillJson(page, '**/api/wanted/move-wishlist', wishlist)
 
-  await fulfillJson(page, '**/api/card-printings*', (route: Route) => ({
-    success: true,
-    printings:
-      new URL(route.request().url()).searchParams.get('name') === 'Giant Growth'
-        ? MOVE_GROWTH_PRINTINGS
-        : [MOVE_BOLT_CARD],
-    complete: true,
-  }))
+  const lookups: Record<string, readonly ScryfallCard[]> = {
+    'Giant Growth': MOVE_GROWTH_PRINTINGS,
+    'Lightning Bolt': [MOVE_BOLT_CARD],
+  }
+  await mockCardLookups(page, (name) => lookups[name] ?? [])
 }
 
 // ===== Change history mock data =====

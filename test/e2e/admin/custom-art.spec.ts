@@ -14,6 +14,7 @@ import {
   captureDeckSaves,
   collectionBody,
   collectionLine,
+  mockCardLookups,
   mockDeckEditorLoad,
   type CollectionBodyExtra,
 } from '../helpers/mock-admin'
@@ -172,7 +173,7 @@ async function recordArtRoute(
 /** The autocomplete + printings routes every add-card walk below needs. */
 async function mockAddCardSearch(page: Page): Promise<void> {
   await fulfillJson(page, '**/api/autocomplete*', { success: true, names: [BOLT.name] })
-  await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [BOLT] })
+  await mockCardLookups(page, [BOLT])
 }
 
 /**
@@ -542,7 +543,7 @@ test.describe('Deck Editor — undoing art an add put on an existing line', () =
       await fulfillJsonRoute(route, { success: true, slug: 'art-deck', ...body })
     })
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: [RING.name] })
-    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [RING] })
+    await mockCardLookups(page, [RING])
     saved = await captureDeckSaves(page, 'art-deck')
     await mockDeckEditorLoad(page, {
       slug: 'art-deck',

@@ -7,12 +7,14 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
-import { mockConfigApi } from '../helpers/mock-admin'
+import { mockCardLookups, mockConfigApi } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
-// The deck's single existing card. Its printings list is long enough to fill
-// several grid rows so row-wise navigation has somewhere to go.
+// The deck's single existing card, its cheapest printing and the first of its
+// printings (so the price lookup an add starts names it cheapest too). Its
+// printings list is long enough to fill several grid rows so row-wise
+// navigation has somewhere to go.
 const BOLT = makeMockScryfallCard({
   id: 'bolt-lea-161',
   name: 'Lightning Bolt',
@@ -23,17 +25,20 @@ const BOLT = makeMockScryfallCard({
   prices: { usd: '1.00' },
 })
 
-const BOLT_PRINTINGS: ScryfallCard[] = Array.from({ length: 8 }, (_, i) =>
-  makeMockScryfallCard({
-    id: `bolt-printing-${i}`,
-    name: 'Lightning Bolt',
-    type_line: 'Instant',
-    set: 'lea',
-    set_name: 'Limited Edition Alpha',
-    collector_number: String(161 + i),
-    prices: { usd: '1.00' },
-  }),
-)
+const BOLT_PRINTINGS: ScryfallCard[] = [
+  BOLT,
+  ...Array.from({ length: 7 }, (_, i) =>
+    makeMockScryfallCard({
+      id: `bolt-printing-${i + 1}`,
+      name: 'Lightning Bolt',
+      type_line: 'Instant',
+      set: 'lea',
+      set_name: 'Limited Edition Alpha',
+      collector_number: String(162 + i),
+      prices: { usd: '1.00' },
+    }),
+  ),
+]
 
 // A second card whose printing has both finishes, so adding it always stops on
 // the finish/condition step instead of being auto-resolved.
@@ -90,9 +95,10 @@ async function openDeckEditor(
     },
     cards: { 'Lightning Bolt': BOLT },
     printings: { 'Lightning Bolt': BOLT_PRINTINGS },
+    // The cheapest in every currency, as the price lookup an add starts names it.
     lowestPriceCards: { 'Lightning Bolt': BOLT },
-    lowestPriceCardsEur: {},
-    lowestPriceCardsTix: {},
+    lowestPriceCardsEur: { 'Lightning Bolt': BOLT },
+    lowestPriceCardsTix: { 'Lightning Bolt': BOLT },
     symbolMap: {},
     frontMatter: {},
     contentHash: 'keyboard-deck-hash',
@@ -111,13 +117,11 @@ async function openDeckEditor(
     names: ['Lightning Bolt', 'Lightning Helix'],
   })
 
-  await fulfillJson(page, '**/api/card-printings*', (route) => ({
-    success: true,
-    printings:
-      new URL(route.request().url()).searchParams.get('name') === 'Lightning Helix'
-        ? [HELIX]
-        : BOLT_PRINTINGS,
-  }))
+  const lookups: Record<string, readonly ScryfallCard[]> = {
+    'Lightning Bolt': BOLT_PRINTINGS,
+    'Lightning Helix': [HELIX],
+  }
+  await mockCardLookups(page, (name) => lookups[name] ?? [])
 
   await openListEditor(page, 'deck')
   const select = page.locator('#deck-select')
@@ -404,14 +408,7 @@ test.describe('Admin Editor — keyboard navigation', () => {
     // very keystroke) nor a fresh Enter while the printings load may commit
     // anything: the step has no grid yet, so there is no cell to commit, not
     // even "No specific printing".
-    let release: () => void = () => {}
-    const held = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    await page.route('**/api/card-printings*', async (route) => {
-      await held
-      await route.fulfill({ json: { success: true, printings: BOLT_PRINTINGS } })
-    })
+    const printings = await holdRoute(page, '**/api/card-printings*')
     await page.keyboard.press('Control+Enter')
     const searchInput = page.locator('.search-modal input[type="text"]')
     await expect(searchInput).toBeVisible({ timeout: 5_000 })
@@ -427,8 +424,9 @@ test.describe('Admin Editor — keyboard navigation', () => {
     await expect(page.locator('.modal-heading-flex')).toContainText('Select a printing')
     await expect(page.locator('.changes-badge')).toHaveCount(0)
 
-    release()
-    await expect(page.locator('.printing-select-card')).toHaveCount(BOLT_PRINTINGS.length)
+    printings.release()
+    // ArrowDown chose the second result, Lightning Helix, and its one printing.
+    await expect(page.locator('.printing-select-card')).toHaveCount(1)
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     await expect(page.locator('.card-item')).toHaveCount(1)
 

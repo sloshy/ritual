@@ -5,7 +5,7 @@ import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
-import { captureListSaves } from '../helpers/mock-admin'
+import { captureListSaves, mockCardLookups } from '../helpers/mock-admin'
 import type { ChangeInput } from '../../../src/changes/change-event'
 import type { WantedFullLoadResult } from '../../../src/admin/api/load-results'
 
@@ -64,10 +64,7 @@ test.describe('Wanted List Editor — adding a pinned copy of a card already lis
       success: true,
       names: ['Lightning Bolt'],
     })
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [LEA_BOLT, M10_BOLT],
-    })
+    await mockCardLookups(page, [LEA_BOLT, M10_BOLT])
 
     await openListEditor(page, 'wanted')
     await selectList(page, 'wanted', 'test-pinned-add')
@@ -123,7 +120,7 @@ test.describe('Wanted List Editor — an empty list', () => {
       warnings: [],
     })
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Lightning Bolt'] })
-    await fulfillJson(page, '**/api/card-printings*', { success: true, printings: [LEA_BOLT] })
+    await mockCardLookups(page, [LEA_BOLT])
     const saves = await captureListSaves<ChangeInput>(page, 'wanted', 'empty-wants')
 
     await openListEditor(page, 'wanted')

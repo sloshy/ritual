@@ -290,7 +290,7 @@ export function CollectionSync(): JSX.Element {
     // A target configured as "Blue Binder" is already offered by the
     // `blue-binder` row — the server folds case and separators the same way —
     // so matching only the raw slug would list it twice, once as a phantom new
-    // list. `isChosenTarget` below has to ask the same question, or the control
+    // list. `chosenTargetValue` below has to ask the same question, or the control
     // shows one destination while the run uses another.
     const exists = options.some((option) => isTargetOption(option, configured))
     if (configured !== '' && !exists) {
@@ -302,8 +302,14 @@ export function CollectionSync(): JSX.Element {
     return options
   })
 
-  /** Whether an option is the list `name` asks for — the one `selected` marks. */
-  const isChosenTarget = (option: TargetOption): boolean => isTargetOption(option, into())
+  /**
+   * The value of the option that stands for `into()`, which the select binds.
+   * `into()` matches the configured name or a list by slug or heading, so the
+   * option's own value is what the control has to name.
+   */
+  const chosenTargetValue = createMemo(
+    (): string => targetOptions().find((option) => isTargetOption(option, into()))?.value ?? '',
+  )
 
   const actionLabel = createMemo(() => {
     const action: SyncAction = dryRun() ? 'preview' : direction()
@@ -636,18 +642,15 @@ export function CollectionSync(): JSX.Element {
             class="form-input sync-pull-target"
             aria-label={t('admin.collectionSync.intoLabel')}
             disabled={running()}
+            value={chosenTargetValue()}
             onChange={(e) => setChosenInto(e.currentTarget.value)}
           >
-            {/* Selected per option rather than through the <select>'s own value:
-                every status reload rebuilds the option list, which would reset a
-                value binding that only tracks `into()` — leaving the control
-                naming one destination while the next run used another. */}
+            {/* The select's `value` owns the selection; no option marks itself.
+                Every status reload rebuilds the option list, so the rows are
+                keyed by the slug they send: an option keeps its element across
+                the reload, and the bound value is always one of the options. */}
             <For each={targetOptions()} keyed={(option) => option.value}>
-              {(option) => (
-                <option value={option().value} selected={isChosenTarget(option())}>
-                  {option().label}
-                </option>
-              )}
+              {(option) => <option value={option().value}>{option().label}</option>}
             </For>
           </select>
 

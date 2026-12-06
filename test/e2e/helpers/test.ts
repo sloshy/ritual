@@ -27,6 +27,11 @@
  * to the report file instead; `scripts/e2e-diagnostics.ts` aggregates it. A
  * report run also collects the findings the engine reports on Solid's
  * structured channel only (`info` severity), apart from the console ones.
+ *
+ * A second auto fixture guards the `admin` project's card lookups: a
+ * `/api/card-price` or `/api/card-printings` request no page route answers is
+ * aborted before it reaches the suite's server, and fails the test at
+ * teardown (in every mode: it is not a diagnostic).
  */
 import fs from 'node:fs'
 import {
@@ -68,6 +73,38 @@ export type DiagnosticsOptions = {
 type DiagnosticsFixtures = {
   /** What the test's pages reported so far; a self-test asserts through it. */
   solidDiagnostics: FindingCollector
+  /**
+   * The card lookups (`/api/card-price`, `/api/card-printings`,
+   * `/api/card-details`, `/api/card-search`, `/api/autocomplete`) the test's
+   * pages sent that no page route answered, by URL; a self-test asserts
+   * through it. Always empty outside the `admin` project.
+   */
+  unmockedCardLookups: readonly string[]
+}
+
+/** The project whose card lookups must be mocked (see `unmockedCardLookups`). */
+const CARD_LOOKUP_GUARDED_PROJECT = 'admin'
+
+/**
+ * The admin routes that answer from the suite's card cache or a card service,
+ * as a request URL names them: the two card lookups (`card-price`,
+ * `card-printings`), the card details and the Scryfall search (both of which
+ * fall back to, or always ask, Scryfall), and the search box's autocomplete
+ * (the suite's cache).
+ */
+const CARD_LOOKUP_URL =
+  /\/api\/(?:card-price|card-printings|card-details|card-search|autocomplete)(?:\?|$)/
+
+/** The teardown failure of a test whose pages sent card lookups no page route answered. */
+function describeUnmockedLookups(urls: readonly string[]): string {
+  return [
+    "Card lookups reached no mock, so the guard aborted them before they reached the suite's admin server:",
+    ...urls.map((url) => `  ${url}`),
+    'Mock /api/card-price and /api/card-printings with mockCardLookups (test/e2e/helpers/mock-admin.ts),',
+    'which answers both from the same printings as the server does from one cache entry, and the others',
+    'with fulfillJson. Left to the server, a name its synthetic cache lacks goes to Scryfall, and a',
+    'printing a test made up disagrees with its answer.',
+  ].join('\n')
 }
 
 const MODE = diagnosticsMode()
@@ -171,6 +208,26 @@ function recordReport(
 
 export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
   allowDiagnostics: [[], { option: true }],
+
+  // A context route answers only what no page route did (page routes always
+  // win, whatever their order), so a spec's own mock is never overridden.
+  unmockedCardLookups: [
+    async ({ context }, use, testInfo) => {
+      const unmocked: string[] = []
+      if (testInfo.project.name === CARD_LOOKUP_GUARDED_PROJECT) {
+        await context.route(CARD_LOOKUP_URL, async (route) => {
+          unmocked.push(route.request().url())
+          await route.abort('failed')
+        })
+      }
+      await use(unmocked)
+      if (unmocked.length === 0 || testInfo.status === 'skipped') return
+      // Thrown even when the test already failed: the aborted lookup is
+      // usually why, and Playwright lists every error of a test.
+      throw new Error(describeUnmockedLookups(unmocked))
+    },
+    { auto: true },
+  ],
 
   solidDiagnostics: [
     async ({ browser, context, allowDiagnostics }, use, testInfo) => {

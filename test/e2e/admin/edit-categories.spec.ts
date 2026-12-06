@@ -5,7 +5,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { openEditCategories } from '../helpers/list-ui'
-import { mockConfigApi, serveConfigApi } from '../helpers/mock-admin'
+import { mockCardLookups, mockConfigApi, serveConfigApi } from '../helpers/mock-admin'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { disableSearchDebounce } from '../helpers/search-modal'
 
@@ -246,11 +246,7 @@ test.describe('Deck Editor — categories of a removed card', () => {
   }) => {
     const saved = await captureSave(page)
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Sol Ring'] })
-    await fulfillJson(page, '**/api/card-printings*', {
-      success: true,
-      printings: [RING, RING_CMR],
-      complete: true,
-    })
+    await mockCardLookups(page, [RING, RING_CMR])
 
     const dialog = await openEditCategories(page, tile(page, 'Sol Ring'))
     await dialog.locator('#categories-prompt-input').fill('Ramp')
