@@ -258,6 +258,9 @@ export const CardItem: Component<CardItemProps> = (props) => {
   // the tooltip's ternary) and the callers compute it by scanning the trade
   // board — without this every board mutation runs that scan twice per tile.
   const tradeDisabled = createMemo(() => props.addToTradeDisabled)
+  // Memoized: the root class and every view's checkbox read it, and the caller
+  // derives it from the lines the tile stands for, one store key per line.
+  const selectState = createMemo(() => props.selectState)
   // Resets to the front face when this tile shows another printing; a rebuilt
   // card object for the same printing leaves it alone.
   const printingId = createMemo(() => props.card?.id)
@@ -501,7 +504,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
               'card-item',
               {
                 'is-selectable': props.selectable,
-                'is-selected': props.selectState === 'all' || props.selectState === 'partial',
+                'is-selected': selectState() === 'all' || selectState() === 'partial',
                 'select-mode': props.selectable && selection.touchMode(),
               },
             ]}
@@ -513,7 +516,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.selectable}>
                   <SelectCheckbox
                     variant="overlay"
-                    state={props.selectState}
+                    state={selectState()}
                     onToggle={props.onToggleSelect}
                   />
                 </Show>
@@ -621,7 +624,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.selectable}>
                   <SelectCheckbox
                     variant="list"
-                    state={props.selectState}
+                    state={selectState()}
                     onToggle={props.onToggleSelect}
                   />
                 </Show>
@@ -711,7 +714,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
                 <Show when={props.selectable}>
                   <SelectCheckbox
                     variant="overlay"
-                    state={props.selectState}
+                    state={selectState()}
                     onToggle={props.onToggleSelect}
                   />
                 </Show>

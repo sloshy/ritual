@@ -12,7 +12,13 @@ import { resolveCardPreview } from '../card/image-sources'
 import { resolveWantedCardEntry } from './resolve-card'
 import { sourceCard, type SourceCardMaps } from './source-cards'
 import type { CardData } from './card-sorting'
-import { selectionMoveCarry, type SelectedCard } from './useCardSelection'
+import {
+  lineSelectKey,
+  selectionKey,
+  selectionMoveCarry,
+  type SelectableLine,
+  type SelectedCard,
+} from './useCardSelection'
 import type {
   BakedBuylist,
   DeckDetail,
@@ -124,7 +130,10 @@ export interface CombinedCardData extends CardData {
   sourceName: string
   sourceKind: ListType
   sourceSlug: string
-  /** Global selection key (`<kind> <name> <localKey>`), matching the source list's own keys. */
+  /**
+   * The tile's global selection key: `selectionKey` of its list and line, the
+   * key its own list page gives it.
+   */
   selectKey: string
   /** Pre-built selection payload whose `key` equals {@link selectKey}. */
   selectedTile: SelectedCard
@@ -199,12 +208,18 @@ export type ListDetailResult =
 // ----- Card building -----
 
 /**
- * Global selection key for a tile: `<kind> <name> <localKey>`. Mirrors the prefix
- * that {@link useCardSelection} applies on single-list pages, so selecting the same
- * card in the combined view and on its own list refers to one tile, never two.
+ * Global selection key for a tile: its list and its line ({@link lineSelectKey}
+ * at `position`, the line's place in its own list), built as the list pages
+ * build theirs, so selecting the same card in the combined view and on its own
+ * list refers to one line, never two.
  */
-function selectKeyFor(kind: ListType, listName: string, localKey: string | number): string {
-  return `${kind} ${listName} ${localKey}`
+function selectKeyFor(
+  kind: ListType,
+  listName: string,
+  line: SelectableLine,
+  position: number,
+): string {
+  return selectionKey({ kind, name: listName }, lineSelectKey(line, position))
 }
 
 /** An entry's language as a selection field: `undefined` for English (or a bare line). */
@@ -256,7 +271,7 @@ function buildDeckCards(
       const priceless = isPricelessCard(facts)
       const price = priceless ? 0 : card ? sitePriceForEntry(reads, card, entry, currency) : 0
       const localKey = localOrder++
-      const key = selectKeyFor('deck', name, localKey)
+      const key = selectKeyFor('deck', name, entry, localKey)
       const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
       const selectedTile: SelectedCard = {
         key,
@@ -356,7 +371,7 @@ function buildCollectionCards(
       : card
         ? sitePriceForFinish(reads, card, entry.finish, currency)
         : entry.price
-    const key = selectKeyFor('collection', name, index)
+    const key = selectKeyFor('collection', name, entry, index)
     const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
     const selectedTile: SelectedCard = {
       key,
@@ -453,7 +468,7 @@ function buildWantedCards(
       : card
         ? sitePriceForEntry(reads, card, entry, currency)
         : entry.price
-    const key = selectKeyFor('wanted', name, index)
+    const key = selectKeyFor('wanted', name, entry, index)
     const preview = resolveCardPreview(card, useScryfallImgUrls, entry.customArt)
     const selectedTile: SelectedCard = {
       key,

@@ -144,6 +144,24 @@ export async function openSelectionMenu(page: Page): Promise<Locator> {
   return page.locator('.selection-menu-panel')
 }
 
+/**
+ * Tick `tile` (a 4× deck line or duplicate group), then take two of its copies
+ * out of the selection in the Selected Cards dialog, leaving "Selected (2)".
+ */
+export async function selectTwoOfFour(page: Page, tile: Locator): Promise<void> {
+  await selectTile(tile)
+  await expect(page.locator('.toolbar .selection-menu-btn')).toHaveText(/Selected \(4\)/)
+  const panel = await openSelectionMenu(page)
+  await panel.locator('.selection-menu-item', { hasText: 'View selected cards' }).click()
+  const modal = page.locator('.selection-modal')
+  await modal.locator('.selection-modal-row-remove').click()
+  await modal.locator('.selection-modal-row-remove').click()
+  await expect(modal.locator('.selection-modal-row-qty')).toHaveText('2×')
+  await page.keyboard.press('Escape')
+  await expect(modal).toBeHidden()
+  await expect(page.locator('.toolbar .selection-menu-btn')).toHaveText(/Selected \(2\)/)
+}
+
 /** Open a tile's `⋯` context menu (hovering first, for the views that reveal it on hover). */
 export async function openCardMenu(page: Page, tile: Locator): Promise<Locator> {
   await tile.hover()

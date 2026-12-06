@@ -1,12 +1,22 @@
 import { test, expect } from '../helpers/test'
+import { type Locator, type Page } from '@playwright/test'
 import {
   enterEditMode,
   openCardMenu,
   openSelectionMenu,
+  removeCardTile,
   selectCard,
   selectTile,
+  selectTwoOfFour,
 } from '../helpers/list-ui'
-import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
+import {
+  mockPublicSiteDeckWithMultipleSections,
+  mockPublicSiteMultiSelectLists,
+  mockSingleList,
+  type SingleList,
+} from '../helpers/mock-public-site'
+import { makeCollectionEntry } from '../../fixtures/lists'
+import type { ListType } from '../../../src/list/list-type'
 import { expectSameNode, markNode } from '../helpers/node-identity'
 
 /**
@@ -107,20 +117,9 @@ test.describe('Multi-select bulk edit actions', () => {
       await creature.locator('.edit-btn-increment').click()
     }
     await expect(creature.locator('.qty-badge')).toHaveText('4x')
-    await selectTile(creature)
-    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(4\)/)
+    await selectTwoOfFour(page, creature)
 
-    // Two of the four stay selected, through the Selected Cards dialog.
-    let panel = await openSelectionMenu(page)
-    await panel.locator('.selection-menu-item', { hasText: 'View selected cards' }).click()
-    const modal = page.locator('.selection-modal')
-    await modal.locator('.selection-modal-row-remove').click()
-    await modal.locator('.selection-modal-row-remove').click()
-    await expect(modal.locator('.selection-modal-row-qty')).toHaveText('2×')
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(2\)/)
-
-    panel = await openSelectionMenu(page)
+    const panel = await openSelectionMenu(page)
     await panel.locator('.selection-menu-item', { hasText: 'Change Printing' }).click()
     const qty = page.locator('#change-printing-qty')
     await expect(qty).toHaveValue('2')
@@ -188,3 +187,107 @@ test.describe('Multi-select bulk edit actions', () => {
 
 /** What the script that closes and reopens the prompt saw between the two clicks. */
 type ReopenProbe = { closing: boolean; stillOpen: boolean }
+
+const PROBE_NAMES = ['Card A', 'Card B', 'Card C', 'Card D']
+
+/** Cards A to D under the ids 1 to 4, as a list of `kind` holds them. */
+function probeList(kind: ListType): SingleList {
+  switch (kind) {
+    case 'deck':
+      return {
+        kind,
+        entries: PROBE_NAMES.map((name, i) => ({
+          quantity: 1,
+          name,
+          set: 'tst',
+          collectorNumber: String(i + 1),
+          cardId: i + 1,
+        })),
+      }
+    case 'collection':
+      return {
+        kind,
+        entries: PROBE_NAMES.map((name, i) =>
+          makeCollectionEntry({
+            name,
+            collectorNumber: String(i + 1),
+            price: 1,
+            fileOrder: i,
+            cardId: i + 1,
+          }),
+        ),
+      }
+    case 'wanted':
+      return {
+        kind,
+        entries: PROBE_NAMES.map((name, i) => ({
+          name,
+          price: 1,
+          fileOrder: i,
+          section: 'Main',
+          state: 'name-only',
+          cardId: i + 1,
+        })),
+      }
+  }
+}
+
+const tileOf = (page: Page, name: string): Locator =>
+  page.locator(`.card-item[data-name="${name.toLowerCase()}"]`)
+
+test.describe('A selection stays on its card when an earlier card is removed', () => {
+  for (const kind of ['deck', 'collection', 'wanted'] as const) {
+    test(`on a ${kind}`, async ({ page }) => {
+      await mockSingleList(page, 'probe', probeList(kind))
+      await enterEditMode(page, `#/${kind}/probe`)
+      await expect(page.locator('.btn-add')).toBeVisible()
+
+      await selectTile(tileOf(page, 'Card B'))
+      await removeCardTile(tileOf(page, 'Card A'))
+      await expect(page.locator('.card-item')).toHaveCount(3)
+      await expect(page.locator('.card-item.is-selected')).toHaveCount(1)
+      await expect(page.locator('.card-item.is-selected')).toHaveAttribute('data-name', 'card b')
+
+      const panel = await openSelectionMenu(page)
+      await panel.locator('.selection-menu-item', { hasText: 'Remove from list' }).click()
+      await expect(page.locator('.card-item')).toHaveCount(2)
+      await expect(tileOf(page, 'Card C')).toHaveCount(1)
+      await expect(tileOf(page, 'Card D')).toHaveCount(1)
+    })
+  }
+})
+
+test.describe('Bulk actions on part of a selected deck line', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockPublicSiteMultiSelectLists(page)
+    await enterEditMode(page, '#/deck/ms-qty')
+    await expect(page.locator('.btn-add')).toBeVisible()
+    await selectTwoOfFour(page, page.locator('.card-item').first())
+  })
+
+  test('Remove from list on part of a selected line removes that many copies', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Remove from list' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(page.locator('.card-item .qty-badge')).toHaveText('2x')
+  })
+
+  test('Move to list on part of a selected line moves that many copies', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Move to list…' }).click()
+    await page.locator('.move-picker-item', { hasText: "Deck 'MS Deck A'" }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(page.locator('.card-item .qty-badge')).toHaveText('2x')
+  })
+
+  // The rule's other half: a deck line holds one finish, so a per-line action
+  // names the whole line whatever part of it is selected.
+  test('Set as Foil on part of a selected deck line sets the whole line', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Set as Foil' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(page.locator('.card-item .qty-badge')).toHaveText('4x')
+    await expect(page.locator('.card-item')).toContainText('Foil')
+  })
+})

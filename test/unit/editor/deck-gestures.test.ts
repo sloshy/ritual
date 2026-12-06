@@ -24,7 +24,8 @@ import {
   type MovePrinting,
 } from '../../../src/list-view/printing-prompt'
 import { fakePromptHost } from '../../helpers/fake-prompt-host'
-import { makeScryfallCard } from '../../test-utils'
+import { makeScryfallCard, makeSelectedCard } from '../../test-utils'
+import { deckLineCopies } from '../../../src/list-view/useCardSelection'
 import {
   BINDER,
   DECK,
@@ -65,6 +66,12 @@ const twoBolts = (): DeckData =>
         language: 'ja',
       },
     ],
+  })
+
+/** One line of Lightning Bolt: `&1` in Main, ×4. */
+const fourBolts = (): DeckData =>
+  deckOf({
+    Main: [{ quantity: 4, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 }],
   })
 
 /** Bolt `&1` (LEA) then an id-less Bolt (M10) in Main, and an id-less Sol Ring. */
@@ -227,6 +234,30 @@ describe('removeDeckLine', () => {
     expect(removeDeckLine(tx, 'Lightning Bolt', 9)).toBe(0)
     expect(tx.changes).toEqual([])
   })
+
+  test('a selection of 2 of a 4× line removes two copies under its id; the line keeps the rest', () => {
+    const tx = deckTx(fourBolts())
+    expect(removeDeckLine(tx, 'Lightning Bolt', 1, 2)).toBe(2)
+    expect(lines(tx.data)).toEqual([[1, 2]])
+    expect(withoutStamps(tx.changes)).toEqual([
+      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+    ])
+  })
+
+  test('more copies than the line holds now removes the line', () => {
+    const tx = deckTx(fourBolts())
+    expect(removeDeckLine(tx, 'Lightning Bolt', 1, 6)).toBe(4)
+    expect(lines(tx.data)).toEqual([])
+  })
+
+  test('a row that held its whole line, raised since, removes the line as it is now', () => {
+    // Ticked at 1 of 1; the line holds 4 when the gesture runs.
+    const row = makeSelectedCard({ name: 'Lightning Bolt', cardIds: [1] })
+    const tx = deckTx(fourBolts())
+    expect(removeDeckLine(tx, 'Lightning Bolt', 1, deckLineCopies(row))).toBe(4)
+    expect(lines(tx.data)).toEqual([])
+  })
 })
 
 describe('moveDeckLineToList', () => {
@@ -296,6 +327,34 @@ describe('moveDeckLineToList', () => {
     const tx = deckTx(twoBolts())
     expect(moveDeckLineToList(tx, 'Lightning Bolt', 9, BINDER, OWN)).toBe(0)
     expect(tx.changes).toEqual([])
+  })
+
+  test('a selection of 2 of a 4× line moves two copies under its id; the line keeps the rest', () => {
+    const tx = deckTx(fourBolts())
+    expect(moveDeckLineToList(tx, 'Lightning Bolt', 1, BINDER, OWN, 2)).toBe(2)
+    expect(lines(tx.data)).toEqual([[1, 2]])
+    const move = {
+      action: 'move-from',
+      cardName: 'Lightning Bolt',
+      set: 'lea',
+      collectorNumber: '161',
+      cardId: 1,
+      to: BINDER,
+    }
+    expect(withoutStamps(tx.changes)).toEqual([move, move])
+  })
+
+  test('more copies than the line holds now moves the line', () => {
+    const tx = deckTx(fourBolts())
+    expect(moveDeckLineToList(tx, 'Lightning Bolt', 1, BINDER, OWN, 6)).toBe(4)
+    expect(lines(tx.data)).toEqual([])
+  })
+
+  test('a row that held its whole line, raised since, moves the line as it is now', () => {
+    const row = makeSelectedCard({ name: 'Lightning Bolt', cardIds: [1] })
+    const tx = deckTx(fourBolts())
+    expect(moveDeckLineToList(tx, 'Lightning Bolt', 1, BINDER, OWN, deckLineCopies(row))).toBe(4)
+    expect(lines(tx.data)).toEqual([])
   })
 })
 

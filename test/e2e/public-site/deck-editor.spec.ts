@@ -11,6 +11,8 @@ import {
   gotoList,
   groupSelect,
   openEditCategories,
+  openSelectionMenu,
+  selectTile,
 } from '../helpers/list-ui'
 import {
   makeDeckSummary,
@@ -146,6 +148,23 @@ test.describe('Public deck editor', () => {
     await expect(alpha.locator('.qty-badge')).toHaveText('2x')
     await expect(tiles).toHaveCount(3)
     await expect(page.locator('.changes-badge')).toHaveText('2')
+  })
+
+  test('a bulk remove of a line ticked whole removes every copy the line holds when it runs', async ({
+    page,
+  }) => {
+    await enterEditMode(page)
+    const creature = page.locator('.card-item[data-name="test creature"]')
+    // Selected while it holds one copy, then given a second.
+    await selectTile(creature)
+    await creature.locator('.edit-btn-increment').click()
+    await expect(creature.locator('.qty-badge')).toHaveText('2x')
+
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Remove from list' }).click()
+    await expect(creature).toHaveCount(0)
+    // The first removal cancels the add; the second removes the copy in the file.
+    await expect(page.locator('.changes-badge')).toHaveText('1')
   })
 
   test('add-card search discloses its Scryfall backend', async ({ page }) => {

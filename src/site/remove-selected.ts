@@ -17,10 +17,14 @@ import {
 } from '../list-view/useCardSelection'
 
 /**
- * Build the `remove` change events that delete a selected card entirely. Decks
- * collapse a multi-copy entry one copy at a time, so emit `groupSize` events
- * sharing the entry's cardId; flat lists have one entry per copy, so emit one per
- * cardId. Set codes stay lowercase (already normalized on the SelectedCard).
+ * Build the `remove` change events for the copies of a card the selection
+ * holds: one event per selected copy. A deck line loses its copies one at a
+ * time, so emit `quantity` events sharing the line's cardId; flat lists have
+ * one entry per copy, so emit one per cardId (the row's ids are its selected
+ * copies). Off the editor there is no live line, so a deck row takes the copies
+ * it held when it was ticked, even one that held the whole line then. A deck
+ * line with no id is never addressed by name: it records nothing. Set codes
+ * stay lowercase (already normalized on the SelectedCard).
  */
 function removeEventsFor(card: SelectedCard): ChangeEvent[] {
   const printing: PrintingTuple = {
@@ -32,7 +36,8 @@ function removeEventsFor(card: SelectedCard): ChangeEvent[] {
   }
   if (card.sourceKind === 'deck') {
     const cardId = card.cardIds[0]
-    return Array.from({ length: card.groupSize }, () =>
+    if (cardId === undefined) return []
+    return Array.from({ length: card.quantity }, () =>
       createRemoveChange(card.name, { ...printing, cardId }),
     )
   }
@@ -73,20 +78,25 @@ export function removeAllSelectedPublic(
 }
 
 /**
- * Build the `move-from` events that move one selected card out to `dest`, prompting
- * for a printing when a name-only card is bound for a collection. Mirrors
+ * Build the `move-from` events that move the selected copies of one card out to
+ * `dest` (one event per selected copy), prompting for a printing when a
+ * name-only card is bound for a collection. Mirrors
  * {@link removeEventsFor}'s per-copy decomposition. Returns null if the required
  * printing prompt is skipped.
  *
  * Off the editor there is no live line to read, so the printing is decided
- * from the selection's snapshot of the card. A picked printing's language
- * wins, else the card's own (`movePrintingOf`).
+ * from the selection's snapshot of the card, and a deck row moves the copies
+ * it held when it was ticked. A picked printing's language wins, else the
+ * card's own (`movePrintingOf`). A deck line with no id is never addressed by
+ * name: it records nothing and asks for no printing.
  */
 async function moveEventsFor(
   prompts: PromptHost,
   card: SelectedCard,
   dest: ListRef,
 ): Promise<ChangeEvent[] | null> {
+  const deckCardId = card.sourceKind === 'deck' ? card.cardIds[0] : undefined
+  if (card.sourceKind === 'deck' && deckCardId === undefined) return []
   const current: PrintingTuple = {
     set: card.set,
     collectorNumber: card.collectorNumber,
@@ -99,11 +109,10 @@ async function moveEventsFor(
   const printing = movePrintingOf(current, decided)
   // Each copy takes its own line's payload — tags, carried labels, note —
   // and the destination lands them with `arrivalLabels`.
-  if (card.sourceKind === 'deck') {
-    const cardId = card.cardIds[0]
-    const carry = moveCarryFor(card, cardId)
-    return Array.from({ length: card.groupSize }, () =>
-      createMoveFromChange(card.name, { ...printing, ...carry, cardId, to: dest }),
+  if (deckCardId !== undefined) {
+    const carry = moveCarryFor(card, deckCardId)
+    return Array.from({ length: card.quantity }, () =>
+      createMoveFromChange(card.name, { ...printing, ...carry, cardId: deckCardId, to: dest }),
     )
   }
   return card.cardIds.map((cardId) =>

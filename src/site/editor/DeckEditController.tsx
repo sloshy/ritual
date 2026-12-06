@@ -7,6 +7,7 @@ import { DeckPage } from '../DeckPage'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
+import { deckLineCopies } from '../../list-view/useCardSelection'
 import { removedCards, type DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
 import { bulkMoveToList, printingForMove } from '../../list-view/printing-prompt'
 import { printingOf, type PrintingFields } from '../../list-view/printing-of'
@@ -252,11 +253,11 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       void editor.transact((tx) => {
         for (const c of cards) decrementDeckCard(tx, c.name, c.cardIds[0])
       }),
-    // The whole line, as many copies as it holds now: a partial selection
-    // still removes the whole card.
+    // A row that held its whole line takes the line as it is now; a partial
+    // row its own count, at most what the line holds now (`deckLineCopies`).
     removeAll: (cards) => {
       const run = editor.transact((tx) =>
-        cards.map((c) => removeDeckLine(tx, c.name, c.cardIds[0])),
+        cards.map((c) => removeDeckLine(tx, c.name, c.cardIds[0], deckLineCopies(c))),
       )
       return removedCards(cards, run.kind === 'ran' ? run.result : undefined)
     },
@@ -321,7 +322,11 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
         dest,
         (c) => livePrintingOf(c.name, c.cardIds[0], c),
         (c, to, printing) =>
-          moveStepOf(transact((tx) => moveDeckLineToList(tx, c.name, c.cardIds[0], to, printing))),
+          moveStepOf(
+            transact((tx) =>
+              moveDeckLineToList(tx, c.name, c.cardIds[0], to, printing, deckLineCopies(c)),
+            ),
+          ),
       )
     },
   }

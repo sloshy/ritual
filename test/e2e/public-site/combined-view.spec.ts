@@ -4,7 +4,7 @@ import { openFilterMenu } from '../helpers/filter-menu'
 import { holdRoute } from '../helpers/hold'
 import { afterFrames } from '../helpers/frames'
 import { liveHash } from '../helpers/hash'
-import { sortSelect } from '../helpers/list-ui'
+import { enterEditMode, removeCardTile, selectTile, sortSelect } from '../helpers/list-ui'
 import { mockPublicSiteCombinedLists } from '../helpers/mock-public-site'
 
 /**
@@ -195,6 +195,38 @@ test.describe('Combined list view', () => {
 
     await expect(page.locator('.toolbar .selection-menu-btn')).toHaveText(/Selected \(1\)/)
     await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+  })
+
+  test('a card selected on its list page is selected in the combined view', async ({ page }) => {
+    const bolt = page.locator('.card-item[data-name="lightning bolt"]')
+    await selectTile(bolt)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+
+    await gotoCombined(page)
+    await expect(bolt).toHaveClass(/is-selected/)
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(1\)/)
+
+    // Ticking it there lets the one line go, rather than holding it a second time.
+    await selectTile(bolt)
+    await expect(bolt).not.toHaveClass(/is-selected/)
+    await expect(page.locator('.selection-menu-btn')).toHaveCount(0)
+  })
+
+  test('a selection made before an earlier card was removed is that card in the combined view', async ({
+    page,
+  }) => {
+    await enterEditMode(page)
+    const ring = page.locator('.card-item[data-name="sol ring"]')
+    await selectTile(ring)
+    // Lightning Bolt is the deck's first line: Sol Ring takes its place.
+    await removeCardTile(page.locator('.card-item[data-name="lightning bolt"]'))
+    await expect(page.locator('.card-item')).toHaveCount(1)
+
+    await gotoCombined(page)
+    const selected = page.locator('.card-item.is-selected')
+    await expect(selected).toHaveCount(1)
+    await expect(selected).toHaveAttribute('data-name', 'sol ring')
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveText(/All Selected \(2\)/)
   })
 
   test('the per-tile "+" adds a combined-view card to the trade', async ({ page }) => {

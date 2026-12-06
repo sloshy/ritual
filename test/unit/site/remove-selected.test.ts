@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { ListRef, MoveFromChange } from '../../../src/changes/change-event'
 import { PRINTING_PROMPT } from '../../../src/list-view/printing-prompt'
 import type { BulkEditBundle } from '../../../src/list-view/selection-edit-actions'
-import { selectionMoveCarry, type SelectedCard } from '../../../src/list-view/useCardSelection'
+import {
+  selectionMoveCarry,
+  withoutOneCopy,
+  type SelectedCard,
+} from '../../../src/list-view/useCardSelection'
 import { moveAllSelectedPublic, removeAllSelectedPublic } from '../../../src/site/remove-selected'
 import type { ActiveEditSession } from '../../../src/site/site-session'
 import { clearEditSessions, sessionMemoryFor } from '../../../src/site/editor/edit-session-memory'
@@ -135,12 +139,61 @@ describe('moveAllSelectedPublic', () => {
       sourceSlug: 'blue',
       sourceName: 'Blue',
       cardIds: [7],
+      quantity: 3,
       groupSize: 3,
       set: 'lea',
       collectorNumber: '288',
     })
     await moveAllSelectedPublic(prompts, noEditor, [triple], BINDER)
     expect(recordedMoves('deck', 'blue').map((m) => m.cardId)).toEqual([7, 7, 7])
+  })
+
+  test('a deck line moves the copies the selection holds', async () => {
+    const twoOfFour = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'blue',
+      sourceName: 'Blue',
+      cardIds: [7],
+      quantity: 2,
+      groupSize: 4,
+      set: 'lea',
+      collectorNumber: '288',
+    })
+    await moveAllSelectedPublic(prompts, noEditor, [twoOfFour], BINDER)
+    expect(recordedMoves('deck', 'blue').map((m) => m.cardId)).toEqual([7, 7])
+  })
+
+  test('a row that held its whole deck line moves the copies it held when ticked', async () => {
+    // Off the editor there is no live line: a copy added since is not seen.
+    const fullAtTwo = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'blue',
+      sourceName: 'Blue',
+      cardIds: [7],
+      quantity: 2,
+      groupSize: 2,
+      set: 'lea',
+      collectorNumber: '288',
+    })
+    await moveAllSelectedPublic(prompts, noEditor, [fullAtTwo], BINDER)
+    expect(recordedMoves('deck', 'blue').map((m) => m.cardId)).toEqual([7, 7])
+  })
+
+  test('a deck line with no id records no move and takes no prompt', async () => {
+    const idless = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'blue',
+      sourceName: 'Blue',
+      cardIds: [],
+      quantity: 2,
+      groupSize: 2,
+    })
+    expect(await moveAllSelectedPublic(prompts, noEditor, [idless], BINDER)).toEqual([])
+    expect(prompts.calls).toEqual([])
+    expect(sessionMemoryFor('deck', () => '').resume('blue')).toBeUndefined()
   })
 
   test('each copy of a flat tile carries its own line’s note', async () => {
@@ -265,6 +318,95 @@ describe('removeAllSelectedPublic', () => {
     expect(removeAllSelectedPublic(null, [removed, unsaved(), noIds])).toEqual([removed])
     expect(sessionMemoryFor('wanted', () => '').resume('wants')?.changes).toEqual([
       expect.objectContaining({ action: 'remove', cardName: 'Counterspell', cardId: 3 }),
+    ])
+  })
+
+  test('a deck line loses the copies the selection holds, on its id', () => {
+    const twoOfFour = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'mono',
+      sourceName: 'Mono',
+      cardIds: [5],
+      quantity: 2,
+      groupSize: 4,
+    })
+    removeAllSelectedPublic(null, [twoOfFour])
+    expect(sessionMemoryFor('deck', () => '').resume('mono')?.changes).toEqual([
+      expect.objectContaining({ action: 'remove', cardName: 'Island', cardId: 5 }),
+      expect.objectContaining({ action: 'remove', cardName: 'Island', cardId: 5 }),
+    ])
+  })
+
+  test('a row that held its whole deck line removes the copies it held when ticked', () => {
+    // Off the editor there is no live line: a copy added since is not seen.
+    const fullAtTwo = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'mono',
+      sourceName: 'Mono',
+      cardIds: [5],
+      quantity: 2,
+      groupSize: 2,
+    })
+    removeAllSelectedPublic(null, [fullAtTwo])
+    expect(sessionMemoryFor('deck', () => '').resume('mono')?.changes).toHaveLength(2)
+  })
+
+  test('a deck line with no id records no removal and is not reported removed', () => {
+    const idless = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'mono',
+      sourceName: 'Mono',
+      cardIds: [],
+      quantity: 2,
+      groupSize: 2,
+    })
+    expect(removeAllSelectedPublic(null, [idless])).toEqual([])
+    expect(sessionMemoryFor('deck', () => '').resume('mono')?.changes ?? []).toEqual([])
+  })
+
+  test('a wanted row cut down in the dialog removes only the copies it still holds', () => {
+    const [kept] = withoutOneCopy(
+      [
+        makeSelectedCard({
+          name: 'Brainstorm',
+          sourceKind: 'wanted',
+          sourceSlug: 'wants',
+          sourceName: 'Wants',
+          cardIds: [4, 6],
+          quantity: 2,
+          groupSize: 2,
+        }),
+      ],
+      'Brainstorm',
+    )
+    removeAllSelectedPublic(null, [kept!])
+    expect(sessionMemoryFor('wanted', () => '').resume('wants')?.changes).toEqual([
+      expect.objectContaining({ action: 'remove', cardId: 4 }),
+    ])
+  })
+
+  test('a flat tile cut down by the dialog’s × then removed loses only the copies it still holds', () => {
+    const [kept] = withoutOneCopy(
+      [
+        makeSelectedCard({
+          name: 'Brainstorm',
+          sourceKind: 'collection',
+          sourceSlug: 'trade',
+          sourceName: 'Trade',
+          cardIds: [1, 2, 3],
+          quantity: 3,
+          groupSize: 3,
+        }),
+      ],
+      'Brainstorm',
+    )
+    removeAllSelectedPublic(null, [kept!])
+    expect(sessionMemoryFor('collection', () => '').resume('trade')?.changes).toEqual([
+      expect.objectContaining({ action: 'remove', cardId: 1 }),
+      expect.objectContaining({ action: 'remove', cardId: 2 }),
     ])
   })
 

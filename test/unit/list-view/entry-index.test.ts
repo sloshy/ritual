@@ -11,11 +11,13 @@ describe('entryCardKey', () => {
       ...makeCardData({ name: 'Sol Ring', fileOrder: 1 }),
       entryIndex: 0,
       entry: line,
+      cardIds: [],
     }
     const second = {
       ...makeCardData({ name: 'Sol Ring', fileOrder: 1 }),
       entryIndex: 1,
       entry: line,
+      cardIds: [],
     }
     expect(entryCardKey(first)).toBe(0)
     expect(entryCardKey(second)).toBe(1)

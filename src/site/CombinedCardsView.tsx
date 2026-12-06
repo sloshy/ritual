@@ -290,7 +290,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
           : undefined
       }
       selectable
-      selectState={selection.state(tile.card.selectKey)}
+      selectState={selection.state(tile.card.selectedTile)}
       onToggleSelect={() => selection.toggle(tile.card.selectedTile)}
       onAddToTrade={props.enableTrade ? () => void addTileToTrade(tile.card) : undefined}
       // Unconditional: CardItem reads this only inside the `onAddToTrade`

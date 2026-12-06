@@ -85,14 +85,21 @@ export function decrementDeckCard(
 }
 
 /**
- * Take every copy off the tile's line: as many removals as the line holds
- * now. Stops at the first refused copy; returns how many were removed.
+ * Take `copies` off the tile's line, at most as many as the line holds now:
+ * the whole line by default; a selection passes the copies it holds. Stops at
+ * the first refused copy; returns how many were removed.
  */
-export function removeDeckLine(tx: DeckTx, cardName: string, cardId: number | undefined): number {
+export function removeDeckLine(
+  tx: DeckTx,
+  cardName: string,
+  cardId: number | undefined,
+  copies: number = Number.POSITIVE_INFINITY,
+): number {
   const line = deckLineOf(tx.data, cardName, cardId)
   if (line === undefined) return 0
+  const take = Math.min(copies, line.quantity)
   let removed = 0
-  for (let i = 0; i < line.quantity; i++) {
+  for (let i = 0; i < take; i++) {
     if (decrementDeckCard(tx, cardName, line.cardId).kind === 'refused') break
     removed++
   }
@@ -178,11 +185,12 @@ export function setDeckLabel(
 }
 
 /**
- * Move every copy the tile's line holds now into another list: one
- * `move-from` per copy, all under the line's id, each with the printing
- * `decided` makes of the line ({@link movePrintingOf}), its tags, carried labels (its override
- * applied to the deck's default) and note. Stops at the first refused copy;
- * returns how many moved.
+ * Move `copies` of the tile's line into another list, at most as many as the
+ * line holds now: the whole line by default; a selection passes the copies it
+ * holds. One `move-from` per copy, all under the line's id, each with the
+ * printing `decided` makes of the line ({@link movePrintingOf}), its tags,
+ * carried labels (its override applied to the deck's default) and note. Stops
+ * at the first refused copy; returns how many moved.
  */
 export function moveDeckLineToList(
   tx: DeckTx,
@@ -190,13 +198,15 @@ export function moveDeckLineToList(
   cardId: number | undefined,
   dest: ListRef,
   decided: MovePrinting,
+  copies: number = Number.POSITIVE_INFINITY,
 ): number {
   const line = deckLineOf(tx.data, cardName, cardId)
   if (line === undefined) return 0
   const printing = movePrintingOf(line, decided)
   const copy = movedCopyFromLine(line, tx.listLabels)
+  const take = Math.min(copies, line.quantity)
   let moved = 0
-  for (let i = 0; i < line.quantity; i++) {
+  for (let i = 0; i < take; i++) {
     const outcome = tx.moveCardToList(cardName, dest, { ...printing, ...copy, cardId: line.cardId })
     if (outcome.kind === 'refused') break
     moved++

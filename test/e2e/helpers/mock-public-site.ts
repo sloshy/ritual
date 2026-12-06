@@ -1,11 +1,13 @@
 import type { Page, Route } from '@playwright/test'
 import type {
+  BakedDeckCard,
   CollectionCardEntry,
   CollectionDetail,
   CollectionSummary,
   DeckDetail,
   DeckSummary,
   SiteIndex,
+  WantedListCardEntry,
   WantedListDetail,
   WantedListSummary,
 } from '../../../src/list/site-data'
@@ -3114,6 +3116,90 @@ export async function mockPublicSiteCombinedLists(page: Page): Promise<void> {
   await fulfillJson(page, '**/index.json', MOCK_CV_INDEX)
   await fulfillJson(page, '**/decks/cv-deck.json', MOCK_CV_DECK)
   await fulfillJson(page, '**/collections/cv-box.json', MOCK_CV_COLLECTION)
+}
+
+// ===== One list of any kind =====
+
+/** A $1.00 artifact printing `TST:<cn>` offering nonfoil and foil: a plain card for selection tests. */
+export function makeTstCard(name: string, cn: string): ScryfallCard {
+  return makeMockScryfallCard({
+    id: `tst-${cn}`,
+    name,
+    type_line: 'Artifact',
+    prices: { usd: '1.00' },
+    set: 'tst',
+    collector_number: cn,
+    finishes: ['nonfoil', 'foil'],
+  })
+}
+
+/** One list's lines, by its kind, as its detail serves them. */
+export type SingleList =
+  | { readonly kind: 'deck'; readonly entries: readonly BakedDeckCard[] }
+  | { readonly kind: 'collection'; readonly entries: readonly CollectionCardEntry[] }
+  | { readonly kind: 'wanted'; readonly entries: readonly WantedListCardEntry[] }
+
+/**
+ * Serve `list` as the site's only list, under `slug` and named after it
+ * (`probe` → "Probe"). Every card it names is {@link makeTstCard} at the line's
+ * collector number, or, for a line that pins none, at its name's place among
+ * the list's names (from 1).
+ */
+export async function mockSingleList(page: Page, slug: string, list: SingleList): Promise<void> {
+  const name = slug.charAt(0).toUpperCase() + slug.slice(1)
+  const summary = { slug, name, cardCount: list.entries.length }
+  const names = [...new Set(list.entries.map((entry) => entry.name))]
+  const cardOf = (entry: { name: string; collectorNumber?: string }): ScryfallCard =>
+    makeTstCard(entry.name, entry.collectorNumber ?? String(names.indexOf(entry.name) + 1))
+  const byName = Object.fromEntries(list.entries.map((entry) => [entry.name, cardOf(entry)]))
+  const printings = Object.fromEntries(
+    Object.entries(byName).map(([cardName, card]) => [cardName, [card]]),
+  )
+  switch (list.kind) {
+    case 'deck':
+      await fulfillJson(page, '**/index.json', makeSiteIndex({ decks: [makeDeckSummary(summary)] }))
+      await fulfillJson(
+        page,
+        `**/decks/${slug}.json`,
+        makeDeckDetail({
+          deck: { name, sections: [{ name: 'Main', cards: [...list.entries] }] },
+          cards: byName,
+          printings,
+        }),
+      )
+      return
+    case 'collection':
+      await fulfillJson(
+        page,
+        '**/index.json',
+        makeSiteIndex({ collections: [makeCollectionSummary(summary)] }),
+      )
+      await fulfillJson(
+        page,
+        `**/collections/${slug}.json`,
+        makeCollectionDetail({
+          name,
+          entries: [...list.entries],
+          cards: Object.fromEntries(
+            list.entries.map((entry) => [`${entry.set}:${entry.collectorNumber}`, cardOf(entry)]),
+          ),
+          printings,
+        }),
+      )
+      return
+    case 'wanted':
+      await fulfillJson(
+        page,
+        '**/index.json',
+        makeSiteIndex({ wantedLists: [makeWantedListSummary(summary)] }),
+      )
+      await fulfillJson(
+        page,
+        `**/wanted/${slug}.json`,
+        makeWantedDetail({ name, entries: [...list.entries], cards: byName, printings }),
+      )
+      return
+  }
 }
 
 // ===== Double-faced card deck =====

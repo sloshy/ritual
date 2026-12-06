@@ -63,17 +63,20 @@ type CopyAddress = Pick<RemoveCommitItem, 'listType' | 'listSlug' | 'name' | 'ca
 type CardCopies = { readonly addressed: readonly CopyAddress[]; readonly unaddressed: number }
 
 /**
- * The copies of `c`, in `listSlug`, that an item can address. A deck line is
- * its id with one copy per `copyIndex`; a deck tile with no id is not acted on
- * (a line with no id is never addressed by name). A flat tile is one copy per
- * id; the copies it shows beyond its ids have none.
+ * The selected copies of `c`, in `listSlug`, that an item can address. A deck
+ * line is its id with one copy per `copyIndex`, as many as the selection holds;
+ * a deck tile with no id is not acted on (a line with no id is never addressed
+ * by name). A flat tile is one copy per id (its ids are its selected copies);
+ * the selected copies beyond its ids have none. The endpoint sees no live line,
+ * so a deck tile takes the copies it held when it was ticked, even one that
+ * held the whole line then.
  */
 function copiesOf(c: SelectedCard, listSlug: string): CardCopies {
   if (c.sourceKind === 'deck') {
     const cardId = c.cardIds[0]
-    if (cardId === undefined) return { addressed: [], unaddressed: c.groupSize }
+    if (cardId === undefined) return { addressed: [], unaddressed: c.quantity }
     const addressed: CopyAddress[] = []
-    for (let copyIndex = 0; copyIndex < c.groupSize; copyIndex++) {
+    for (let copyIndex = 0; copyIndex < c.quantity; copyIndex++) {
       addressed.push({ listType: 'deck', listSlug, name: c.name, cardId, copyIndex })
     }
     return { addressed, unaddressed: 0 }
@@ -86,13 +89,13 @@ function copiesOf(c: SelectedCard, listSlug: string): CardCopies {
       cardId,
       copyIndex: 0,
     })),
-    unaddressed: Math.max(0, c.groupSize - c.cardIds.length),
+    unaddressed: Math.max(0, c.quantity - c.cardIds.length),
   }
 }
 
 /**
  * Expand a multi-select into per-copy remove items for the cross-list endpoint.
- * Deck copies are keyed by `copyIndex` (0..groupSize-1) sharing one cardId, while
+ * Deck copies are keyed by `copyIndex` (one per selected copy) sharing one cardId, while
  * collection/wanted entries are one item per cardId. Cards lacking a `sourceSlug`
  * cannot be targeted and are dropped: they produce no item and are not in `sent`.
  * Copies with no id produce no item either, and are counted in `unaddressed`.

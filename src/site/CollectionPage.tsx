@@ -54,8 +54,10 @@ import type { TradeSearchEntry } from './trade-entries'
 import { resolveCardPreview } from '../card/image-sources'
 import {
   selectionMoveCarry,
+  lineSelectKey,
   useCardSelection,
   type SelectedCard,
+  type SelectionTile,
 } from '../list-view/useCardSelection'
 import type { BulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
@@ -244,7 +246,10 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     }
   }
 
-  const toCardData = ({ entry, index, count }: GroupedEntry): CollectionCardData => {
+  const toCardData = (
+    { entry, index, count }: GroupedEntry,
+    cardIds: readonly number[],
+  ): CollectionCardData => {
     const row = quoteRowOf(entry)
     const card = row.card
     const labels = entryLabels(entry)
@@ -259,6 +264,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       fileOrder: entry.fileOrder,
       entryIndex: index,
       entry,
+      cardIds,
       // Lowercased like the identical builder in `combined-list.ts`.
       setCode: entry.set.toLowerCase(),
       colorIdentity: card?.color_identity ?? [],
@@ -279,11 +285,20 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   }
 
   // Built from the entries this run read, so each card's `entryIndex` is a
-  // position in exactly the entries the modal looks its key up in.
+  // position in exactly the entries the modal looks its key up in. A card
+  // carries the ids of the lines it stands for (a group's, or its entry's own),
+  // so a tile's selection and its actions read its own row.
   const allCards = createMemo((): CollectionCardData[] => {
     const entries = currencyEntries()
-    if (groupDuplicates()) return groupDuplicateEntries(entries).map(toCardData)
-    return entries.map((entry, index) => toCardData({ entry, index, count: 1 }))
+    if (groupDuplicates()) {
+      const ids = buildGroupIdIndex(entries)
+      return groupDuplicateEntries(entries).map((group) =>
+        toCardData(group, groupCardIds(ids, group.entry, true)),
+      )
+    }
+    return entries.map((entry, index) =>
+      toCardData({ entry, index, count: 1 }, entry.cardId !== undefined ? [entry.cardId] : []),
+    )
   })
 
   const list: ListPageList = { kind: 'collection', name: () => props.name, slug: () => props.slug }
@@ -349,14 +364,6 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     { equals: sameItems },
   )
 
-  // All card IDs a tile represents: every entry sharing the grouped tile's
-  // duplicateGroupKey (or just the single entry when not grouping). The key →
-  // IDs index is built once per card list, not once per tile.
-  const groupIdIndex = createMemo(() => buildGroupIdIndex(currencyEntries()))
-
-  const cardIdsOf = (entry: CollectionCardEntry): number[] =>
-    groupCardIds(groupIdIndex(), entry, groupDuplicates())
-
   // Every entry by its `&N`, so a grouped tile's move carries each copy's own
   // note and labels (grouping ignores the note) rather than the first entry's.
   const entryByCardId = createMemo(() => {
@@ -366,9 +373,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   })
 
   /** The tile's lines for its move carry: its own entry first, then each grouped copy's. */
-  const carryLinesOf = (entry: CollectionCardEntry): CollectionCardEntry[] => [
+  const carryLinesOf = (
+    entry: CollectionCardEntry,
+    cardIds: readonly number[],
+  ): CollectionCardEntry[] => [
     entry,
-    ...cardIdsOf(entry).flatMap((id) => {
+    ...cardIds.flatMap((id) => {
       const line = entryByCardId().get(id)
       return line === undefined ? [] : [line]
     }),
@@ -379,7 +389,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const CollectionTile = (tile: CollectionTileProps): JSX.Element => {
     const entry = () => tile.card.entry
     const showTrade = () => !props.editMode && !props.onCardMove
-    const selectKey = () => String(tile.card.entryIndex)
+    const selectKey = () => lineSelectKey(entry(), tile.card.entryIndex)
+    const selectTile = (): SelectionTile => ({
+      key: selectKey(),
+      name: tile.card.name,
+      cardIds: tile.card.cardIds,
+    })
     const buildSelected = (): SelectedCard => {
       const line = entry()
       const preview = resolveCardPreview(
@@ -396,7 +411,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         condition: line.condition,
         language: entryLanguage(line),
         labels: entryLabels(line),
-        moveCarry: selectionMoveCarry(carryLinesOf(line), props.listLabels),
+        moveCarry: selectionMoveCarry(carryLinesOf(line, tile.card.cardIds), props.listLabels),
         tags: line.tags,
         customArt: tile.card.customArt,
         hasCustomArt: tile.card.hasCustomArt,
@@ -410,8 +425,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         sourceName: props.name,
         sourceSlug: props.slug,
         sourceKind: 'collection',
-        maxQty: tile.card.quantity,
-        cardIds: cardIdsOf(line),
+        // An ungrouped copy's trade cap is its duplicate group's size, as the
+        // tile's own "+ Trade" has it, so copies ticked one by one all go.
+        maxQty: groupDuplicates()
+          ? tile.card.quantity
+          : collectionTradeMaxQty(line, collectionQtyMap()),
+        cardIds: [...tile.card.cardIds],
       }
     }
     const contextInfo = (): CardContextInfo => {
@@ -419,7 +438,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       return {
         cardName: tile.card.name,
         card: tile.card.card,
-        cardIds: cardIdsOf(line),
+        cardIds: [...tile.card.cardIds],
         quantity: tile.card.quantity,
         set: line.set,
         collectorNumber: line.collectorNumber,
@@ -439,7 +458,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         viewMode={page.toolbar.viewMode()}
         hideCount={!groupDuplicates()}
         useScryfallImgUrls={props.useScryfallImgUrls}
-        onCardClick={() => props.onOpenModal(selectKey())}
+        onCardClick={() => props.onOpenModal(String(tile.card.entryIndex))}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
         collectionFinish={finishOnPrinting(entryCard(entry()), entry().finish)}
@@ -465,7 +484,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         onAddToTrade={showTrade() ? () => void handleCollectionAddToTrade(entry()) : undefined}
         addToTradeDisabled={showTrade() ? isCollectionCardAddDisabled(entry()) : undefined}
         selectable={true}
-        selectState={page.selection.state(selectKey())}
+        selectState={page.selection.state(selectTile())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )

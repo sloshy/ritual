@@ -1,6 +1,12 @@
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page } from '@playwright/test'
-import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
+import {
+  enterEditMode,
+  gotoList,
+  openSelectionMenu,
+  selectCard,
+  selectTwoOfFour,
+} from '../helpers/list-ui'
 import { mockPublicSiteMultiSelectLists } from '../helpers/mock-public-site'
 
 /**
@@ -389,6 +395,31 @@ test.describe('Cross-list multi-select', () => {
     await page.keyboard.press('Escape')
     await expect(card.locator('.card-select-checkbox.partial')).toBeVisible()
     await expect(card.locator('.card-select-checkbox.selected')).toHaveCount(0)
+  })
+
+  // Sent from another list's editor: the line's list is not open in the editor,
+  // so its removals are recorded for its next edit.
+  test('Remove all selected removes the copies its confirmation names', async ({ page }) => {
+    await gotoList(page, '#/deck/ms-qty')
+    await selectTwoOfFour(page, page.locator('.card-item').first())
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/ms-a'
+    })
+    await expect(page.locator('.page-title')).toHaveText('MS Deck A')
+    await enterEditMode(page)
+
+    await page.locator('.selection-menu-btn--navbar').click()
+    await page.locator('.selection-menu-item', { hasText: 'Remove all selected' }).click()
+    await expect(page.locator('.modal-panel--prompt h3')).toHaveText(/Remove 2 selected cards/)
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
+
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/ms-qty'
+    })
+    await expect(page.locator('.page-title')).toHaveText('MS Deck Qty')
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(page.locator('.card-item .qty-badge')).toHaveText('2x')
   })
 
   // A regression guard: this held before the selection store too.

@@ -77,7 +77,10 @@ export function moveCarryFor(card: SelectedCard, cardId: number | undefined): Mo
  * formatters uppercase them.
  */
 export interface SelectedCard {
-  /** Globally-unique key (list identity + per-tile id) — see {@link useCardSelection}. */
+  /**
+   * Globally-unique key: its list identity and its first line's key
+   * ({@link lineSelectKey}) — see {@link useCardSelection}.
+   */
   key: string
   name: string
   /** Lowercase set code, when the tile resolves to a specific printing. */
@@ -133,6 +136,11 @@ export interface SelectedCard {
   sourceKind: SelectionSourceKind
   /** Trade cap for this tile (mirrors the single-card "Add to Trade" maxQty). */
   maxQty: number
+  /**
+   * The `&N` of each line behind the tile: a deck line's one id; for a flat
+   * tile, the `&N` of each copy the row holds (a copy let go in the dialog
+   * leaves it).
+   */
   cardIds: number[]
 }
 
@@ -157,6 +165,20 @@ export type SelectionListSource = {
   name: Accessor<string>
 }
 
+/**
+ * What a tile stands for in the selection: its own key, its card, and the `&N`
+ * of each line behind it (one for a deck line or an ungrouped entry, several
+ * for a duplicate group, none for a line that has no id yet).
+ */
+export type SelectionTile = {
+  readonly key: string
+  readonly name: string
+  readonly cardIds: readonly number[]
+}
+
+/** A list line as {@link lineSelectKey} reads it: its card and its `&N`, when it has one. */
+export type SelectableLine = { readonly name: string; readonly cardId?: number }
+
 /** A tile's selection state: no copies, some copies (a quantity group), or all copies. */
 export type SelectionState = 'none' | 'partial' | 'all'
 
@@ -175,7 +197,8 @@ export interface CardSelectionControl {
    * selection instead of showing the currency it was made in.
    */
   value: (currency: PriceCurrency) => number
-  state: (localKey: string) => SelectionState
+  /** A tile's state, from the lines it stands for. */
+  state: (tile: SelectionTile) => SelectionState
   /** Tri-state group toggle: select every copy, or clear the group if already fully selected. */
   toggle: (card: SelectedCard) => void
   /** Remove a single copy from a tile's group (removing the tile when its last copy goes). */
@@ -213,29 +236,103 @@ export function groupSelectionsBySource(cards: readonly SelectedCard[]): Selecti
 //
 // Selections are app-wide so they survive navigation between lists. Each card's
 // `key` is namespaced by its list identity ({@link selectionKey}), so the same
-// per-tile id on two different lists never collides.
+// line key on two different lists never collides. A row is one ticked tile; what
+// it holds is lines ({@link tileLines}), and a tile reads the state of its lines,
+// so a duplicate group and its copies' tiles are one selection.
 
 /** The global key of a tile: its list identity and its per-list key. */
 export function selectionKey(list: SelectionListId, localKey: string): string {
   return `${list.kind}\0${list.name}\0${localKey}`
 }
 
+/** The key of the line carrying `cardId` within its list. */
+const idLineKey = (name: string, cardId: number): string => `&${cardId}:${name}`
+
 /**
- * Tri-state group toggle. `card.key` is the global key and `card.groupSize` the
- * tile's total copies: if the group is already fully selected it is cleared,
- * otherwise every copy is selected (filling a partial group up to full).
+ * A line's key within its list: its `&N` with its card name, which an edit
+ * elsewhere in the list leaves alone (the name is part of it because a freed
+ * `&N` goes to the next card added). A line with no id has only its
+ * `position` to go by; no edit can address such a line.
+ */
+export function lineSelectKey(line: SelectableLine, position: number): string {
+  return line.cardId === undefined ? `#${position}` : idLineKey(line.name, line.cardId)
+}
+
+/** `localKey` on the list that `key` belongs to (`key` itself may be global or local). */
+const siblingKey = (key: string, localKey: string): string =>
+  key.slice(0, key.lastIndexOf('\0') + 1) + localKey
+
+/**
+ * The keys of the lines a tile (or a selected row) stands for, in the key
+ * space of its own `key`: the line of each `&N` it names, and its own key when
+ * that is not one of them (a tile whose first line has no id).
+ */
+export function tileLines(tile: SelectionTile): readonly string[] {
+  const lines = tile.cardIds.map((cardId) => siblingKey(tile.key, idLineKey(tile.name, cardId)))
+  return lines.includes(tile.key) ? lines : [tile.key, ...lines]
+}
+
+/** How a tile reads, from the state of each line it stands for. */
+export function tileSelectionState(lines: readonly SelectionState[]): SelectionState {
+  if (lines.length === 0 || lines.every((state) => state === 'none')) return 'none'
+  return lines.every((state) => state === 'all') ? 'all' : 'partial'
+}
+
+/**
+ * `cards` without the given lines (global keys): a row all of whose lines go
+ * is dropped, and a row that keeps some (a duplicate group) shrinks to them,
+ * taking its first remaining line's key when its own went.
+ */
+export function withoutLines(
+  cards: readonly SelectedCard[],
+  lines: ReadonlySet<string>,
+): SelectedCard[] {
+  const next: SelectedCard[] = []
+  for (const card of cards) {
+    const held = tileLines(card)
+    const kept = held.filter((line) => !lines.has(line))
+    if (kept.length === held.length) {
+      next.push(card)
+      continue
+    }
+    const first = kept[0]
+    if (first === undefined) continue
+    const gone = held.length - kept.length
+    next.push({
+      ...card,
+      key: lines.has(card.key) ? first : card.key,
+      cardIds: card.cardIds.filter(
+        (cardId) => !lines.has(siblingKey(card.key, idLineKey(card.name, cardId))),
+      ),
+      quantity: Math.max(1, card.quantity - gone),
+      groupSize: Math.max(1, card.groupSize - gone),
+    })
+  }
+  return next
+}
+
+/**
+ * Tri-state toggle of a tile. `card.key` is the global key, `card.cardIds` the
+ * lines behind the tile and `card.groupSize` its copies: when every line is
+ * already held in full they are all let go, otherwise the tile is selected in
+ * full. Either way no other row keeps one of the tile's lines, so a copy is
+ * never held twice. A row refilled keeps its place.
  */
 export function toggledSelection(
   cards: readonly SelectedCard[],
   card: SelectedCard,
 ): SelectedCard[] {
-  const existing = cards.find((c) => c.key === card.key)
-  if (existing && existing.quantity >= existing.groupSize) {
-    return cards.filter((c) => c.key !== card.key)
-  }
-  const full: SelectedCard = { ...card, quantity: card.groupSize }
-  if (existing) return cards.map((c) => (c.key === card.key ? full : c))
-  return [...cards, full]
+  const lines = tileLines(card)
+  const held = selectionStates(cards)
+  const full = lines.every((line) => held.get(line) === 'all')
+  const mine = new Set(lines)
+  if (full) return withoutLines(cards, mine)
+  const filled: SelectedCard = { ...card, quantity: card.groupSize }
+  const at = cards.findIndex((c) => c.key === card.key)
+  if (at === -1) return [...withoutLines(cards, mine), filled]
+  // The old row goes through the same strip: a line it holds that the tile no
+  // longer stands for stays selected.
+  return [...withoutLines(cards.slice(0, at), mine), filled, ...withoutLines(cards.slice(at), mine)]
 }
 
 /** The cards outside `drop` (matched by global key), whatever list they came from. */
@@ -247,21 +344,51 @@ export function withoutCards(
   return cards.filter((c) => !keys.has(c.key))
 }
 
-/** Each selected tile's state by global key; a tile not in `cards` is `none`. */
+/**
+ * Each held line's state by global key; a line no row holds is `none`. Only a
+ * line that holds several copies can be held in part: a deck line is
+ * `partial` while its row holds fewer copies than the line has, and so is a
+ * flat group with no ids (its row has only its own key to stand for its
+ * copies). A flat line with an id is one copy, so a row holds each line it
+ * names whole, however many copies the group around it had.
+ */
 export function selectionStates(cards: readonly SelectedCard[]): Map<string, HeldSelectionState> {
   const states = new Map<string, HeldSelectionState>()
   for (const card of cards) {
-    states.set(card.key, card.quantity >= card.groupSize ? 'all' : 'partial')
+    const lines = tileLines(card)
+    const oneCopyLine = card.sourceKind !== 'deck' && card.cardIds.length > 0
+    const state =
+      lines.length === 1 && !oneCopyLine && card.quantity < card.groupSize ? 'partial' : 'all'
+    for (const line of lines) states.set(line, state)
   }
   return states
 }
 
-/** One selected copy fewer of a tile, dropping the tile when its last copy goes. */
+/**
+ * One selected copy fewer of a tile, dropping the tile when its last copy goes.
+ * A flat row holds one line per copy, so the copy let go takes its `&N` with
+ * it (the last one): the row's `cardIds` are always the copies it still holds.
+ * A deck row is one line, whose `&N` stays.
+ */
 export function withoutOneCopy(cards: readonly SelectedCard[], globalKey: string): SelectedCard[] {
   const existing = cards.find((c) => c.key === globalKey)
   if (!existing) return [...cards]
   if (existing.quantity <= 1) return cards.filter((c) => c.key !== globalKey)
-  return cards.map((c) => (c.key === globalKey ? { ...c, quantity: c.quantity - 1 } : c))
+  const quantity = existing.quantity - 1
+  const cardIds =
+    existing.sourceKind === 'deck' ? existing.cardIds : existing.cardIds.slice(0, quantity)
+  return cards.map((c) => (c.key === globalKey ? { ...c, quantity, cardIds } : c))
+}
+
+/**
+ * How many copies of its deck line an editor's bulk action takes for `card`:
+ * a row that held every copy of its line when it was ticked takes the whole
+ * line as it is when the gesture runs (a copy added since goes too); a partial
+ * row takes the copies it holds. Off the editor there is no live line, so those
+ * paths take the row's `quantity`, the copies it held when it was ticked.
+ */
+export function deckLineCopies(card: Pick<SelectedCard, 'quantity' | 'groupSize'>): number {
+  return card.quantity >= card.groupSize ? Number.POSITIVE_INFINITY : card.quantity
 }
 
 /** Total selected copies (sums each tile's quantity), so a 4× group counts as 4. */
@@ -314,8 +441,12 @@ export type SelectionViewScope = 'current' | 'all'
 export type SelectionStore = {
   /** Every selected card across every list, in selection order. */
   all: Accessor<SelectedCard[]>
-  /** A tile's state by global key. Only the tiles whose state changed re-run. */
-  stateOf: (globalKey: string) => SelectionState
+  /**
+   * A tile's state from the lines it stands for (global keys, {@link tileLines}).
+   * A tile subscribes to one store key per line, so only the tiles one of
+   * whose lines changed state re-run.
+   */
+  stateOf: (lines: readonly string[]) => SelectionState
   toggle: (card: SelectedCard) => void
   removeOne: (globalKey: string) => void
   /**
@@ -353,8 +484,8 @@ export function createSelectionStore(): SelectionStore {
   const [page, setPage] = createSignal<CardSelectionControl | null>(null)
   const [touchMode, setTouchMode] = createSignal(false)
 
-  // Keyed by global key, so a toggle writes only the keys whose state changed
-  // and only those tiles re-run.
+  // Keyed by each held line's global key, so a toggle writes only the lines
+  // whose state changed and only the tiles reading them re-run.
   const states = createProjection<Record<string, HeldSelectionState>>((draft) => {
     const next = selectionStates(selected())
     for (const key of Object.keys(draft)) if (!next.has(key)) delete draft[key]
@@ -375,7 +506,7 @@ export function createSelectionStore(): SelectionStore {
 
   return {
     all: selected,
-    stateOf: (globalKey) => states[globalKey] ?? 'none',
+    stateOf: (lines) => tileSelectionState(lines.map((line) => states[line] ?? 'none')),
     toggle: (card) => write((prev) => toggledSelection(prev, card)),
     removeOne: (globalKey) => write((prev) => withoutOneCopy(prev, globalKey)),
     deselect: (cards) => write((prev) => withoutCards(prev, cards)),
@@ -401,8 +532,9 @@ export const CardSelectionContext = createContext<SelectionStore>()
 /**
  * Multi-select state scoped to one list, backed by the app's selection store.
  * Selection persists across grouping, sorting, view-mode changes, *and*
- * navigation to other lists. `localKey` is unique within the list; this hook
- * namespaces it by the list identity before touching the store.
+ * navigation to other lists. A tile's key is its line's key within the list
+ * ({@link lineSelectKey}); this hook namespaces it by the list identity before
+ * touching the store.
  *
  * The list's name is read on every call, so the selection key follows the
  * list's current name: after a rename the page selects under the new name, and
@@ -419,7 +551,7 @@ export function useCardSelection(list: SelectionListSource): CardSelectionContro
     selected: mine,
     count: () => selectedCopies(mine()),
     value: (currency) => selectionValue(mine(), currency),
-    state: (localKey) => store.stateOf(selectionKey(id(), localKey)),
+    state: (tile) => store.stateOf(tileLines({ ...tile, key: selectionKey(id(), tile.key) })),
     toggle: (card) => store.toggle({ ...card, key: selectionKey(id(), card.key) }),
     removeOne: (card) => store.removeOne(selectionKey(id(), card.key)),
     clear: () => {
@@ -444,7 +576,7 @@ export function useCombinedSelection(lists: Accessor<SelectionListId[]>): CardSe
     selected: scoped,
     count: () => selectedCopies(scoped()),
     value: (currency) => selectionValue(scoped(), currency),
-    state: (key) => store.stateOf(key),
+    state: (tile) => store.stateOf(tileLines(tile)),
     toggle: (card) => store.toggle(card),
     removeOne: (card) => store.removeOne(card.key),
     clear: () => store.clearWhere(inScope),
@@ -463,7 +595,7 @@ export function useAllSelections(): CardSelectionControl {
     selected: store.all,
     count: () => selectedCopies(store.all()),
     value: (currency) => selectionValue(store.all(), currency),
-    state: (key) => store.stateOf(key),
+    state: (tile) => store.stateOf(tileLines(tile)),
     toggle: (card) => store.toggle(card),
     removeOne: (card) => store.removeOne(card.key),
     clear: store.clearAll,

@@ -73,8 +73,10 @@ import type { PrimerHeading } from '../list/primer-parser'
 import { hasViewAddress, ViewAddressContext } from './routing'
 import {
   selectionMoveCarry,
+  lineSelectKey,
   useCardSelection,
   type SelectedCard,
+  type SelectionTile,
 } from '../list-view/useCardSelection'
 import type { DeckBulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
@@ -116,7 +118,8 @@ const DECK_DEFAULTS: ListViewDefaults = { groupBy: 'type', sortBy: 'name' }
 
 /**
  * A deck page's card: the tile's data and the deck line it was built from. The
- * tile's handlers act on `entry`; `fileOrder` stays the row, selection and modal key.
+ * tile's handlers act on `entry`; `fileOrder` stays the row and modal key; the
+ * selection key is the line (`lineSelectKey`).
  */
 interface DeckCardData extends CardData {
   readonly entry: BakedDeckCard
@@ -579,7 +582,16 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // row is a function, read where the JSX or a handler uses it.
   const DeckTile = (tile: DeckTileProps): JSX.Element => {
     const showTrade = () => !props.editMode && !props.onCardMove
-    const selectKey = () => String(tile.card.fileOrder)
+    const selectKey = () => lineSelectKey(tile.card.entry, tile.card.fileOrder)
+    const cardIds = (): number[] => {
+      const id = tile.card.entry.cardId
+      return id !== undefined ? [id] : []
+    }
+    const selectTile = (): SelectionTile => ({
+      key: selectKey(),
+      name: tile.card.name,
+      cardIds: cardIds(),
+    })
     // Name-only deck entries carry no pinned printing, so leave set/CN unset and
     // ship the printings list — adding such a card to a trade prompts for one.
     const isSpecific = (): boolean => hasSpecificPrinting(tile.card.entry)
@@ -615,7 +627,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         sourceSlug: props.slug,
         sourceKind: 'deck',
         maxQty: tile.card.quantity,
-        cardIds: deckEntry.cardId !== undefined ? [deckEntry.cardId] : [],
+        cardIds: cardIds(),
       }
     }
     const contextInfo = (): CardContextInfo => {
@@ -623,7 +635,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       return {
         cardName: tile.card.name,
         card: tile.card.card,
-        cardIds: deckEntry.cardId !== undefined ? [deckEntry.cardId] : [],
+        cardIds: cardIds(),
         quantity: tile.card.quantity,
         set: deckEntry.set,
         collectorNumber: deckEntry.collectorNumber,
@@ -681,7 +693,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         onAddToTrade={showTrade() ? () => handleDeckAddToTrade(tile.card) : undefined}
         addToTradeDisabled={showTrade() ? isDeckCardAddDisabled(tile.card) : undefined}
         selectable
-        selectState={page.selection.state(selectKey())}
+        selectState={page.selection.state(selectTile())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )

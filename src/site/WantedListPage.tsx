@@ -43,8 +43,10 @@ import {
 } from '../list-view/priceless'
 import {
   selectionMoveCarry,
+  lineSelectKey,
   useCardSelection,
   type SelectedCard,
+  type SelectionTile,
 } from '../list-view/useCardSelection'
 import type { WantedBulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
@@ -240,6 +242,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         fileOrder: entry.fileOrder,
         entryIndex,
         entry,
+        cardIds: entry.cardId !== undefined ? [entry.cardId] : [],
         setCode: entry.set ?? '',
         colorIdentity: card?.color_identity ?? [],
         hasPrinting: hasSpecificPrinting(entry),
@@ -328,17 +331,18 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   // row is a function, read where the JSX or a handler uses it.
   const WantedTile = (tile: WantedTileProps): JSX.Element => {
     const entry = () => tile.card.entry
-    const selectKey = () => String(tile.card.entryIndex)
+    const selectKey = () => lineSelectKey(entry(), tile.card.entryIndex)
     /** The entry when it pins a printing, else undefined (the type guard's narrowing, kept). */
     const pinned = (): (WantedListCardEntry & SpecificPrinting) | undefined => {
       const line = entry()
       return hasSpecificPrinting(line) ? line : undefined
     }
     const showTrade = () => !props.editMode && !props.onCardMove
-    const cardIds = (): number[] => {
-      const id = entry().cardId
-      return id !== undefined ? [id] : []
-    }
+    const selectTile = (): SelectionTile => ({
+      key: selectKey(),
+      name: tile.card.name,
+      cardIds: tile.card.cardIds,
+    })
     const setCN = (): string | undefined => {
       const printing = pinned()
       return printing ? `${printing.set.toUpperCase()}:${printing.collectorNumber}` : undefined
@@ -374,7 +378,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         sourceSlug: props.slug,
         sourceKind: 'wanted',
         maxQty: 1,
-        cardIds: cardIds(),
+        cardIds: [...tile.card.cardIds],
       }
     }
     const contextInfo = (): CardContextInfo => {
@@ -382,7 +386,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
       return {
         cardName: tile.card.name,
         card: tile.card.card,
-        cardIds: cardIds(),
+        cardIds: [...tile.card.cardIds],
         quantity: 1,
         set: line.set,
         collectorNumber: line.collectorNumber,
@@ -400,7 +404,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         viewMode={page.toolbar.viewMode()}
         hideCount={true}
         useScryfallImgUrls={props.useScryfallImgUrls}
-        onCardClick={() => props.onOpenModal(selectKey())}
+        onCardClick={() => props.onOpenModal(String(tile.card.entryIndex))}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
         collectionFinish={entry().finish}
@@ -429,7 +433,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
           showTrade() ? isWantedCardAddDisabled(entry(), tile.card.card) : undefined
         }
         selectable={true}
-        selectState={page.selection.state(selectKey())}
+        selectState={page.selection.state(selectTile())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )

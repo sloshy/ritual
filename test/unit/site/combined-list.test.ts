@@ -16,6 +16,7 @@ import {
   type CombinedCardData,
 } from '../../../src/list-view/combined-list'
 import { groupAndSortCards } from '../../../src/list-view/card-sorting'
+import { lineSelectKey, selectionKey } from '../../../src/list-view/useCardSelection'
 import { createSessionCache } from '../../../src/list-view/session-cache'
 import type {
   BakedBuylist,
@@ -238,13 +239,58 @@ describe('buildCombinedCards', () => {
     expect(cards[2]!.sourceSlug).toBe('my-box')
   })
 
-  test('builds globally-namespaced selection keys matching the source list scheme', () => {
-    expect(cards[0]!.selectKey).toBe('deck My Deck 0')
-    expect(cards[1]!.selectKey).toBe('deck My Deck 1')
-    expect(cards[2]!.selectKey).toBe('collection My Box 0')
-    expect(cards[3]!.selectKey).toBe('wanted My Wants 0')
+  test('builds the selection key its own list page gives each line', () => {
+    expect(cards[0]!.selectKey).toBe(
+      selectionKey(
+        { kind: 'deck', name: 'My Deck' },
+        lineSelectKey({ name: 'Sol Ring', cardId: 1 }, 0),
+      ),
+    )
+    expect(cards[1]!.selectKey).toBe(
+      selectionKey(
+        { kind: 'deck', name: 'My Deck' },
+        lineSelectKey({ name: 'Lightning Bolt', cardId: 2 }, 1),
+      ),
+    )
+    expect(cards[2]!.selectKey).toBe(
+      selectionKey(
+        { kind: 'collection', name: 'My Box' },
+        lineSelectKey({ name: 'Sol Ring', cardId: 1 }, 0),
+      ),
+    )
+    expect(cards[3]!.selectKey).toBe(
+      selectionKey(
+        { kind: 'wanted', name: 'My Wants' },
+        lineSelectKey({ name: 'Lightning Bolt', cardId: 1 }, 0),
+      ),
+    )
     // The prebuilt SelectedCard must carry the same global key.
     for (const c of cards) expect(c.selectedTile.key).toBe(c.selectKey)
+  })
+
+  test('keys a line with no id by its position in its list', () => {
+    const wanted = wantedDetail()
+    const [entry] = wanted.detail.entries
+    wanted.detail.entries = [entry!, { ...entry!, cardId: undefined }]
+    const tiles = buildCombinedCards(reads, noOverlay, [wanted], 'usd', false)
+    expect(tiles[1]!.selectKey).toBe(selectionKey({ kind: 'wanted', name: 'My Wants' }, '#1'))
+  })
+
+  test('keys a deck line with no id by its place across the deck’s sections, as the deck page does', () => {
+    const deck = deckDetail()
+    const [main, side] = deck.detail.deck.sections
+    deck.detail.deck.sections = [
+      main!,
+      { ...side!, cards: [{ ...side!.cards[0]!, cardId: undefined }] },
+    ]
+    const tiles = buildCombinedCards(reads, noOverlay, [deck], 'usd', false)
+    expect(tiles.map((tile) => tile.selectKey)).toEqual([
+      selectionKey(
+        { kind: 'deck', name: 'My Deck' },
+        lineSelectKey({ name: 'Sol Ring', cardId: 1 }, 0),
+      ),
+      selectionKey({ kind: 'deck', name: 'My Deck' }, '#1'),
+    ])
   })
 
   test('preserves deck per-line quantity but uses quantity 1 for flat-list entries', () => {

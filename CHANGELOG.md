@@ -620,6 +620,23 @@ release changes a file format or a generated file, it ships the change as a
   nothing.
 - Admin editors: custom art written by a save that finished after its list was left and opened
   again from the list selector shows on the card without another reload.
+- List pages and editors: the selection follows its cards. Removing or adding a card no longer
+  moves the highlight onto a neighbour (unticking that neighbour then deselected another card), and
+  a card selected with Group Duplicates on is the same selection with it off.
+- Combined view and Search Results: a card selected on its own list page shows as selected, and
+  ticking it again no longer counts it twice.
+- Selection menu: **Remove from list**, **Move to list**, and the header's **Remove all selected**
+  and **Move all to list** act on the number of copies selected. They used to take every copy of a
+  card after some of its copies were taken out of the selection (the confirmation named the
+  smaller number). A deck card selected whole is still removed or moved whole in its editor, with
+  any copy added since. In a collection or wanted list every bulk action now applies to the
+  selected copies only; in a deck, actions on the line itself (finish, language, labels, tags,
+  section, commander) still apply to the whole line.
+- Public site: **Remove all selected** and **Move all to list** skip a selected deck line that has
+  no card ID yet when its deck is not the one open in the editor, instead of acting on another
+  line of the same card by name.
+- Collection pages: identical copies ticked one by one and sent with **Add to Trade** all reach the
+  trade. Only one of them did unless Group Duplicates was on.
 
 ## [1.0.0] - 2026-11-25
 

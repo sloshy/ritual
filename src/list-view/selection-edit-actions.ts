@@ -15,6 +15,11 @@ import type { CardSelectionControl, SelectedCard } from './useCardSelection'
  * `cardId` (its copies are the line's quantity), while a flat list holds one
  * entry per copy, each with its own `cardId`. A tile with no `cardId` names no
  * line, and every operation refuses it.
+ *
+ * An operation acts on what the selection holds: one recorded per copy (remove,
+ * move to a list, change printing) takes the selected copies; one recorded on a
+ * line (finish, language, labels, tags, section, commander) takes the selected
+ * lines, so on a deck it changes the whole line however many copies are selected.
  */
 export type BulkEditBundle = {
   /** Add one more copy of each selected card. */
@@ -22,8 +27,8 @@ export type BulkEditBundle = {
   /** Remove one copy of each selected card. */
   removeCopy: (cards: SelectedCard[]) => void
   /**
-   * Remove every copy of each selected card (full removal). Returns the cards
-   * of which at least one copy was removed.
+   * Remove the selected copies of each selected card. Returns the cards of
+   * which at least one copy was removed.
    */
   removeAll: (cards: readonly SelectedCard[]) => readonly SelectedCard[]
   /** Set the finish on each selected card that supports it; others are skipped. */
@@ -42,8 +47,9 @@ export type BulkEditBundle = {
    */
   canSetFinish: (cards: SelectedCard[], finish: Finish) => boolean
   /**
-   * Set the language on every selected card — every copy of the entry for a
-   * deck, every copy of every entry for a flat list (`en` clears the token).
+   * Set the language on every selected card — the whole line for a deck (a
+   * per-line action), the selected copies for a flat list (`en` clears the
+   * token).
    */
   setLanguage: (cards: SelectedCard[], language: CardLanguage) => void
   /** Run the change-printing flow over the selection one card at a time. */
@@ -87,7 +93,8 @@ export type BulkEditBundle = {
   /** Current section names, for the move submenu. */
   sections: () => string[]
   /**
-   * Move every selected card out of this list into another list. Resolves
+   * Move the selected copies of each selected card out of this list into
+   * another list. Resolves
    * with the cards of which at least one copy moved: a card whose printing
    * prompt was skipped, or for which the editor moved nothing, is not in it.
    */

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  deckLineCopies,
   groupSelectionsBySource,
+  lineSelectKey,
   moveCarryFor,
   onList,
   selectedCopies,
@@ -9,11 +11,15 @@ import {
   selectionStates,
   selectionValue,
   snapshotRemoval,
+  tileLines,
+  tileSelectionState,
   toggledSelection,
   withoutCards,
+  withoutLines,
   withoutOneCopy,
   type SelectedCard,
   type SelectionListId,
+  type SelectionState,
 } from '../../../src/list-view/useCardSelection'
 import { makeScryfallCard, makeSelectedCard } from '../../test-utils'
 
@@ -131,6 +137,206 @@ describe('withoutOneCopy', () => {
   test('an unselected key changes nothing', () => {
     const cards = [card(DECK, 'a')]
     expect(withoutOneCopy(cards, 'missing')).toEqual(cards)
+  })
+
+  test('a flat row lets go of the last copy’s `&N`, so its ids are the copies it holds', () => {
+    const row = card(COLLECTION, 'a', { quantity: 4, groupSize: 4, cardIds: [1, 2, 3, 4] })
+    expect(withoutOneCopy([row], 'a')[0]!.cardIds).toEqual([1, 2, 3])
+  })
+
+  test('a deck row is one line, whose `&N` stays', () => {
+    const row = card(DECK, 'a', { quantity: 4, groupSize: 4, cardIds: [7] })
+    expect(withoutOneCopy([row], 'a')[0]!.cardIds).toEqual([7])
+  })
+})
+
+// ----- Line-aware selection -----
+
+const BOX: SelectionListId = { kind: 'collection', name: 'Box' }
+
+/** A collection row (or tile) over the copies `ids` of Card A, keyed by its first line. */
+const copies = (ids: number[], over: Partial<SelectedCard> = {}): SelectedCard =>
+  card(BOX, selectionKey(BOX, lineSelectKey({ name: 'Card A', cardId: ids[0] }, 0)), {
+    name: 'Card A',
+    cardIds: ids,
+    quantity: ids.length,
+    groupSize: ids.length,
+    ...over,
+  })
+
+/** The global key of Card A's line `&cardId` on {@link BOX}. */
+const lineOf = (cardId: number): string =>
+  selectionKey(BOX, lineSelectKey({ name: 'Card A', cardId }, 0))
+
+/** How `tile` reads against `cards`, as the store answers it. */
+const stateIn = (cards: readonly SelectedCard[], tile: SelectedCard): SelectionState => {
+  const states = selectionStates(cards)
+  return tileSelectionState(tileLines(tile).map((line) => states.get(line) ?? 'none'))
+}
+
+describe('lineSelectKey', () => {
+  test('a line with an id is keyed by its id and card, whatever its position', () => {
+    expect(lineSelectKey({ name: 'Card A', cardId: 3 }, 0)).toBe(
+      lineSelectKey({ name: 'Card A', cardId: 3 }, 5),
+    )
+  })
+
+  test('a freed id taken by another card is another line', () => {
+    expect(lineSelectKey({ name: 'Card A', cardId: 3 }, 0)).not.toBe(
+      lineSelectKey({ name: 'Card B', cardId: 3 }, 0),
+    )
+  })
+
+  test('a line with no id is keyed by its position', () => {
+    expect(lineSelectKey({ name: 'Card A' }, 2)).toBe('#2')
+    expect(lineSelectKey({ name: 'Card A' }, 2)).not.toBe(lineSelectKey({ name: 'Card A' }, 3))
+  })
+})
+
+describe('tileLines', () => {
+  test('a deck line stands for its own line', () => {
+    const tile = { key: lineSelectKey({ name: 'Bolt', cardId: 7 }, 0), name: 'Bolt', cardIds: [7] }
+    expect(tileLines(tile)).toEqual([tile.key])
+  })
+
+  test('a duplicate group stands for each copy’s line, in the key space of its own key', () => {
+    expect(tileLines(copies([2, 3]))).toEqual([lineOf(2), lineOf(3)])
+  })
+
+  test('a local key gives local lines', () => {
+    const local = { key: lineSelectKey({ name: 'Card A', cardId: 2 }, 0), name: 'Card A' }
+    expect(tileLines({ ...local, cardIds: [2, 3] })).toEqual([
+      lineSelectKey({ name: 'Card A', cardId: 2 }, 0),
+      lineSelectKey({ name: 'Card A', cardId: 3 }, 0),
+    ])
+  })
+
+  test('a tile whose first line has no id keeps its own key beside its other lines', () => {
+    const key = selectionKey(BOX, lineSelectKey({ name: 'Card A' }, 4))
+    expect(tileLines({ key, name: 'Card A', cardIds: [9] })).toEqual([key, lineOf(9)])
+    expect(tileLines({ key, name: 'Card A', cardIds: [] })).toEqual([key])
+  })
+})
+
+describe('selectionStates (per line)', () => {
+  test('a group row holds each of its lines whole', () => {
+    const states = selectionStates([copies([2, 3])])
+    expect(states.get(lineOf(2))).toBe('all')
+    expect(states.get(lineOf(3))).toBe('all')
+  })
+
+  test('a deck row holding fewer copies than its line is partial', () => {
+    const key = selectionKey(DECK, lineSelectKey({ name: 'Bolt', cardId: 7 }, 0))
+    const row = card(DECK, key, { name: 'Bolt', cardIds: [7], quantity: 2, groupSize: 4 })
+    expect(selectionStates([row]).get(key)).toBe('partial')
+  })
+})
+
+describe('tileSelectionState', () => {
+  test('no line held is none; every line whole is all; anything between is partial', () => {
+    expect(tileSelectionState([])).toBe('none')
+    expect(tileSelectionState(['none', 'none'])).toBe('none')
+    expect(tileSelectionState(['all', 'all'])).toBe('all')
+    expect(tileSelectionState(['all', 'none'])).toBe('partial')
+    expect(tileSelectionState(['partial'])).toBe('partial')
+  })
+})
+
+describe('toggledSelection across groupings', () => {
+  test('a copy ticked ungrouped shows its group tile partial', () => {
+    const sel = toggledSelection([], copies([3]))
+    expect(stateIn(sel, copies([2, 3]))).toBe('partial')
+  })
+
+  test('a group ticked over one of its copies holds two copies, never three', () => {
+    const sel = toggledSelection(toggledSelection([], copies([3])), copies([2, 3]))
+    expect(sel).toHaveLength(1)
+    expect(sel[0]!.cardIds).toEqual([2, 3])
+    expect(selectedCopies(sel)).toBe(2)
+    expect(stateIn(sel, copies([2]))).toBe('all')
+    expect(stateIn(sel, copies([3]))).toBe('all')
+  })
+
+  test('a copy unticked ungrouped leaves the group row holding the other one', () => {
+    const sel = toggledSelection(toggledSelection([], copies([2, 3])), copies([3]))
+    expect(sel).toHaveLength(1)
+    expect(sel[0]!.cardIds).toEqual([2])
+    expect(sel[0]!.quantity).toBe(1)
+    expect(stateIn(sel, copies([2, 3]))).toBe('partial')
+  })
+
+  test('a group row whose own line goes takes its next line’s key', () => {
+    const sel = toggledSelection(toggledSelection([], copies([2, 3])), copies([2]))
+    expect(sel.map((c) => c.key)).toEqual([lineOf(3)])
+    expect(sel[0]!.cardIds).toEqual([3])
+  })
+
+  test('a group after the dialog’s × reads partial, and a tick refills it', () => {
+    const group = copies([1, 2, 3, 4])
+    const sel = withoutOneCopy(toggledSelection([], group), group.key)
+    expect(sel[0]!.cardIds).toEqual([1, 2, 3])
+    expect(stateIn(sel, group)).toBe('partial')
+    const refilled = toggledSelection(sel, group)
+    expect(refilled).toHaveLength(1)
+    expect(refilled[0]!.cardIds).toEqual([1, 2, 3, 4])
+    expect(refilled[0]!.quantity).toBe(4)
+  })
+
+  test('a group cut down to one copy in the dialog holds that copy whole', () => {
+    const group = copies([1, 2])
+    const sel = withoutOneCopy(toggledSelection([], group), group.key)
+    expect(stateIn(sel, copies([1]))).toBe('all')
+    expect(stateIn(sel, group)).toBe('partial')
+  })
+
+  test('a group let go three times holds its last copy whole, and one tick lets it go', () => {
+    const group = copies([1, 2, 3, 4])
+    let sel = toggledSelection([], group)
+    for (let i = 0; i < 3; i++) sel = withoutOneCopy(sel, group.key)
+    expect(stateIn(sel, copies([1]))).toBe('all')
+    expect(toggledSelection(sel, copies([1]))).toEqual([])
+  })
+
+  test('a copy unticked from a group cut down in the dialog leaves the other copy whole', () => {
+    const group = copies([1, 2, 3, 4])
+    const sel = withoutOneCopy(withoutOneCopy(toggledSelection([], group), group.key), group.key)
+    const after = toggledSelection(sel, copies([1]))
+    expect(stateIn(after, copies([2]))).toBe('all')
+  })
+
+  test('a refill keeps the lines its old row held that the tile no longer stands for', () => {
+    // A row ticked over copies 1 and 4; the group of copy 1 is now copies 1 to 3.
+    const sel = toggledSelection([copies([1, 4])], copies([1, 2, 3]))
+    expect(sel.map((c) => c.cardIds)).toEqual([[1, 2, 3], [4]])
+    expect(selectedCopies(sel)).toBe(4)
+    expect(stateIn(sel, copies([4]))).toBe('all')
+  })
+})
+
+describe('deckLineCopies', () => {
+  test('a row that held every copy when ticked takes the whole line, as it is then', () => {
+    const full = card(DECK, 'a', { quantity: 1, groupSize: 1, cardIds: [7] })
+    expect(deckLineCopies(full)).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('a partial row takes the copies it holds', () => {
+    const part = card(DECK, 'a', { quantity: 2, groupSize: 4, cardIds: [7] })
+    expect(deckLineCopies(part)).toBe(2)
+  })
+})
+
+describe('withoutLines', () => {
+  test('drops a row all of whose lines go and keeps the rest untouched', () => {
+    const other = card(DECK, 'other')
+    expect(withoutLines([copies([2]), other], new Set([lineOf(2)]))).toEqual([other])
+  })
+
+  test('shrinks a group row to its kept lines, re-keyed when its own line went', () => {
+    const [row] = withoutLines([copies([2, 3, 4])], new Set([lineOf(2)]))
+    expect(row!.key).toBe(lineOf(3))
+    expect(row!.cardIds).toEqual([3, 4])
+    expect(row!.quantity).toBe(2)
+    expect(row!.groupSize).toBe(2)
   })
 })
 

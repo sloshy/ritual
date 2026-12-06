@@ -16,6 +16,7 @@ describe('selectionToRemoveItems', () => {
       name: 'Sol Ring',
       sourceKind: 'deck',
       sourceSlug: 'my-deck',
+      quantity: 3,
       groupSize: 3,
       cardIds: [5],
     })
@@ -73,6 +74,7 @@ describe('selectionToRemoveItems', () => {
       name: 'Island',
       sourceKind: 'collection',
       sourceSlug: 'my-cards',
+      quantity: 3,
       groupSize: 3,
       cardIds: [8, 9],
     })
@@ -85,6 +87,7 @@ describe('selectionToRemoveItems', () => {
       name: 'Sol Ring',
       sourceKind: 'deck',
       sourceSlug: 'my-deck',
+      quantity: 2,
       groupSize: 2,
       cardIds: [],
     })
@@ -93,6 +96,50 @@ describe('selectionToRemoveItems', () => {
       sent: [],
       unaddressed: 2,
     })
+  })
+
+  test('a deck tile with part of its line selected gives one item per selected copy', () => {
+    const twoOfFour = makeSelectedCard({
+      name: 'Sol Ring',
+      sourceKind: 'deck',
+      sourceSlug: 'my-deck',
+      quantity: 2,
+      groupSize: 4,
+      cardIds: [5],
+    })
+    expect(selectionToRemoveItems([twoOfFour]).removes).toEqual([
+      { listType: 'deck', listSlug: 'my-deck', name: 'Sol Ring', cardId: 5, copyIndex: 0 },
+      { listType: 'deck', listSlug: 'my-deck', name: 'Sol Ring', cardId: 5, copyIndex: 1 },
+    ])
+  })
+
+  test('a deck tile that held its whole line gives the copies it held when ticked', () => {
+    // The endpoint sees no live line: a copy added since is not addressed.
+    const fullAtTwo = makeSelectedCard({
+      name: 'Sol Ring',
+      sourceKind: 'deck',
+      sourceSlug: 'my-deck',
+      quantity: 2,
+      groupSize: 2,
+      cardIds: [5],
+    })
+    expect(selectionToRemoveItems([fullAtTwo]).removes.map((item) => item.copyIndex)).toEqual([
+      0, 1,
+    ])
+  })
+
+  test('a flat tile whose ids were trimmed to its selected copies leaves none unaddressed', () => {
+    const trimmed = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'collection',
+      sourceSlug: 'my-cards',
+      quantity: 2,
+      groupSize: 4,
+      cardIds: [8, 9],
+    })
+    const plan = selectionToRemoveItems([trimmed])
+    expect(plan.removes.map((item) => item.cardId)).toEqual([8, 9])
+    expect(plan.unaddressed).toBe(0)
   })
 
   test('nothing addressable gives an empty plan', () => {
@@ -110,6 +157,7 @@ describe('selectionToMoveItems', () => {
     name: 'Sol Ring',
     sourceKind: 'deck',
     sourceSlug: 'my-deck',
+    quantity: 2,
     groupSize: 2,
     cardIds: [5],
     set: 'c19',
@@ -119,6 +167,7 @@ describe('selectionToMoveItems', () => {
     name: 'Lightning Bolt',
     sourceKind: 'deck',
     sourceSlug: 'my-deck',
+    quantity: 2,
     groupSize: 2,
     cardIds: [6],
     condition: 'LP',
@@ -209,6 +258,7 @@ describe('selectionToMoveItems', () => {
       name: 'Island',
       sourceKind: 'wanted',
       sourceSlug: 'wishes',
+      quantity: 3,
       groupSize: 3,
       cardIds: [8, 9],
     })
@@ -223,6 +273,7 @@ describe('selectionToMoveItems', () => {
       name: 'Island',
       sourceKind: 'wanted',
       sourceSlug: 'wishes',
+      quantity: 3,
       groupSize: 3,
       cardIds: [8, 9],
       set: 'lea',
@@ -238,6 +289,7 @@ describe('selectionToMoveItems', () => {
       name: 'Sol Ring',
       sourceKind: 'deck',
       sourceSlug: 'my-deck',
+      quantity: 2,
       groupSize: 2,
       cardIds: [],
     })

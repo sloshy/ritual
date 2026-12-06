@@ -7,6 +7,8 @@ import {
   openSelectionMenu,
   removeCardTile,
   selectCard,
+  selectTile,
+  selectTwoOfFour,
   switchToListView,
 } from '../helpers/list-ui'
 import {
@@ -18,9 +20,12 @@ import {
   mockPublicSiteCollection,
   mockPublicSiteCollectionWithDuplicates,
   mockPublicSiteWantedList,
+  mockSingleList,
 } from '../helpers/mock-public-site'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { makeCollectionEntry } from '../../fixtures/lists'
+import type { CollectionCardEntry } from '../../../src/list/site-data'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 
 /**
@@ -128,6 +133,153 @@ test.describe('Public collection editor — duplicate grouping', () => {
     await selectCard(page, 0)
     panel = await openSelectionMenu(page)
     await expect(panel.locator('.selection-menu-item', { hasText: 'Remove a copy' })).toBeVisible()
+  })
+})
+
+/** A nonfoil NM collection line of Card A (`tst:1`) or Card B (`tst:2`) under the id `cardId`. */
+const groupEntry = (name: 'Card A' | 'Card B', cardId: number): CollectionCardEntry =>
+  makeCollectionEntry({
+    name,
+    collectorNumber: name === 'Card A' ? '1' : '2',
+    price: 1,
+    fileOrder: cardId - 1,
+    cardId,
+  })
+
+/** Serve the collection `groups` holding `entries`. */
+const mockGroupCollection = (page: Page, entries: CollectionCardEntry[]): Promise<void> =>
+  mockSingleList(page, 'groups', { kind: 'collection', entries })
+
+const groupToggleOf = (page: Page) =>
+  page.locator('.toolbar-toggle', { hasText: 'Group Duplicates' })
+const cardA = (page: Page) => page.locator('.card-item[data-name="card a"]')
+
+test('a selection follows its copies when Group Duplicates is switched', async ({ page }) => {
+  await mockGroupCollection(page, [
+    groupEntry('Card B', 1),
+    groupEntry('Card A', 2),
+    groupEntry('Card A', 3),
+  ])
+  await gotoList(page, '#/collection/groups')
+  const menu = page.locator('.toolbar .selection-menu-btn')
+
+  // One copy ticked ungrouped is part of its group.
+  await selectTile(cardA(page).nth(1))
+  await groupToggleOf(page).click()
+  await expect(cardA(page)).toHaveCount(1)
+  await expect(cardA(page)).toHaveClass(/is-selected/)
+  await expect(cardA(page).locator('.card-select-checkbox')).toHaveAttribute(
+    'aria-pressed',
+    'mixed',
+  )
+  await expect(menu).toHaveText(/Selected \(1\)/)
+
+  // Ticking the group fills it: two copies, held once each.
+  await selectTile(cardA(page))
+  await expect(menu).toHaveText(/Selected \(2\)/)
+  const panel = await openSelectionMenu(page)
+  await panel.locator('.selection-menu-item', { hasText: 'View selected cards' }).click()
+  await expect(page.locator('.selection-modal-row-qty')).toHaveText(['2×'])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.selection-modal')).toBeHidden()
+
+  // Ungrouped again, both copies read selected; one let go leaves the other.
+  await groupToggleOf(page).click()
+  await expect(cardA(page)).toHaveCount(2)
+  await expect(page.locator('.card-item.is-selected')).toHaveCount(2)
+  await expect(menu).toHaveText(/Selected \(2\)/)
+  await selectTile(cardA(page).first())
+  await expect(menu).toHaveText(/Selected \(1\)/)
+  await expect(page.locator('.card-item.is-selected')).toHaveCount(1)
+  await expect(cardA(page).nth(1)).toHaveClass(/is-selected/)
+})
+
+test('two copies ticked ungrouped are their group whole, and one tick there lets both go', async ({
+  page,
+}) => {
+  await mockGroupCollection(page, [
+    groupEntry('Card B', 1),
+    groupEntry('Card A', 2),
+    groupEntry('Card A', 3),
+  ])
+  await gotoList(page, '#/collection/groups')
+  const menu = page.locator('.toolbar .selection-menu-btn')
+  await selectTile(cardA(page).nth(0))
+  await selectTile(cardA(page).nth(1))
+  await expect(menu).toHaveText(/Selected \(2\)/)
+
+  await groupToggleOf(page).click()
+  await expect(cardA(page)).toHaveCount(1)
+  await expect(cardA(page).locator('.card-select-checkbox')).toHaveAttribute('aria-pressed', 'true')
+  await selectTile(cardA(page))
+  await expect(page.locator('.card-item.is-selected')).toHaveCount(0)
+  await expect(menu).toHaveCount(0)
+})
+
+test('identical copies ticked one by one all go to the trade', async ({ page }) => {
+  await mockGroupCollection(page, [groupEntry('Card A', 1), groupEntry('Card A', 2)])
+  await gotoList(page, '#/collection/groups')
+  await selectTile(cardA(page).nth(0))
+  await selectTile(cardA(page).nth(1))
+  const panel = await openSelectionMenu(page)
+  await panel.locator('.selection-menu-item', { hasText: 'Add to Trade' }).click()
+  await expect(page.locator('.trade-add-toast')).toBeVisible()
+
+  await page.goto('#/trade')
+  const rows = page.locator('.trade-col[data-side="left"] .trade-row')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().locator('.qty-val')).toHaveText('2')
+})
+
+test.describe('A bulk action on part of a duplicate group acts on those copies', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockGroupCollection(page, [
+      groupEntry('Card A', 1),
+      groupEntry('Card A', 2),
+      groupEntry('Card A', 3),
+      groupEntry('Card A', 4),
+      groupEntry('Card B', 5),
+    ])
+    // A second collection, for Move to list (the later route answers first).
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        collections: [
+          makeCollectionSummary({ slug: 'groups', name: 'Groups', cardCount: 5 }),
+          makeCollectionSummary({ slug: 'binder', name: 'Binder', cardCount: 0 }),
+        ],
+      }),
+    )
+    await enterEditMode(page, '#/collection/groups')
+    await expect(page.locator('.btn-add')).toBeVisible()
+    await groupToggleOf(page).click()
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    await selectTwoOfFour(page, cardA(page))
+  })
+
+  test('Remove from list', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Remove from list' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(cardA(page).locator('.qty-badge')).toHaveText('2x')
+  })
+
+  test('Set as Foil', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Set as Foil' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(cardA(page)).toHaveCount(2)
+    await expect(cardA(page).locator('.qty-badge')).toHaveText(['2x', '2x'])
+    await expect(cardA(page).filter({ hasText: /\bFoil\b/ })).toHaveCount(1)
+  })
+
+  test('Move to list', async ({ page }) => {
+    const panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Move to list…' }).click()
+    await page.locator('.move-picker-item', { hasText: 'Binder' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(cardA(page).locator('.qty-badge')).toHaveText('2x')
   })
 })
 
