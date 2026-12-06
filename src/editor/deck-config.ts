@@ -10,6 +10,7 @@ import type { ChangePrintingRequest, ListEditorKind, ListModelOps } from './edit
 import type { EditTransaction } from './edit-transaction'
 import { sameDeckLines } from './same-lines'
 import { printingTupleOf } from './flat-model-ops'
+import { deckLineOf } from './deck-gestures'
 
 /**
  * Deck-specific helpers wiring a deck into the shared {@link useEditor} engine.
@@ -100,7 +101,11 @@ export function applyDeckChangePrinting<TCardEntry>(
   if (retarget === null) return true
   const { newPrinting } = retarget
 
-  const total = target.quantity
+  // The line as the transaction holds it: the target's count is the tile's (or
+  // the selection's), which can be fewer copies than the line, or stale.
+  const line = deckLineOf(tx.data, target.cardName, cardId)
+  if (line === undefined) return false
+  const total = line.quantity
   const n = Math.min(Math.max(count, 1), total)
 
   if (n >= total) return tx.setPrinting(target.cardName, newPrinting, cardId).kind !== 'refused'
@@ -111,9 +116,8 @@ export function applyDeckChangePrinting<TCardEntry>(
   // are deck merge identity, so a proxy split never lands as a real card, nor
   // folds into one), and the line's own section: a Sideboard split stays in
   // the Sideboard.
-  const labels = findDeckCardLabels(tx.data, target.cardName, cardId)
-  const tags = findDeckCardTags(tx.data, target.cardName, cardId)
-  const section = findDeckCardSectionOf(tx.data, target.cardName, cardId)
+  const { labels, tags } = line
+  const section = tx.data.sections.find((s) => s.cards.includes(line))?.name
   for (let i = 0; i < n; i++) {
     const removed = tx.removeCard(target.cardName, { cardId, labels, tags })
     if (removed.kind === 'refused') return false

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   buildSelectionEditActions,
+  removedCards,
   type BulkEditBundle,
   type SelectionEditActions,
 } from '../../../src/list-view/selection-edit-actions'
@@ -42,7 +43,10 @@ function harness(options: HarnessOptions = {}): Harness {
   const bundle: BulkEditBundle = {
     addCopy: record('addCopy'),
     removeCopy: record('removeCopy'),
-    removeAll: record('removeAll'),
+    removeAll: (cards) => {
+      calls.push({ name: 'removeAll', cards })
+      return []
+    },
     setFinish: (cards, finish: Finish) => calls.push({ name: 'setFinish', cards, arg: finish }),
     canSetFinish: (cards, finish: Finish) => {
       calls.push({ name: 'canSetFinish', cards, arg: finish })
@@ -214,5 +218,23 @@ describe('buildSelectionEditActions', () => {
     const h = harness()
     expect(h.actions.moveTargets()).toEqual([{ type: 'collection', name: 'Binder' }])
     expect(h.cleared()).toBe(0)
+  })
+})
+
+describe('removedCards', () => {
+  const opt = makeSelectedCard({ name: 'Opt' })
+  const brainstorm = makeSelectedCard({ name: 'Brainstorm' })
+  const cards = [opt, makeSelectedCard({ name: 'Ponder' }), brainstorm]
+
+  test('a transaction that did not run removed none', () => {
+    expect(removedCards(cards, undefined)).toEqual([])
+  })
+
+  test('the cards with at least one copy removed, in order', () => {
+    expect(removedCards(cards, [2, 0, 1])).toEqual([opt, brainstorm])
+  })
+
+  test('a card past the end of the counts removed none', () => {
+    expect(removedCards(cards, [1])).toEqual([opt])
   })
 })

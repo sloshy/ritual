@@ -550,6 +550,13 @@ release changes a file format or a generated file, it ships the change as a
   it did nothing.
 - Expanding a deck primer that has a heading line with no text (an untitled panel imported from
   Moxfield) no longer freezes the page.
+- Public site: **Remove all selected** in the header no longer deselects a card the open editor did
+  not remove.
+- Editors: **Move to section** on a tile that stands for several copies of a collection card moves
+  every copy, not only the first; a move of cards that have no id yet no longer leaves an empty
+  section behind.
+- Deck editors: **Change Printing** from the selection menu on part of a line's copies (or after
+  the line gained copies) changes the number asked for, not the whole line.
 
 ## [1.0.0] - 2026-11-25
 

@@ -13,16 +13,19 @@ import type { CardSelectionControl, SelectedCard } from './useCardSelection'
  * Both controllers run each operation as one transaction over the lines the
  * selection's `cardIds` name, read live: a deck tile is one line under one
  * `cardId` (its copies are the line's quantity), while a flat list holds one
- * entry per copy, each with its own `cardId`. A tile with no `cardId` is
- * addressed by its card's name.
+ * entry per copy, each with its own `cardId`. A tile with no `cardId` names no
+ * line, and every operation refuses it.
  */
 export type BulkEditBundle = {
   /** Add one more copy of each selected card. */
   addCopy: (cards: SelectedCard[]) => void
   /** Remove one copy of each selected card. */
   removeCopy: (cards: SelectedCard[]) => void
-  /** Remove every copy of each selected card (full removal). */
-  removeAll: (cards: SelectedCard[]) => void
+  /**
+   * Remove every copy of each selected card (full removal). Returns the cards
+   * of which at least one copy was removed.
+   */
+  removeAll: (cards: readonly SelectedCard[]) => readonly SelectedCard[]
   /** Set the finish on each selected card that supports it; others are skipped. */
   setFinish: (cards: SelectedCard[], finish: Finish) => void
   /**
@@ -91,6 +94,19 @@ export type BulkEditBundle = {
   moveToList: (cards: readonly SelectedCard[], dest: ListRef) => Promise<readonly SelectedCard[]>
   /** The other lists cards can be moved to, for the move-to-list submenu. */
   moveTargets: () => ListRef[]
+}
+
+/**
+ * The cards a Remove all removed: those whose count of removed copies
+ * (`counts`, in the cards' order) is above zero. `undefined` counts (the
+ * transaction did not run) remove none.
+ */
+export function removedCards(
+  cards: readonly SelectedCard[],
+  counts: readonly number[] | undefined,
+): readonly SelectedCard[] {
+  if (counts === undefined) return []
+  return cards.filter((_, i) => (counts[i] ?? 0) > 0)
 }
 
 /**

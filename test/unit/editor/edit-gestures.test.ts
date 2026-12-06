@@ -13,6 +13,7 @@ import { createEditTransaction } from '../../../src/editor/edit-transaction'
 import { stagedArtOf } from '../../../src/editor/editor-art'
 import type { CardContextInfo } from '../../../src/list-view/card-context'
 import type { DeckData } from '../../../src/list/deck'
+import type { ChangeEvent } from '../../../src/changes/change-event'
 import {
   BOLT_ART,
   BOLT_PRINTING,
@@ -28,6 +29,7 @@ import {
   expectPoolCoversLines,
   flatEntries,
   flatLoad,
+  flatTx,
   poolIds,
   refusingOps,
   stateOf,
@@ -47,6 +49,24 @@ const target = (cardName: string, cardId: number | undefined): CardContextInfo =
   cardIds: cardId === undefined ? [] : [cardId],
   quantity: 1,
 })
+
+/** Three copies of one Bolt printing, `&1` to `&3`, in Main. */
+const threeBolts = (): FlatData => {
+  const bolt = { name: 'Lightning Bolt', ...BOLT_PRINTING }
+  return flatEntries({ ...bolt, cardId: 1 }, { ...bolt, cardId: 2 }, { ...bolt, cardId: 3 })
+}
+
+/** The grouped tile of {@link threeBolts}, with `quantity` of its copies selected. */
+const boltTile = (quantity: number): CardContextInfo => ({
+  cardName: 'Lightning Bolt',
+  card: null,
+  cardIds: [1, 2, 3],
+  quantity,
+})
+
+/** Each change's action and the `&N` it names (none for a section event). */
+const actionsWithIds = (changes: readonly ChangeEvent[]): [string, number | undefined][] =>
+  changes.map((c) => [c.action, 'cardId' in c ? c.cardId : undefined])
 
 /** A deck with one pinned Bolt line under `&N`. */
 const boltDeck = (cardId: number, quantity = 1): DeckData =>
@@ -438,6 +458,63 @@ describe('section gestures', () => {
       refusedMoves: 1,
     })
     expect(tx.changes.map((c) => c.action)).toEqual(['add-section'])
+  })
+
+  test('a grouped tile’s move takes every copy it names', () => {
+    const tx = flatTx(threeBolts())
+
+    expect(moveCardsToSection(tx, [boltTile(3)], 'Trades')).toEqual({
+      kind: 'done',
+      section: 'Trades',
+      refusedMoves: 0,
+    })
+    expect(actionsWithIds(tx.changes)).toEqual([
+      ['add-section', undefined],
+      ['set-section', 1],
+      ['set-section', 2],
+      ['set-section', 3],
+    ])
+    expect(tx.data.map((e) => `&${e.cardId} ${e.section}`)).toEqual([
+      '&1 Trades',
+      '&2 Trades',
+      '&3 Trades',
+    ])
+  })
+
+  test('a tile with fewer copies selected than it names moves that many, its first', () => {
+    const tx = flatTx(threeBolts())
+
+    expect(moveCardsToSection(tx, [boltTile(2)], 'Trades')).toEqual({
+      kind: 'done',
+      section: 'Trades',
+      refusedMoves: 0,
+    })
+    expect(actionsWithIds(tx.changes)).toEqual([
+      ['add-section', undefined],
+      ['set-section', 1],
+      ['set-section', 2],
+    ])
+    expect(tx.data.map((e) => `&${e.cardId} ${e.section}`)).toEqual([
+      '&1 Trades',
+      '&2 Trades',
+      '&3 Main',
+    ])
+  })
+
+  test('a tile without an id beside one with an id is counted, and the other moves', () => {
+    const tx = binderTx()
+
+    expect(
+      moveCardsToSection(
+        tx,
+        [target('Lightning Bolt', undefined), target('Sol Ring', 2)],
+        'Trades',
+      ),
+    ).toEqual({ kind: 'done', section: 'Trades', refusedMoves: 1 })
+    expect(actionsWithIds(tx.changes)).toEqual([
+      ['add-section', undefined],
+      ['set-section', 2],
+    ])
   })
 
   test('a section edit the engine refuses says so', () => {

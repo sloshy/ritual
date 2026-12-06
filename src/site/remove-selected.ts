@@ -46,8 +46,8 @@ function removeEventsFor(card: SelectedCard): ChangeEvent[] {
  * edit session, so they apply when that list is next opened in edit mode this
  * page session. Cards lacking a `sourceSlug` cannot be targeted off-editor and
  * are skipped there. Returns the cards removed: what the caller deselects. For
- * the list open in the editor every card of its group is counted, since the
- * editor's bulk removal reports its own refusals rather than returning them.
+ * the list open in the editor those are the cards its bulk removal took at
+ * least one copy of.
  */
 export function removeAllSelectedPublic(
   active: ActiveEditSession | null,
@@ -56,8 +56,7 @@ export function removeAllSelectedPublic(
   const removed: SelectedCard[] = []
   for (const group of groupSelectionsBySource(cards)) {
     if (active && active.kind === group.kind && active.slug === group.slug) {
-      active.bulkEdit.removeAll(group.cards)
-      removed.push(...group.cards)
+      removed.push(...active.bulkEdit.removeAll(group.cards))
       continue
     }
     if (!group.slug) continue

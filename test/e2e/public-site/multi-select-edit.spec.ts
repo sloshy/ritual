@@ -1,5 +1,11 @@
 import { test, expect } from '../helpers/test'
-import { enterEditMode, openCardMenu, openSelectionMenu, selectCard } from '../helpers/list-ui'
+import {
+  enterEditMode,
+  openCardMenu,
+  openSelectionMenu,
+  selectCard,
+  selectTile,
+} from '../helpers/list-ui'
 import { mockPublicSiteDeckWithMultipleSections } from '../helpers/mock-public-site'
 import { expectSameNode, markNode } from '../helpers/node-identity'
 
@@ -91,6 +97,40 @@ test.describe('Multi-select bulk edit actions', () => {
     // section + move the card) and clears the selection — same as the per-card flow.
     await expect(page.locator('.changes-badge')).toHaveText('2')
     await expect(page.locator('.selection-menu-btn')).toHaveCount(0)
+  })
+
+  test('Change Printing on part of a selected line changes that many copies', async ({ page }) => {
+    const creature = page.locator('.card-item[data-name="test creature"]')
+    // Four copies of one line.
+    for (let i = 0; i < 3; i++) {
+      await creature.hover()
+      await creature.locator('.edit-btn-increment').click()
+    }
+    await expect(creature.locator('.qty-badge')).toHaveText('4x')
+    await selectTile(creature)
+    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(4\)/)
+
+    // Two of the four stay selected, through the Selected Cards dialog.
+    let panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'View selected cards' }).click()
+    const modal = page.locator('.selection-modal')
+    await modal.locator('.selection-modal-row-remove').click()
+    await modal.locator('.selection-modal-row-remove').click()
+    await expect(modal.locator('.selection-modal-row-qty')).toHaveText('2×')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.selection-menu-btn')).toHaveText(/Selected \(2\)/)
+
+    panel = await openSelectionMenu(page)
+    await panel.locator('.selection-menu-item', { hasText: 'Change Printing' }).click()
+    const qty = page.locator('#change-printing-qty')
+    await expect(qty).toHaveValue('2')
+    await page.locator('dialog:has(#change-printing-qty) .btn-primary').click()
+    const printings = page.locator('.search-modal .printing-select-card')
+    await expect(printings.nth(2)).toBeVisible()
+    await printings.nth(2).click()
+
+    // Two copies took the new printing on a line of their own; two stayed.
+    await expect(creature.locator('.qty-badge')).toHaveText(['2x', '2x'])
   })
 
   test('reopening the quantity prompt during its exit seeds all copies into the same field', async ({

@@ -144,4 +144,54 @@ describe('applyDeckChangePrinting', () => {
     })
     expect(tx.state).toBe(state)
   })
+
+  test('a count below the line’s quantity splits, whatever the target says the tile holds', () => {
+    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(proxyDeck()), DECK), DECK)
+    // Two of the line's three copies selected: the target says 2, confirmed at 2.
+    const landed = applyDeckChangePrinting(tx, {
+      target: { ...SOL_RING_TILE, quantity: 2 },
+      count: 2,
+      options: { set: 'lea', collectorNumber: '270' },
+    })
+
+    expect(landed).toBe(true)
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove', 'remove', 'add', 'add'])
+    expect(tx.data.sections[0]?.cards.map((c) => [c.cardId, c.quantity, c.set])).toEqual([
+      [1, 1, 'c21'],
+      [2, 2, 'lea'],
+    ])
+  })
+
+  test('a line that lost copies is changed whole when the count asks for what is left', () => {
+    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(proxyDeck()), DECK), DECK)
+    expect(tx.removeCard('Sol Ring', { cardId: 1, labels: ['proxy'], tags: ['Ramp'] }).kind).toBe(
+      'recorded',
+    )
+    // The tile still says three; two are left, and two are asked for.
+    const landed = applyDeckChangePrinting(tx, {
+      target: SOL_RING_TILE,
+      count: 2,
+      options: { set: 'lea', collectorNumber: '270' },
+    })
+
+    expect(landed).toBe(true)
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove', 'set-printing'])
+    expect(tx.data.sections[0]?.cards.map((c) => [c.cardId, c.quantity, c.set])).toEqual([
+      [1, 2, 'lea'],
+    ])
+  })
+
+  // Pins the return contract: it passed before the line was read from the transaction.
+  test('a line that is gone is refused', () => {
+    const state = stateOf<DeckData>(deckLoad(proxyDeck()), DECK)
+    const tx = createEditTransaction(state, DECK)
+    const landed = applyDeckChangePrinting(tx, {
+      target: { ...SOL_RING_TILE, cardIds: [9] },
+      count: 1,
+      options: { set: 'lea', collectorNumber: '270' },
+    })
+
+    expect(landed).toBe(false)
+    expect(tx.state).toBe(state)
+  })
 })

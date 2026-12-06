@@ -109,7 +109,10 @@ describe('a tile without an id is not edited', () => {
       removeCopyOfEach(tx, [{ name: cardName, cardIds: [] }], collectionPrintingOf)
       removeAllOf(tx, [{ name: cardName, cardIds: [] }], collectionPrintingOf)
       expect(moveFlatCopiesToList(tx, cardName, [], BINDER, OWN)).toBe(0)
-      expect(moveCardsToSection(tx, [target], 'Main')).toMatchObject({ refusedMoves: 1 })
+      expect(moveCardsToSection(tx, [target], 'Trades')).toEqual({
+        kind: 'refused',
+        error: { kind: 'engine', reason: NO_LINE.reason },
+      })
       expect(tx.state).toBe(before)
     })
   }
@@ -248,7 +251,16 @@ describe('bulk bodies', () => {
 
   test('removeAllOf removes every copy still held, reading each step’s result', () => {
     const tx = binderTx(twoBolts())
-    removeAllOf(tx, [{ name: 'Lightning Bolt', cardIds: [1, 2, 2] }], collectionPrintingOf)
+    // `&2` twice: its second removal finds no line. `&9` names nothing.
+    const removed = removeAllOf(
+      tx,
+      [
+        { name: 'Lightning Bolt', cardIds: [1, 2, 2] },
+        { name: 'Sol Ring', cardIds: [9] },
+      ],
+      collectionPrintingOf,
+    )
+    expect(removed).toEqual([2, 0])
     expect(tx.data.map((e) => e.cardId)).toEqual([3])
     expect(tx.changes).toHaveLength(2)
   })

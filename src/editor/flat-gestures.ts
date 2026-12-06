@@ -160,17 +160,23 @@ export function removeCopyOfEach<E extends FlatEntry>(
   }
 }
 
-/** Every copy of each tile the list still holds. */
+/**
+ * Every copy of each tile the list still holds. Returns the copies removed per
+ * tile, in the tiles' order.
+ */
 export function removeAllOf<E extends FlatEntry>(
   tx: FlatTx<E>,
   tiles: readonly FlatTileRef[],
   printingOf: FlatPrintingOf<E>,
-): void {
-  for (const tile of tiles) {
+): readonly number[] {
+  return tiles.map((tile) => {
+    let removed = 0
     for (const cardId of tile.cardIds) {
-      decrementFlatCard(tx, { cardName: tile.name, cardId }, printingOf)
+      const outcome = decrementFlatCard(tx, { cardName: tile.name, cardId }, printingOf)
+      if (outcome.kind !== 'refused') removed++
     }
-  }
+    return removed
+  })
 }
 
 /**

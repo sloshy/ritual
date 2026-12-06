@@ -7,7 +7,7 @@ import { DeckPage } from '../DeckPage'
 import type { ListRef, PrintingTuple } from '../../changes/change-event'
 import type { CardContextInfo, ContextMenuState } from '../../list-view/card-context'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
-import type { DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
+import { removedCards, type DeckBulkEditBundle } from '../../list-view/selection-edit-actions'
 import { bulkMoveToList, printingForMove } from '../../list-view/printing-prompt'
 import { printingOf, type PrintingFields } from '../../list-view/printing-of'
 import { promptListMove, promptSectionMove } from '../../list-view/move-prompt'
@@ -256,10 +256,12 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       }),
     // The whole line, as many copies as it holds now: a partial selection
     // still removes the whole card.
-    removeAll: (cards) =>
-      void editor.transact((tx) => {
-        for (const c of cards) removeDeckLine(tx, c.name, c.cardIds[0])
-      }),
+    removeAll: (cards) => {
+      const run = editor.transact((tx) =>
+        cards.map((c) => removeDeckLine(tx, c.name, c.cardIds[0])),
+      )
+      return removedCards(cards, run.kind === 'ran' ? run.result : undefined)
+    },
     setFinish: (cards, finish) =>
       void editor.transact((tx) => {
         for (const c of cards) {

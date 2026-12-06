@@ -175,7 +175,7 @@ export type GestureRefused = { kind: 'refused'; error: GestureRefusal }
 export type SectionEditOutcome = { kind: 'done'; section: string } | GestureRefused
 
 export type MoveToSectionOutcome =
-  /** `refusedMoves` targets the engine would not move (their line is gone, say). */
+  /** `refusedMoves`: lines the engine would not move, plus one per tile without an id. */
   { kind: 'done'; section: string; refusedMoves: number } | GestureRefused
 
 export type CategoryEditOutcome =
@@ -234,9 +234,10 @@ export function removeSection<TData, TCardEntry>(
 }
 
 /**
- * Move the targeted cards into a section, creating it first when no section
- * matches the typed name (so it persists even if no card lands there). Each
- * move consolidates against the card's original section (see
+ * Move each tile's first `quantity` copies (all it stands for, or as many as a
+ * selection holds) into a section, creating it first when no section matches
+ * the typed name (so it persists even if no card lands there). A move of tiles
+ * none of which has an id is refused before anything is created. Each move consolidates against the card's original section (see
  * `EditTransaction.setSection`), so moving a card back cancels its pending
  * move.
  */
@@ -248,6 +249,10 @@ export function moveCardsToSection<TData, TCardEntry>(
   const raw = section.trim()
   if (raw === '') return { kind: 'refused', error: { kind: 'required' } }
   if (targets.length === 0) return { kind: 'refused', error: { kind: 'unchanged' } }
+  // A tile without an id is not edited; with no line to move, nothing is created either.
+  if (!targets.some((target) => target.cardIds.length > 0)) {
+    return { kind: 'refused', error: { kind: 'engine', reason: NO_LINE.reason } }
+  }
   const order = tx.sectionOrder()
   let destination = canonicalSection(order, raw)
   if (destination === undefined) {
@@ -257,13 +262,13 @@ export function moveCardsToSection<TData, TCardEntry>(
   }
   let refusedMoves = 0
   for (const target of targets) {
-    // A tile without an id is not edited: its move is refused.
-    const [cardId] = target.cardIds
-    if (
-      cardId === undefined ||
-      tx.setSection(target.cardName, destination, cardId).kind === 'refused'
-    ) {
+    if (target.cardIds.length === 0) {
       refusedMoves++
+      continue
+    }
+    // The tile's first `quantity` copies: what the tile or the selection holds.
+    for (const cardId of target.cardIds.slice(0, target.quantity)) {
+      if (tx.setSection(target.cardName, destination, cardId).kind === 'refused') refusedMoves++
     }
   }
   return { kind: 'done', section: destination, refusedMoves }

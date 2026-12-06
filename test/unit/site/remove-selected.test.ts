@@ -267,4 +267,45 @@ describe('removeAllSelectedPublic', () => {
       expect.objectContaining({ action: 'remove', cardName: 'Counterspell', cardId: 3 }),
     ])
   })
+
+  test('the open editor answers for its own list; the other lists are recorded', () => {
+    const taken = makeSelectedCard({
+      name: 'Opt',
+      sourceKind: 'deck',
+      sourceSlug: 'blue',
+      sourceName: 'Blue',
+      cardIds: [1],
+    })
+    const refused = makeSelectedCard({
+      name: 'Ponder',
+      sourceKind: 'deck',
+      sourceSlug: 'blue',
+      sourceName: 'Blue',
+      cardIds: [],
+    })
+    const offEditor = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'deck',
+      sourceSlug: 'mono',
+      sourceName: 'Mono',
+      cardIds: [5],
+    })
+    const sent: (readonly SelectedCard[])[] = []
+    const editor: ActiveEditSession = {
+      kind: 'deck',
+      slug: 'blue',
+      bulkEdit: {
+        removeAll: (cards: readonly SelectedCard[]) => {
+          sent.push(cards)
+          return [taken]
+        },
+      } as Partial<BulkEditBundle> as BulkEditBundle,
+    }
+    expect(removeAllSelectedPublic(editor, [taken, refused, offEditor])).toEqual([taken, offEditor])
+    expect(sent).toEqual([[taken, refused]])
+    expect(sessionMemoryFor('deck', () => '').resume('blue')).toBeUndefined()
+    expect(sessionMemoryFor('deck', () => '').resume('mono')?.changes).toEqual([
+      expect.objectContaining({ action: 'remove', cardName: 'Island', cardId: 5 }),
+    ])
+  })
 })

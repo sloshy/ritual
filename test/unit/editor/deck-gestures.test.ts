@@ -123,10 +123,11 @@ describe('a tile without an id is not edited', () => {
       expect(setLanguageOn(tx, [{ cardName, cardId: undefined }], 'ja')).toBe(1)
       setTagsOn(tx, [{ cardName, cardId: undefined }], ['Fire'])
       addTagsTo(tx, [{ cardName, cardId: undefined }], ['Fire'])
-      expect(moveCardsToSection(tx, [tile(cardName)], 'Sideboard')).toMatchObject({
-        refusedMoves: 1,
+      expect(moveCardsToSection(tx, [tile(cardName)], 'Sideboard')).toEqual({
+        kind: 'refused',
+        error: { kind: 'engine', reason: NO_LINE.reason },
       })
-      expect(tx.changes.filter((change) => change.action !== 'add-section')).toEqual([])
+      expect(tx.changes).toEqual([])
       expect(tx.data.sections.flatMap((s) => s.cards)).toEqual(
         before.data.sections.flatMap((s) => s.cards),
       )

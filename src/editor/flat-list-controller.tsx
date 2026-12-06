@@ -10,7 +10,7 @@ import type { ListRef, PrintingTuple } from '../changes/change-event'
 import { sectionOrderOf, type ListLoad } from './editor-model'
 import type { FlatEditorKind, FlatEntry } from './flat-entry'
 import type { CardContextInfo, ContextMenuState } from '../list-view/card-context'
-import type { BulkEditBundle } from '../list-view/selection-edit-actions'
+import { removedCards, type BulkEditBundle } from '../list-view/selection-edit-actions'
 import type { EditorControllerParams, Transact, UseEditorResult } from './editor-config'
 import type { ListType } from '../list/list-type'
 import { bulkMoveToList, printingForMove } from '../list-view/printing-prompt'
@@ -239,8 +239,10 @@ export function useFlatListEditController<E extends FlatEntry>(
       void editor.transact((tx) => addCopyOfEach(tx, cards, params.kind.printingOf)),
     removeCopy: (cards) =>
       void editor.transact((tx) => removeCopyOfEach(tx, cards, params.kind.printingOf)),
-    removeAll: (cards) =>
-      void editor.transact((tx) => removeAllOf(tx, cards, params.kind.printingOf)),
+    removeAll: (cards) => {
+      const run = editor.transact((tx) => removeAllOf(tx, cards, params.kind.printingOf))
+      return removedCards(cards, run.kind === 'ran' ? run.result : undefined)
+    },
     setFinish: (cards, finish) =>
       void editor.transact((tx) => {
         for (const c of cards) {
