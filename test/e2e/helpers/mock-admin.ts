@@ -188,6 +188,8 @@ export type MockEditorDeck = {
   cards: MockDeckLine[]
   /** Each card name's printings; the first is the card's Scryfall object. */
   printings: Record<string, ScryfallCard[]>
+  /** The deck's primer text, when it has one. */
+  primer?: string
   /** Further load-response fields (`contentHash`, `labels`, lowest-price maps). */
   extra?: Partial<DeckFullLoadResult>
 }
@@ -208,6 +210,7 @@ export async function mockDeckEditorLoad(page: Page, deck: MockEditorDeck): Prom
     warnings: [],
     deck: {
       name,
+      ...(deck.primer === undefined ? {} : { primer: deck.primer }),
       sections: [
         {
           name: 'Main',

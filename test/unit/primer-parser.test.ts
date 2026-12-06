@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseMoxfieldPrimer, extractPrimerCardNames } from '../../src/list/primer-parser'
+import { headingOf } from '../../src/site/PrimerRenderer'
 
 describe('parseMoxfieldPrimer', () => {
   test('passes through non-directive lines unchanged, preserving markdown and [[...]] tokens', () => {
@@ -118,5 +119,27 @@ describe('extractPrimerCardNames', () => {
     const names = extractPrimerCardNames('[[Sol Ring]] and [[sol ring]]')
     expect(names).toHaveLength(1)
     expect(names[0]).toBe('Sol Ring')
+  })
+})
+
+describe('headingOf', () => {
+  test('two to six hashes, whitespace and text are a heading of that level', () => {
+    expect(headingOf('## Title')).toEqual({ level: 2, text: 'Title' })
+    expect(headingOf('###### x')).toEqual({ level: 6, text: 'x' })
+  })
+
+  test('one hash or seven are not a heading', () => {
+    expect(headingOf('# x')).toBeNull()
+    expect(headingOf('####### x')).toBeNull()
+  })
+
+  test('hashes with no text after them are not a heading', () => {
+    expect(headingOf('## ')).toBeNull()
+    expect(headingOf('##   ')).toBeNull()
+    expect(headingOf('##')).toBeNull()
+  })
+
+  test('hashes with no whitespace before the text are not a heading', () => {
+    expect(headingOf('##x')).toBeNull()
   })
 })

@@ -1,4 +1,4 @@
-import type { JSX } from '@solidjs/web'
+import { dynamic, type ComponentProps, type JSX } from '@solidjs/web'
 import { createMemo, For, Match, Switch, type Component } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { PrimerHeading } from '../list/primer-parser'
@@ -29,16 +29,57 @@ function headingId(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Heading lines
+// ---------------------------------------------------------------------------
+
+/** A primer heading line: its level (2 to 6) and its text. */
+type PrimerHeadingLine = { readonly level: 2 | 3 | 4 | 5 | 6; readonly text: string }
+
+/** The heading levels a primer has, `##` to `######`. */
+const HEADING_LEVELS = [2, 3, 4, 5, 6] as const
+
+/**
+ * The heading `line` is, or null: two to six hashes, whitespace, then text.
+ * Hashes with nothing after them are not a heading: the line reads as text.
+ */
+export function headingOf(line: string): PrimerHeadingLine | null {
+  const match = line.match(/^(#{2,6})\s+(.*)$/)
+  if (!match) return null
+  const text = match[2]!.trim()
+  const level = HEADING_LEVELS.find((candidate) => candidate === match[1]!.length)
+  return text === '' || level === undefined ? null : { level, text }
+}
+
+// ---------------------------------------------------------------------------
+// Heading elements
+// ---------------------------------------------------------------------------
+
+/** A primer heading element. */
+type PrimerHeadingTag = Component<ComponentProps<'h2'>>
+
+/**
+ * The heading element per Markdown level (`##` to `######`). A tag name held
+ * in a variable is not a component, so each level is one through `dynamic`,
+ * static: the name never changes, and nothing reactive is created.
+ */
+const PRIMER_HEADING_TAGS: Readonly<Record<PrimerHeadingLine['level'], PrimerHeadingTag>> = {
+  2: dynamic(() => 'h2', { static: true }),
+  3: dynamic(() => 'h3', { static: true }),
+  4: dynamic(() => 'h4', { static: true }),
+  5: dynamic(() => 'h5', { static: true }),
+  6: dynamic(() => 'h6', { static: true }),
+}
+
+// ---------------------------------------------------------------------------
 // TOC extraction
 // ---------------------------------------------------------------------------
 
 export function buildToc(markdown: string): PrimerHeading[] {
   const headings: PrimerHeading[] = []
   for (const line of markdown.split('\n')) {
-    const m = line.match(/^(#{2,6})\s+(.+)$/)
-    if (m) {
-      const level = m[1]!.length
-      const text = m[2]!.trim()
+    const heading = headingOf(line)
+    if (heading) {
+      const { level, text } = heading
       headings.push({ id: headingId(text), text, level })
     }
   }
@@ -111,7 +152,9 @@ const InlineContent: Component<InlineProps> = (props) => {
     <For each={tokens()}>
       {(token) => (
         <Switch>
-          <Match when={token.kind === 'text' ? token : undefined}>{(part) => part().text}</Match>
+          <Match when={token.kind === 'text' ? token : undefined}>
+            {(part) => <>{part().text}</>}
+          </Match>
           <Match when={token.kind === 'bold' ? token : undefined}>
             {(part) => <strong>{part().text}</strong>}
           </Match>
@@ -211,16 +254,14 @@ const BlockContent: Component<BlockProps> = (props) => {
       }
 
       // Heading
-      const headingMatch = line.match(/^(#{2,6})\s+(.+)$/)
-      if (headingMatch) {
-        const level = headingMatch[1]!.length
-        const text = headingMatch[2]!.trim()
-        const id = headingId(text)
-        const Tag = `h${level}` as 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+      const heading = headingOf(line)
+      if (heading) {
+        const { level, text } = heading
+        const Heading = PRIMER_HEADING_TAGS[level]
         blocks.push(
-          <Tag id={id} class={['primer-heading', `primer-h${level}`]}>
+          <Heading id={headingId(text)} class={['primer-heading', `primer-h${level}`]}>
             <InlineContent text={text} cards={props.cards} onOpenModal={props.onOpenModal} />
-          </Tag>,
+          </Heading>,
         )
         i++
         continue
@@ -247,7 +288,7 @@ const BlockContent: Component<BlockProps> = (props) => {
       while (
         i < lines.length &&
         lines[i]!.trim() !== '' &&
-        !lines[i]!.match(/^#{2,6}\s/) &&
+        headingOf(lines[i]!) === null &&
         !lines[i]!.match(/^[*-]\s+/)
       ) {
         paraLines.push(lines[i]!)

@@ -213,6 +213,11 @@ export const NO_VIEW_ADDRESS: ViewAddress = Object.freeze({
   repath: () => false,
 })
 
+/** Whether `address` is a view's own: false for {@link NO_VIEW_ADDRESS}, outside the public site. */
+export function hasViewAddress(address: ViewAddress): boolean {
+  return address !== NO_VIEW_ADDRESS
+}
+
 /**
  * The address of the view on screen. Defaults to none, a real, inert
  * fallback: the admin's pages have no shareable view.

@@ -65,7 +65,8 @@ import { resolveCardPreview } from '../card/image-sources'
 import { CardSection } from './CardSection'
 import { printingKey } from '../card/printing-key'
 import { PrimerRenderer, buildToc } from './PrimerRenderer'
-import { ViewAddressContext } from './routing'
+import type { PrimerHeading } from '../list/primer-parser'
+import { hasViewAddress, ViewAddressContext } from './routing'
 import {
   selectionMoveCarry,
   useCardSelection,
@@ -963,8 +964,12 @@ type ExpandablePrimerProps = {
   sectionId?: string
 }
 
+/** A contents entry's text: the heading without its emphasis markers. */
+const tocLabel = (heading: PrimerHeading): string => heading.text.replace(/\*+/g, '')
+
 function ExpandablePrimer(props: ExpandablePrimerProps) {
-  // The view's address: inert in the admin, where the primer only expands.
+  // The view's address. The admin has none: there the primer only expands,
+  // and a contents entry is a button.
   const address = useContext(ViewAddressContext)
   const t = useT()
   // Re-expands whenever the route navigates to the primer or a specific section,
@@ -977,17 +982,26 @@ function ExpandablePrimer(props: ExpandablePrimerProps) {
   // recomputes when the primer text changes, not on every re-render.
   const toc = createMemo(() => buildToc(props.primer))
 
+  let rootEl: HTMLDivElement | undefined
+  /** Bring a section's heading into view. Scoped to this primer's own headings. */
+  const scrollToSection = (id: string): void => {
+    // A heading with no letter or digit in it has no id, and `#` alone is not a selector.
+    if (id === '') return
+    rootEl
+      ?.querySelector(`#${CSS.escape(id)}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   // Scroll to the target section after the primer is expanded
   createEffect(
     () => (expanded() ? props.sectionId : undefined),
     (sectionId) => {
-      if (!sectionId) return
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      if (sectionId) scrollToSection(sectionId)
     },
   )
 
   return (
-    <div>
+    <div ref={rootEl}>
       <Show
         when={expanded()}
         fallback={
@@ -1016,9 +1030,37 @@ function ExpandablePrimer(props: ExpandablePrimerProps) {
                   <For each={toc()}>
                     {(h) => (
                       <li class={['primer-toc-item', `primer-toc-level-${h.level}`]}>
-                        <a href={`#/deck/${props.slug}/primer/${h.id}`}>
-                          {h.text.replace(/\*+/g, '')}
-                        </a>
+                        <Show
+                          when={hasViewAddress(address)}
+                          fallback={
+                            <button
+                              type="button"
+                              class="primer-toc-entry"
+                              onClick={() => scrollToSection(h.id)}
+                            >
+                              {tocLabel(h)}
+                            </button>
+                          }
+                        >
+                          {/* A link: the address names the section, and the click scrolls to it. */}
+                          <a
+                            href={`#/deck/${props.slug}/primer/${h.id}`}
+                            onClick={(event) => {
+                              // A click that opens the link elsewhere leaves this page where it is.
+                              if (
+                                event.metaKey ||
+                                event.ctrlKey ||
+                                event.shiftKey ||
+                                event.altKey
+                              ) {
+                                return
+                              }
+                              scrollToSection(h.id)
+                            }}
+                          >
+                            {tocLabel(h)}
+                          </a>
+                        </Show>
                       </li>
                     )}
                   </For>

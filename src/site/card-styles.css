@@ -1560,14 +1560,26 @@ h3 {
   line-height: 1.3;
 }
 
-.primer-toc-item a {
+.primer-toc-item a,
+.primer-toc-item .primer-toc-entry {
   color: var(--text-accent);
   text-decoration: none;
 }
 
-.primer-toc-item a:hover {
+.primer-toc-item a:hover,
+.primer-toc-item .primer-toc-entry:hover {
   text-decoration: underline;
   color: var(--accent);
+}
+
+/* A contents entry where the app has no view address (the admin): a button that reads as the link. */
+.primer-toc-item .primer-toc-entry {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .primer-toc-level-2 {

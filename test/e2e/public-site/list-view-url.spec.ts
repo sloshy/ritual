@@ -275,9 +275,7 @@ test.describe('List view shareable URL', () => {
 
 test.describe('List view shareable URL: the primer toggle', () => {
   test.beforeEach(async ({ page }) => {
-    // No heading: an expanded primer heading fails the page (the renderer's
-    // `<Tag>` for `h2`…`h6`), so no contents list is rendered either.
-    await mockPublicSiteForQuickSwitchWithPrimer(page, 'Attack early and often.')
+    await mockPublicSiteForQuickSwitchWithPrimer(page)
   })
 
   const readMore = (page: Page): Locator =>
@@ -292,9 +290,7 @@ test.describe('List view shareable URL: the primer toggle', () => {
     await enterEditMode(page)
     await readMore(page).click()
     await expect(showLess(page)).toBeVisible()
-    // A primer contents link's href: it carries no query, so the address bar is
-    // left without the view.
-    await setHashHandled(page, '#/deck/mono-red-aggro/primer/game-plan')
+    await page.locator('.deck-primer .primer-toc a', { hasText: 'Game plan' }).click()
     await expect.poll(() => urlHash(page)).toBe('#/deck/mono-red-aggro/primer/game-plan')
     await showLess(page).click()
     await expect(readMore(page)).toBeVisible()

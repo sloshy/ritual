@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import {
   hashQuery,
+  hasViewAddress,
   listRouteOf,
+  NO_VIEW_ADDRESS,
   routeCarriesListView,
   routeIdentity,
   routeOf,
   splitHash,
   viewRewrite,
   type Route,
+  type ViewAddress,
 } from '../../../src/site/routing'
 import { TRADE_PARAMS } from '../../../src/site/trade-url-encode'
 
@@ -235,5 +238,22 @@ describe('viewRewrite', () => {
       return hash
     })
     expect(asked).toBe(false)
+  })
+})
+
+describe('hasViewAddress', () => {
+  test('is false for the inert address outside the public site', () => {
+    expect(hasViewAddress(NO_VIEW_ADDRESS)).toBe(false)
+  })
+
+  test("is true for a view's own address", () => {
+    // Behaves exactly like NO_VIEW_ADDRESS: the check is by identity, not by behaviour.
+    const address: ViewAddress = {
+      serial: () => 0,
+      query: () => '',
+      replace: () => false,
+      repath: () => false,
+    }
+    expect(hasViewAddress(address)).toBe(true)
   })
 })

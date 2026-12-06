@@ -12,6 +12,7 @@ import {
   captureDeckSaves,
   captureListSaves,
   mockBuylistApi,
+  mockCollectionsApi,
   mockDeckEditorLoad,
   mockConfigApi,
   mockDeckIndex,
@@ -684,6 +685,44 @@ test.describe('Deck Editor Page', () => {
       await expect.poll(() => saved()?.length).toBe(1)
       expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 3 })
     })
+  })
+
+  test("a primer's contents entry scrolls to its section and leaves the editor open", async ({
+    page,
+  }) => {
+    /** Three headed sections, each long enough that the next starts below the fold. */
+    const TALL_PRIMER = [
+      '## Game plan',
+      ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the plan.\n`),
+      '## Mulligans',
+      ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the mulligans.\n`),
+      '### Sideboard',
+      'Last words.',
+    ].join('\n')
+    await mockDeckEditorLoad(page, {
+      slug: 'primer-deck',
+      name: 'Primer Deck',
+      cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+      printings: { 'Sol Ring': [RING_C21] },
+      primer: TALL_PRIMER,
+    })
+    await mockCollectionsApi(page)
+    await gotoAdminDashboard(page, '#/edit/deck/primer-deck')
+    const ring = page.locator('.card-item', { hasText: 'Sol Ring' })
+    await expect(ring).toBeVisible()
+
+    await page.locator('.deck-primer').getByRole('button', { name: 'Read more' }).click()
+    await expect(page.locator('.primer-toc button', { hasText: 'Sideboard' })).toBeVisible()
+    await expect(page.locator('.primer-toc a')).toHaveCount(0)
+    const sideboard = page.locator('.primer-content #sideboard')
+    await expect(sideboard).toBeAttached()
+    await expect(sideboard).not.toBeInViewport()
+    await page.locator('.primer-toc button', { hasText: 'Sideboard' }).click()
+
+    await expect(sideboard).toBeInViewport()
+    await expect.poll(() => hash(page)).toBe('#/edit/deck/primer-deck')
+    await expect(page.locator('.section-heading')).toContainText('Edit Lists')
+    await expect(ring).toBeVisible()
   })
 })
 

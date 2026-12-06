@@ -542,6 +542,14 @@ release changes a file format or a generated file, it ships the change as a
   the page is opened. They used to keep the first copy loaded in the tab, so a list saved since
   then (or changed on a live site) was compared as it had been, and a list that failed to load
   once was never tried again.
+- Expanding a deck primer that has a heading shows it. The deck page (and the admin's deck editor)
+  used to be replaced by "Failed to load data.", and a link to the open primer could not be opened
+  at all.
+- A deck primer's contents entries scroll to their section wherever the primer is shown. In the
+  admin's deck editor an entry used to leave the editor for the dashboard, and in the public editor
+  it did nothing.
+- Expanding a deck primer that has a heading line with no text (an untitled panel imported from
+  Moxfield) no longer freezes the page.
 
 ## [1.0.0] - 2026-11-25
 
