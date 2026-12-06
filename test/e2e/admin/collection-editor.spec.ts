@@ -14,6 +14,26 @@ import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { captureListSaves, type CapturedSave } from '../helpers/mock-admin'
 import { holdRoute } from '../helpers/hold'
+import { groupSelect, openCardMenu } from '../helpers/list-ui'
+
+/**
+ * Add `section` in Manage Sections, then move `cardName`'s tile into it from
+ * its `⋯` menu: two pending changes.
+ */
+async function addSectionAndMove(page: Page, section: string, cardName: string): Promise<void> {
+  await page.locator('.btn-sections').click()
+  await page.locator('.section-manager-input').fill(section)
+  await page.locator('.section-manager-add-btn').click()
+  await expect(page.locator('.section-manager-name', { hasText: section })).toBeVisible()
+  // Close the dialog before reaching for the card grid behind it.
+  await page.keyboard.press('Escape')
+  const menu = await openCardMenu(
+    page,
+    page.locator('.card-item').filter({ hasText: cardName }).first(),
+  )
+  await menu.locator('.card-context-menu-item', { hasText: 'Move to section…' }).click()
+  await page.locator('.move-picker-item', { hasText: new RegExp(`^${section}$`) }).click()
+}
 
 const MOCK_SOL_RING = makeMockScryfallCard({
   id: 'sol-ring-id',
@@ -102,26 +122,8 @@ test.describe('Collection Editor sections', () => {
     // The heading names the list by its display name, not its slug.
     await expect(page.locator('.page-title')).toHaveText('Test Sections')
 
-    // Open the Manage Sections dialog and add a new section.
-    await page.locator('.btn-sections').click()
-    await page.locator('.section-manager-input').fill('Foils')
-    await page.locator('.section-manager-add-btn').click()
-
-    // The new section appears in the manager and a change is pending.
-    await expect(page.locator('.section-manager-name', { hasText: 'Foils' })).toBeVisible()
-    await expect(page.locator('.changes-badge')).toHaveText('1')
-
-    // Close the dialog before reaching for the card grid behind it.
-    await page.keyboard.press('Escape')
-
-    // Move Sol Ring into the new section via its context menu.
-    const card = page.locator('.card-item').filter({ hasText: 'Sol Ring' }).first()
-    await card.locator('.edit-btn-context').click()
-    const menu = page.locator('.card-context-menu')
-    await expect(menu).toBeVisible()
-    await menu.locator('.card-context-menu-item', { hasText: 'Move to section…' }).click()
-    await page.locator('.move-picker-item', { hasText: /^Foils$/ }).click()
-
+    // Add a section, then move Sol Ring into it via its context menu.
+    await addSectionAndMove(page, 'Foils', 'Sol Ring')
     await expect(page.locator('.changes-badge')).toHaveText('2')
 
     // Save and assert the request carried exactly the add-section and set-section
@@ -354,6 +356,55 @@ type SavedChange = {
   condition?: string
   cardId?: number
 }
+
+test.describe('Collection Editor — the page default', () => {
+  test('a collection that gains a second section while open keeps its grouping', async ({
+    page,
+  }) => {
+    await gotoAdminDashboard(page)
+    await fulfillJson(
+      page,
+      '**/api/collections',
+      { collections: [{ slug: 'one-section', name: 'One Section' }] },
+      { method: 'GET' },
+    )
+    const entry = (name: string, set: string, collectorNumber: string, at: number) => ({
+      name,
+      set,
+      collectorNumber,
+      finish: 'nonfoil',
+      condition: 'NM',
+      price: 0,
+      fileOrder: at,
+      section: 'Main',
+      cardId: at + 1,
+    })
+    await fulfillJson(page, '**/api/collection/one-section', {
+      success: true,
+      slug: 'one-section',
+      entries: [entry('Sol Ring', 'c21', '167', 0), entry('Static Orb', 'tmp', '319', 1)],
+      sectionOrder: ['Main'],
+      cards: { 'c21:167': MOCK_SOL_RING, 'tmp:319': MOCK_STATIC_ORB },
+      printings: { 'Sol Ring': [MOCK_SOL_RING], 'Static Orb': [MOCK_STATIC_ORB] },
+      symbolMap: {},
+      contentHash: 'hash-1',
+    })
+    await openListEditor(page, 'collection')
+    await selectList(page, 'collection', 'one-section')
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    const group = groupSelect(page)
+    await expect(group).toHaveValue('none')
+    await expect(group.locator('option[value="section"]')).toHaveCount(0)
+
+    await addSectionAndMove(page, 'Foils', 'Sol Ring')
+    // Both changes are in (the badge reads 2): Section is offered from the
+    // moment the empty section is added, and the grouping the page opened
+    // with stays.
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    await expect(group.locator('option[value="section"]')).toHaveCount(1)
+    await expect(group).toHaveValue('none')
+  })
+})
 
 test.describe('Collection Editor — add card from search', () => {
   let savedBody: { changes: SavedChange[] } | null

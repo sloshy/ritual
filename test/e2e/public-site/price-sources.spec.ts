@@ -1,5 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { urlHash } from '../helpers/hash'
+import { expectSameNode, markNode } from '../helpers/node-identity'
 import { type Locator, type Page } from '@playwright/test'
 import {
   mockPublicSiteCollectionForPriceSources,
@@ -7,7 +8,14 @@ import {
   mockPublicSiteQuotedBinders,
   QUOTED_BINDERS_CARD,
 } from '../helpers/mock-public-site'
-import { gotoList, groupSelect, openFindPrintings, sortSelect } from '../helpers/list-ui'
+import {
+  gotoList,
+  groupSelect,
+  openFindPrintings,
+  searchFind,
+  sortSelect,
+  viewAsSearchResults,
+} from '../helpers/list-ui'
 import type { SiteIndex } from '../../../src/list/site-data'
 
 /**
@@ -74,6 +82,19 @@ test.describe('header price-store picker', () => {
     await select.selectOption('tcgplayer')
     await expect(row(page, 'Bought Card').locator('.list-price')).toHaveText('$10.00')
     await expect.poll(() => page.evaluate(() => window.location.hash)).toContain('prices=tcgplayer')
+  })
+
+  test('a store pick keeps the tiles', async ({ page }) => {
+    await mockPublicSiteCollectionForPriceSources(page)
+    await gotoSellBinder(page)
+    await switchToListView(page)
+    const tile = page.locator('.card-item', { hasText: 'Bought Card' })
+    await expect(tile.locator('.list-price')).toHaveText('$10.00')
+    await markNode(tile)
+
+    await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+    await expect(tile.locator('.list-price')).toHaveText('$8.00')
+    await expectSameNode(tile)
   })
 
   test('the index tiles follow the picked store, and the pick survives navigation', async ({
@@ -311,26 +332,6 @@ test.describe('Card Kingdom prices away from a list page', () => {
     return scope.locator('.card-list').filter({ hasText: new RegExp(`\\b${printing}\\b`) })
   }
 
-  /** Search the Find page for the shared card and wait for both binders' copies. */
-  async function findSharedCard(page: Page): Promise<void> {
-    await page.goto('#/find')
-    await page.waitForSelector('.find-input', { timeout: 15_000 })
-    await page.locator('.find-input').fill(QUOTED_BINDERS_CARD)
-    await page.getByRole('button', { name: 'Search', exact: true }).click()
-    await expect(page.locator('.find-results .card-item')).toHaveCount(2)
-  }
-
-  /** From the Find page's results, open both copies as Search Results. */
-  async function viewBothAsSearchResults(page: Page): Promise<void> {
-    await page.getByRole('button', { name: 'Select All', exact: true }).click()
-    await page.getByRole('button', { name: 'View Selected as List' }).click()
-    // Both pages have an `h1.page-title`: wait for the destination's own text
-    // and for the Find page's input to be gone before acting on the page.
-    await expect(page.locator('.page-title')).toHaveText('Search Results', { timeout: 15_000 })
-    await expect(page.locator('.find-input')).toHaveCount(0)
-    await expect(page.locator('.card-item')).toHaveCount(2)
-  }
-
   /**
    * Pick TCGplayer again and wait for its price: a round trip after the Card
    * Kingdom checks, so a request or a notice they set off has had time to show.
@@ -341,27 +342,35 @@ test.describe('Card Kingdom prices away from a list page', () => {
   }
 
   test.describe('Search Results', () => {
-    // Picking a store rebuilds every tile on this page under an identity-keyed list, which prints UNSTABLE_LIST_IDENTITY.
-    test.use({ allowDiagnostics: ['UNSTABLE_LIST_IDENTITY'] })
-
     test('prices from its lists’ quotes and asks no API', async ({ page }) => {
       const watch = await mockPublicSiteQuotedBinders(page)
-      await findSharedCard(page)
-      await viewBothAsSearchResults(page)
+      await viewAsSearchResults(page, QUOTED_BINDERS_CARD, 2)
       await switchToListView(page)
+      const tile = page.locator('.card-item').filter({ has: copyRow(page, 'TST:1') })
+      await markNode(tile)
 
       await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
       await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$8.00')
       await expect(copyRow(page, 'TST:2').locator('.list-price')).toHaveText('$18.00')
       await backToTcgplayer(page)
+      // More picks: each rebuilds the page's cards with the same lists, so the
+      // gates on the header's source links and the selection scope
+      // (`sources` and `selectionLists` in SearchResultsPage) are what keep
+      // their outputs; without one, the report names it after these runs.
+      for (let pick = 0; pick < 2; pick++) {
+        await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
+        await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$8.00')
+        await backToTcgplayer(page)
+      }
+      // The tile is kept through every pick.
+      await expectSameNode(tile)
       await expect(page.locator('.page-stats-warning')).toHaveCount(0)
       expect(watch.requests).toEqual([])
     })
 
     test('over lists built without quotes explains itself and asks no API', async ({ page }) => {
       const watch = await mockPublicSiteQuotedBinders(page, { baked: false })
-      await findSharedCard(page)
-      await viewBothAsSearchResults(page)
+      await viewAsSearchResults(page, QUOTED_BINDERS_CARD, 2)
       await switchToListView(page)
 
       await page.locator(SOURCE_SELECT).selectOption('cardkingdom')
@@ -394,7 +403,7 @@ test.describe('Card Kingdom prices away from a list page', () => {
     page,
   }) => {
     const watch = await mockPublicSiteQuotedBinders(page)
-    await findSharedCard(page)
+    await searchFind(page, QUOTED_BINDERS_CARD, 2)
     await expect(copyRow(page, 'TST:1').locator('.list-price')).toHaveText('$10.00')
 
     await page.locator(SOURCE_SELECT).selectOption('cardkingdom')

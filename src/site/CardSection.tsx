@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import { Show, For } from 'solid-js'
+import { Show, For, type Accessor } from 'solid-js'
 import type { CardData, GroupHeading, GroupKey } from '../list-view/card-sorting'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { TotalPrice } from './TotalPrice'
@@ -20,9 +20,20 @@ interface CardSectionProps<T extends CardData = CardData> {
   sectionKey: GroupKey
   /** What the heading says, rendered here in the reader's language. */
   heading: GroupHeading
-  cards: T[]
+  cards: readonly T[]
   currency: PriceCurrency
-  renderCard: (card: T, index: number) => JSX.Element
+  /**
+   * A card's row key: unique within the page, and the same for the same line
+   * when the page rebuilds its card objects (a position, not the object).
+   */
+  cardKey: (card: T) => string | number
+  /**
+   * Builds one card's tile from its row. It reads nothing itself: it returns
+   * the page's tile component with `card={card()}`. One function for the
+   * page's life, passed by name: an expression that re-evaluates would
+   * rebuild every tile.
+   */
+  renderCard: (card: Accessor<T>) => JSX.Element
   /** Whether a total over these cards is an estimate — `useListPage`'s `priceEstimated`. */
   priceEstimated: (cards: readonly T[]) => boolean
   /**
@@ -83,16 +94,16 @@ export function CardSection<T extends CardData = CardData>(
           </Show>
         </div>
         <div class="binder-grid">
-          <For each={props.cards}>
-            {(card, i) => (
-              <Show when={props.secondaryOf !== undefined} fallback={props.renderCard(card, i())}>
-                <div class={['card-slot', { 'card-slot--secondary': isSecondary(card) }]}>
-                  {props.renderCard(card, i())}
-                  <Show when={isSecondary(card)}>
+          <For each={props.cards} keyed={props.cardKey}>
+            {(card) => (
+              <Show when={props.secondaryOf !== undefined} fallback={props.renderCard(card)}>
+                <div class={['card-slot', { 'card-slot--secondary': isSecondary(card()) }]}>
+                  {props.renderCard(card)}
+                  <Show when={isSecondary(card())}>
                     <span
                       class="card-secondary-marker"
                       title={t('site.cardSection.alsoTitle', {
-                        primary: primaryCardCategory(card.categories) ?? '',
+                        primary: primaryCardCategory(card().categories) ?? '',
                       })}
                     >
                       {t('site.cardSection.alsoMarker')}

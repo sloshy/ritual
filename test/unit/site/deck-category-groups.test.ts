@@ -33,7 +33,6 @@ function boards(): DeckBoardCards<CardData>[] {
     {
       label: 'Commander',
       cards: [makeCard({ name: 'General' })],
-      hideCount: true,
     },
     {
       label: 'Main',
@@ -45,14 +44,12 @@ function boards(): DeckBoardCards<CardData>[] {
         makeCard({ name: 'Board Draw', categories: ['Draw'] }),
         makeCard({ name: 'Plain Card' }),
       ],
-      hideCount: false,
     },
     {
       label: 'Sideboard',
       cards: [makeCard({ name: 'Draw Spell', categories: ['Draw'] })],
-      hideCount: false,
     },
-    { label: 'Maybeboard', cards: [], hideCount: false },
+    { label: 'Maybeboard', cards: [] },
   ]
 }
 
@@ -96,7 +93,6 @@ describe('groupDeckBoardsByCategory', () => {
         {
           label: 'Tokens',
           cards: [makeCard({ name: 'Goblin', categories: ['Ramp'] })],
-          hideCount: false,
         },
       ],
       options({ categoryOrder: ['Ramp'] }),
@@ -107,8 +103,8 @@ describe('groupDeckBoardsByCategory', () => {
   test('a board name holding the key separator stays its own board', () => {
     const groups = groupDeckBoardsByCategory(
       [
-        { label: 'A/B', cards: [makeCard({ name: 'One', categories: ['C'] })], hideCount: false },
-        { label: 'A', cards: [makeCard({ name: 'Two', categories: ['B/C'] })], hideCount: false },
+        { label: 'A/B', cards: [makeCard({ name: 'One', categories: ['C'] })] },
+        { label: 'A', cards: [makeCard({ name: 'Two', categories: ['B/C'] })] },
       ],
       options({ categoryOrder: [] }),
     )
@@ -148,19 +144,9 @@ describe('groupDeckBoardsByCategory', () => {
     expect('category' in uncategorized).toBe(false)
   })
 
-  test('board and hideCount ride on every group of that board', () => {
-    // A second hideCount board whose label is not Commander, so the flag and the
-    // label diverge: an implementation deriving it from the label would fail.
-    const input: DeckBoardCards<CardData>[] = [
-      ...boards(),
-      { label: 'Tokens', cards: [makeCard({ name: 'Treasure' })], hideCount: true },
-    ]
-    const groups = groupDeckBoardsByCategory(input, options())
-    for (const board of input) {
-      const mine = groups.filter((g) => g.board === board.label)
-      expect(mine.every((g) => g.hideCount === board.hideCount)).toBe(true)
-    }
-    expect(groups[0]!.board).toBe('Commander')
+  test('board rides on every group of that board', () => {
+    const groups = groupDeckBoardsByCategory(boards(), options())
+    expect(groups.map((g) => g.board)).toEqual(['Commander', 'Main', 'Main', 'Main', 'Sideboard'])
   })
 
   test('reverseGroups reverses within each board, leaving the board order alone', () => {

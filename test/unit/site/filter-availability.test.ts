@@ -8,20 +8,22 @@ import {
 } from '../../../src/site/card-filters'
 import { labelFiltersFor } from '../../../src/card/card-labels'
 
-/** Everything applies: sell mode on, prices shown, every collection chip, a deck's own key. */
+/** Everything applies: sell mode on, prices shown, every collection chip, a deck's own key, extras. */
 const ALL: FilterAvailability = {
   sell: true,
   prices: true,
   labels: labelFiltersFor('collection'),
   ownShareKey: 'deck:alpha',
+  extras: true,
 }
 
-/** Nothing applies: sell mode off, no prices, no chips; the page is a deck with a share key. */
+/** Nothing applies: sell mode off, no prices, no chips, no extras; the page has a share key. */
 const NONE: FilterAvailability = {
   sell: false,
   prices: false,
   labels: [],
   ownShareKey: 'deck:alpha',
+  extras: false,
 }
 
 const filtersWith = (patch: Partial<CardFilters>): CardFilters => ({
@@ -66,6 +68,7 @@ describe('withoutUnavailableFilters', () => {
       hideUnpriced: true,
       labels: ['sale'],
       sharedWith: ['deck:beta'],
+      hideExtras: true,
     })
     expect(withoutUnavailableFilters(filters, ALL)).toBe(filters)
   })
@@ -88,6 +91,7 @@ describe('withoutUnavailableFilters', () => {
       { notSharedWith: ['deck:alpha'] },
       { notSharedWith: [] },
     ],
+    ['hideExtras alone', { hideExtras: true }, { hideExtras: false }],
   ])('%s is ignored', (_label, stranded, inForce) => {
     const filters = filtersWith(stranded)
     const result = withoutUnavailableFilters(filters, NONE)
@@ -137,6 +141,14 @@ describe('withoutUnavailableFilters', () => {
     const inForce = withoutUnavailableFilters(filters, ALL)
     expect(inForce.sharedWith).toEqual(['deck:beta'])
     expect(inForce.notSharedWith).toEqual(['wanted:someday'])
+  })
+
+  test('hide-extras is ignored on a page with no extras', () => {
+    const filters = filtersWith({ hideExtras: true, name: 'bolt' })
+    expect(withoutUnavailableFilters(filters, { ...ALL, extras: false })).toEqual({
+      ...filters,
+      hideExtras: false,
+    })
   })
 
   test('a multi-list surface has no own list: every share chip stays', () => {

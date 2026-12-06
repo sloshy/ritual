@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web'
-import type { Component } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
 import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
 import { NO_QUOTE_REQUESTS } from '../list-view/buylist-quotes'
@@ -8,6 +8,7 @@ import { cardPriceText, cardPricelessReason } from '../list-view/priceless'
 import {
   type GroupBy,
   type SortBy,
+  cardGroupKey,
   groupTotalPrice,
   isEstimatedPrice,
 } from '../list-view/card-sorting'
@@ -20,6 +21,7 @@ import { CardSection } from './CardSection'
 import { ListPageShell } from './ListPageShell'
 import { useListPage } from './useListPage'
 import type { ListViewDefaults } from './list-view-url'
+import { sameItems } from '../ui/equals'
 import {
   useCombinedSelection,
   type SelectionListId,
@@ -55,6 +57,12 @@ const COMBINED_SORT_BYS: readonly SortBy[] = [
 
 /** Group by source list, sorted by name — the view's URL-omitted default. */
 const COMBINED_DEFAULTS: ListViewDefaults = { groupBy: 'source', sortBy: 'name' }
+
+/** A combined-view tile's row: the card it shows. */
+type CombinedTileProps = { readonly card: CombinedCardData }
+
+/** A combined-view tile's row key: the running ordinal over the view's lists. */
+const combinedCardKey = (card: CombinedCardData): number => card.fileOrder
 
 /**
  * The label chips a combined view offers — and the `labels=` values a shared
@@ -95,8 +103,6 @@ interface CombinedCardsViewProps extends SellModeProps {
   error?: string
   /** Message shown when there are no cards and no error. */
   emptyMessage?: string
-  /** Mirror the toolbar/filter state into the URL query so the view is shareable (combined-list view only). */
-  enableUrlState?: boolean
   /**
    * Every list, for the share filters. The view's own member lists stay
    * offered — a card trivially "shares" with its own source list.
@@ -135,23 +141,29 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
     return null
   })
 
-  const sectionOrder = createMemo(() => {
-    const seen = new Set<string>()
-    const order: string[] = []
-    for (const c of props.cards) {
-      if (!seen.has(c.section)) {
-        seen.add(c.section)
-        order.push(c.section)
+  // Gated by content, like the label chips below: the cards are rebuilt on
+  // every price change, which moves no card between sections or lists.
+  const sectionOrder = createMemo(
+    () => {
+      const seen = new Set<string>()
+      const order: string[] = []
+      for (const c of props.cards) {
+        if (!seen.has(c.section)) {
+          seen.add(c.section)
+          order.push(c.section)
+        }
       }
-    }
-    return order
-  })
+      return order
+    },
+    { equals: sameItems },
+  )
 
   const hasCollections = createMemo(() => props.cards.some((c) => c.sourceKind === 'collection'))
 
   /** The label chips this view offers; empty hides the row entirely. */
-  const labelFilters = createMemo(() =>
-    combinedLabelFilters(props.selectionLists.map((l) => l.kind)),
+  const labelFilters = createMemo(
+    () => combinedLabelFilters(props.selectionLists.map((l) => l.kind)),
+    { equals: sameItems },
   )
 
   // The options for a sell mode: the page asks with its live one. They follow
@@ -171,7 +183,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
       // A card's position within its own source list, across several of them.
       sortByOverrides: { 'file-order': 'domain.sortBy.listOrder' },
       availableLabels: labelFilters,
-      defaults: COMBINED_DEFAULTS,
+      defaults: () => COMBINED_DEFAULTS,
     },
     cards: () => props.cards,
     isEstimatedPrice: (card) => listTypeEstimatesPrices(card.sourceKind) && isEstimatedPrice(card),
@@ -181,7 +193,6 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
     bakedBuylist: () => props.bakedBuylist,
     // A combined view exists only on the public site, whose lists arrive quoted.
     quotable: () => NO_QUOTE_REQUESTS,
-    enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
   })
 
@@ -223,46 +234,44 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
       useScryfallImgUrls: props.useScryfallImgUrls,
     })
 
-  /** The modal's "Add to Trade" action, or undefined where the modal offers none. */
-  type ModalTradeAction = { add: () => void; disabled: boolean }
-
-  // One memo rather than a pair: the handler and its disabled flag answer the
-  // same question about the same card, and split memos could disagree.
-  const modalTrade = createMemo((): ModalTradeAction | undefined => {
+  // The modal's "Add to Trade": the handler and its disabled flag both read
+  // the modal's card when used, so they cannot disagree.
+  const handleModalAddToTrade = (): void => {
     const card = modalTile()
-    if (!card || !props.enableTrade) return undefined
-    return {
-      add: () => void addTileToTrade(card),
-      disabled: !canAddSelectedCardToTrade(tradeBoard, card.selectedTile),
-    }
+    if (card) void addTileToTrade(card)
+  }
+  const modalTradeDisabled = createMemo(() => {
+    const card = modalTile()
+    return card === null || !canAddSelectedCardToTrade(tradeBoard, card.selectedTile)
   })
 
-  const renderTile = (c: CombinedCardData) => (
+  // One card's tile. It reads nothing at its top: the JSX and the handlers read the row.
+  const CombinedTile = (tile: CombinedTileProps): JSX.Element => (
     <CardItem
-      name={c.name}
-      quantity={c.quantity}
-      card={c.card}
-      customArt={c.customArt}
-      priceless={cardPricelessReason(c)}
+      name={tile.card.name}
+      quantity={tile.card.quantity}
+      card={tile.card.card}
+      customArt={tile.card.customArt}
+      priceless={cardPricelessReason(tile.card)}
       symbolMap={props.symbolMap}
-      buylistPrice={c.buylistPrice}
+      buylistPrice={tile.card.buylistPrice}
       viewMode={page.toolbar.viewMode()}
-      hideCount={c.quantity <= 1}
+      hideCount={tile.card.quantity <= 1}
       useScryfallImgUrls={props.useScryfallImgUrls}
-      onCardClick={() => setModalTile(c)}
+      onCardClick={() => setModalTile(tile.card)}
       onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
       onTooltipLeave={() => page.tooltip.setTooltip(null)}
-      collectionFinish={c.selectedTile.finish}
-      collectionCondition={c.selectedTile.condition}
-      collectionLanguage={c.selectedTile.language}
+      collectionFinish={tile.card.selectedTile.finish}
+      collectionCondition={tile.card.selectedTile.condition}
+      collectionLanguage={tile.card.selectedTile.language}
       collectionSetCN={
-        c.hasPrinting && c.selectedTile.set
-          ? `${c.selectedTile.set.toUpperCase()}:${c.selectedTile.collectorNumber}`
+        tile.card.hasPrinting && tile.card.selectedTile.set
+          ? `${tile.card.selectedTile.set.toUpperCase()}:${tile.card.selectedTile.collectorNumber}`
           : undefined
       }
-      anyPrinting={!c.hasPrinting}
-      collectionPrice={c.price}
-      labelBadges={c.labels.length > 0 ? c.labels : undefined}
+      anyPrinting={!tile.card.hasPrinting}
+      collectionPrice={tile.card.price}
+      labelBadges={tile.card.labels.length > 0 ? tile.card.labels : undefined}
       currency={props.currency}
       // Read-only view: the ⋯ menu carries only the cross-list lookup, which
       // needs just the card's name.
@@ -271,23 +280,26 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
           ? (rect) =>
               page.readMenu.open(
                 {
-                  cardName: c.name,
-                  card: c.card,
-                  cardIds: c.selectedTile.cardIds,
-                  quantity: c.quantity,
+                  cardName: tile.card.name,
+                  card: tile.card.card,
+                  cardIds: tile.card.selectedTile.cardIds,
+                  quantity: tile.card.quantity,
                 },
                 rect,
               )
           : undefined
       }
       selectable
-      selectState={selection.state(c.selectKey)}
-      onToggleSelect={() => selection.toggle(c.selectedTile)}
-      onAddToTrade={props.enableTrade ? () => void addTileToTrade(c) : undefined}
+      selectState={selection.state(tile.card.selectKey)}
+      onToggleSelect={() => selection.toggle(tile.card.selectedTile)}
+      onAddToTrade={props.enableTrade ? () => void addTileToTrade(tile.card) : undefined}
       // Unconditional: CardItem reads this only inside the `onAddToTrade`
       // guard, so it is never evaluated while the button is hidden.
-      addToTradeDisabled={!canAddSelectedCardToTrade(tradeBoard, c.selectedTile)}
+      addToTradeDisabled={!canAddSelectedCardToTrade(tradeBoard, tile.card.selectedTile)}
     />
+  )
+  const renderTile = (card: Accessor<CombinedCardData>): JSX.Element => (
+    <CombinedTile card={card()} />
   )
 
   return (
@@ -320,7 +332,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
         </>
       }
       sections={
-        <For keyed={false} each={page.cardGroups()}>
+        <For each={page.cardGroups()} keyed={cardGroupKey}>
           {(group) => (
             <CardSection
               priceEstimated={page.priceEstimated}
@@ -328,6 +340,7 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
               heading={group().heading}
               cards={group().cards}
               currency={props.currency}
+              cardKey={combinedCardKey}
               renderCard={renderTile}
             />
           )}
@@ -346,8 +359,8 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
           printings={modalTile()?.printings ?? []}
           onClose={() => setModalTile(null)}
           meta={modalMeta()}
-          onAddToTrade={modalTrade()?.add}
-          addToTradeDisabled={modalTrade()?.disabled}
+          onAddToTrade={modalTile() && props.enableTrade ? handleModalAddToTrade : undefined}
+          addToTradeDisabled={modalTradeDisabled()}
           note={modalTile()?.selectedTile.note}
           tags={modalTile()?.tags}
         />

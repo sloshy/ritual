@@ -3,19 +3,21 @@ import { createMemo, For, Show, useContext } from 'solid-js'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { CombinedCardsView } from './CombinedCardsView'
-import type { ListType } from '../list/list-type'
 import type { SelectionListId } from '../list-view/useCardSelection'
 import {
   type CombinedCardData,
   type NamedListRef,
   buildCombinedCards,
   listHref,
+  listRefKey,
   mergeBakedBuylists,
   mergeSymbolMaps,
+  sameListRefs,
 } from '../list-view/combined-list'
 import { SiteSessionContext } from './site-session'
 import { useI18n } from '../ui/i18n'
 import { usePricing } from '../list-view/pricing'
+import { sameFields, sameItems } from '../ui/equals'
 
 interface SearchResultsPageProps {
   currency: PriceCurrency
@@ -25,14 +27,11 @@ interface SearchResultsPageProps {
    * cross-list view has no "self" to exclude, matching the combined page.
    */
   shareLists?: readonly NamedListRef[]
+  /** Offer sell mode; true only on a site built with it. */
+  enableSellMode?: boolean
 }
 
-/** A source list contributing matches, for the header line that links back to each. */
-interface SourceLink {
-  type: ListType
-  slug: string
-  name: string
-}
+const sameSelectionList = sameFields<SelectionListId>({ kind: Object.is, name: Object.is })
 
 /**
  * "View As List" target for the Find page: renders the matched cards through the
@@ -63,31 +62,40 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
     ).filter((c) => data.matchedKeys.has(c.selectKey))
   })
 
-  // Distinct source lists among the matched cards, scoping the multi-select menu.
-  const selectionLists = createMemo<SelectionListId[]>(() => {
-    const seen = new Set<string>()
-    const out: SelectionListId[] = []
-    for (const c of cards()) {
-      const key = `${c.sourceKind} ${c.sourceName}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ kind: c.sourceKind, name: c.sourceName })
-    }
-    return out
-  })
+  // Distinct source lists among the matched cards, scoping the multi-select
+  // menu. Gated by content (as `sources` below): the cards are rebuilt on every
+  // price change, which moves no card between lists.
+  const selectionLists = createMemo<SelectionListId[]>(
+    () => {
+      const seen = new Set<string>()
+      const out: SelectionListId[] = []
+      for (const c of cards()) {
+        const key = `${c.sourceKind} ${c.sourceName}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push({ kind: c.sourceKind, name: c.sourceName })
+      }
+      return out
+    },
+    { equals: (a, b) => sameItems(a, b, sameSelectionList) },
+  )
 
   // The source lists contributing matches, for the header line (links back to each).
-  const sources = createMemo<SourceLink[]>(() => {
-    const seen = new Set<string>()
-    const out: SourceLink[] = []
-    for (const c of cards()) {
-      const key = `${c.sourceKind}:${c.sourceSlug}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ type: c.sourceKind, slug: c.sourceSlug, name: c.sourceName })
-    }
-    return out
-  })
+  const sources = createMemo<NamedListRef[]>(
+    () => {
+      const seen = new Set<string>()
+      const out: NamedListRef[] = []
+      for (const c of cards()) {
+        const ref: NamedListRef = { type: c.sourceKind, slug: c.sourceSlug, name: c.sourceName }
+        const key = listRefKey(ref)
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push(ref)
+      }
+      return out
+    },
+    { equals: sameListRefs },
+  )
 
   return (
     <Show
@@ -118,6 +126,7 @@ export const SearchResultsPage: Component<SearchResultsPageProps> = (props) => {
         useScryfallImgUrls={props.useScryfallImgUrls}
         shareLists={props.shareLists}
         bakedBuylist={bakedBuylist()}
+        enableSellMode={props.enableSellMode}
         enableTrade
         title={t('site.searchResults.title')}
         emptyMessage={t('site.searchResults.empty')}

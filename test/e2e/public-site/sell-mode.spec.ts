@@ -9,6 +9,7 @@ import {
   openSelectionMenu,
   selectCard,
   switchToListView,
+  viewAsSearchResults,
 } from '../helpers/list-ui'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdFrames, releaseFrames, runFramesOnly } from '../helpers/frames'
@@ -641,5 +642,27 @@ test.describe('Sell mode', () => {
     await expect(page.locator('h1.page-title')).toHaveText('Sell Binder')
     await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
     await expect.poll(() => urlHash(page)).toContain('sell=1')
+  })
+
+  test('Search Results offers sell mode', async ({ page }) => {
+    await gotoSellBinder(page)
+    await enableSellMode(page)
+    await viewAsSearchResults(page, 'Bought Card', 1)
+    await switchToListView(page)
+
+    // The mode turned on on the binder is offered, and in force, here too.
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.list-buylist-price')).toHaveText('Buy $4.00')
+    await expect(pageStat(page, 'Buylist total')).toHaveCount(1)
+    // The buylist filters come with it.
+    const panel = await openFilterMenu(page)
+    await expect(buylistChip(panel, 'On buylist')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+
+    await page.locator(SELL_TOGGLE).click()
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.list-buylist-price')).toHaveCount(0)
+    await expect(pageStat(page, 'Buylist total')).toHaveCount(0)
   })
 })

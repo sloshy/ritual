@@ -413,6 +413,9 @@ export interface CardGroup<T extends CardData = CardData> {
   category?: CardCategory
 }
 
+/** A group's row key for a keyed list: its {@link CardGroup.key}, unique within a grouping. */
+export const cardGroupKey = (group: Pick<CardGroup, 'key'>): GroupKey => group.key
+
 export { BUYLIST_CURRENCY }
 
 /** One of the five colors of mana, by its letter. */
@@ -623,7 +626,7 @@ function stepBracket(price: number, increment: number): readonly [number, number
 }
 
 /** Compute the total price for a group of cards */
-export function groupTotalPrice(cards: CardData[]): number {
+export function groupTotalPrice(cards: readonly CardData[]): number {
   return cards.reduce((sum, c) => sum + c.price * c.quantity, 0)
 }
 

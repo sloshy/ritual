@@ -2,7 +2,8 @@ import type { BuylistQuoteRequest } from '../buylist'
 import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
 import type { SellModeProps } from '../list-view/sell-mode'
 import { useListCategories } from './list-categories'
-import type { Component } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import type { Accessor, Component } from 'solid-js'
 import { createSignal, createMemo, createEffect, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
 import { SessionCacheContext } from '../list-view/session-cache'
@@ -41,9 +42,12 @@ import {
   type GroupBy,
   type SortBy,
   type CardData,
+  cardGroupKey,
   groupTotalPrice,
 } from '../list-view/card-sorting'
 import { deckGroupByOptions } from './list-page-options'
+import type { ListViewDefaults } from './list-view-url'
+import { sameFields, sameItems } from '../ui/equals'
 import { deckPrimerHash, partitionDeckCards } from './deck-page-logic'
 import {
   boardSectionKey,
@@ -107,6 +111,28 @@ const DECK_SORT_BYS: readonly SortBy[] = [
   'category',
 ]
 
+/** A deck's default view: grouped by type, sorted by name. */
+const DECK_DEFAULTS: ListViewDefaults = { groupBy: 'type', sortBy: 'name' }
+
+/**
+ * A deck page's card: the tile's data and the deck line it was built from. The
+ * tile's handlers act on `entry`; `fileOrder` stays the row, selection and modal key.
+ */
+interface DeckCardData extends CardData {
+  readonly entry: BakedDeckCard
+}
+
+/** One extras board (maybeboard, tokens) with its visible cards. */
+type ExtraSection = { readonly name: string; readonly cards: readonly DeckCardData[] }
+
+const sameExtraSection = sameFields<ExtraSection>({ name: Object.is, cards: sameItems })
+
+/** A deck tile's row: the card it shows. */
+type DeckTileProps = { readonly card: DeckCardData }
+
+/** A deck tile's row key: the line's position over all the deck's sections. */
+const deckCardKey = (card: DeckCardData): number => card.fileOrder
+
 export interface DeckPageProps extends SellModeProps, ListPageCommonProps {
   deck: BakedDeckData
   /**
@@ -161,7 +187,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   const entryLabels = (entry: BakedDeckCard): CardLabel[] =>
     effectiveLabels(entry.labels, props.listLabels)
 
-  // Build a fileOrder → original Card entry lookup for trade support.
+  // A fileOrder → deck line lookup for the modal, which opens on a tile's order.
   // Mirrors the order counter in allCards() so indices align.
   const deckEntryByOrder = createMemo(() => {
     const map = new Map<number, BakedDeckCard>()
@@ -210,7 +236,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     cardIds: entry.cardId !== undefined ? [entry.cardId] : [],
   })
 
-  const handleDeckAddToTrade = (c: CardData, deckEntry: Card) => {
+  const handleDeckAddToTrade = (c: DeckCardData) => {
+    const deckEntry = c.entry
     if (!hasSpecificPrinting(deckEntry)) {
       setDeckTradePicker({
         cardName: c.name,
@@ -236,8 +263,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     })
   }
 
-  const isDeckCardAddDisabled = (c: CardData, deckEntry: Card): boolean => {
-    const entry = buildDeckSearchEntry(c.name, deckEntry, c.card, c.quantity)
+  const isDeckCardAddDisabled = (c: DeckCardData): boolean => {
+    const entry = buildDeckSearchEntry(c.name, c.entry, c.card, c.quantity)
     return !tradeBoard.left.canAddMore(entry)
   }
 
@@ -345,10 +372,13 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   })
 
   // Missing cards for current currency
-  const currentMissingCards = createMemo(() => {
-    if (!props.missingCards) return []
-    return props.missingCards[props.currency] ?? []
-  })
+  const currentMissingCards = createMemo(
+    () => {
+      if (!props.missingCards) return []
+      return props.missingCards[props.currency] ?? []
+    },
+    { equals: sameItems },
+  )
 
   // Build flat card list with metadata
   // Resolved from the list's own record rather than read off the entry: the
@@ -356,8 +386,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // record instead. See `useListCategories`.
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
-  const allCards = createMemo((): CardData[] => {
-    const result: CardData[] = []
+  const allCards = createMemo((): DeckCardData[] => {
+    const result: DeckCardData[] = []
     let order = 0
     for (const section of props.deck.sections) {
       for (const entry of section.cards) {
@@ -396,15 +426,15 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
           language: row.language,
           ...buylistFieldsFor(pricing.reads, row),
           card,
+          entry,
         })
       }
     }
     return result
   })
 
-  const sectionOrder = createMemo(() => {
-    return props.deck.sections.map((s) => s.name)
-  })
+  // A plain function: its one reader is the page's grouping, and the names are a handful.
+  const sectionOrder = (): string[] => props.deck.sections.map((section) => section.name)
 
   // Partition all cards into categories in a single O(n) pass so we avoid
   // re-scanning allCards separately for commander, sideboard, extras, and
@@ -433,14 +463,15 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // The printings this page shows, for a deployment that quotes on demand.
   const quotable = (): BuylistQuoteRequest[] =>
     quoteRequestsFor(props.deck.sections.flatMap((section) => section.cards.map(quoteRowOf)))
-  const page = useListPage<GroupBy, CardData>({
+  const page = useListPage<GroupBy, DeckCardData>({
     selection,
     list,
     options: {
       groupByOptionsFor: deckGroupByOptions,
       sortBys: DECK_SORT_BYS,
       availableLabels: () => DECK_LABEL_FILTERS,
-      defaults: { groupBy: 'type', sortBy: 'name' },
+      defaults: () => DECK_DEFAULTS,
+      showHideExtras: true,
     },
     cards: allCards,
     // The commander is the deck's identity, and the sideboard and extras render
@@ -468,7 +499,6 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: () => props.bakedBuylist,
     quotable,
-    enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,
     bulkEdit: () => props.bulkEdit,
@@ -545,92 +575,100 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       : undefined,
   )
 
-  const renderDeckCard = (hideCount: boolean) => (c: CardData) => {
-    const entryAt = () => deckEntryByOrder().get(c.fileOrder)
-    const showTrade = () => !props.editMode && !props.onCardMove && entryAt() !== undefined
-    const selectKey = String(c.fileOrder)
+  // One card's tile. Nothing is read at the top: every value derived from the
+  // row is a function, read where the JSX or a handler uses it.
+  const DeckTile = (tile: DeckTileProps): JSX.Element => {
+    const showTrade = () => !props.editMode && !props.onCardMove
+    const selectKey = () => String(tile.card.fileOrder)
     // Name-only deck entries carry no pinned printing, so leave set/CN unset and
     // ship the printings list — adding such a card to a trade prompts for one.
-    const isSpecific = (deckEntry: Card | undefined): boolean =>
-      deckEntry !== undefined && hasSpecificPrinting(deckEntry)
+    const isSpecific = (): boolean => hasSpecificPrinting(tile.card.entry)
     const buildSelected = (): SelectedCard => {
-      const deckEntry = entryAt()
-      const specific = isSpecific(deckEntry)
-      const preview = resolveCardPreview(c.card, Boolean(props.useScryfallImgUrls), c.customArt)
+      const deckEntry = tile.card.entry
+      const specific = isSpecific()
+      const preview = resolveCardPreview(
+        tile.card.card,
+        Boolean(props.useScryfallImgUrls),
+        tile.card.customArt,
+      )
       return {
-        key: selectKey,
-        name: c.name,
-        set: specific ? deckEntry?.set?.toLowerCase() : undefined,
-        collectorNumber: specific ? deckEntry?.collectorNumber : undefined,
-        finish: deckEntry?.finish,
-        condition: deckEntry?.condition,
-        language: storedLanguage(deckEntry?.language),
-        labels: c.labels.length > 0 ? c.labels : undefined,
-        moveCarry: selectionMoveCarry(deckEntry ? [deckEntry] : [], props.listLabels),
-        tags: c.tags,
-        customArt: c.customArt,
-        hasCustomArt: c.hasCustomArt,
-        quantity: c.quantity,
-        groupSize: c.quantity,
-        price: c.price,
-        scryfallCard: c.card,
+        key: selectKey(),
+        name: tile.card.name,
+        set: specific ? deckEntry.set?.toLowerCase() : undefined,
+        collectorNumber: specific ? deckEntry.collectorNumber : undefined,
+        finish: deckEntry.finish,
+        condition: deckEntry.condition,
+        language: storedLanguage(deckEntry.language),
+        labels: tile.card.labels.length > 0 ? tile.card.labels : undefined,
+        moveCarry: selectionMoveCarry([deckEntry], props.listLabels),
+        tags: tile.card.tags,
+        customArt: tile.card.customArt,
+        hasCustomArt: tile.card.hasCustomArt,
+        quantity: tile.card.quantity,
+        groupSize: tile.card.quantity,
+        price: tile.card.price,
+        scryfallCard: tile.card.card,
         image: preview.image || undefined,
         sideways: preview.sideways,
-        printings: specific ? undefined : (props.printings[c.name] ?? []),
+        printings: specific ? undefined : (props.printings[tile.card.name] ?? []),
         sourceName: props.deck.name,
         sourceSlug: props.slug,
         sourceKind: 'deck',
-        maxQty: c.quantity,
-        cardIds: deckEntry?.cardId !== undefined ? [deckEntry.cardId] : [],
+        maxQty: tile.card.quantity,
+        cardIds: deckEntry.cardId !== undefined ? [deckEntry.cardId] : [],
       }
     }
     const contextInfo = (): CardContextInfo => {
-      const deckEntry = entryAt()
+      const deckEntry = tile.card.entry
       return {
-        cardName: c.name,
-        card: c.card,
-        cardIds: deckEntry?.cardId !== undefined ? [deckEntry.cardId] : [],
-        quantity: c.quantity,
-        set: deckEntry?.set,
-        collectorNumber: deckEntry?.collectorNumber,
-        finish: deckEntry?.finish,
-        condition: deckEntry?.condition,
+        cardName: tile.card.name,
+        card: tile.card.card,
+        cardIds: deckEntry.cardId !== undefined ? [deckEntry.cardId] : [],
+        quantity: tile.card.quantity,
+        set: deckEntry.set,
+        collectorNumber: deckEntry.collectorNumber,
+        finish: deckEntry.finish,
+        condition: deckEntry.condition,
       }
     }
     return (
       <CardItem
-        name={c.name}
-        quantity={c.quantity}
-        card={c.card}
-        customArt={c.customArt}
+        name={tile.card.name}
+        quantity={tile.card.quantity}
+        card={tile.card.card}
+        customArt={tile.card.customArt}
         symbolMap={props.symbolMap}
-        buylistPrice={c.buylistPrice}
+        buylistPrice={tile.card.buylistPrice}
         viewMode={page.toolbar.viewMode()}
-        hideCount={hideCount}
+        hideCount={isCommanderSection(tile.card.section)}
         useScryfallImgUrls={props.useScryfallImgUrls}
         onCardClick={() => {
-          setModalOrder(c.fileOrder)
-          props.onOpenModal(c.name)
+          setModalOrder(tile.card.fileOrder)
+          props.onOpenModal(tile.card.name)
         }}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={entryAt()?.finish}
-        collectionLanguage={c.language}
-        anyPrinting={entryAt() !== undefined && !isSpecific(entryAt())}
+        collectionFinish={tile.card.entry.finish}
+        collectionLanguage={tile.card.language}
+        anyPrinting={!isSpecific()}
         // The entry's own price, not the printing's: a proxy computed 0 above,
         // and letting the tile re-derive from the Scryfall card would print a
         // retail figure the deck total does not include.
-        collectionPrice={c.price}
-        labelBadges={entryAt()?.labels}
-        priceless={cardPricelessReason(c)}
+        collectionPrice={tile.card.price}
+        labelBadges={tile.card.entry.labels}
+        priceless={cardPricelessReason(tile.card)}
         currency={props.currency}
-        cardId={entryAt()?.cardId}
+        cardId={tile.card.entry.cardId}
         editMode={props.editMode}
         onIncrement={
-          props.editMode ? () => props.onCardIncrement?.(c.name, entryAt()?.cardId) : undefined
+          props.editMode
+            ? () => props.onCardIncrement?.(tile.card.name, tile.card.entry.cardId)
+            : undefined
         }
         onDecrement={
-          props.editMode ? () => props.onCardDecrement?.(c.name, entryAt()?.cardId) : undefined
+          props.editMode
+            ? () => props.onCardDecrement?.(tile.card.name, tile.card.entry.cardId)
+            : undefined
         }
         onContextMenu={
           props.editMode
@@ -640,44 +678,45 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
               : undefined
         }
         onMove={props.onCardMove ? (rect) => props.onCardMove!(contextInfo(), rect) : undefined}
-        onAddToTrade={
-          showTrade()
-            ? () => {
-                const deckEntry = entryAt()
-                if (deckEntry) handleDeckAddToTrade(c, deckEntry)
-              }
-            : undefined
-        }
-        addToTradeDisabled={showTrade() ? isDeckCardAddDisabled(c, entryAt()!) : undefined}
+        onAddToTrade={showTrade() ? () => handleDeckAddToTrade(tile.card) : undefined}
+        addToTradeDisabled={showTrade() ? isDeckCardAddDisabled(tile.card) : undefined}
         selectable
-        selectState={page.selection.state(selectKey)}
+        selectState={page.selection.state(selectKey())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )
   }
+  const renderTile = (card: Accessor<DeckCardData>): JSX.Element => <DeckTile card={card()} />
 
-  const modalPrintings = createMemo(() => {
-    if (!props.modalCardName) return []
-    const direct = props.printings[props.modalCardName]
-    if (direct) return direct
-    // Fall back to the card's actual Scryfall name — primer keys may differ in
-    // punctuation/casing from the deck's card name key used to index printings.
-    const actualName = modalCard()?.name
-    return (actualName ? props.printings[actualName] : undefined) ?? []
-  })
+  const modalPrintings = createMemo(
+    () => {
+      if (!props.modalCardName) return []
+      const direct = props.printings[props.modalCardName]
+      if (direct) return direct
+      // Fall back to the card's actual Scryfall name — primer keys may differ in
+      // punctuation/casing from the deck's card name key used to index printings.
+      const actualName = modalCard()?.name
+      return (actualName ? props.printings[actualName] : undefined) ?? []
+    },
+    { equals: sameItems },
+  )
 
-  // Pre-compute extra sections for reactive rendering
-  const extraSections = createMemo(() => {
-    if (page.filters.filters.hideExtras || partitioned().extraCards.length === 0) return []
-    const extraCards = page.filterVisible(partitioned().extraCards)
-    return props.deck.sections
-      .filter((s) => isExtraSection(s.name))
-      .map((s) => ({
-        name: s.name,
-        cards: extraCards.filter((c) => c.section === s.name),
-      }))
-      .filter((s) => s.cards.length > 0)
-  })
+  // Pre-compute extra sections for reactive rendering. Gated by content: a
+  // filter write or a rebuilt card list often leaves the same boards and cards.
+  const extraSections = createMemo(
+    (): ExtraSection[] => {
+      if (page.filters.filters.hideExtras || partitioned().extraCards.length === 0) return []
+      const extraCards = page.filterVisible(partitioned().extraCards)
+      return props.deck.sections
+        .filter((s) => isExtraSection(s.name))
+        .map((s) => ({
+          name: s.name,
+          cards: extraCards.filter((c) => c.section === s.name),
+        }))
+        .filter((s) => s.cards.length > 0)
+    },
+    { equals: (a, b) => sameItems(a, b, sameExtraSection) },
+  )
 
   // The two board names the deck may spell for itself — its own section names,
   // the identity behind each heading's anchor. Extracted so the nested and flat
@@ -692,20 +731,20 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // The two category groupings nest inside
   // every board — `Sideboard › Draw` — while every other grouping keeps grouping
   // the mainboard alone. Empty (and unrendered) for those other groupings.
-  const nestedCategoryGroups = createMemo((): DeckBoardGroup<CardData>[] => {
+  const nestedCategoryGroups = createMemo((): DeckBoardGroup<DeckCardData>[] => {
     const groupBy = page.toolbar.groupBy()
     if (!isCategoryGroupBy(groupBy)) return []
-    const boards: DeckBoardCards<CardData>[] = []
+    const boards: DeckBoardCards<DeckCardData>[] = []
     const commanderCards = partitioned().commanderCards
     // The commander is the deck's identity, so it stays unfiltered and keeps its
     // count-free tiles; nesting changes where it is headed, not what reaches it.
     if (commanderCards.length > 0) {
-      boards.push({ label: commanderLabel(), cards: commanderCards, hideCount: true })
+      boards.push({ label: commanderLabel(), cards: commanderCards })
     }
-    boards.push({ label: MAIN_BOARD, cards: page.filteredCards(), hideCount: false })
-    boards.push({ label: sideboardLabel(), cards: page.filteredAlso(), hideCount: false })
+    boards.push({ label: MAIN_BOARD, cards: page.filteredCards() })
+    boards.push({ label: sideboardLabel(), cards: page.filteredAlso() })
     for (const section of extraSections()) {
-      boards.push({ label: section.name, cards: section.cards, hideCount: false })
+      boards.push({ label: section.name, cards: section.cards })
     }
     return groupDeckBoardsByCategory(boards, {
       groupBy,
@@ -727,7 +766,6 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
       export={props.enableExport ? exportFormats : undefined}
       changelog={changelogBundle()}
       enablePriceRefresh={props.enablePriceRefresh}
-      showHideExtras
       extraToggles={
         hasLowestPriceCards()
           ? [
@@ -849,12 +887,13 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
                   heading={sectionNameParam(commanderLabel())}
                   cards={partitioned().commanderCards}
                   currency={props.currency}
-                  renderCard={renderDeckCard(true)}
+                  cardKey={deckCardKey}
+                  renderCard={renderTile}
                 />
               </Show>
 
               {/* Dynamic sorted/grouped sections (mainboard only) */}
-              <For keyed={false} each={page.cardGroups()}>
+              <For each={page.cardGroups()} keyed={cardGroupKey}>
                 {(group) => (
                   <CardSection
                     priceEstimated={page.priceEstimated}
@@ -862,7 +901,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
                     heading={group().heading}
                     cards={group().cards}
                     currency={props.currency}
-                    renderCard={renderDeckCard(false)}
+                    cardKey={deckCardKey}
+                    renderCard={renderTile}
                   />
                 )}
               </For>
@@ -875,20 +915,22 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
                   heading={sectionNameParam(sideboardLabel())}
                   cards={page.filteredAlso()}
                   currency={props.currency}
-                  renderCard={renderDeckCard(false)}
+                  cardKey={deckCardKey}
+                  renderCard={renderTile}
                 />
               </Show>
 
               {/* Extras (maybeboard, tokens) shown below sideboard, ungrouped */}
-              <For each={extraSections()}>
-                {(s) => (
+              <For each={extraSections()} keyed={false}>
+                {(section) => (
                   <CardSection
                     priceEstimated={page.priceEstimated}
-                    sectionKey={boardSectionKey(s.name)}
-                    heading={sectionNameParam(s.name)}
-                    cards={s.cards}
+                    sectionKey={boardSectionKey(section().name)}
+                    heading={sectionNameParam(section().name)}
+                    cards={section().cards}
                     currency={props.currency}
-                    renderCard={renderDeckCard(false)}
+                    cardKey={deckCardKey}
+                    renderCard={renderTile}
                   />
                 )}
               </For>
@@ -905,7 +947,8 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
                 cards={group().cards}
                 currency={props.currency}
                 secondaryOf={group().category}
-                renderCard={renderDeckCard(group().hideCount)}
+                cardKey={deckCardKey}
+                renderCard={renderTile}
               />
             )}
           </For>

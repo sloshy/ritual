@@ -1,6 +1,7 @@
 import type { BuylistQuoteRequest } from '../buylist'
 import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
-import type { Component } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import type { Accessor, Component } from 'solid-js'
 import { useListCategories } from './list-categories'
 import { createSignal, createMemo, For, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
@@ -24,7 +25,7 @@ import {
 import { cardPriceText, cardPricelessReason, pricelessFacts } from '../list-view/priceless'
 import { sitePriceForFinish } from '../list-view/price-view'
 import { usePricing } from '../list-view/pricing'
-import type { CardData, SortBy } from '../list-view/card-sorting'
+import { cardGroupKey, type SortBy } from '../list-view/card-sorting'
 import { collectionTradeMaxQty, collectionTradeQtyMap } from '../list-view/trade-qty'
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
@@ -33,10 +34,20 @@ import { useListPage, type ListPageList } from './useListPage'
 import { finishName, rarityName } from '../list-view/printing-display'
 import { conditionLabel } from '../card/finish-condition'
 import { CardSection } from './CardSection'
-import { collectionGroupByOptions, type CollectionGroupBy } from './list-page-options'
-import { deriveSectionOrder, sectionDefaultGroupBy } from '../list/section-format'
-import { buildEntryIndex, entryAtModalKey, findEntryIndex } from '../list-view/entry-index'
-import { buildGroupIdIndex, groupCardIds, groupDuplicateEntries } from './collection-page-logic'
+import {
+  collectionGroupByOptions,
+  useFlatListDefaults,
+  type CollectionGroupBy,
+} from './list-page-options'
+import { sameItems } from '../ui/equals'
+import { deriveSectionOrder } from '../list/section-format'
+import { entryAtModalKey, entryCardKey, type EntryCardData } from '../list-view/entry-index'
+import {
+  buildGroupIdIndex,
+  groupCardIds,
+  groupDuplicateEntries,
+  type GroupedEntry,
+} from './collection-page-logic'
 import { TradeBoardContext } from './trade-store'
 import { toastTradeAdd } from './useSelectionTrade'
 import type { TradeSearchEntry } from './trade-entries'
@@ -80,6 +91,12 @@ const COLLECTION_LABEL_FILTERS: readonly CardLabelSelection[] = labelFiltersFor(
 
 type CollectionPageProps = FlatListPageProps<CollectionCardEntry, BulkEditBundle>
 
+/** A collection page's card: the tile's data and the line it shows. */
+type CollectionCardData = EntryCardData<CollectionCardEntry>
+
+/** A collection tile's row: the card it shows. */
+type CollectionTileProps = { readonly card: CollectionCardData }
+
 export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const t = useT()
@@ -89,13 +106,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
 
   // Section order, including any empty sections from the build/save payload; falls back to the
   // sections discovered in the entries (in file order) when not provided.
-  const sectionOrder = createMemo(() => deriveSectionOrder(props.sectionOrder, props.entries))
+  const sectionOrder = createMemo(() => deriveSectionOrder(props.sectionOrder, props.entries), {
+    equals: sameItems,
+  })
   const hasSections = createMemo(() => sectionOrder().length >= 2)
 
-  // Intentional one-time seed for the toolbar's group-by signal (read once at construction;
-  // it must not fight the user's later toolbar changes). The editor remounts these pages on
-  // each load, so a stale seed is not reachable.
-  const initialGroupBy: CollectionGroupBy = sectionDefaultGroupBy(props.entries)
+  const defaults = useFlatListDefaults(() => props.entries)
 
   const [groupDuplicates, setGroupDuplicates] = createSignal(false)
 
@@ -218,21 +234,22 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     priceless: pricelessFacts(entry, entryLabels(entry)),
   })
 
-  const toCardData = (entry: CollectionCardEntry, quantity: number): CardData => {
+  const toCardData = ({ entry, index, count }: GroupedEntry): CollectionCardData => {
     const row = quoteRowOf(entry)
     const card = row.card
     const labels = entryLabels(entry)
     return {
       name: entry.name,
-      quantity,
+      quantity: count,
       cmc: card?.cmc ?? 0,
       edhrec: card?.edhrec_rank ?? 999999,
       price: entry.price,
       type: card?.type_line ?? '',
       section: entry.section,
       fileOrder: entry.fileOrder,
-      // Lowercased like the identical builder in `combined-list.ts`. Paired with
-      // `entryIndexMap` below, which keys on the same value.
+      entryIndex: index,
+      entry,
+      // Lowercased like the identical builder in `combined-list.ts`.
       setCode: entry.set.toLowerCase(),
       colorIdentity: card?.color_identity ?? [],
       hasPrinting: true,
@@ -251,27 +268,26 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     }
   }
 
-  const allCards = createMemo((): CardData[] => {
-    if (groupDuplicates()) {
-      return groupDuplicateEntries(currencyEntries()).map(({ entry, count }) =>
-        toCardData(entry, count),
-      )
-    }
-    return currencyEntries().map((entry) => toCardData(entry, 1))
+  // Built from the entries this run read, so each card's `entryIndex` is a
+  // position in exactly the entries the modal looks its key up in.
+  const allCards = createMemo((): CollectionCardData[] => {
+    const entries = currencyEntries()
+    if (groupDuplicates()) return groupDuplicateEntries(entries).map(toCardData)
+    return entries.map((entry, index) => toCardData({ entry, index, count: 1 }))
   })
 
   const list: ListPageList = { kind: 'collection', name: () => props.name, slug: () => props.slug }
   const selection = useCardSelection(list)
   // The printings this page shows, for a deployment that quotes on demand.
   const quotable = (): BuylistQuoteRequest[] => quoteRequestsFor(props.entries.map(quoteRowOf))
-  const page = useListPage<CollectionGroupBy, CardData>({
+  const page = useListPage<CollectionGroupBy, CollectionCardData>({
     selection,
     list,
     options: {
       groupByOptionsFor: (sellMode) => collectionGroupByOptions(sellMode, hasSections()),
       sortBys: COLLECTION_SORT_BYS,
       availableLabels: () => COLLECTION_LABEL_FILTERS,
-      defaults: { groupBy: initialGroupBy, sortBy: 'file-order' },
+      defaults,
     },
     cards: allCards,
     sectionOrder,
@@ -287,7 +303,6 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: () => props.bakedBuylist,
     quotable,
-    enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,
     bulkEdit: () => props.bulkEdit,
@@ -302,11 +317,13 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     return entryCard(entry)
   })
 
-  const modalAddToTrade = createMemo(() => {
+  const modalOffersTrade = createMemo(
+    () => modalEntry() !== undefined && !props.editMode && !props.onCardMove,
+  )
+  const handleModalAddToTrade = (): void => {
     const entry = modalEntry()
-    if (!entry || props.editMode || props.onCardMove) return undefined
-    return () => void handleCollectionAddToTrade(entry)
-  })
+    if (entry) void handleCollectionAddToTrade(entry)
+  }
 
   const modalAddToTradeDisabled = createMemo(() => {
     const entry = modalEntry()
@@ -314,14 +331,13 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     return isCollectionCardAddDisabled(entry)
   })
 
-  const modalPrintings = createMemo(() =>
-    modalEntry() ? (props.printings[modalEntry()!.name] ?? []) : [],
+  const modalPrintings = createMemo(
+    () => {
+      const entry = modalEntry()
+      return entry ? (props.printings[entry.name] ?? []) : []
+    },
+    { equals: sameItems },
   )
-
-  // Pre-computed index map for O(1) entry lookups (avoids O(n²) on large collections)
-  const entryIndexMap = createMemo(() => buildEntryIndex(currencyEntries()))
-
-  const entryIndexOf = (cardData: CardData): number => findEntryIndex(entryIndexMap(), cardData)
 
   // All card IDs a tile represents: every entry sharing the grouped tile's
   // duplicateGroupKey (or just the single entry when not grouping). The key →
@@ -348,101 +364,86 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
     }),
   ]
 
-  const renderCollectionCard = (c: CardData) => {
-    const entryIdx = () => entryIndexOf(c)
-    const entryAt = () => currencyEntries()[entryIdx()]
-    const showTrade = () => !props.editMode && !props.onCardMove && entryAt() !== undefined
-    const selectKey = () => String(entryIdx())
+  // One card's tile. Nothing is read at the top: every value derived from the
+  // row is a function, read where the JSX or a handler uses it.
+  const CollectionTile = (tile: CollectionTileProps): JSX.Element => {
+    const entry = () => tile.card.entry
+    const showTrade = () => !props.editMode && !props.onCardMove
+    const selectKey = () => String(tile.card.entryIndex)
     const buildSelected = (): SelectedCard => {
-      const entry = entryAt()
-      const preview = resolveCardPreview(c.card, Boolean(props.useScryfallImgUrls), c.customArt)
+      const line = entry()
+      const preview = resolveCardPreview(
+        tile.card.card,
+        Boolean(props.useScryfallImgUrls),
+        tile.card.customArt,
+      )
       return {
         key: selectKey(),
-        name: c.name,
-        set: entry?.set.toLowerCase(),
-        collectorNumber: entry?.collectorNumber,
-        finish: entry?.finish,
-        condition: entry?.condition,
-        language: entry ? entryLanguage(entry) : undefined,
-        labels: entry ? entryLabels(entry) : undefined,
-        moveCarry: selectionMoveCarry(entry ? carryLinesOf(entry) : [], props.listLabels),
-        tags: entry?.tags,
-        customArt: c.customArt,
-        hasCustomArt: c.hasCustomArt,
-        note: entry?.note,
-        quantity: c.quantity,
-        groupSize: c.quantity,
-        price: c.price,
-        scryfallCard: c.card,
+        name: tile.card.name,
+        set: line.set.toLowerCase(),
+        collectorNumber: line.collectorNumber,
+        finish: line.finish,
+        condition: line.condition,
+        language: entryLanguage(line),
+        labels: entryLabels(line),
+        moveCarry: selectionMoveCarry(carryLinesOf(line), props.listLabels),
+        tags: line.tags,
+        customArt: tile.card.customArt,
+        hasCustomArt: tile.card.hasCustomArt,
+        note: line.note,
+        quantity: tile.card.quantity,
+        groupSize: tile.card.quantity,
+        price: tile.card.price,
+        scryfallCard: tile.card.card,
         image: preview.image || undefined,
         sideways: preview.sideways,
         sourceName: props.name,
         sourceSlug: props.slug,
         sourceKind: 'collection',
-        maxQty: c.quantity,
-        cardIds: entry ? cardIdsOf(entry) : [],
+        maxQty: tile.card.quantity,
+        cardIds: cardIdsOf(line),
       }
     }
     const contextInfo = (): CardContextInfo => {
-      const entry = entryAt()
+      const line = entry()
       return {
-        cardName: c.name,
-        card: c.card,
-        cardIds: entry ? cardIdsOf(entry) : [],
-        quantity: c.quantity,
-        set: entry?.set,
-        collectorNumber: entry?.collectorNumber,
-        finish: entry?.finish,
-        condition: entry?.condition,
+        cardName: tile.card.name,
+        card: tile.card.card,
+        cardIds: cardIdsOf(line),
+        quantity: tile.card.quantity,
+        set: line.set,
+        collectorNumber: line.collectorNumber,
+        finish: line.finish,
+        condition: line.condition,
       }
     }
-    const languageAt = () => {
-      const entry = entryAt()
-      return entry ? entryLanguage(entry) : undefined
-    }
-    const setCN = () => {
-      const entry = entryAt()
-      return entry ? `${entry.set.toUpperCase()}:${entry.collectorNumber}` : undefined
-    }
-    // The tile's own handlers act on the entry it shows when clicked.
-    const withEntry = (fn: (entry: CollectionCardEntry) => void) => () => {
-      const entry = entryAt()
-      if (entry) fn(entry)
-    }
+    const setCN = () => `${entry().set.toUpperCase()}:${entry().collectorNumber}`
     return (
       <CardItem
-        name={c.name}
-        quantity={c.quantity}
-        card={c.card}
-        customArt={c.customArt}
+        name={tile.card.name}
+        quantity={tile.card.quantity}
+        card={tile.card.card}
+        customArt={tile.card.customArt}
         symbolMap={props.symbolMap}
-        buylistPrice={c.buylistPrice}
+        buylistPrice={tile.card.buylistPrice}
         viewMode={page.toolbar.viewMode()}
         hideCount={!groupDuplicates()}
         useScryfallImgUrls={props.useScryfallImgUrls}
         onCardClick={() => props.onOpenModal(selectKey())}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={entryAt()?.finish}
-        collectionCondition={entryAt()?.condition}
-        collectionLanguage={languageAt()}
+        collectionFinish={entry().finish}
+        collectionCondition={entry().condition}
+        collectionLanguage={entryLanguage(entry())}
         collectionSetCN={setCN()}
-        collectionPrice={entryAt()?.price}
-        labelBadges={entryAt()?.labels}
-        priceless={cardPricelessReason(c)}
+        collectionPrice={entry().price}
+        labelBadges={entry().labels}
+        priceless={cardPricelessReason(tile.card)}
         currency={props.currency}
-        cardId={entryAt()?.cardId}
+        cardId={entry().cardId}
         editMode={props.editMode}
-        onIncrement={
-          props.editMode && entryAt()
-            ? withEntry((entry) => props.onCardIncrement?.(entry))
-            : undefined
-        }
-        onDecrement={
-          props.editMode && entryAt()
-            ? withEntry((entry) => props.onCardDecrement?.(entry))
-            : undefined
-        }
+        onIncrement={props.editMode ? () => props.onCardIncrement?.(entry()) : undefined}
+        onDecrement={props.editMode ? () => props.onCardDecrement?.(entry()) : undefined}
         onContextMenu={
           props.editMode
             ? (rect) => props.onCardContextMenu?.(contextInfo(), rect)
@@ -451,16 +452,17 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
               : undefined
         }
         onMove={props.onCardMove ? (rect) => props.onCardMove!(contextInfo(), rect) : undefined}
-        onAddToTrade={
-          showTrade() ? withEntry((entry) => void handleCollectionAddToTrade(entry)) : undefined
-        }
-        addToTradeDisabled={showTrade() ? isCollectionCardAddDisabled(entryAt()!) : undefined}
-        selectable={entryAt() !== undefined}
+        onAddToTrade={showTrade() ? () => void handleCollectionAddToTrade(entry()) : undefined}
+        addToTradeDisabled={showTrade() ? isCollectionCardAddDisabled(entry()) : undefined}
+        selectable={true}
         selectState={page.selection.state(selectKey())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )
   }
+  const renderTile = (card: Accessor<CollectionCardData>): JSX.Element => (
+    <CollectionTile card={card()} />
+  )
 
   const modalMeta = createMemo(() => {
     if (!modalEntry() || !modalCard()) return undefined
@@ -563,7 +565,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         <ListDescriptionSection description={props.description} symbolMap={props.symbolMap} />
       }
       sections={
-        <For keyed={false} each={page.cardGroups()}>
+        <For each={page.cardGroups()} keyed={cardGroupKey}>
           {(group) => (
             <CardSection
               priceEstimated={page.priceEstimated}
@@ -572,7 +574,8 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
               cards={group().cards}
               currency={props.currency}
               secondaryOf={page.toolbar.groupBy() === 'categories' ? group().category : undefined}
-              renderCard={renderCollectionCard}
+              cardKey={entryCardKey}
+              renderCard={renderTile}
             />
           )}
         </For>
@@ -593,7 +596,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
           note={modalEntry()?.note}
           tags={modalEntry()?.tags}
           categories={categoriesFor(modalEntry()?.name)}
-          onAddToTrade={modalAddToTrade()}
+          onAddToTrade={modalOffersTrade() ? handleModalAddToTrade : undefined}
           addToTradeDisabled={modalAddToTradeDisabled()}
         />
       }

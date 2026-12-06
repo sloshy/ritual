@@ -116,7 +116,7 @@ export function deriveSectionOrder<E extends OrderedSectioned>(
 }
 
 /** A flat list with two or more distinct sections defaults to grouping by section. */
-export function sectionDefaultGroupBy<E extends Sectioned>(entries: E[]): 'section' | 'none' {
+export function sectionDefaultGroupBy(entries: readonly Sectioned[]): 'section' | 'none' {
   return new Set(entries.map((e) => e.section)).size >= 2 ? 'section' : 'none'
 }
 

@@ -707,6 +707,7 @@ function App() {
                   currency={pricing.view.currency()}
                   useScryfallImgUrls={site.useScryfallImgUrls()}
                   shareLists={site.lists()}
+                  enableSellMode={site.sellMode()}
                 />
               </Match>
             </Switch>

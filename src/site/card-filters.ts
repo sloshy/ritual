@@ -357,13 +357,15 @@ export type FilterAvailability = {
   readonly labels: readonly CardLabelSelection[]
   /** The page's own list, which its share filters never name; undefined on a multi-list surface. */
   readonly ownShareKey: ListRefKey | undefined
+  /** The page has extras sections and the toggle that hides them (decks). */
+  readonly extras: boolean
 }
 
 /**
  * `filters` without what this page cannot apply now: the buylist filters
  * outside sell mode, the price filter and hide-unpriced with no price store,
- * labels the page has no chip for, and a share chip naming the page's own
- * list. Returns `filters` itself when nothing is dropped, so a store read
+ * labels the page has no chip for, a share chip naming the page's own list,
+ * and hide-extras on a page with no extras. Returns `filters` itself when nothing is dropped, so a store read
  * through it keeps tracking the one field a reader touches.
  */
 export function withoutUnavailableFilters(
@@ -377,7 +379,8 @@ export function withoutUnavailableFilters(
   const own = available.ownShareKey
   const shared = own !== undefined && filters.sharedWith.includes(own)
   const notShared = own !== undefined && filters.notSharedWith.includes(own)
-  if (!sell && !prices && !labels && !shared && !notShared) return filters
+  const extras = !available.extras && filters.hideExtras
+  if (!sell && !prices && !labels && !shared && !notShared && !extras) return filters
   return {
     ...filters,
     // The operator is left: it is inert alone.
@@ -386,6 +389,7 @@ export function withoutUnavailableFilters(
     ...(labels ? { labels: offeredLabels(filters.labels, available.labels) } : {}),
     ...(shared ? { sharedWith: filters.sharedWith.filter((key) => key !== own) } : {}),
     ...(notShared ? { notSharedWith: filters.notSharedWith.filter((key) => key !== own) } : {}),
+    ...(extras ? { hideExtras: false } : {}),
   }
 }
 

@@ -24,6 +24,7 @@ import { DeckEditView } from './editor/DeckEditView'
 import { WantedEditView } from './editor/WantedEditView'
 import { SiteBackendContext } from './site-backend'
 import { SiteDataContext, type SiteData } from './site-data'
+import { LinkedViewContext } from './useListViewUrlSync'
 import { WantedListPage } from './WantedListPage'
 
 /** Props every list route takes. */
@@ -117,7 +118,10 @@ function ListRouteFrame<T>(props: ListRouteFrameProps<T>): JSX.Element {
     <LoadBoundary>
       <Show when={props.detail}>
         {(loaded) => (
-          <Show when={props.editMode} fallback={props.page(loaded)}>
+          <Show
+            when={props.editMode}
+            fallback={<LinkedViewContext value={true}>{props.page(loaded)}</LinkedViewContext>}
+          >
             {props.editor(loaded)}
           </Show>
         )}
@@ -162,7 +166,6 @@ export function DeckRoute(props: DeckRouteProps): JSX.Element {
           changelog={loaded().changelog}
           enablePriceRefresh={true}
           enableTrade={true}
-          enableUrlState={true}
           enableSellMode={site.sellMode()}
           bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}
@@ -217,7 +220,6 @@ export function CollectionRoute(props: ListRouteProps): JSX.Element {
           changelog={loaded().changelog}
           enablePriceRefresh={true}
           enableTrade={true}
-          enableUrlState={true}
           enableSellMode={site.sellMode()}
           bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}
@@ -272,7 +274,6 @@ export function WantedRoute(props: ListRouteProps): JSX.Element {
           changelog={loaded().changelog}
           enablePriceRefresh={true}
           enableTrade={true}
-          enableUrlState={true}
           enableSellMode={site.sellMode()}
           bakedBuylist={loaded().buylist}
           onCombine={props.onCombine}

@@ -1,17 +1,1 @@
-{
-  "src/site/CollectionPage.tsx": {
-    "solid/reactivity": {
-      "count": 2
-    }
-  },
-  "src/site/CombinedCardsView.tsx": {
-    "solid/reactivity": {
-      "count": 1
-    }
-  },
-  "src/site/WantedListPage.tsx": {
-    "solid/reactivity": {
-      "count": 3
-    }
-  }
-}
+{}

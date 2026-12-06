@@ -20,6 +20,7 @@ import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-moda
 import {
   enterEditMode,
   gotoList,
+  groupSelect,
   openFindPrintings,
   openEditCategories,
   openHeaderUtility,
@@ -675,6 +676,47 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.site-live-badge')).toHaveText('Offline')
     await expect(page.locator('.card-item')).toHaveCount(1)
     await expect(page.locator('main .load-failed')).toHaveCount(0)
+  })
+
+  test('a grouping picked on a list survives a degrade that re-reads it', async ({ page }) => {
+    const index = makeSiteIndex({
+      collections: [makeCollectionSummary({ slug: 'two-sections', name: 'Two Sections' })],
+      apiBaseUrl: 'https://api.test',
+    })
+    await fulfillJson(page, '**/index.json', index)
+    const line = (card: ScryfallCard, section: string, fileOrder: number) => ({
+      name: card.name,
+      set: card.set,
+      collectorNumber: card.collector_number,
+      finish: 'nonfoil' as const,
+      condition: 'NM' as const,
+      price: 1,
+      section,
+      fileOrder,
+    })
+    const cards = { [`${CREATURE.set}:1`]: CREATURE, [`${TRENCHES.set}:2`]: TRENCHES }
+    // The baked file holds one line more than the live list, so the re-read shows.
+    await fulfillJson(page, '**/collections/two-sections.json', (route) =>
+      makeCollectionDetail({
+        name: 'Two Sections',
+        cards,
+        entries: route.request().url().startsWith('https://api.test')
+          ? [line(CREATURE, 'Main', 0), line(TRENCHES, 'Binder', 1)]
+          : [line(CREATURE, 'Main', 0), line(TRENCHES, 'Binder', 1), line(TRENCHES, 'Binder', 2)],
+      }),
+    )
+    await gotoList(page, '#/collection/two-sections')
+    await expect(page.locator('.site-live-badge')).toHaveText('Live')
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    // Two sections: the page opens grouped by section; the user picks another.
+    await expect(groupSelect(page)).toHaveValue('section')
+    await groupSelect(page).selectOption('type')
+
+    await page.route('https://api.test/**', (route) => route.abort())
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(page.locator('.site-live-badge')).toHaveText('Offline')
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(groupSelect(page)).toHaveValue('type')
   })
 
   test('the original view and a discard keep the deck the editor opened with', async ({ page }) => {

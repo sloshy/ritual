@@ -21,6 +21,35 @@ export async function gotoList(page: Page, hash: string, waitFor = '.card-item')
 }
 
 /**
+ * Search the Find page for `query` and wait for `count` results. Opens Find in
+ * the same document when the site is already open, so session state (an
+ * armed sell mode, a picked store) carries over.
+ */
+export async function searchFind(page: Page, query: string, count: number): Promise<void> {
+  if (page.url() === 'about:blank') await page.goto('#/find')
+  else
+    await page.evaluate(() => {
+      window.location.hash = '#/find'
+    })
+  await page.waitForSelector('.find-input', { timeout: 15_000 })
+  await page.locator('.find-input').fill(query)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.locator('.find-results .card-item')).toHaveCount(count)
+}
+
+/** {@link searchFind}, then open every result as Search Results and wait for its `count` tiles. */
+export async function viewAsSearchResults(page: Page, query: string, count: number): Promise<void> {
+  await searchFind(page, query, count)
+  await page.getByRole('button', { name: 'Select All', exact: true }).click()
+  await page.getByRole('button', { name: 'View Selected as List' }).click()
+  // Both pages have an `h1.page-title`: wait for the destination's own text
+  // and for the Find page's input to be gone before acting on the page.
+  await expect(page.locator('.page-title')).toHaveText('Search Results', { timeout: 15_000 })
+  await expect(page.locator('.find-input')).toHaveCount(0)
+  await expect(page.locator('.card-item')).toHaveCount(count)
+}
+
+/**
  * Switch the current list page to list view, where each card renders its name
  * as text — the view every card-set assertion below reads.
  */
@@ -146,6 +175,10 @@ export async function removeCardTile(tile: Locator): Promise<void> {
   await tile.hover()
   await tile.locator('.edit-btn-decrement').click()
 }
+
+/** Whether keyboard focus is inside any card tile. */
+export const focusInTile = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.activeElement?.closest('.card-item') != null)
 
 /** Open a tile's `⋯` → **Edit Tags…** dialog and return it. */
 export async function openEditTags(page: Page, tile: Locator): Promise<Locator> {

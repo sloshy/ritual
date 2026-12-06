@@ -10,6 +10,7 @@ import { formatUnitListParts } from '../i18n/format'
 import { LoadBoundary } from '../ui/LoadBoundary'
 import { LoadError } from '../ui/load-error'
 import { CombinedCardsView } from './CombinedCardsView'
+import { LinkedViewContext } from './useListViewUrlSync'
 import type { SelectionListId } from '../list-view/useCardSelection'
 import {
   type CombinedCardData,
@@ -147,46 +148,47 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
     <LoadBoundary on={refsKey()}>
       <Show when={load()}>
         {(loaded) => (
-          <CombinedCardsView
-            cards={combinedCards()}
-            symbolMap={symbolMap()}
-            selectionLists={selectionLists()}
-            currency={props.currency}
-            useScryfallImgUrls={props.useScryfallImgUrls}
-            enableTrade={props.enableTrade}
-            enableSellMode={props.enableSellMode}
-            bakedBuylist={bakedBuylist()}
-            shareLists={props.allLists}
-            enableUrlState
-            title={pageTitle()}
-            error={loaded().failed.length > 0 ? t('site.combined.loadFailed') : undefined}
-            header={
-              <Show
-                when={allLabel()}
-                fallback={
-                  <p class="combined-sources">
-                    {t('site.combined.combining')}{' '}
-                    <For each={sourceParts()}>
-                      {(part) =>
-                        part.kind === 'separator' ? (
-                          part.text
-                        ) : (
-                          <a
-                            class="combined-source-name"
-                            href={listHref(part.list.type, part.list.slug)}
-                          >
-                            {part.list.name}
-                          </a>
-                        )
-                      }
-                    </For>
-                  </p>
-                }
-              >
-                {(label) => <p class="combined-sources">{label()}</p>}
-              </Show>
-            }
-          />
+          <LinkedViewContext value={true}>
+            <CombinedCardsView
+              cards={combinedCards()}
+              symbolMap={symbolMap()}
+              selectionLists={selectionLists()}
+              currency={props.currency}
+              useScryfallImgUrls={props.useScryfallImgUrls}
+              enableTrade={props.enableTrade}
+              enableSellMode={props.enableSellMode}
+              bakedBuylist={bakedBuylist()}
+              shareLists={props.allLists}
+              title={pageTitle()}
+              error={loaded().failed.length > 0 ? t('site.combined.loadFailed') : undefined}
+              header={
+                <Show
+                  when={allLabel()}
+                  fallback={
+                    <p class="combined-sources">
+                      {t('site.combined.combining')}{' '}
+                      <For each={sourceParts()}>
+                        {(part) =>
+                          part.kind === 'separator' ? (
+                            part.text
+                          ) : (
+                            <a
+                              class="combined-source-name"
+                              href={listHref(part.list.type, part.list.slug)}
+                            >
+                              {part.list.name}
+                            </a>
+                          )
+                        }
+                      </For>
+                    </p>
+                  }
+                >
+                  {(label) => <p class="combined-sources">{label()}</p>}
+                </Show>
+              }
+            />
+          </LinkedViewContext>
         )}
       </Show>
     </LoadBoundary>

@@ -62,8 +62,6 @@ export type ListPageShellProps = Pick<
   export?: ListPageExport
   /** When provided and non-empty, shows the "View changes" button and modal. */
   changelog?: ListPageChangelog
-  /** Show the "Hide Extras" filter toggle (deck pages only). */
-  showHideExtras?: boolean
   extraToggles?: ExtraToggle[]
   /** Content between the notices and the card grid: description, primer, banners. */
   beforeCards?: JSX.Element
@@ -161,7 +159,7 @@ export function ListPageShell(props: ListPageShellProps): JSX.Element {
         artTagOptions={toolbar().artTagOptions()}
         categoryOptions={toolbar().categoryOptions()}
         tagOptions={toolbar().tagOptions()}
-        showHideExtras={props.showHideExtras}
+        showHideExtras={toolbar().showHideExtras}
         showLabelsFilter={toolbar().availableLabels().length > 0}
         availableLabels={toolbar().availableLabels()}
         shareLists={toolbar().shareLists()}

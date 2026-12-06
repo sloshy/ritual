@@ -144,6 +144,11 @@ test.describe('Card categories — decks nest categories inside each board', () 
     await mockPublicSiteDeckWithCategories(page)
     await gotoList(page, '#/deck/category-deck')
     const groupField = page.locator('.toolbar select').first()
+    // Under the default grouping as well, the commander's two-copy tile draws
+    // no count while the mainboard's does.
+    await expect(page.locator('.card-item[data-name="lead rock"]')).toHaveCount(1)
+    await expect(page.locator('.card-item[data-name="ramp rock"] .qty-badge')).toHaveText('2x')
+    await expect(page.locator('.card-item[data-name="lead rock"] .qty-badge')).toHaveCount(0)
     await groupField.selectOption('category')
 
     // Board order: commander, mainboard, sideboard, then each extras section.

@@ -1,3 +1,4 @@
+import { createMemo, type Accessor } from 'solid-js'
 import type { MessageKey } from '../i18n/messages/en'
 import {
   CATEGORY_GROUP_BYS,
@@ -5,6 +6,8 @@ import {
   type GroupBy,
   type SelectOptionKey,
 } from '../list-view/card-sorting'
+import { sectionDefaultGroupBy, type Sectioned } from '../list/section-format'
+import type { ListViewDefaults } from './list-view-url'
 
 /**
  * Every key a group-by dropdown label may name. Narrower than `MessageKey` so
@@ -66,6 +69,21 @@ export function groupByOptionsFrom<T extends GroupBy>(
   values: readonly T[],
 ): readonly GroupByOption<T>[] {
   return values.map((value) => ({ value, label: GROUP_BY_LABELS[value] }))
+}
+
+/**
+ * A flat list page's (collection, wanted list) default view for this mount:
+ * grouped by section when the entries it opened with hold two, in file order.
+ * Latched on its first value, so a later edit (a second section appearing)
+ * does not move the grouping; the page is constructed per list. Read it in
+ * computations and handlers, not in the component body.
+ */
+export function useFlatListDefaults(
+  entries: Accessor<readonly Sectioned[]>,
+): Accessor<ListViewDefaults<'section' | 'none'>> {
+  return createMemo<ListViewDefaults<'section' | 'none'>>(
+    (prev) => prev ?? { groupBy: sectionDefaultGroupBy(entries()), sortBy: 'file-order' },
+  )
 }
 
 /** Offered only once the list actually has more than one section. */

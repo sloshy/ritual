@@ -88,7 +88,7 @@ import {
 } from './sell-value'
 import { useCardFilters, type CardFiltersControl } from './useCardFilters'
 import { listViewOverridesOf, type ListViewDefaults, type ListViewState } from './list-view-url'
-import { useListViewUrlSync } from './useListViewUrlSync'
+import { LinkedViewContext, useListViewUrlSync } from './useListViewUrlSync'
 import { useReadCardMenu, type UseReadCardMenuResult } from './useReadCardMenu'
 import { createSellSummary, useSellMode, type UseSellModeResult } from './useSellMode'
 import { useToolbarState, type UseToolbarStateResult } from './useToolbarState'
@@ -107,12 +107,11 @@ export type ListPageList = SelectionListSource & {
 }
 
 /**
- * The vocabulary this page's toolbar offers. `defaults` is read **once at
- * setup**, and `sortBys` on each run of the offered sorts (which follow sell
- * mode and pricing), so each must follow from the page's *kind*, not from data
- * arriving later. `groupByOptionsFor` is a function, called while the page is
- * built and again whenever sell mode changes, which lets the flat pages close
- * over a reactive `hasSections()`.
+ * The vocabulary this page's toolbar offers. `sortBys` is read on each run of
+ * the offered sorts (which follow sell mode and pricing), so it must follow
+ * from the page's *kind*, not from data arriving later. `groupByOptionsFor` is
+ * a function, called while the page is built and again whenever sell mode
+ * changes, which lets the flat pages close over a reactive `hasSections()`.
  */
 export type ListPageOptions<G extends GroupBy> = {
   /** The group-by choices, given whether sell mode is on. */
@@ -128,8 +127,16 @@ export type ListPageOptions<G extends GroupBy> = {
    * the filters are read.
    */
   availableLabels: Accessor<readonly CardLabelSelection[]>
-  /** The page's effective default group/sort, so default values stay out of the URL. */
-  defaults: ListViewDefaults<G>
+  /**
+   * The page's default group and sort for this mount: what the toolbar starts
+   * from when the link names none, what a grouping or sort the page cannot
+   * apply falls back to, and what stays out of the link. An accessor over a
+   * value that does not change while the page is mounted (a constant, or a
+   * memo latched on the data the page opened with).
+   */
+  defaults: Accessor<ListViewDefaults<G>>
+  /** The page has extras sections and the Hide Extras toggle (decks). */
+  showHideExtras?: boolean
 }
 
 /**
@@ -191,8 +198,6 @@ export type ListPageConfig<G extends GroupBy, C extends CardData> = {
    * Declared above this hook's call, like the card memos.
    */
   quotable: Accessor<readonly BuylistQuoteRequest[]>
-  /** Mirror toolbar/filter state into the URL (public read view only). */
-  enableUrlState: Accessor<boolean | undefined>
   /** Every list on the site, for the share filters; the page drops itself. */
   shareLists: Accessor<readonly NamedListRef[] | undefined>
   /** Names added in this session, for the tag-filter warning. */
@@ -239,6 +244,11 @@ export type ListPageToolbarView = Pick<
   shareLists: Accessor<readonly NamedListRef[]>
   /** `--card-width` for the card-sections grid. */
   cardWidth: Accessor<number>
+  /**
+   * The page has extras sections and offers the Hide Extras toggle (decks).
+   * Fixed for the page's life.
+   */
+  showHideExtras: boolean
 }
 
 /**
@@ -323,19 +333,19 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   })
   // Whether this page keeps its view in the address bar. It follows from where
   // the page is mounted (the public read views), never from data.
-  const urlState = config.enableUrlState() === true
+  const linkedView = useContext(LinkedViewContext)
   // The view the page's link carries, as written: what this page cannot apply
   // is ignored where the state is read, so nothing is validated here.
-  const linked = urlState ? listViewOverridesOf(address.query()) : undefined
-  const toolbar = useToolbarState<GroupBy>(
-    { groupBy: config.options.defaults.groupBy, sortBy: config.options.defaults.sortBy },
-    linked,
-  )
+  const linked = linkedView ? listViewOverridesOf(address.query()) : undefined
+  // A property of the list type: fixed for the page's life.
+  const offersExtras = config.options.showHideExtras === true
+  const toolbar = useToolbarState<GroupBy>(config.options.defaults, linked)
   const cardFilters = useCardFilters(linked?.filters, () => ({
     sell: sell.active(),
     prices: pricing.view.enabled(),
     labels: config.options.availableLabels(),
     ownShareKey: ownShareKey(),
+    extras: offersExtras,
   }))
   // What the page offers now: sell mode's groupings and sort fields while it
   // is on, and the price ones only while the site displays prices. The
@@ -356,7 +366,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
     availableGroupBy(
       toolbar.groupBy(),
       { groupBys: offeredGroupBys().map((o) => o.value) },
-      config.options.defaults.groupBy,
+      config.options.defaults().groupBy,
     ),
   )
   const sortLayers = createMemo(
@@ -364,7 +374,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
       availableSortLayers(
         toolbar.sortLayers(),
         { sortBys: offeredSorts() },
-        config.options.defaults.sortBy,
+        config.options.defaults().sortBy,
       ),
     { equals: sameSortLayers },
   )
@@ -374,11 +384,12 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // user turns sell mode back on.)
   const leaveSellMode = (): void => {
     cardFilters.update({ onBuylist: [], buylistPrice: null })
-    if (isSellGroupBy(toolbar.groupBy())) toolbar.setGroupBy(() => config.options.defaults.groupBy)
+    if (isSellGroupBy(toolbar.groupBy()))
+      toolbar.setGroupBy(() => config.options.defaults().groupBy)
     toolbar.setSortLayers(replaceSellSortLayers(toolbar.sortLayers()))
   }
   useListViewUrlSync({
-    enabled: urlState,
+    enabled: linkedView,
     defaults: config.options.defaults,
     state: (): ListViewState => ({
       viewMode: toolbar.viewMode(),
@@ -420,29 +431,43 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // Scroll to a cross-list nav target ("Find Other Printings") once cards render.
   useCardNavScroll(listRef, () => config.cards().length > 0)
 
-  const setCodeOptions = createMemo(() => collectSetCodes(config.cards()))
-  const cardTypeOptions = createMemo(() => collectCardTypes(config.cards()))
-  const oracleTagOptions = createMemo(() => collectOracleTags(config.cards()))
-  const artTagOptions = createMemo(() => collectArtTags(config.cards()))
-  const categoryOptions = createMemo(() =>
-    collectCardCategories(config.cards(), config.categoryOrder?.() ?? []),
+  // Gated by content: the cards are rebuilt on every price change, quote
+  // landing and edit, which rarely changes which sets, types or tags are present.
+  const setCodeOptions = createMemo(() => collectSetCodes(config.cards()), { equals: sameItems })
+  const cardTypeOptions = createMemo(() => collectCardTypes(config.cards()), {
+    equals: sameItems,
+  })
+  const oracleTagOptions = createMemo(() => collectOracleTags(config.cards()), {
+    equals: sameItems,
+  })
+  const artTagOptions = createMemo(() => collectArtTags(config.cards()), { equals: sameItems })
+  const categoryOptions = createMemo(
+    () => collectCardCategories(config.cards(), config.categoryOrder?.() ?? []),
+    { equals: sameItems },
   )
-  const tagOptions = createMemo(() => tagSuggestions(config.cards()))
-  const untaggedAddedNames = createMemo(() =>
-    isTagFilterActive(cardFilters.filters)
-      ? untaggedAddedCardNames(config.cards(), config.addedCardNames?.() ?? [])
-      : [],
+  const tagOptions = createMemo(() => tagSuggestions(config.cards()), { equals: sameItems })
+  const untaggedAddedNames = createMemo(
+    () =>
+      isTagFilterActive(cardFilters.filters)
+        ? untaggedAddedCardNames(config.cards(), config.addedCardNames?.() ?? [])
+        : [],
+    { equals: sameItems },
   )
 
   const filterVisible = <T extends CardData>(cards: T[]): T[] =>
     filterCards(cards, cardFilters.filters, shareContext())
 
   const filterSource = (): C[] => (config.filterSource ?? config.cards)()
-  const filteredCards = createMemo(() => filterVisible(filterSource()))
-  const filteredAlso = createMemo(() => {
-    const also = config.valued?.alsoFiltered
-    return also ? filterVisible(also()) : []
-  })
+  // Gated by content: a filter change that leaves the same cards visible
+  // regroups nothing, and an empty sideboard answers an equal `[]`.
+  const filteredCards = createMemo(() => filterVisible(filterSource()), { equals: sameItems })
+  const filteredAlso = createMemo(
+    () => {
+      const also = config.valued?.alsoFiltered
+      return also ? filterVisible(also()) : []
+    },
+    { equals: sameItems },
+  )
   // Everything the page's money figures cover, in display order. A page pinning
   // and valuing nothing extra — every flat list — gets `filteredCards()` back by
   // identity, so a keystroke in the name filter does not rebuild the list twice.
@@ -522,6 +547,7 @@ export function useListPage<G extends GroupBy, C extends CardData>(
     availableLabels: config.options.availableLabels,
     shareLists: otherShareLists,
     cardWidth: () => CARD_SIZE_WIDTHS[toolbar.cardSize()],
+    showHideExtras: offersExtras,
   }
 
   return {

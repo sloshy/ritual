@@ -4,16 +4,12 @@ import {
   defaultSortLayers,
   type ViewMode,
   type CardSize,
-  type SortBy,
+  type GroupBy,
   type SortLayer,
   type PriceGroupStrategy,
 } from '../list-view/card-sorting'
 import { usePointerCoarse } from '../ui/useMediaQuery'
-
-export type UseToolbarStateDefaults<G extends string> = {
-  groupBy?: G
-  sortBy?: SortBy
-}
+import type { ListViewDefaults } from './list-view-url'
 
 /** Initial toolbar state that overrides the defaults (a shared URL's), each field only when given. */
 export type UseToolbarStateSeed<G extends string> = {
@@ -41,9 +37,12 @@ export type UseToolbarStateResult<G extends string> = {
   setPriceGroupStrategy: Setter<PriceGroupStrategy>
 }
 
-/** Shared toolbar state for DeckPage and CollectionPage. */
-export function useToolbarState<G extends string>(
-  defaults?: UseToolbarStateDefaults<G>,
+/**
+ * A list page's toolbar state (built by `useListPage`): the grouping and the
+ * sort start from the page's defaults when the link names none.
+ */
+export function useToolbarState<G extends GroupBy>(
+  defaults: Accessor<ListViewDefaults<G>>,
   seed?: UseToolbarStateSeed<G>,
 ): UseToolbarStateResult<G> {
   const [rawViewMode, setViewMode] = createSignal<ViewMode>(seed?.viewMode ?? 'binder')
@@ -56,11 +55,11 @@ export function useToolbarState<G extends string>(
     return coarse() && (mode === 'overlap' || mode === 'stack') ? 'binder' : mode
   }
   const [cardSize, setCardSize] = createSignal<CardSize>(seed?.cardSize ?? 'large')
-  const [groupBy, setGroupBy] = createSignal<G>(
-    (seed?.groupBy ?? defaults?.groupBy ?? 'type') as Exclude<G, Function>,
-  )
+  // Writable derivations over the page default: a user's choice is kept, and
+  // the default they start from does not change while the page is mounted.
+  const [groupBy, setGroupBy] = createSignal<G>(() => seed?.groupBy ?? defaults().groupBy)
   const [sortLayers, setSortLayers] = createSignal<SortLayer[]>(
-    seed?.sortLayers ?? defaultSortLayers(defaults?.sortBy ?? 'name'),
+    () => seed?.sortLayers ?? defaultSortLayers(defaults().sortBy),
   )
   const [reverseGroups, setReverseGroups] = createSignal(seed?.reverseGroups ?? false)
   const [priceGroupStrategy, setPriceGroupStrategy] = createSignal<PriceGroupStrategy>(

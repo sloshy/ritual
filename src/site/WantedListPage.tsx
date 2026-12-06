@@ -1,6 +1,7 @@
 import type { BuylistQuoteRequest } from '../buylist'
 import { buylistFieldsFor, quoteRequestsFor, type QuotableRow } from '../list-view/buylist-quotes'
-import type { Component } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import type { Accessor, Component } from 'solid-js'
 import { useListCategories } from './list-categories'
 import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { CardItem } from './CardItem'
@@ -16,7 +17,7 @@ import type { CardContextInfo } from '../list-view/card-context'
 import type { WantedListCardEntry } from '../list/site-data'
 import { sitePriceForEntry } from '../list-view/price-view'
 import { usePricing } from '../list-view/pricing'
-import { type CardData, type GroupBy, type SortBy } from '../list-view/card-sorting'
+import { cardGroupKey, type GroupBy, type SortBy } from '../list-view/card-sorting'
 import { CardModal } from '../list-view/CardModal'
 import { ListPageShell, type ListPageChangelog, type ListPageExport } from './ListPageShell'
 import type { FlatListPageProps } from './list-page-props'
@@ -24,13 +25,13 @@ import { useListPage, type ListPageList } from './useListPage'
 import { finishName, rarityName } from '../list-view/printing-display'
 import { CardSection } from './CardSection'
 import { labelFiltersFor, type CardLabelSelection } from '../card/card-labels'
-import { deriveSectionOrder, sectionDefaultGroupBy } from '../list/section-format'
+import { deriveSectionOrder } from '../list/section-format'
 import { TradePrintingPicker } from './TradePrintingPicker'
 import { TradeBoardContext } from './trade-store'
 import { addAndToast, addPickedPrintingToTrade } from './useSelectionTrade'
 import type { TradeSearchEntry } from './trade-entries'
 import { resolveCardPreview } from '../card/image-sources'
-import { hasSpecificPrinting } from '../card/card-printing'
+import { hasSpecificPrinting, type SpecificPrinting } from '../card/card-printing'
 import { printingKey } from '../card/printing-key'
 import { resolveWantedCardEntry } from '../list-view/resolve-card'
 import type { SourceCardMaps } from '../list-view/source-cards'
@@ -49,8 +50,9 @@ import type { WantedBulkEditBundle } from '../list-view/selection-edit-actions'
 import type { ExportFormat } from './ExportMenu'
 import { frontMatterFor, wantedToText, wantedToMarkdown, wantedToCsv } from '../list/list-export'
 import type { MetaEntry } from '../list-view/meta-entry'
-import { wantedGroupByOptions } from './list-page-options'
-import { buildEntryIndex, entryAtModalKey, findEntryIndex } from '../list-view/entry-index'
+import { useFlatListDefaults, wantedGroupByOptions } from './list-page-options'
+import { sameItems } from '../ui/equals'
+import { entryAtModalKey, entryCardKey, type EntryCardData } from '../list-view/entry-index'
 import { wantedStateLabel } from './wanted-page-logic'
 
 /**
@@ -85,6 +87,12 @@ type WantedTradePicker = {
 
 type WantedListPageProps = FlatListPageProps<WantedListCardEntry, WantedBulkEditBundle>
 
+/** A wanted-list page's card: the tile's data and the line it shows. */
+type WantedCardData = EntryCardData<WantedListCardEntry>
+
+/** A wanted-list tile's row: the card it shows. */
+type WantedTileProps = { readonly card: WantedCardData }
+
 export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const sessionCache = useContext(SessionCacheContext)
   const tradeBoard = useContext(TradeBoardContext)
@@ -94,13 +102,12 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
 
   // Section order, including any empty sections from the build/save payload; falls back to the
   // sections discovered in the entries (in file order) when not provided.
-  const sectionOrder = createMemo(() => deriveSectionOrder(props.sectionOrder, props.entries))
+  const sectionOrder = createMemo(() => deriveSectionOrder(props.sectionOrder, props.entries), {
+    equals: sameItems,
+  })
   const hasSections = createMemo(() => sectionOrder().length >= 2)
 
-  // Intentional one-time seed for the toolbar's group-by signal (read once at construction;
-  // it must not fight the user's later toolbar changes). The editor remounts these pages on
-  // each load, so a stale seed is not reachable.
-  const initialGroupBy: GroupBy = sectionDefaultGroupBy(props.entries)
+  const defaults = useFlatListDefaults(() => props.entries)
 
   const [wantedTradePicker, setWantedTradePicker] = createSignal<WantedTradePicker | null>(null)
 
@@ -218,8 +225,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   // record instead. See `useListCategories`.
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
-  const allCards = createMemo((): CardData[] => {
-    return currencyEntries().map((entry) => {
+  const allCards = createMemo((): WantedCardData[] => {
+    return currencyEntries().map((entry, entryIndex) => {
       const row = quoteRowOf(entry)
       const card = row.card
       return {
@@ -231,6 +238,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         type: card?.type_line ?? '',
         section: entry.section,
         fileOrder: entry.fileOrder,
+        entryIndex,
+        entry,
         setCode: entry.set ?? '',
         colorIdentity: card?.color_identity ?? [],
         hasPrinting: hasSpecificPrinting(entry),
@@ -256,14 +265,14 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const selection = useCardSelection(list)
   // The printings this page shows, for a deployment that quotes on demand.
   const quotable = (): BuylistQuoteRequest[] => quoteRequestsFor(props.entries.map(quoteRowOf))
-  const page = useListPage<GroupBy, CardData>({
+  const page = useListPage<GroupBy, WantedCardData>({
     selection,
     list,
     options: {
       groupByOptionsFor: (sellMode) => wantedGroupByOptions(sellMode, hasSections()),
       sortBys: WANTED_SORT_BYS,
       availableLabels: () => WANTED_LABEL_FILTERS,
-      defaults: { groupBy: initialGroupBy, sortBy: 'file-order' },
+      defaults,
     },
     cards: allCards,
     sectionOrder,
@@ -280,7 +289,6 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     enableSellMode: () => Boolean(props.enableSellMode),
     bakedBuylist: () => props.bakedBuylist,
     quotable,
-    enableUrlState: () => props.enableUrlState,
     shareLists: () => props.shareLists,
     addedCardNames: () => props.addedCardNames,
     bulkEdit: () => props.bulkEdit,
@@ -289,17 +297,17 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
   const modalEntry = createMemo(() => entryAtModalKey(currencyEntries(), props.modalCardKey))
 
   const modalCard = createMemo((): ScryfallCard | null => {
-    if (!modalEntry()) return null
-    return entryCard(modalEntry()!)
+    const entry = modalEntry()
+    return entry ? entryCard(entry) : null
   })
 
-  const modalAddToTrade = createMemo(() => {
-    if (!modalEntry() || props.editMode || props.onCardMove) return undefined
-    return () => {
-      const entry = modalEntry()
-      if (entry) handleWantedAddToTrade(entry, modalCard())
-    }
-  })
+  const modalOffersTrade = createMemo(
+    () => modalEntry() !== undefined && !props.editMode && !props.onCardMove,
+  )
+  const handleModalAddToTrade = (): void => {
+    const entry = modalEntry()
+    if (entry) handleWantedAddToTrade(entry, modalCard())
+  }
 
   const modalAddToTradeDisabled = createMemo(() => {
     const entry = modalEntry()
@@ -308,85 +316,104 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
     return isWantedCardAddDisabled(entry, scryfallCard)
   })
 
-  const modalPrintings = createMemo(() =>
-    modalEntry() ? (props.printings[modalEntry()!.name] ?? []) : [],
+  const modalPrintings = createMemo(
+    () => {
+      const entry = modalEntry()
+      return entry ? (props.printings[entry.name] ?? []) : []
+    },
+    { equals: sameItems },
   )
 
-  // Pre-computed index map for O(1) entry lookups (avoids O(n²) on large lists)
-  const entryIndexMap = createMemo(() => buildEntryIndex(currencyEntries()))
-
-  const entryIndexOf = (cardData: CardData): number => findEntryIndex(entryIndexMap(), cardData)
-
-  const renderWantedListCard = (c: CardData) => {
-    const entryIdx = entryIndexOf(c)
-    const entry = currencyEntries()[entryIdx]
-    const showTrade = !props.editMode && !props.onCardMove && entry !== undefined
-    const selectKey = String(entryIdx)
-    const specific = entry !== undefined && hasSpecificPrinting(entry)
+  // One card's tile. Nothing is read at the top: every value derived from the
+  // row is a function, read where the JSX or a handler uses it.
+  const WantedTile = (tile: WantedTileProps): JSX.Element => {
+    const entry = () => tile.card.entry
+    const selectKey = () => String(tile.card.entryIndex)
+    /** The entry when it pins a printing, else undefined (the type guard's narrowing, kept). */
+    const pinned = (): (WantedListCardEntry & SpecificPrinting) | undefined => {
+      const line = entry()
+      return hasSpecificPrinting(line) ? line : undefined
+    }
+    const showTrade = () => !props.editMode && !props.onCardMove
+    const cardIds = (): number[] => {
+      const id = entry().cardId
+      return id !== undefined ? [id] : []
+    }
+    const setCN = (): string | undefined => {
+      const printing = pinned()
+      return printing ? `${printing.set.toUpperCase()}:${printing.collectorNumber}` : undefined
+    }
     const buildSelected = (): SelectedCard => {
-      const preview = resolveCardPreview(c.card, Boolean(props.useScryfallImgUrls), c.customArt)
+      const line = entry()
+      const printing = pinned()
+      const preview = resolveCardPreview(
+        tile.card.card,
+        Boolean(props.useScryfallImgUrls),
+        tile.card.customArt,
+      )
       return {
-        key: selectKey,
-        name: c.name,
-        set: specific ? entry.set.toLowerCase() : undefined,
-        collectorNumber: specific ? entry.collectorNumber : undefined,
-        finish: entry?.finish,
-        language: storedLanguage(entry?.language),
-        note: entry?.note,
-        tags: entry?.tags,
-        moveCarry: selectionMoveCarry(entry ? [entry] : []),
+        key: selectKey(),
+        name: tile.card.name,
+        set: printing?.set.toLowerCase(),
+        collectorNumber: printing?.collectorNumber,
+        finish: line.finish,
+        language: storedLanguage(line.language),
+        note: line.note,
+        tags: line.tags,
+        moveCarry: selectionMoveCarry([line]),
         quantity: 1,
         groupSize: 1,
-        price: c.price,
-        scryfallCard: c.card,
+        price: tile.card.price,
+        scryfallCard: tile.card.card,
         image: preview.image || undefined,
         sideways: preview.sideways,
-        customArt: c.customArt,
-        hasCustomArt: c.hasCustomArt,
-        printings: specific ? undefined : (props.printings[c.name] ?? []),
+        customArt: tile.card.customArt,
+        hasCustomArt: tile.card.hasCustomArt,
+        printings: printing ? undefined : (props.printings[tile.card.name] ?? []),
         sourceName: props.name,
         sourceSlug: props.slug,
         sourceKind: 'wanted',
         maxQty: 1,
-        cardIds: entry?.cardId !== undefined ? [entry.cardId] : [],
+        cardIds: cardIds(),
       }
     }
-    const contextInfo = (): CardContextInfo => ({
-      cardName: c.name,
-      card: c.card,
-      cardIds: entry?.cardId !== undefined ? [entry.cardId] : [],
-      quantity: 1,
-      set: entry?.set,
-      collectorNumber: entry?.collectorNumber,
-      finish: entry?.finish,
-    })
+    const contextInfo = (): CardContextInfo => {
+      const line = entry()
+      return {
+        cardName: tile.card.name,
+        card: tile.card.card,
+        cardIds: cardIds(),
+        quantity: 1,
+        set: line.set,
+        collectorNumber: line.collectorNumber,
+        finish: line.finish,
+      }
+    }
     return (
       <CardItem
-        name={c.name}
-        quantity={c.quantity}
-        card={c.card}
-        customArt={c.customArt}
+        name={tile.card.name}
+        quantity={tile.card.quantity}
+        card={tile.card.card}
+        customArt={tile.card.customArt}
         symbolMap={props.symbolMap}
-        buylistPrice={c.buylistPrice}
+        buylistPrice={tile.card.buylistPrice}
         viewMode={page.toolbar.viewMode()}
         hideCount={true}
         useScryfallImgUrls={props.useScryfallImgUrls}
-        onCardClick={() => props.onOpenModal(String(entryIdx))}
+        onCardClick={() => props.onOpenModal(selectKey())}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={entry?.finish}
-        collectionLanguage={storedLanguage(entry?.language)}
-        collectionSetCN={
-          entry && specific ? `${entry.set.toUpperCase()}:${entry.collectorNumber}` : undefined
-        }
-        anyPrinting={entry !== undefined && !specific}
-        collectionPrice={entry?.price}
-        priceless={cardPricelessReason(c)}
+        collectionFinish={entry().finish}
+        collectionLanguage={storedLanguage(entry().language)}
+        collectionSetCN={setCN()}
+        anyPrinting={pinned() === undefined}
+        collectionPrice={entry().price}
+        priceless={cardPricelessReason(tile.card)}
         currency={props.currency}
-        cardId={entry?.cardId}
+        cardId={entry().cardId}
         editMode={props.editMode}
-        onIncrement={props.editMode && entry ? () => props.onCardIncrement?.(entry) : undefined}
-        onDecrement={props.editMode && entry ? () => props.onCardDecrement?.(entry) : undefined}
+        onIncrement={props.editMode ? () => props.onCardIncrement?.(entry()) : undefined}
+        onDecrement={props.editMode ? () => props.onCardDecrement?.(entry()) : undefined}
         onContextMenu={
           props.editMode
             ? (rect) => props.onCardContextMenu?.(contextInfo(), rect)
@@ -395,14 +422,19 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
               : undefined
         }
         onMove={props.onCardMove ? (rect) => props.onCardMove!(contextInfo(), rect) : undefined}
-        onAddToTrade={showTrade ? () => handleWantedAddToTrade(entry, c.card) : undefined}
-        addToTradeDisabled={showTrade ? isWantedCardAddDisabled(entry, c.card) : undefined}
-        selectable={entry !== undefined}
-        selectState={page.selection.state(selectKey)}
+        onAddToTrade={
+          showTrade() ? () => handleWantedAddToTrade(entry(), tile.card.card) : undefined
+        }
+        addToTradeDisabled={
+          showTrade() ? isWantedCardAddDisabled(entry(), tile.card.card) : undefined
+        }
+        selectable={true}
+        selectState={page.selection.state(selectKey())}
         onToggleSelect={() => page.selection.toggle(buildSelected())}
       />
     )
   }
+  const renderTile = (card: Accessor<WantedCardData>): JSX.Element => <WantedTile card={card()} />
 
   const modalMeta = createMemo(() => {
     if (!modalEntry() || !modalCard()) return undefined
@@ -491,7 +523,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         <ListDescriptionSection description={props.description} symbolMap={props.symbolMap} />
       }
       sections={
-        <For keyed={false} each={page.cardGroups()}>
+        <For each={page.cardGroups()} keyed={cardGroupKey}>
           {(group) => (
             <CardSection
               priceEstimated={page.priceEstimated}
@@ -500,7 +532,8 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
               cards={group().cards}
               currency={props.currency}
               secondaryOf={page.toolbar.groupBy() === 'categories' ? group().category : undefined}
-              renderCard={renderWantedListCard}
+              cardKey={entryCardKey}
+              renderCard={renderTile}
             />
           )}
         </For>
@@ -522,7 +555,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
             note={modalEntry()?.note}
             tags={modalEntry()?.tags}
             categories={categoriesFor(modalEntry()?.name)}
-            onAddToTrade={modalAddToTrade()}
+            onAddToTrade={modalOffersTrade() ? handleModalAddToTrade : undefined}
             addToTradeDisabled={modalAddToTradeDisabled()}
           />
 

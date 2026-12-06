@@ -2,9 +2,14 @@ import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import {
   FILTER_DECK_CARDS,
+  makeCollectionSummary,
+  makeDeckSummary,
+  makeSiteIndex,
+  mockPublicSiteCollection,
   mockPublicSiteCollectionForPriceSources,
   mockPublicSiteCollectionForSell,
   mockPublicSiteDeckForFilters,
+  mockPublicSiteForQuickSwitch,
   mockPublicSiteForQuickSwitchWithPrimer,
 } from '../helpers/mock-public-site'
 import { filterRow, openFilterMenu } from '../helpers/filter-menu'
@@ -16,8 +21,10 @@ import {
   leaveEditMode,
   openHeaderUtility,
   sortSelect,
+  switchToListView,
 } from '../helpers/list-ui'
 import { failFirst } from '../helpers/fail-first'
+import { fulfillJson } from '../helpers/fulfill'
 import { afterFrames } from '../helpers/frames'
 import { liveHash, setHashHandled, urlHash } from '../helpers/hash'
 
@@ -270,6 +277,51 @@ test.describe('List view shareable URL', () => {
     await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
     await expect(groupSelect(page)).toHaveValue('type')
     await expect.poll(() => liveHash(page)).toBe('#/deck/test-filter-deck?view=list')
+  })
+})
+
+test.describe('List view shareable URL: what a page starts from', () => {
+  test("a link's noExtras is ignored where the page has no extras", async ({ page }) => {
+    await mockPublicSiteCollection(page)
+    await mockPublicSiteDeckForFilters(page)
+    // Both lists in one index, so the second is reached in the same document.
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        decks: [makeDeckSummary({ slug: 'test-filter-deck', name: 'Test Filter Deck' })],
+        collections: [makeCollectionSummary({ cardCount: 2 })],
+      }),
+    )
+    await gotoList(page, '#/collection/test-collection?noExtras=1')
+    // A collection has no extras and no Hide Extras toggle: nothing to count, nothing to keep.
+    await expect.poll(() => urlHash(page)).toBe('#/collection/test-collection')
+    await expect(page.locator('.filter-menu-badge')).toHaveCount(0)
+
+    // A deck has the toggle: the same parameter is in force there, and stays.
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/test-filter-deck?noExtras=1'
+    })
+    await expect(page.locator('h1.page-title')).toHaveText('Test Filter Deck')
+    await expect(page.locator('.filter-menu-badge')).toHaveText('1')
+    // It stays through the next write of the view to the address.
+    await switchToListView(page)
+    await expect.poll(async () => queryOf(await liveHash(page)).view).toBe('list')
+    expect(queryOf(await liveHash(page)).noExtras).toBe('1')
+  })
+
+  test("moving to another list of the same type applies that link's view", async ({ page }) => {
+    await mockPublicSiteForQuickSwitch(page)
+    await gotoList(page, '#/deck/azorius-control?group=cmc')
+    await expect(groupSelect(page)).toHaveValue('cmc')
+
+    await page.evaluate(() => {
+      window.location.hash = '#/deck/mono-red-aggro?sort=price'
+    })
+    await expect(page.locator('h1.page-title')).toHaveText('Mono Red Aggro')
+    // The second deck's own default grouping, and the sort its link names.
+    await expect(groupSelect(page)).toHaveValue('type')
+    await expect(sortSelect(page)).toHaveValue('price')
   })
 })
 

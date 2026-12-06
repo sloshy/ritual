@@ -2,8 +2,16 @@ import type { Page, Route } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
 import { type HeldRoute, holdRoute } from '../helpers/hold'
+import { openFilterMenu } from '../helpers/filter-menu'
+import { expectSameNode, markNode } from '../helpers/node-identity'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
-import { enterEditMode, gotoList, openEditCategories } from '../helpers/list-ui'
+import {
+  enterEditMode,
+  focusInTile,
+  gotoList,
+  groupSelect,
+  openEditCategories,
+} from '../helpers/list-ui'
 import {
   makeDeckSummary,
   makeSiteIndex,
@@ -88,6 +96,56 @@ test.describe('Public deck editor', () => {
     await expect(page.locator('.card-item').filter({ hasText: 'Test Creature' })).toContainText(
       '0.10',
     )
+  })
+
+  test('a filter that empties an earlier group keeps the tiles of the sections after it', async ({
+    page,
+  }) => {
+    const creatures = page.locator('[data-section="type:creature"] .card-item')
+    const instant = page.locator('.card-item[data-name="test instant"]')
+    await expect(creatures).toHaveCount(2)
+    await markNode(instant)
+    await openFilterMenu(page)
+    await page.locator('#filter-name').fill('instant')
+    await expect(creatures).toHaveCount(0)
+    await expect(instant).toHaveCount(1)
+    await expectSameNode(instant)
+  })
+
+  // The nested category groups are a second path to the tiles (a board's
+  // groups inside it), so the tile is kept there too.
+  for (const grouping of ['type', 'category'] as const) {
+    test(`a tile's + keeps keyboard focus (grouped by ${grouping})`, async ({ page }) => {
+      await enterEditMode(page)
+      await groupSelect(page).selectOption(grouping)
+      const plus = page.locator('.card-item').first().locator('.edit-btn-increment')
+      await plus.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.locator('.changes-badge')).toHaveText('1')
+      await expect(plus).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(page.locator('.card-item').first().locator('.qty-badge')).toHaveText('3x')
+    })
+  }
+
+  test("a removed line's − does not act on the line that takes its row", async ({ page }) => {
+    await enterEditMode(page)
+    // Test Creature (first in the file) sorts after Alpha Creature in their
+    // group: once it goes, Alpha Creature takes its place in the file.
+    const tiles = page.locator('.card-item')
+    const alpha = page.locator('.card-item[data-name="alpha creature"]')
+    await expect(tiles).toHaveCount(4)
+    await page.locator('.card-item[data-name="test creature"] .edit-btn-decrement').focus()
+    await page.keyboard.press('Enter')
+    await expect(tiles).toHaveCount(3)
+    await expect.poll(() => focusInTile(page)).toBe(false)
+    await page.keyboard.press('Enter')
+    // A later edit, so the second Enter has been handled when the counts are read.
+    await alpha.hover()
+    await alpha.locator('.edit-btn-increment').click()
+    await expect(alpha.locator('.qty-badge')).toHaveText('2x')
+    await expect(tiles).toHaveCount(3)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
   })
 
   test('add-card search discloses its Scryfall backend', async ({ page }) => {

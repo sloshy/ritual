@@ -52,6 +52,11 @@ export type AddCardWalk = {
    * finish. Defaults to true.
    */
   finishStep?: boolean
+  /**
+   * Click the first printing rather than take the highlighted cell: on a
+   * wanted list the grid opens on "No specific printing".
+   */
+  clickPrinting?: boolean
 }
 
 /**
@@ -72,7 +77,8 @@ export async function addCardFromSearch(
   await expect(page.locator('.search-result-item', { hasText: name })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(page.locator('.printing-select-card').first()).toBeVisible()
-  await page.keyboard.press('Enter')
+  if (walk.clickPrinting) await page.locator('.printing-select-card').first().click()
+  else await page.keyboard.press('Enter')
   if (walk.finishStep ?? true) {
     await expect(page.locator('.modal-heading-flex')).toContainText('Set finish & condition')
     if (walk.finish !== undefined) {

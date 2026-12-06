@@ -1,6 +1,14 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
-import { enterEditMode, gotoList, openSelectionMenu, selectCard } from '../helpers/list-ui'
+import {
+  enterEditMode,
+  focusInTile,
+  gotoList,
+  openSelectionMenu,
+  removeCardTile,
+  selectCard,
+  switchToListView,
+} from '../helpers/list-ui'
 import {
   makeCollectionSummary,
   makeCollectionDetail,
@@ -13,6 +21,7 @@ import {
 } from '../helpers/mock-public-site'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 
 /**
  * The public collection and wanted-list editors share the flat-list editor with
@@ -52,6 +61,23 @@ test.describe('Public collection editor', () => {
     await expect(
       page.locator('.export-panel button', { hasText: 'updated collection' }),
     ).toBeEnabled()
+  })
+
+  test("a removed line's − does not act on the line that takes its row", async ({ page }) => {
+    await enterEditMode(page)
+    const tiles = page.locator('.card-item')
+    const unpriced = page.locator('.card-item[data-name="unpriced card"]')
+    await expect(tiles).toHaveCount(2)
+    await page.locator('.card-item[data-name="priced card"] .edit-btn-decrement').focus()
+    await page.keyboard.press('Enter')
+    await expect(tiles).toHaveCount(1)
+    await expect.poll(() => focusInTile(page)).toBe(false)
+    await page.keyboard.press('Enter')
+    // A later edit, so the second Enter has been handled when the counts are read.
+    await unpriced.hover()
+    await unpriced.locator('.edit-btn-increment').click()
+    await expect(unpriced).toHaveCount(2)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
   })
 
   test('"Remove a copy" stays hidden for single copies even with grouping on', async ({ page }) => {
@@ -105,6 +131,115 @@ test.describe('Public collection editor — duplicate grouping', () => {
   })
 })
 
+/** The two flat list kinds, and the folder each one's detail is served from. */
+const FLAT_KINDS = [
+  { kind: 'collection', path: 'collections' },
+  { kind: 'wanted', path: 'wanted' },
+] as const
+
+for (const { kind, path } of FLAT_KINDS) {
+  test.describe(`Public ${kind} editor — a copy added after a removal`, () => {
+    const PRICED = makeMockScryfallCard({
+      id: 'priced-10',
+      name: 'Priced Card',
+      set: 'tst',
+      collector_number: '10',
+      finishes: ['nonfoil', 'foil'],
+      prices: { usd: '3.50', usd_foil: '9.00' },
+    })
+
+    test.beforeEach(async ({ page }) => {
+      await disableSearchDebounce(page)
+      await fulfillJson(page, '**/api.scryfall.com/cards/autocomplete**', {
+        object: 'catalog',
+        total_values: 1,
+        data: [PRICED.name],
+      })
+      await fulfillJson(page, '**/api.scryfall.com/cards/search**', {
+        object: 'list',
+        total_cards: 1,
+        has_more: false,
+        data: [PRICED],
+      })
+      const line = {
+        name: 'Priced Card',
+        set: 'tst',
+        collectorNumber: '10',
+        finish: 'nonfoil' as const,
+        price: 3.5,
+        section: 'Main',
+      }
+      const entries = [
+        { ...line, fileOrder: 0, cardId: 1 },
+        { ...line, fileOrder: 1, cardId: 2 },
+      ]
+      const data = {
+        name: 'Two Copies',
+        cards: { 'tst:10': PRICED },
+        printings: { 'Priced Card': [PRICED] },
+      }
+      const summary = { slug: 'two-copies', name: 'Two Copies', cardCount: 2 }
+      if (kind === 'collection') {
+        await fulfillJson(
+          page,
+          '**/index.json',
+          makeSiteIndex({ collections: [makeCollectionSummary(summary)] }),
+        )
+        await fulfillJson(
+          page,
+          `**/${path}/two-copies.json`,
+          makeCollectionDetail({
+            ...data,
+            entries: entries.map((entry) => ({ ...entry, condition: 'NM' as const })),
+            totalPrice: 7,
+          }),
+        )
+      } else {
+        await fulfillJson(
+          page,
+          '**/index.json',
+          makeSiteIndex({ wantedLists: [makeWantedListSummary(summary)] }),
+        )
+        await fulfillJson(
+          page,
+          `**/${path}/two-copies.json`,
+          makeWantedDetail({
+            ...data,
+            entries: entries.map((entry) => ({ ...entry, state: 'fully-specified' as const })),
+          }),
+        )
+      }
+    })
+
+    test('a copy added after another was removed has its own tile', async ({ page }) => {
+      await gotoList(page, `#/${kind}/two-copies`)
+      await enterEditMode(page)
+      const tiles = page.locator('.card-item')
+      await expect(tiles).toHaveCount(2)
+      await removeCardTile(tiles.first())
+      await expect(tiles).toHaveCount(1)
+
+      // The added entry takes the next position in the file, which the kept
+      // copy already holds, and the id the removal released.
+      await addCardFromSearch(
+        page,
+        'Priced Card',
+        kind === 'collection' ? { finish: 'foil' } : { finish: 'foil', clickPrinting: true },
+      )
+      await expect(tiles).toHaveCount(2)
+      const kept = page.locator('.card-item[data-card-id="2"]')
+      const added = page.locator('.card-item[data-card-id="1"]')
+      await expect(kept).toHaveCount(1)
+      await expect(added).toHaveCount(1)
+
+      // − on the kept copy's tile removes the kept copy.
+      await removeCardTile(kept)
+      await expect(tiles).toHaveCount(1)
+      await expect(added).toHaveCount(1)
+    })
+  })
+}
+
 test.describe('Public wanted-list editor', () => {
   test.beforeEach(async ({ page }) => {
     await mockPublicSiteWantedList(page)
@@ -130,6 +265,26 @@ test.describe('Public wanted-list editor', () => {
     await expect(
       page.locator('.export-panel button', { hasText: 'updated wanted list' }),
     ).toBeEnabled()
+  })
+
+  test('a row that comes to show the next line acts on that line', async ({ page }) => {
+    await enterEditMode(page)
+    await switchToListView(page)
+    const rows = page.locator('.card-item')
+    await expect(rows).toHaveCount(4)
+    const removeFirst = async (): Promise<void> => {
+      await rows.first().getByRole('button', { name: '−', exact: true }).click()
+    }
+    await removeFirst()
+    await expect(rows).toHaveCount(3)
+    // The first row now shows Sol Ring, the second line of the file.
+    await expect(rows.first().locator('.list-printing')).toContainText('C19:221')
+
+    // Its − removes Sol Ring; Mana Crypt, the third line, remains.
+    await removeFirst()
+    await expect(rows).toHaveCount(2)
+    await expect(page.locator('.card-item[data-name="sol ring"]')).toHaveCount(0)
+    await expect(page.locator('.card-item[data-name="mana crypt"]')).toHaveCount(1)
   })
 
   test('"Set as Foil" is disabled while a name-only card is selected', async ({ page }) => {

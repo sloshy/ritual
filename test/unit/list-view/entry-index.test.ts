@@ -1,50 +1,24 @@
 import { describe, test, expect } from 'bun:test'
-import {
-  buildEntryIndex,
-  entryAtModalKey,
-  findEntryIndex,
-} from '../../../src/list-view/entry-index'
+import { entryAtModalKey, entryCardKey } from '../../../src/list-view/entry-index'
+import { makeCardData } from '../../test-utils'
 
-const entries = [
-  { name: 'Sol Ring', set: 'lea', fileOrder: 0 },
-  { name: 'Sol Ring', set: 'mkm', fileOrder: 1 },
-  { name: 'Black Lotus', fileOrder: 2 },
-]
-
-describe('entry index', () => {
-  test('finds the entry a card tile came from', () => {
-    const index = buildEntryIndex(entries)
-    expect(findEntryIndex(index, { name: 'Sol Ring', setCode: 'mkm', fileOrder: 1 })).toBe(1)
-  })
-
-  test('a name-only entry keys on the empty set code', () => {
-    const index = buildEntryIndex(entries)
-    expect(findEntryIndex(index, { name: 'Black Lotus', fileOrder: 2 })).toBe(2)
-    expect(findEntryIndex(index, { name: 'Black Lotus', setCode: '', fileOrder: 2 })).toBe(2)
-  })
-
-  test('set codes are compared case-insensitively on both sides', () => {
-    const index = buildEntryIndex([{ name: 'Sol Ring', set: 'LEA', fileOrder: 0 }])
-    expect(findEntryIndex(index, { name: 'Sol Ring', setCode: 'lea', fileOrder: 0 })).toBe(0)
-  })
-
-  test('and reciprocally — a lowercase entry matches an uppercase tile', () => {
-    const index = buildEntryIndex([{ name: 'Sol Ring', set: 'lea', fileOrder: 0 }])
-    expect(findEntryIndex(index, { name: 'Sol Ring', setCode: 'LEA', fileOrder: 0 })).toBe(0)
-  })
-
-  test('a card with no matching entry reports -1 rather than a stale position', () => {
-    const index = buildEntryIndex(entries)
-    expect(findEntryIndex(index, { name: 'Sol Ring', setCode: 'lea', fileOrder: 9 })).toBe(-1)
-    expect(findEntryIndex(index, { name: 'Mox Pearl', setCode: 'lea', fileOrder: 0 })).toBe(-1)
-  })
-
-  test('file order separates two copies of the same printing', () => {
-    const index = buildEntryIndex([
-      { name: 'Sol Ring', set: 'lea', fileOrder: 4 },
-      { name: 'Sol Ring', set: 'lea', fileOrder: 5 },
-    ])
-    expect(findEntryIndex(index, { name: 'Sol Ring', setCode: 'lea', fileOrder: 5 })).toBe(1)
+describe('entryCardKey', () => {
+  test("a flat page's row key is the position of the entry the tile shows", () => {
+    // Two copies of one printing share name, set and (after a removal and an
+    // add) even file order; only the position tells their tiles apart.
+    const line = { name: 'Sol Ring' }
+    const first = {
+      ...makeCardData({ name: 'Sol Ring', fileOrder: 1 }),
+      entryIndex: 0,
+      entry: line,
+    }
+    const second = {
+      ...makeCardData({ name: 'Sol Ring', fileOrder: 1 }),
+      entryIndex: 1,
+      entry: line,
+    }
+    expect(entryCardKey(first)).toBe(0)
+    expect(entryCardKey(second)).toBe(1)
   })
 })
 

@@ -53,8 +53,6 @@ export type ListPageCommonProps = {
   enableTrade?: boolean
   /** When provided (public read view), shows a "Combine with list…" header button. */
   onCombine?: () => void
-  /** Mirror the toolbar/filter state into the URL query so the view is shareable (public read view only). */
-  enableUrlState?: boolean
   /** Every list on the site, for the share filters; the page drops itself. */
   shareLists?: readonly NamedListRef[]
 }

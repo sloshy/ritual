@@ -1,5 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { mockPublicSiteDeckWithDoubleFacedCard } from '../helpers/mock-public-site'
+import { enterEditMode } from '../helpers/list-ui'
 
 // The synthetic deck has a double-faced card ("Werewolf Front // Werewolf Back",
 // a Creature front with a Land back), a reversible printing ("Reversible Wurm",
@@ -44,6 +45,20 @@ test.describe('Double-faced cards', () => {
     // Pressing again on the back flips it back to the front.
     await flipBtn.click()
     await expect(flipWrap).not.toHaveClass(/flipped/)
+  })
+
+  test('a flipped card stays flipped when another card is edited', async ({ page }) => {
+    await enterEditMode(page)
+    const dfc = page.locator(DFC)
+    await dfc.locator('.card-binder').hover()
+    await dfc.locator('.card-flip-btn').click()
+    await expect(dfc.locator('.card-flip')).toHaveClass(/flipped/)
+
+    const land = page.locator(LAND)
+    await land.hover()
+    await land.locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(dfc.locator('.card-flip')).toHaveClass(/flipped/)
   })
 
   test('flip button only appears on double-faced cards', async ({ page }) => {

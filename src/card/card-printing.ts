@@ -30,7 +30,7 @@ export function printingFinishPairs(cards: readonly ScryfallCard[]): PrintingFin
 
 /** The two fields that together pin a printing; either may be absent. */
 export type PrintingFields = { set?: string; collectorNumber?: string }
-type SpecificPrinting = { set: string; collectorNumber: string }
+export type SpecificPrinting = { set: string; collectorNumber: string }
 
 /**
  * Resolves a card name to every cached printing of it. Satisfied in production

@@ -58,15 +58,17 @@ describe('duplicateGroupKey', () => {
 })
 
 describe('groupDuplicateEntries', () => {
-  test('counts identical copies onto one representative, in first-appearance order', () => {
+  // File orders differ from positions and repeat (an add after a removal), so
+  // only the position in the entries can be the index.
+  test("counts identical copies onto one representative at the group's first position, in first-appearance order", () => {
     const grouped = groupDuplicateEntries([
-      entry({ fileOrder: 0, cardId: 1 }),
-      entry({ name: 'Mox Pearl', fileOrder: 1, cardId: 2 }),
-      entry({ fileOrder: 2, cardId: 3 }),
+      entry({ fileOrder: 4, cardId: 1 }),
+      entry({ name: 'Mox Pearl', fileOrder: 4, cardId: 2 }),
+      entry({ fileOrder: 1, cardId: 3 }),
     ])
-    expect(grouped.map((g) => [g.entry.name, g.count])).toEqual([
-      ['Sol Ring', 2],
-      ['Mox Pearl', 1],
+    expect(grouped.map((g) => [g.entry.name, g.index, g.count])).toEqual([
+      ['Sol Ring', 0, 2],
+      ['Mox Pearl', 1, 1],
     ])
   })
 

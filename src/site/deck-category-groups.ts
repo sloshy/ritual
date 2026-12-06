@@ -42,8 +42,6 @@ export type DeckBoardCards<C extends CardData = CardData> = {
   label: string
   /** The board's cards, already filtered exactly as that board is rendered today. */
   cards: readonly C[]
-  /** The commander board's tiles carry no quantity badge; every other board's do. */
-  hideCount: boolean
 }
 
 /**
@@ -82,8 +80,6 @@ export function boardSectionKey(board: string): BoardSectionKey {
 export interface DeckBoardGroup<C extends CardData = CardData> extends CardGroup<C> {
   /** The board this group nests under — the outer half of `key`. */
   board: string
-  /** Forwarded from the board, so the renderer picks the same tile it always did. */
-  hideCount: boolean
 }
 
 export function groupDeckBoardsByCategory<C extends CardData>(
@@ -114,7 +110,6 @@ export function groupDeckBoardsByCategory<C extends CardData>(
           category: group.heading,
         }),
         board: board.label,
-        hideCount: board.hideCount,
         cards: group.cards,
         // Conditional, never `undefined`: `CardSection.secondaryOf` reads the
         // bare category, and the Uncategorized group (and every `'category'`

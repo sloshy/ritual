@@ -3,8 +3,12 @@ import { displayLanguage } from '../card/card-language'
 import { formatCardTags } from '../card/card-tags'
 import type { CollectionCardEntry } from '../list/site-data'
 
-/** One duplicate-grouped tile: the representative entry and how many copies it stands for. */
-export type GroupedEntry = { entry: CollectionCardEntry; count: number }
+/** One duplicate-grouped tile: the representative entry, its position in the entries, and how many copies it stands for. */
+export type GroupedEntry = {
+  readonly entry: CollectionCardEntry
+  readonly index: number
+  count: number
+}
 
 /**
  * Identity of a tile when grouping duplicates: printing + condition plus the raw
@@ -25,17 +29,17 @@ export function duplicateGroupKey(entry: CollectionCardEntry): string {
 
 /**
  * Fold entries sharing a {@link duplicateGroupKey} into one tile each, keeping
- * the first entry of every group as its representative and counting the rest.
- * Groups come back in first-appearance order.
+ * the first entry of every group as its representative (with its position in
+ * `entries`) and counting the rest. Groups come back in first-appearance order.
  */
 export function groupDuplicateEntries(entries: readonly CollectionCardEntry[]): GroupedEntry[] {
   const grouped = new Map<string, GroupedEntry>()
-  for (const entry of entries) {
+  entries.forEach((entry, index) => {
     const key = duplicateGroupKey(entry)
     const existing = grouped.get(key)
     if (existing) existing.count++
-    else grouped.set(key, { entry, count: 1 })
-  }
+    else grouped.set(key, { entry, index, count: 1 })
+  })
   return [...grouped.values()]
 }
 

@@ -562,6 +562,17 @@ release changes a file format or a generated file, it ships the change as a
 - Typing a printing filter while a failed printings lookup is being retried keeps every character.
 - The public editor's export panel is a real dialog: it takes the keyboard focus, and the page behind
   it cannot be reached by Tab, click or the editor's shortcuts until it is closed.
+- Public site: a link with `noExtras=1` to a collection, wanted list or combined view no longer
+  shows a Filters badge with nothing to turn off; the parameter is ignored there and leaves the
+  address bar.
+- Public site: Search Results offers sell mode (the toggle, the buylist filters and the buylist
+  total) on a site that has it, where it showed buy prices with no control.
+- List editors: after removing a copy and adding another copy of the same printing to a collection
+  or wanted list, each tile shows and edits its own line. Two tiles could show the newer copy's
+  finish, condition and labels, and − / + / the card menu on the older tile acted on the newer copy.
+- Card tiles are kept when prices, buylist quotes or another card change: a tile's + / − / ⋯
+  button keeps keyboard focus after it is used, a double-faced card stays flipped, and card images
+  are not reloaded. After a line is removed, focus leaves the tile.
 
 ## [1.0.0] - 2026-11-25
 

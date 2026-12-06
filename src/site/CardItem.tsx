@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, useContext } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import {
   baseLabel,
@@ -10,7 +10,12 @@ import {
   type SignedCardLabel,
 } from '../card/card-labels'
 import { languageBadge } from '../card/card-language'
-import { isCardSideways, isDoubleFacedCard, resolveCardImageSources } from '../card/image-sources'
+import {
+  isCardSideways,
+  isDoubleFacedCard,
+  resolveCardImageSources,
+  type CardImageSources,
+} from '../card/image-sources'
 import { ManaCost } from '../list-view/symbols'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { DEFAULT_CURRENCY, formatPrice, formatPriceOrNA } from '../pricing/price-currency'
@@ -21,6 +26,10 @@ import { CardSelectionContext, type SelectionState } from '../list-view/useCardS
 import { finishName } from '../list-view/printing-display'
 import { pricelessMarkerText } from '../list-view/priceless'
 import { useT } from '../ui/i18n'
+import { sameFields } from '../ui/equals'
+
+/** Two image pairs naming the same front and back. */
+const sameCardImages = sameFields<CardImageSources>({ frontImage: Object.is, backImage: Object.is })
 
 type ButtonMouseEvent = MouseEvent & { currentTarget: HTMLButtonElement }
 
@@ -249,13 +258,26 @@ export const CardItem: Component<CardItemProps> = (props) => {
   // the tooltip's ternary) and the callers compute it by scanning the trade
   // board — without this every board mutation runs that scan twice per tile.
   const tradeDisabled = createMemo(() => props.addToTradeDisabled)
-  // Resets to the front face whenever this tile is reused for a different card
-  // (e.g. a keyed list slot swaps cards), so a new card never appears flipped.
+  // Resets to the front face when this tile shows another printing; a rebuilt
+  // card object for the same printing leaves it alone.
+  const printingId = createMemo(() => props.card?.id)
   const [flipped, setFlipped] = createSignal(() => {
-    void props.card?.id
+    printingId()
     return false
   })
   const toggleFlip = () => setFlipped((f) => !f)
+  let root: HTMLDivElement | undefined
+  // The row can come to show another card (a line above it was removed): a
+  // button focused in it must not then act on that card at the next key press.
+  const shown = createMemo(() => `${props.name}\u0000${printingId() ?? ''}`)
+  createEffect(
+    () => shown(),
+    (now, before) => {
+      const focused = document.activeElement
+      const moved = before !== undefined && now !== before
+      if (moved && focused instanceof HTMLElement && root?.contains(focused)) focused.blur()
+    },
+  )
   return (
     <Show
       when={props.card}
@@ -313,9 +335,11 @@ export const CardItem: Component<CardItemProps> = (props) => {
         }
         // A memo, not a plain accessor: every view mode reads it two or three
         // times per render (front, back, flip test), and each read would
-        // otherwise rebuild the pair.
-        const images = createMemo(() =>
-          resolveCardImageSources(card(), Boolean(props.useScryfallImgUrls), props.customArt),
+        // otherwise rebuild the pair. Gated by content: a kept tile's card
+        // object is rebuilt on every price change, which moves no image.
+        const images = createMemo(
+          () => resolveCardImageSources(card(), Boolean(props.useScryfallImgUrls), props.customArt),
+          { equals: sameCardImages },
         )
         // A flippable face exists only for double-faced cards with a resolvable back image.
         const canFlip = () => isDFC() && Boolean(images().backImage)
@@ -472,6 +496,7 @@ export const CardItem: Component<CardItemProps> = (props) => {
 
         return (
           <div
+            ref={root}
             class={[
               'card-item',
               {
