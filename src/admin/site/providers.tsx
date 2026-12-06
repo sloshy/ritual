@@ -12,7 +12,7 @@ import { CARD_ART_PROMPT } from './card-art-prompt'
 import { AdminSessionContext, createAdminSession } from './admin-session'
 import { AdminConfigContext, createAdminConfig } from './admin-config'
 import { SiteBackendContext, STATIC_BACKEND } from '../../site/site-backend'
-import { createListShareCache, ListShareContext } from '../../site/list-shares'
+import { ListShareContext } from '../../site/list-shares'
 import { adminListShareSource } from './share-source'
 import { createSiteSession, SiteSessionContext } from '../../site/site-session'
 import { createTradeBoard, TradeBoardContext } from '../../site/trade-store'
@@ -61,7 +61,6 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   ])
   const selection = createSelectionStore()
   const sessionCache = createSessionCache()
-  const shares = createListShareCache(adminListShareSource)
   // The shared list pages read the public site's session; the admin never fills it.
   const siteSession = createSiteSession({ lists: () => [] })
   const tradeBoard = createTradeBoard(prompts)
@@ -82,7 +81,7 @@ export function AdminProviders(props: ParentProps): JSX.Element {
               <SessionCacheContext value={sessionCache}>
                 {/* The admin's shared list pages have no public backend: they read it static. */}
                 <SiteBackendContext value={STATIC_BACKEND}>
-                  <ListShareContext value={shares}>
+                  <ListShareContext value={adminListShareSource}>
                     <SiteSessionContext value={siteSession}>
                       {/* The shared list pages read the trade board at setup; the admin never offers trade. */}
                       <TradeBoardContext value={tradeBoard}>

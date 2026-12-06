@@ -22,7 +22,7 @@ import type { ScryfallCard } from '../scryfall/types'
  * {@link SessionCache.overlaid}, which subscribes them to it.
  */
 
-/** Replace a card with its fresher session-cached version, if there is one. Not reactive by itself. */
+/** Replace a card with its copy fetched this session, if there is one. Not reactive by itself. */
 export type CardOverlay = {
   (card: ScryfallCard): ScryfallCard
   (card: ScryfallCard | null): ScryfallCard | null
@@ -47,8 +47,9 @@ export type SessionCache = {
   /** Cached printings for an exact card name, if known this session. */
   printingsByName: (name: string) => ScryfallCard[] | undefined
   /**
-   * Replace a card with its fresher session-cached version (matched by Scryfall
-   * id). Null/undefined pass through. Not reactive: a handler calls it directly.
+   * Replace a card with the copy fetched for it this session (matched by
+   * Scryfall id); a card the cache only holds seeded passes through.
+   * Null/undefined pass through. Not reactive: a handler calls it directly.
    */
   overlay: CardOverlay
   /**
@@ -95,7 +96,12 @@ export function createSessionCache(): SessionCache {
   function overlay(card: ScryfallCard | null | undefined): ScryfallCard | null | undefined
   function overlay(card: ScryfallCard | null | undefined): ScryfallCard | null | undefined {
     if (!card) return card
-    return cardById(card.id) ?? card
+    // Only a card fetched this session replaces the caller's. A seeded entry is
+    // the first baked copy any surface saw, and the caller's own copy is at
+    // least as new (a live list, or the admin after a cache refresh, loads the
+    // card again with other prices).
+    const entry = byId.get(card.id)
+    return entry !== undefined && entry.updatedAt !== null ? entry.card : card
   }
 
   const putFetchedCards = (cards: Iterable<ScryfallCard>, at: number): void => {

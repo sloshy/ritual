@@ -228,6 +228,25 @@ test.describe('Hosted public site', () => {
     await expect(page.locator('.card-item', { hasText: 'In the Trenches' })).toBeVisible()
   })
 
+  test('a list fetched again with new prices shows them', async ({ page }) => {
+    await fulfillJson(page, '**/index.json', HOSTED_INDEX)
+    const repriced: ScryfallCard = { ...CREATURE, prices: { ...CREATURE.prices, usd: '9.00' } }
+    let visits = 0
+    await fulfillJson(page, '**/decks/hosted-deck.json', () => {
+      visits += 1
+      return deckDetail('Hosted Deck', visits > 1 ? repriced : CREATURE)
+    })
+
+    await page.goto('#/deck/hosted-deck')
+    await page.waitForSelector('.card-item', { timeout: 15_000 })
+    await expect(page.locator('.page-stats')).toContainText('1.00')
+
+    await leaveAndReturn(page)
+
+    await expect(page.locator('.page-stats')).toContainText('9.00', { timeout: 15_000 })
+    expect(visits).toBe(2)
+  })
+
   test('an index that stops answering after boot keeps the site on screen', async ({ page }) => {
     await mockHostedDeck(page)
     await page.goto('#/')
@@ -746,7 +765,7 @@ test.describe('Hosted public site', () => {
     return () => visits
   }
 
-  /** Leave the deck and return to it in-SPA, in edit mode: its edits are remembered. */
+  /** Leave the deck and return to it in-SPA; the deck is fetched again (in edit mode, its edits are remembered). */
   async function leaveAndReturn(page: Page): Promise<void> {
     await page.evaluate(() => {
       window.location.hash = '#/'

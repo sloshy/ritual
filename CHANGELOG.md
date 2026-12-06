@@ -535,6 +535,13 @@ release changes a file format or a generated file, it ships the change as a
   open empty.
 - The Find page, Find Other Printings, Quick Switch and the Trade page say which lists could not be
   loaded. They used to leave those lists out and report the rest as the whole answer.
+- A list opened again after its prices changed (on a live site, or in the admin after Refresh
+  Cache) shows the new prices. It used to keep showing the card data from the first time any page
+  loaded that card, until the tab was reloaded.
+- The "Shares cards with" and "Doesn't share cards with" filters read the other list as it is when
+  the page is opened. They used to keep the first copy loaded in the tab, so a list saved since
+  then (or changed on a live site) was compared as it had been, and a list that failed to load
+  once was never tried again.
 
 ## [1.0.0] - 2026-11-25
 

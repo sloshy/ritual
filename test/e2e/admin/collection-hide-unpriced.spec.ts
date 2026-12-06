@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
+import type { Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { openDeckWithCards, openListEditor, selectList } from '../helpers/editor-nav'
+import { openAdminPage, openDeckWithCards, openListEditor, selectList } from '../helpers/editor-nav'
 import { holdRoute } from '../helpers/hold'
 import { SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
 import {
@@ -13,7 +14,7 @@ import { fulfillJson } from '../helpers/fulfill'
 import { expectVisibleCards } from '../helpers/list-ui'
 import { MOCK_COLLECTION_CARD_PRICED } from '../helpers/mock-cards'
 import type { ListsResponse } from '../../../src/admin/api/lists'
-import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
+import type { DeckFullLoadResult, DeckLoadSection } from '../../../src/admin/api/load-results'
 
 test.describe('Collection Editor – Hide Unpriced', () => {
   test.beforeEach(async ({ page }) => {
@@ -107,10 +108,55 @@ test.describe('Collection Editor – Hide Unpriced', () => {
   })
 })
 
+/** The Priced Card line of {@link SHARE_DECK}: the collection's priced card, at the same printing. */
+const SHARE_DECK_PRICED_LINE: DeckLoadSection['cards'][number] = {
+  quantity: 1,
+  name: 'Priced Card',
+  set: 'tst',
+  collectorNumber: '10',
+  cardId: 1,
+  effectiveLabels: [],
+}
+
+/** Deck "Share Deck": holds the collection's priced card at the same printing, and nothing else. */
+const SHARE_DECK: DeckFullLoadResult = {
+  success: true,
+  view: 'full',
+  deck: { name: 'Share Deck', sections: [{ name: 'Main', cards: [SHARE_DECK_PRICED_LINE] }] },
+  cards: { 'tst:10': MOCK_COLLECTION_CARD_PRICED },
+  printings: { 'Priced Card': [MOCK_COLLECTION_CARD_PRICED] },
+  lowestPriceCards: {},
+  lowestPriceCardsEur: {},
+  lowestPriceCardsTix: {},
+  symbolMap: {},
+  frontMatter: {},
+  slug: 'share-deck',
+  contentHash: 'share-deck-hash',
+  totalCount: 1,
+  warnings: [],
+}
+
+/** Open the test collection's editor in list view, showing both of its cards. */
+async function openCollectionListView(page: Page): Promise<void> {
+  await openListEditor(page, 'collection')
+  await selectList(page, 'collection', 'test-collection')
+  await page.waitForSelector('[data-view]', { timeout: 15_000 })
+  await page.locator('[data-view="list"]').click()
+  await expectVisibleCards(page, ['Priced Card', 'Unpriced Card'])
+}
+
+/** Pick Share Deck in the "Shares Cards With" filter. */
+async function pickShareDeck(page: Page): Promise<void> {
+  await openFilterMenu(page)
+  await page.locator('#filter-shared-with').click()
+  await page
+    .getByRole('listbox', { name: 'Shared list suggestions' })
+    .getByRole('option', { name: 'Share Deck' })
+    .click()
+}
+
 test.describe('Collection Editor – share filters', () => {
-  test('picking a list in "Shares Cards With" narrows the view to the cards it shares', async ({
-    page,
-  }) => {
+  test.beforeEach(async ({ page }) => {
     await mockCollectionsApi(page)
     await mockAdminCollectionLoadApi(page)
     const lists: ListsResponse = {
@@ -121,59 +167,55 @@ test.describe('Collection Editor – share filters', () => {
       ],
     }
     await fulfillJson(page, '**/api/lists', lists, { method: 'GET' })
-    // Holds the collection's priced card at the same printing, and nothing else.
-    const shareDeck: DeckFullLoadResult = {
-      success: true,
-      view: 'full',
+    await fulfillJson(page, '**/api/deck/share-deck', SHARE_DECK, { method: 'GET' })
+    await gotoAdminDashboard(page)
+  })
+
+  test('picking a list in "Shares Cards With" narrows the view to the cards it shares', async ({
+    page,
+  }) => {
+    await openCollectionListView(page)
+    await pickShareDeck(page)
+    await expectVisibleCards(page, ['Priced Card'])
+  })
+
+  test('a list saved since it was last picked filters by its new contents', async ({ page }) => {
+    // What a save of Share Deck that swapped its card for the collection's
+    // unpriced one leaves: served from the deck's second read on.
+    const saved: DeckFullLoadResult = {
+      ...SHARE_DECK,
       deck: {
         name: 'Share Deck',
         sections: [
           {
             name: 'Main',
-            cards: [
-              {
-                quantity: 1,
-                name: 'Priced Card',
-                set: 'tst',
-                collectorNumber: '10',
-                cardId: 1,
-                effectiveLabels: [],
-              },
-            ],
+            cards: [{ quantity: 1, name: 'Unpriced Card', cardId: 2, effectiveLabels: [] }],
           },
         ],
       },
-      cards: { 'tst:10': MOCK_COLLECTION_CARD_PRICED },
-      printings: { 'Priced Card': [MOCK_COLLECTION_CARD_PRICED] },
-      lowestPriceCards: {},
-      lowestPriceCardsEur: {},
-      lowestPriceCardsTix: {},
-      symbolMap: {},
-      frontMatter: {},
-      slug: 'share-deck',
-      contentHash: 'share-deck-hash',
-      totalCount: 1,
-      warnings: [],
     }
-    await fulfillJson(page, '**/api/deck/share-deck', shareDeck, { method: 'GET' })
+    let reads = 0
+    await fulfillJson(
+      page,
+      '**/api/deck/share-deck',
+      () => {
+        reads += 1
+        return reads > 1 ? saved : SHARE_DECK
+      },
+      { method: 'GET' },
+    )
 
-    await gotoAdminDashboard(page)
-    await openListEditor(page, 'collection')
-    await page.waitForFunction(() => (document.querySelector('select')?.options.length ?? 0) > 1, {
-      timeout: 10_000,
-    })
-    await page.locator('select#collection-select').selectOption('test-collection')
-    await page.waitForSelector('[data-view]', { timeout: 15_000 })
-    await page.locator('[data-view="list"]').click()
-    await expectVisibleCards(page, ['Priced Card', 'Unpriced Card'])
-
-    await openFilterMenu(page)
-    await page.locator('#filter-shared-with').click()
-    await page
-      .getByRole('listbox', { name: 'Shared list suggestions' })
-      .getByRole('option', { name: 'Share Deck' })
-      .click()
+    await openCollectionListView(page)
+    await pickShareDeck(page)
     await expectVisibleCards(page, ['Priced Card'])
+
+    // Leave the editor through the sidebar and come back: the page is built again.
+    await openAdminPage(page, 'Dashboard')
+    await expect(page.locator('#collection-select')).toHaveCount(0)
+    await openCollectionListView(page)
+    await pickShareDeck(page)
+    await expectVisibleCards(page, ['Unpriced Card'])
+    expect(reads).toBe(2)
   })
 })
 

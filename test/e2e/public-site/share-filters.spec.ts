@@ -1,8 +1,14 @@
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page } from '@playwright/test'
-import { SHARE_FILTER_DECK_CARDS, mockPublicSiteForShareFilters } from '../helpers/mock-public-site'
+import {
+  SHARE_FILTER_DECK_CARDS,
+  makeDeckDetail,
+  mockPublicSiteForShareFilters,
+} from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
 import { expectVisibleCards, switchToListView } from '../helpers/list-ui'
+import { failFirst } from '../helpers/fail-first'
+import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
 
 /**
@@ -158,7 +164,7 @@ test.describe('Cross-list share filters', () => {
     await expectVisibleCards(page, ['Shared Card'])
   })
 
-  test('a list loaded on one page answers from the session cache on the next', async ({ page }) => {
+  test('a list picked again on a later page is read as it is then', async ({ page }) => {
     const betaRequests = await countRequests(page, '**/decks/share-b.json')
     await gotoAlphaDeck(page)
     await openFilterMenu(page)
@@ -166,15 +172,61 @@ test.describe('Cross-list share filters', () => {
     await expectVisibleCards(page, ['Shared Card'])
     expect(betaRequests()).toBe(1)
 
-    // In-app navigation keeps the session; Gamma holds "Shared Card" too.
-    await page.evaluate(() => (location.hash = '#/collection/share-c'))
-    await expect(page.getByRole('heading', { name: 'Gamma' })).toBeVisible()
-    await switchToListView(page)
-    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
+    // Beta is saved with Alpha's "Alpha Extra" too. Registered after the
+    // mocks, so it answers first; the counter after it sees the request.
+    await fulfillJson(
+      page,
+      '**/decks/share-b.json',
+      makeDeckDetail({
+        deck: {
+          name: 'Beta',
+          sections: [
+            {
+              name: 'Main',
+              cards: [
+                { quantity: 1, name: 'Shared Card', set: 'tst', collectorNumber: '41', cardId: 1 },
+                { quantity: 1, name: 'Alpha Extra', set: 'tst', collectorNumber: '42', cardId: 2 },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+    const laterBetaRequests = await countRequests(page, '**/decks/share-b.json')
+
+    await page.evaluate(() => (location.hash = '#/'))
+    await expect(page.locator('.deck-cover').first()).toBeVisible()
+    await gotoAlphaDeck(page)
     await openFilterMenu(page)
     await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Beta')
+    await expectVisibleCards(page, ['Shared Card', 'Alpha Extra'])
+    // The first counter is shadowed by the newer mock; the later one sees the request.
+    expect(laterBetaRequests()).toBe(1)
+  })
+
+  test('a list whose load failed is asked again by the next page', async ({ page }) => {
+    const beta = await failFirst(page, '**/decks/share-b.json')
+    const failed = page.waitForResponse(
+      (response) => response.url().endsWith('/decks/share-b.json') && response.status() === 500,
+    )
+    await gotoAlphaDeck(page, '?shared=deck:share-b')
+    await (await failed).finished()
+    // The failed list narrows nothing.
+    await expectVisibleCards(page, SHARE_FILTER_DECK_CARDS)
+    await expect.poll(() => beta.reads()).toBe(1)
+
+    // Delta holds "Only Alpha": once it lands the cards narrow, and the page
+    // has not asked for the list whose load failed here again.
+    await openFilterMenu(page)
+    await pickShareList(page, 'filter-shared-with', 'Shared list suggestions', 'Delta')
+    await expectVisibleCards(page, ['Only Alpha'])
+    expect(beta.reads()).toBe(1)
+
+    await page.evaluate(() => (location.hash = '#/'))
+    await expect(page.locator('.deck-cover').first()).toBeVisible()
+    await gotoAlphaDeck(page, '?shared=deck:share-b')
     await expectVisibleCards(page, ['Shared Card'])
-    expect(betaRequests()).toBe(1)
+    expect(beta.reads()).toBe(2)
   })
 
   test('a list already loaded filters at once while another chip is still loading', async ({

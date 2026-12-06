@@ -29,13 +29,13 @@ import { tIn } from '../i18n/t'
 import { sameItems } from '../ui/equals'
 
 /**
- * Lazy, session-cached loading of other lists' contents for the toolbar's
- * "Shares cards with" / "Doesn't share cards with" filters.
+ * Lazy loading, cached for the page that asked, of other lists' contents for
+ * the toolbar's "Shares cards with" / "Doesn't share cards with" filters.
  *
  * The comparison is against SAVED (baked/persisted) list contents only —
  * pending in-memory editor sessions of other lists are deliberately ignored,
  * matching the Find page and Find Other Printings. Each selected list is
- * fetched once per session, on first selection, through a pluggable
+ * fetched once per page, on first selection there, through a pluggable
  * {@link ListShareSource}: the public site reads the list's detail JSON, the
  * admin site its credentialed load routes (`src/admin/site/share-source.ts`).
  *
@@ -88,12 +88,13 @@ export interface ListShareSource {
 }
 
 /**
- * The share keys loaded this session, over one {@link ListShareSource}. Plain:
+ * The share keys one page has loaded, over one {@link ListShareSource}. Plain:
  * it writes no signal, so a page re-derives its index only when its own
  * selection changes or its own loads land. Only {@link loadShare} writes its two
  * maps. A failed load is cached as `'failed'`: it contributes nothing to the
- * predicate (like a key absent here) but is not retried. Results stay cached
- * for the session even after the list is deselected.
+ * predicate (like a key absent here) and is not asked again by this page.
+ * Results stay cached after the list is deselected, for as long as the page is
+ * mounted.
  */
 export type ListShareCache = {
   readonly source: ListShareSource
@@ -102,7 +103,7 @@ export type ListShareCache = {
   /**
    * The loads still out. A promise started in a page's compute may be kept
    * here because neither app hydrates; the map makes starting a load
-   * idempotent across re-runs and pages, so a key is requested once.
+   * idempotent across re-runs, so a key is requested once.
    */
   readonly inFlight: Map<ListRefKey, Promise<void>>
 }
@@ -111,8 +112,8 @@ export function createListShareCache(source: ListShareSource): ListShareCache {
   return { source, loaded: new Map(), inFlight: new Map() }
 }
 
-/** The session's share cache, created by each app's providers over its own source. */
-export const ListShareContext = createContext<ListShareCache>()
+/** The app's share source, created by each app's providers. A page builds its own cache over it. */
+export const ListShareContext = createContext<ListShareSource>()
 
 /**
  * Start loading `key` into `cache` unless it is cached or already out, and
@@ -210,7 +211,7 @@ async function loadPublicShare(
 
 /**
  * A page's share index for the lists selected in its two share filters. The
- * returned context overlays the session cache on the page's deferred index at
+ * returned context overlays the page's cache on the page's deferred index at
  * read time, so a list the cache already holds filters at once, even while
  * another selected list is still loading. The deferred loads what the cache
  * lacks; it is the notification that a load landed (lists loading together
@@ -219,7 +220,11 @@ async function loadPublicShare(
  * returned context inside the filtering memo.
  */
 export function useShareFilterContext(filters: CardFiltersControl): () => CardFilterContext {
-  const cache = useContext(ListShareContext)
+  // This page's loads. Page state, not session state: a page built later asks
+  // again, so it reads each list as saved then, and a load that failed here
+  // is asked again there (the combined view stays mounted across a change of
+  // selection and keeps the keys it loaded).
+  const cache = createListShareCache(useContext(ListShareContext))
   // Gated: the concatenation is a new array on every run, and the memo re-runs
   // on any write to a selection and, while a value is stranded (the filters in
   // force are then a copy), on a change to any field. The index re-asks only

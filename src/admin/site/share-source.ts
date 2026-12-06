@@ -57,6 +57,7 @@ export function createAdminListShareSource(
 
 /**
  * The admin site's share source over the real credentialed transport.
- * The admin providers create the session share cache over it.
+ * The admin providers hand it to `ListShareContext`, and each page builds its
+ * own cache over it.
  */
 export const adminListShareSource: ListShareSource = createAdminListShareSource()

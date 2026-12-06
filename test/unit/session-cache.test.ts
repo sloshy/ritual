@@ -39,6 +39,14 @@ describe('createSessionCache', () => {
     expect(cache.overlay(null)).toBeNull()
   })
 
+  it('overlay leaves a card alone while the cache holds only a seeded copy of it', () => {
+    cache.seedCards({ 'tst:1': card('id-a', 'Aardvark', '1.00') })
+    const refetched = card('id-a', 'Aardvark', '9.00')
+    expect(cache.overlay(refetched)).toBe(refetched)
+    cache.putFetchedCards([card('id-a', 'Aardvark', '5.00')], 7)
+    expect(cache.overlay(refetched)?.prices.usd).toBe('5.00')
+  })
+
   it('seeds and overrides printings by name', () => {
     cache.seedPrintings({ Aardvark: [card('id-a', 'Aardvark', '1.00')] })
     expect(cache.printingsByName('Aardvark')).toHaveLength(1)

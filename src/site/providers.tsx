@@ -16,7 +16,7 @@ import { createThemeStore, ThemeContext } from './useTheme'
 import { createSiteData, SiteDataContext } from './site-data'
 import { localeFromHashQuery } from './site-index'
 import { SiteBackendContext } from './site-backend'
-import { createListShareCache, createPublicListShareSource, ListShareContext } from './list-shares'
+import { createPublicListShareSource, ListShareContext } from './list-shares'
 import { createSiteSession, SiteSessionContext } from './site-session'
 import { createTradeBoard, TradeBoardContext } from './trade-store'
 import { apiUrl } from '../list-view/api-base'
@@ -69,7 +69,7 @@ export function SiteProviders(props: ParentProps): JSX.Element {
     config: site.bootLocales,
     query: localeFromHashQuery(window.location.hash),
   })
-  const shares = createListShareCache(createPublicListShareSource(site.backend.connection))
+  const shareSource = createPublicListShareSource(site.backend.connection)
   return (
     <SiteDataContext value={site}>
       <SiteBackendContext value={site.backend}>
@@ -79,7 +79,7 @@ export function SiteProviders(props: ParentProps): JSX.Element {
               <NavigationGuardContext value={inertNavigationGuard}>
                 <CardSelectionContext value={selection}>
                   <SessionCacheContext value={sessionCache}>
-                    <ListShareContext value={shares}>
+                    <ListShareContext value={shareSource}>
                       <TradeBoardContext value={tradeBoard}>
                         <EditChromeProvider>{props.children}</EditChromeProvider>
                       </TradeBoardContext>
