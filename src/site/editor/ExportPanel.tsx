@@ -4,7 +4,6 @@ import {
   Match,
   Show,
   Switch,
-  createEffect,
   createMemo,
   createSignal,
   onCleanup,
@@ -14,6 +13,7 @@ import { formatChange } from '../../changes/change-message'
 import { useT, useTSegments } from '../../ui/i18n'
 import type { ListType } from '../../list/list-type'
 import { LIST_TYPE_DISPLAY } from '../../list/list-type'
+import { Modal } from '../../ui/Modal'
 import { downloadTextFile } from './download'
 
 /**
@@ -140,11 +140,13 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
   const t = useT()
   const tSegments = useTSegments()
   const open = createMemo(() => props.snapshot !== null)
-  const snapshot = (): ExportSnapshot | null => props.snapshot
+  // The snapshot on show: the one the opener installed last, kept while the
+  // dialog fades out after the opener cleared it.
+  const snapshot = createMemo<ExportSnapshot | null>((prev) => props.snapshot ?? prev ?? null)
   // The per-open values start again with each snapshot the opener installs:
   // the transient feedback, the review toggle and the snapshot's own scope.
   const [copied, setCopied] = createSignal<'copied' | 'failed' | null>(() => {
-    void props.snapshot
+    void snapshot()
     return null
   })
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
@@ -152,12 +154,12 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
     if (copiedTimer !== null) clearTimeout(copiedTimer)
   })
   const [saved, setSaved] = createSignal<boolean>(() => {
-    void props.snapshot
+    void snapshot()
     return false
   })
-  const [scope, setScope] = createSignal<ExportScope>(() => initialScope(props.snapshot))
+  const [scope, setScope] = createSignal<ExportScope>(() => initialScope(snapshot()))
   const [reviewOpen, setReviewOpen] = createSignal<boolean>(() => {
-    void props.snapshot
+    void snapshot()
     return false
   })
 
@@ -213,16 +215,6 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
     return groups.filter((g) => g.changes.length > 0)
   })
 
-  // Close on Escape, matching the site's other dialogs.
-  createEffect(open, (isOpen) => {
-    if (!isOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  })
-
   const downloadJson = () => {
     const filename =
       activeScope() === 'current'
@@ -252,198 +244,187 @@ export const ExportPanel: Component<ExportPanelProps> = (props) => {
   }
 
   return (
-    <Show when={open()}>
-      <div
-        class="export-panel-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) props.onClose()
-        }}
-      >
-        <div
-          class="export-panel"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('site.editor.exportTitle')}
-        >
-          <div class="export-panel-header">
-            <h3 class="export-panel-title">{t('site.editor.exportTitle')}</h3>
+    <Modal
+      open={open()}
+      onClose={() => props.onClose()}
+      size="md"
+      aria-label={t('site.editor.exportTitle')}
+    >
+      <div class="export-panel">
+        <div class="export-panel-header">
+          <h3 class="export-panel-title">{t('site.editor.exportTitle')}</h3>
+          <button
+            type="button"
+            class="export-panel-close"
+            aria-label={t('ui.dialog.close')}
+            onClick={() => props.onClose()}
+          >
+            ×
+          </button>
+        </div>
+
+        <Show when={showScope()}>
+          <div class="export-panel-scope" role="group" aria-label={t('site.editor.exportScope')}>
             <button
               type="button"
-              class="export-panel-close"
-              aria-label={t('ui.dialog.close')}
-              onClick={() => props.onClose()}
+              class="export-panel-scope-option"
+              data-active={activeScope() === 'current' ? 'true' : 'false'}
+              aria-pressed={activeScope() === 'current' ? 'true' : 'false'}
+              disabled={!hasCurrent()}
+              title={hasCurrent() ? undefined : t('site.editor.scopeThisListHint')}
+              onClick={() => setScope('current')}
             >
-              ×
+              {t('site.editor.scopeThisList', { count: currentCount() })}
             </button>
-          </div>
-
-          <Show when={showScope()}>
-            <div class="export-panel-scope" role="group" aria-label={t('site.editor.exportScope')}>
+            <Show when={isCombinedView()}>
               <button
                 type="button"
                 class="export-panel-scope-option"
-                data-active={activeScope() === 'current' ? 'true' : 'false'}
-                aria-pressed={activeScope() === 'current' ? 'true' : 'false'}
-                disabled={!hasCurrent()}
-                title={hasCurrent() ? undefined : t('site.editor.scopeThisListHint')}
-                onClick={() => setScope('current')}
+                data-active={activeScope() === 'combined' ? 'true' : 'false'}
+                aria-pressed={activeScope() === 'combined' ? 'true' : 'false'}
+                onClick={() => setScope('combined')}
               >
-                {t('site.editor.scopeThisList', { count: currentCount() })}
+                {t('site.editor.scopeCurrentLists', { count: combinedCount() })}
               </button>
-              <Show when={isCombinedView()}>
+            </Show>
+            <button
+              type="button"
+              class="export-panel-scope-option"
+              data-active={activeScope() === 'all' ? 'true' : 'false'}
+              aria-pressed={activeScope() === 'all' ? 'true' : 'false'}
+              onClick={() => setScope('all')}
+            >
+              {t('site.editor.scopeAllLists', { count: allCount() })}
+            </button>
+          </div>
+        </Show>
+
+        <p class="export-panel-count">
+          <Switch
+            fallback={t('site.editor.exporting', {
+              changes: t('domain.count.changes', { count: currentCount() }),
+            })}
+          >
+            <Match when={activeScope() === 'all'}>
+              {t('site.editor.exportingAcross', {
+                changes: t('domain.count.changes', { count: allCount() }),
+                lists: t('domain.count.lists', { count: allListCount() }),
+              })}
+            </Match>
+            <Match when={activeScope() === 'combined'}>
+              {t('site.editor.exportingAcross', {
+                changes: t('domain.count.changes', { count: combinedCount() }),
+                lists: t('domain.count.lists', { count: combinedListCount() }),
+              })}
+            </Match>
+          </Switch>
+        </p>
+
+        <Show when={scopeCount() > 0}>
+          <button
+            type="button"
+            class="btn btn-secondary export-panel-review-toggle"
+            aria-expanded={reviewOpen() ? 'true' : 'false'}
+            onClick={() => setReviewOpen(!reviewOpen())}
+          >
+            {reviewOpen() ? t('site.editor.reviewHide') : t('site.editor.reviewShow')}
+          </button>
+          <Show when={reviewOpen()}>
+            <div class="export-panel-review" data-scope={activeScope()}>
+              <For each={scopedGroups()}>
+                {(group) => (
+                  <div class="export-panel-review-group">
+                    <div class="export-panel-review-list">
+                      {t('site.editor.reviewGroup', {
+                        icon: LIST_TYPE_DISPLAY[group.kind].icon,
+                        name: group.name,
+                        changes: t('domain.count.changes', { count: group.changes.length }),
+                      })}
+                    </div>
+                    <ul class="export-panel-review-changes">
+                      <For each={group.changes}>{(change) => <li>{formatChange(change)}</li>}</For>
+                    </ul>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+        </Show>
+
+        <div class="export-panel-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            disabled={scopeCount() === 0}
+            onClick={downloadJson}
+          >
+            {t('site.editor.downloadJson')}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            disabled={scopeCount() === 0}
+            onClick={() => void copyJson()}
+          >
+            {copied() === 'copied'
+              ? t('site.editor.copied')
+              : copied() === 'failed'
+                ? t('site.export.copyFailed')
+                : t('site.editor.copyJson')}
+          </button>
+          <For each={props.fileExports ?? []}>
+            {(fx) => (
+              <button
+                type="button"
+                class="btn btn-secondary"
+                onClick={() => downloadTextFile(fx.filename, fx.build(), fx.mime)}
+              >
+                {fx.label()}
+              </button>
+            )}
+          </For>
+        </div>
+
+        <p class="export-panel-hint">
+          <For
+            each={tSegments('site.editor.applyHint', {
+              // i18n-exempt: a command line for the user to type, spelled as the CLI parses it
+              command: 'ritual import-changes',
+            })}
+          >
+            {(segment) => (segment.kind === 'param' ? <code>{segment.value}</code> : segment.value)}
+          </For>
+        </p>
+
+        <Show when={props.onSaveToBrowser != null}>
+          <div class="export-panel-persist">
+            <div class="export-panel-actions">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                disabled={currentCount() === 0}
+                onClick={() => {
+                  props.onSaveToBrowser?.()
+                  setSaved(true)
+                  setTimeout(() => setSaved(false), 2000)
+                }}
+              >
+                {saved() ? t('site.editor.savedToBrowser') : t('site.editor.saveToBrowser')}
+              </button>
+              <Show when={props.hasSavedSession}>
                 <button
                   type="button"
-                  class="export-panel-scope-option"
-                  data-active={activeScope() === 'combined' ? 'true' : 'false'}
-                  aria-pressed={activeScope() === 'combined' ? 'true' : 'false'}
-                  onClick={() => setScope('combined')}
+                  class="btn btn-secondary"
+                  onClick={() => props.onClearSaved?.()}
                 >
-                  {t('site.editor.scopeCurrentLists', { count: combinedCount() })}
+                  {t('site.editor.clearSaved')}
                 </button>
               </Show>
-              <button
-                type="button"
-                class="export-panel-scope-option"
-                data-active={activeScope() === 'all' ? 'true' : 'false'}
-                aria-pressed={activeScope() === 'all' ? 'true' : 'false'}
-                onClick={() => setScope('all')}
-              >
-                {t('site.editor.scopeAllLists', { count: allCount() })}
-              </button>
             </div>
-          </Show>
-
-          <p class="export-panel-count">
-            <Switch
-              fallback={t('site.editor.exporting', {
-                changes: t('domain.count.changes', { count: currentCount() }),
-              })}
-            >
-              <Match when={activeScope() === 'all'}>
-                {t('site.editor.exportingAcross', {
-                  changes: t('domain.count.changes', { count: allCount() }),
-                  lists: t('domain.count.lists', { count: allListCount() }),
-                })}
-              </Match>
-              <Match when={activeScope() === 'combined'}>
-                {t('site.editor.exportingAcross', {
-                  changes: t('domain.count.changes', { count: combinedCount() }),
-                  lists: t('domain.count.lists', { count: combinedListCount() }),
-                })}
-              </Match>
-            </Switch>
-          </p>
-
-          <Show when={scopeCount() > 0}>
-            <button
-              type="button"
-              class="btn btn-secondary export-panel-review-toggle"
-              aria-expanded={reviewOpen() ? 'true' : 'false'}
-              onClick={() => setReviewOpen(!reviewOpen())}
-            >
-              {reviewOpen() ? t('site.editor.reviewHide') : t('site.editor.reviewShow')}
-            </button>
-            <Show when={reviewOpen()}>
-              <div class="export-panel-review" data-scope={activeScope()}>
-                <For each={scopedGroups()}>
-                  {(group) => (
-                    <div class="export-panel-review-group">
-                      <div class="export-panel-review-list">
-                        {t('site.editor.reviewGroup', {
-                          icon: LIST_TYPE_DISPLAY[group.kind].icon,
-                          name: group.name,
-                          changes: t('domain.count.changes', { count: group.changes.length }),
-                        })}
-                      </div>
-                      <ul class="export-panel-review-changes">
-                        <For each={group.changes}>
-                          {(change) => <li>{formatChange(change)}</li>}
-                        </For>
-                      </ul>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </Show>
-
-          <div class="export-panel-actions">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              disabled={scopeCount() === 0}
-              onClick={downloadJson}
-            >
-              {t('site.editor.downloadJson')}
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              disabled={scopeCount() === 0}
-              onClick={() => void copyJson()}
-            >
-              {copied() === 'copied'
-                ? t('site.editor.copied')
-                : copied() === 'failed'
-                  ? t('site.export.copyFailed')
-                  : t('site.editor.copyJson')}
-            </button>
-            <For each={props.fileExports ?? []}>
-              {(fx) => (
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  onClick={() => downloadTextFile(fx.filename, fx.build(), fx.mime)}
-                >
-                  {fx.label()}
-                </button>
-              )}
-            </For>
+            <p class="export-panel-hint">{t('site.editor.browserOnlyHint')}</p>
           </div>
-
-          <p class="export-panel-hint">
-            <For
-              each={tSegments('site.editor.applyHint', {
-                // i18n-exempt: a command line for the user to type, spelled as the CLI parses it
-                command: 'ritual import-changes',
-              })}
-            >
-              {(segment) =>
-                segment.kind === 'param' ? <code>{segment.value}</code> : segment.value
-              }
-            </For>
-          </p>
-
-          <Show when={props.onSaveToBrowser != null}>
-            <div class="export-panel-persist">
-              <div class="export-panel-actions">
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  disabled={currentCount() === 0}
-                  onClick={() => {
-                    props.onSaveToBrowser?.()
-                    setSaved(true)
-                    setTimeout(() => setSaved(false), 2000)
-                  }}
-                >
-                  {saved() ? t('site.editor.savedToBrowser') : t('site.editor.saveToBrowser')}
-                </button>
-                <Show when={props.hasSavedSession}>
-                  <button
-                    type="button"
-                    class="btn btn-secondary"
-                    onClick={() => props.onClearSaved?.()}
-                  >
-                    {t('site.editor.clearSaved')}
-                  </button>
-                </Show>
-              </div>
-              <p class="export-panel-hint">{t('site.editor.browserOnlyHint')}</p>
-            </div>
-          </Show>
-        </div>
+        </Show>
       </div>
-    </Show>
+    </Modal>
   )
 }

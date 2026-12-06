@@ -132,7 +132,7 @@ export const uiMeta = {
   },
   'ui.editor.resumeDropped': {
     description:
-      'Shown on the public site when the user, in edit mode, returns to a list whose contents changed on the server since they last edited it there. Their earlier unsaved edits were matched to the changed list card by card; {count} of them name cards the list no longer holds (or no longer fit it) and were left out. The rest are back as pending edits.',
+      'Shown on the public site when the user, in edit mode, returns to a list whose contents changed on the server since they last edited it there. Their earlier unsaved edits were matched to the changed list card by card; {count} of them name cards the list no longer holds (or no longer fit it) and were left out. The rest are back as pending edits. Also shown when the user restores edits they saved in the browser earlier and {count} of them no longer fit the list.',
   },
   'ui.editor.saveRequestFailed': {
     description: 'Error when the save request never reached the server (offline, dropped network).',

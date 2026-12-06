@@ -1,4 +1,4 @@
-import type { Accessor } from 'solid-js'
+import { type Accessor, latest } from 'solid-js'
 import { isTypingTarget, useDocumentKeydown } from './useDocumentKeydown'
 
 export type TypeToFilterOptions = {
@@ -7,13 +7,22 @@ export type TypeToFilterOptions = {
    * not covered by a notice). Defaults to always-on, gated by mounting.
    */
   active?: Accessor<boolean>
-  /** The filter text being built up. */
+  /**
+   * The filter text being built up. Each key computes from `latest(value)`, so
+   * a write still held by a reload in flight is seen and the next key adds to
+   * it; the caller's input binds its `value` through `latest` for the same
+   * reason, so the box shows that text before it commits.
+   */
   value: Accessor<string>
+  /**
+   * Store `next` as given: the hook writes the filter text only through this,
+   * never into the input element.
+   */
   setValue: (next: string) => void
   /**
-   * The filter's own visible input. Its native editing already feeds `value`
-   * through `onInput`, so keys landing there are left alone rather than being
-   * applied twice.
+   * The filter's own visible input, used only to recognise a key landing in
+   * it: its native editing already feeds `value` through `onInput`, so those
+   * keys are left alone rather than being applied twice.
    */
   inputEl: Accessor<HTMLInputElement | undefined>
 }
@@ -45,8 +54,11 @@ export function useTypeToFilter(options: TypeToFilterOptions): void {
         e.preventDefault()
         e.stopPropagation()
       }
+      // The text including a write that is being held: the committed value
+      // lags it, so a second key computed from that would drop the first.
+      const current = (): string => latest(options.value)
       if (e.key === 'Escape') {
-        if (options.value() === '') return
+        if (current() === '') return
         // Clearing is this press's whole job — the dialog closes on the next one.
         consume()
         options.setValue('')
@@ -55,9 +67,9 @@ export function useTypeToFilter(options: TypeToFilterOptions): void {
       if (target === options.inputEl()) return
       if (isTypingTarget(target)) return
       if (e.key === 'Backspace') {
-        if (options.value() === '') return
+        if (current() === '') return
         consume()
-        options.setValue(options.value().slice(0, -1))
+        options.setValue(current().slice(0, -1))
         return
       }
       if (e.key.length !== 1) return
@@ -65,9 +77,9 @@ export function useTypeToFilter(options: TypeToFilterOptions): void {
       // focus (and a leading space means nothing to the grammar anyway). Once
       // a query is in flight it is the grammar's set/number separator,
       // captured even from a focused row — `ds 12` must not activate the row.
-      if (e.key === ' ' && options.value() === '') return
+      if (e.key === ' ' && current() === '') return
       consume()
-      options.setValue(options.value() + e.key)
+      options.setValue(current() + e.key)
     },
     options.active ?? (() => true),
     { capture: true },

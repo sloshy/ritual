@@ -173,12 +173,11 @@ test.describe('Public editor multi-list export', () => {
     await expect(thisList).toHaveAttribute('data-active', 'true')
   })
 
-  test('the export panel does not reshuffle when an edit lands while it is open', async ({
-    page,
-  }) => {
+  test('the page behind the export panel takes no keys while it is open', async ({ page }) => {
     await page.locator('.btn-edit').click()
     await removeFirstCard(page)
     await expect(page.locator('.changes-badge')).toHaveText('1')
+    const cards = await page.locator('.card-item').count()
 
     await page.locator('.edit-banner .btn-export').click()
     const panel = page.locator('.export-panel')
@@ -186,28 +185,50 @@ test.describe('Public editor multi-list export', () => {
       /^Exporting 1 change\b(?! across)/,
     )
 
-    // The backdrop covers the editor, but focus is not held by the panel: the
-    // keyboard still reaches the editor's buttons behind it.
-    await page.locator('.card-item').first().locator('.edit-btn-decrement').focus()
-    await page.keyboard.press('Enter')
-    await expect(page.locator('.changes-badge')).toHaveText('2')
+    // The editor behind the panel cannot take focus. Shift+Tab from the
+    // panel's first control leaves the page for the browser's own controls
+    // (the native modal's order), and the next one comes back to the panel's
+    // last control: never a control of the page behind.
+    const decrement = page.locator('.card-item').first().locator('.edit-btn-decrement')
+    await decrement.focus()
+    await expect(decrement).not.toBeFocused()
+    await expect(panel.locator('.export-panel-close')).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+    await page.keyboard.press('Shift+Tab')
+    await expect(panel.locator('.export-panel-actions button').last()).toBeFocused()
 
-    // The panel keeps the edits it was opened with, and so does its download;
-    // reopening takes the new ones.
-    await expect(panel.locator('.export-panel-count')).toHaveText(
-      /^Exporting 1 change\b(?! across)/,
-    )
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      panel.locator('button', { hasText: 'Download change list' }).click(),
-    ])
-    const file = JSON.parse(readFileSync(await download.path(), 'utf-8')) as ExportedBundle
-    expect(file.lists.map((l) => l.changes.length)).toEqual([1])
-    await page.locator('.export-panel-close').click()
+    // The editor's document-level shortcuts stand down while the panel is up.
+    for (const key of ['?', 'Control+Enter', 'Control+b']) await page.keyboard.press(key)
+    await expect(panel).toBeVisible()
+    // Neither the shortcuts list nor the add-card search opened over it.
+    await expect(page.locator('dialog[open]')).toHaveCount(1)
+
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(cards)
+  })
+
+  test('the export panel keeps its contents while it fades out', async ({ page }) => {
+    await page.locator('.btn-edit').click()
+    await removeFirstCard(page)
+    await expect(page.locator('.changes-badge')).toHaveText('1')
     await page.locator('.edit-banner .btn-export').click()
-    await expect(panel.locator('.export-panel-count')).toHaveText(
-      /^Exporting 2 changes\b(?! across)/,
-    )
+    await expect(page.locator('.export-panel-count')).toHaveText(/^Exporting 1 change\b(?! across)/)
+
+    // Close by the × and look two frames on, inside the exit.
+    const closing = await page.evaluate(async () => {
+      const shell = document.querySelector('.export-panel')?.closest('dialog')
+      document.querySelector<HTMLButtonElement>('.export-panel-close')?.click()
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return {
+        closing: shell?.classList.contains('is-closing') ?? false,
+        count: shell?.querySelector('.export-panel-count')?.textContent ?? null,
+      }
+    })
+    expect(closing.closing).toBe(true)
+    expect(closing.count).toMatch(/^Exporting 1 change\b/)
   })
 
   test('exports off a list page: combined views offer a Current-lists scope, All is default', async ({

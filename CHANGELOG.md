@@ -557,6 +557,11 @@ release changes a file format or a generated file, it ships the change as a
   section behind.
 - Deck editors: **Change Printing** from the selection menu on part of a line's copies (or after
   the line gained copies) changes the number asked for, not the whole line.
+- Restoring edits saved in the browser says how many of them no longer fit the list, instead of
+  leaving them out without a word.
+- Typing a printing filter while a failed printings lookup is being retried keeps every character.
+- The public editor's export panel is a real dialog: it takes the keyboard focus, and the page behind
+  it cannot be reached by Tab, click or the editor's shortcuts until it is closed.
 
 ## [1.0.0] - 2026-11-25
 

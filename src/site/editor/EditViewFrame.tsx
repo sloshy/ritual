@@ -11,6 +11,7 @@ import {
 import type { ListType } from '../../list/list-type'
 import type { UseEditorResult } from '../../editor/editor-config'
 import { ImportChangesDialog } from '../../editor/components/ImportChangesDialog'
+import { statusMessage } from '../../editor/editor-status'
 import type { BulkEditBundle } from '../../list-view/selection-edit-actions'
 import { type EditView, useEditChrome } from './edit-chrome'
 import { SiteSessionContext } from '../site-session'
@@ -37,13 +38,19 @@ import {
 /**
  * What the frame reads of the editor: its pending changes and remembered
  * session (what the export, the session memory and a save to the browser
- * take), its import (a restored session, the Load Changes dialog) and its
- * Discard dialog. Read above the editor's boundary: sound only because the
+ * take), its import (a restored session, the Load Changes dialog), its
+ * Discard dialog, and `raise` (what a restore left out). Read above the editor's boundary: sound only because the
  * public editors' loads are synchronous.
  */
 type FrameEditor<K extends ListType> = Pick<
   UseEditorResult<EditorDataByType[K], unknown>,
-  'changeCount' | 'liveChanges' | 'remembered' | 'importChanges' | 'importableCount' | 'dialogs'
+  | 'changeCount'
+  | 'liveChanges'
+  | 'remembered'
+  | 'importChanges'
+  | 'importableCount'
+  | 'dialogs'
+  | 'raise'
 >
 
 type EditViewFrameProps<K extends ListType> = {
@@ -203,8 +210,14 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
   }
 
   const handleRestore = (saved: RestorableSession): void => {
-    props.editor.importChanges(saved.list.changes)
+    const result = props.editor.importChanges(saved.list.changes)
     setRestorable(null)
+    // Say what the restore left out, as a resumed session does.
+    if (result.kind === 'imported' && result.conflicts.length > 0) {
+      props.editor.raise(
+        statusMessage('ui.editor.resumeDropped', { count: result.conflicts.length }),
+      )
+    }
   }
 
   return (

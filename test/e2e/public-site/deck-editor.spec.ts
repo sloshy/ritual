@@ -1,7 +1,7 @@
 import type { Page, Route } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { fulfillJson } from '../helpers/fulfill'
-import { holdRoute } from '../helpers/hold'
+import { type HeldRoute, holdRoute } from '../helpers/hold'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { enterEditMode, gotoList, openEditCategories } from '../helpers/list-ui'
 import {
@@ -207,15 +207,27 @@ test.describe('Public deck editor', () => {
     await expect(restoreBar).toHaveCount(0)
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.card-item')).toHaveCount(3)
+    // Every saved edit fit the list: the restore raises nothing.
+    await expect(page.locator('.alert-error')).toHaveCount(0)
   })
 
-  /** Take one copy off the first card (a one-copy line), save the session to this browser, and reload into edit mode. */
-  async function saveOneRemovalAndReload(page: Page, beforeReload?: () => Promise<void>) {
+  /**
+   * Take one copy off the first card `count` times (each a one-copy line, so
+   * each a removal), save the session to this browser, and reload into edit mode.
+   */
+  async function saveRemovalsAndReload(
+    page: Page,
+    count: number,
+    beforeReload?: () => Promise<void>,
+  ): Promise<void> {
     await page.locator('.btn-edit').click()
-    const firstCard = page.locator('.card-item').first()
-    await firstCard.hover()
-    await firstCard.locator('.edit-btn-decrement').click()
-    await expect(page.locator('.changes-badge')).toHaveText('1')
+    for (let i = 0; i < count; i++) {
+      const firstCard = page.locator('.card-item').first()
+      await firstCard.hover()
+      await firstCard.locator('.edit-btn-decrement').click()
+      await expect(page.locator('.changes-badge')).toHaveText(String(i + 1))
+    }
+    await expect(page.locator('.card-item')).toHaveCount(4 - count)
     await page.locator('.edit-banner .btn-export').click()
     await page.locator('.export-panel button', { hasText: 'Save edits to this browser' }).click()
     await page.locator('.export-panel-close').click()
@@ -226,10 +238,57 @@ test.describe('Public deck editor', () => {
     await expect(page.locator('.card-item')).toHaveCount(4)
   }
 
+  /**
+   * Point the saved edits that `pick` chooses (by their order in the saved
+   * session, from 0) at a card the deck does not have. Answers how many it
+   * rewrote.
+   */
+  async function rewriteSavedEdits(page: Page, pick: (nth: number) => boolean): Promise<number> {
+    const total = await page.evaluate(() => {
+      let found = 0
+      const walk = (value: unknown): void => {
+        if (Array.isArray(value)) value.forEach(walk)
+        else if (typeof value === 'object' && value !== null) {
+          if (typeof (value as Record<string, unknown>).cardName === 'string') found++
+          Object.values(value).forEach(walk)
+        }
+      }
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('ritual:site:edits'))
+          walk(JSON.parse(localStorage.getItem(key) ?? 'null'))
+      }
+      return found
+    })
+    const picked = Array.from({ length: total }, (_, nth) => nth).filter(pick)
+    return page.evaluate((chosen) => {
+      let nth = 0
+      let rewritten = 0
+      const retarget = (value: unknown): void => {
+        if (Array.isArray(value)) value.forEach(retarget)
+        else if (typeof value === 'object' && value !== null) {
+          const record = value as Record<string, unknown>
+          if (typeof record.cardName === 'string' && chosen.includes(nth++)) {
+            record.cardName = 'No Such Card'
+            record.cardId = 999
+            rewritten++
+          }
+          Object.values(record).forEach(retarget)
+        }
+      }
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith('ritual:site:edits')) continue
+        const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+        retarget(stored)
+        localStorage.setItem(key, JSON.stringify(stored))
+      }
+      return rewritten
+    }, picked)
+  }
+
   test('the restore bar is offered only while the list has no unsaved changes', async ({
     page,
   }) => {
-    await saveOneRemovalAndReload(page)
+    await saveRemovalsAndReload(page, 1)
     const restoreBar = page.locator('.edit-restore-bar')
     await expect(restoreBar).toBeVisible()
 
@@ -249,30 +308,8 @@ test.describe('Public deck editor', () => {
   test('the restore bar is not offered when restoring would add nothing', async ({ page }) => {
     // The saved removal names a line the deck does not have: importing it
     // loads nothing.
-    await saveOneRemovalAndReload(page, async () => {
-      const rewritten = await page.evaluate(() => {
-        const retarget = (value: unknown): void => {
-          if (Array.isArray(value)) value.forEach(retarget)
-          else if (typeof value === 'object' && value !== null) {
-            const record = value as Record<string, unknown>
-            if (typeof record.cardName === 'string') {
-              record.cardName = 'No Such Card'
-              record.cardId = 999
-            }
-            Object.values(record).forEach(retarget)
-          }
-        }
-        let count = 0
-        for (const key of Object.keys(localStorage)) {
-          if (!key.startsWith('ritual:site:edits')) continue
-          const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
-          retarget(stored)
-          localStorage.setItem(key, JSON.stringify(stored))
-          count++
-        }
-        return count
-      })
-      expect(rewritten).toBe(1)
+    await saveRemovalsAndReload(page, 1, async () => {
+      expect(await rewriteSavedEdits(page, () => true)).toBe(1)
     })
     await expect(page.locator('.edit-banner')).toBeVisible()
     await expect(page.locator('.edit-restore-bar')).toHaveCount(0)
@@ -306,6 +343,25 @@ test.describe('Public deck editor', () => {
     await restoreBar.getByRole('button', { name: 'Restore' }).click()
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.card-item')).toHaveCount(3)
+  })
+
+  test('a restore says how many saved edits no longer fit the list', async ({ page }) => {
+    // Three saved removals; before the next visit the list loses the cards of
+    // the last two. One restores, two are left out: the notice counts those.
+    await saveRemovalsAndReload(page, 3, async () => {
+      expect(await rewriteSavedEdits(page, (nth) => nth > 0)).toBe(2)
+    })
+    const restoreBar = page.locator('.edit-restore-bar')
+    await expect(restoreBar).toContainText('(1 change)')
+
+    await restoreBar.getByRole('button', { name: 'Restore' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(
+      page.locator('.alert-error', {
+        hasText: '2 earlier edits no longer fit this list and were not restored.',
+      }),
+    ).toBeVisible()
   })
 
   test('loads a change-list JSON and applies it to the current view', async ({ page }) => {
@@ -589,6 +645,55 @@ test.describe('Public deck editor', () => {
       retried.release()
       await expect(tiles(page)).toHaveText([/^BBB #1/])
       await expect(failure(page)).toHaveCount(0)
+    })
+
+    /**
+     * Pick Beta, offered in three printings (BBB, BBC #2, XBC #3), with its
+     * first lookup failing; then click Try again and hold the retried lookup.
+     * `c` and `bc` match both BBC and XBC, `bbc` only BBC: the grid tells
+     * which filter text committed.
+     */
+    async function holdBetaRetry(page: Page): Promise<HeldRoute> {
+      const printings = [
+        BETA,
+        makeMockScryfallCard({ id: 'beta-2', name: BETA.name, set: 'bbc', collector_number: '2' }),
+        makeMockScryfallCard({ id: 'beta-3', name: BETA.name, set: 'xbc', collector_number: '3' }),
+      ]
+      await fulfillJson(page, '**/api.scryfall.com/cards/search**', (route: Route) => {
+        const query = new URL(route.request().url()).searchParams.get('q') ?? ''
+        const data = query.includes(ALPHA.name) ? [ALPHA] : printings
+        return { object: 'list', total_cards: data.length, has_more: false, data }
+      })
+      let failing = true
+      await failPrintingsWhile(page, () => failing)
+      await searchCards(page)
+      await page.locator('.search-result-item', { hasText: BETA.name }).click()
+      await expect(failure(page)).toBeVisible()
+      failing = false
+      const retried = await holdRoute(page, '**/api.scryfall.com/cards/search**')
+      await failure(page).getByRole('button', { name: 'Try again' }).click()
+      await retried.arrived
+      return retried
+    }
+
+    test('keys typed while Try again is out all reach the printing filter', async ({ page }) => {
+      const retried = await holdBetaRetry(page)
+      for (const key of ['b', 'b', 'x', 'Backspace', 'c']) await page.keyboard.press(key)
+      retried.release()
+      // The grid answers the committed filter; the box shows the same text.
+      await expect(tiles(page)).toHaveText([/^BBC #2/])
+      await expect(page.locator('.search-modal .printing-filter')).toHaveValue('bbc')
+    })
+
+    test('Escape while Try again is out clears the printing filter and keeps the dialog', async ({
+      page,
+    }) => {
+      const retried = await holdBetaRetry(page)
+      for (const key of ['b', 'x', 'Escape']) await page.keyboard.press(key)
+      retried.release()
+      await expect(tiles(page)).toHaveText([/^BBB #1/, /^BBC #2/, /^XBC #3/])
+      await expect(heading(page)).toContainText(BETA.name)
+      await expect(page.locator('.search-modal .printing-filter')).toHaveValue('')
     })
 
     test('two quick clicks on Try again add the card once', async ({ page }) => {

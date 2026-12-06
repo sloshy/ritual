@@ -2737,25 +2737,10 @@ h3 {
 }
 
 /* ── Public editor: export panel ──────────────────────────────────────── */
-.export-panel-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: var(--modal-backdrop);
-}
-
 .export-panel {
-  width: min(28rem, 100%);
   padding: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  background: var(--bg-panel);
+  overflow-y: auto;
   color: var(--text-primary);
-  box-shadow: 0 10px 30px var(--overlay-medium);
 }
 
 .export-panel-header {

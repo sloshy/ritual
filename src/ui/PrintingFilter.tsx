@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import { type Component, latest } from 'solid-js'
 import { useTypeToFilter } from './useTypeToFilter'
 import { useT } from './i18n'
 
@@ -31,6 +31,7 @@ export const PrintingFilter: Component<PrintingFilterProps> = (props) => {
     setValue: (next) => props.onChange(next),
     inputEl: () => inputRef,
   })
+  // The box binds `latest`: a key typed while a reload holds the write shows at once.
   return (
     <div class="printing-filter-row">
       <input
@@ -38,7 +39,7 @@ export const PrintingFilter: Component<PrintingFilterProps> = (props) => {
         type="text"
         class="printing-filter"
         placeholder={t('ui.printingFilter.placeholder')}
-        value={props.value}
+        value={latest(() => props.value)}
         onInput={(e) => props.onChange(e.currentTarget.value)}
         autocomplete="off"
       />

@@ -5,6 +5,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openDeckWithCards } from '../helpers/editor-nav'
 import { fulfillJson } from '../helpers/fulfill'
 import { holdRoute } from '../helpers/hold'
+import { failFirst } from '../helpers/fail-first'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { selectCard } from '../helpers/list-ui'
 import { disableSearchDebounce } from '../helpers/search-modal'
@@ -389,6 +390,46 @@ test.describe('Deck Editor — bulk change printing', () => {
     for (const [i, name] of BULK_CARDS.entries()) {
       await expect(changes).toContainText(`Set ${name} printing to PLN:${i + 1}`)
     }
+  })
+
+  test("a key typed while one card's Try again is out does not filter the next card", async ({
+    page,
+  }) => {
+    // A pin: the box must follow the run's reset of the filter to the next
+    // card even though the reset leaves the committed text unchanged ('').
+    // The first card's lookup fails once; its retry is held.
+    await failFirst(page, '**/api/card-printings*', { abort: true })
+    await selectCard(page, 0)
+    await selectCard(page, 1)
+    await page.locator('.selection-menu-btn').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Change Printing' })
+      .click()
+    const heading = page.locator('.modal-heading-flex')
+    const failure = page.locator('.modal-panel .load-failed')
+    await expect(failure).toBeVisible()
+    const first = await heading.innerText()
+    const retried = await holdRoute(page, /\/api\/card-printings\?name=Bulk%20Bolt/)
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await retried.arrived
+    const filter = page.locator('.modal-panel .printing-filter')
+    await page.keyboard.press('b')
+    await expect(filter).toHaveValue('b')
+
+    // Back hands the run to the next card, whose picker starts unfiltered.
+    await page.getByRole('button', { name: '← Back' }).click()
+    await expect(heading).not.toHaveText(first)
+    const tiles = page.locator('.printing-select-card')
+    await expect(tiles).toHaveCount(2)
+    await expect(filter).toHaveValue('')
+
+    // The first card's answer landing late changes nothing.
+    const answered = page.waitForResponse(/\/api\/card-printings\?name=Bulk%20Bolt/)
+    retried.release()
+    await answered
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    await expect(tiles).toHaveCount(2)
+    await expect(filter).toHaveValue('')
   })
 })
 
