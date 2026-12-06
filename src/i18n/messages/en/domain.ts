@@ -274,7 +274,7 @@ export const domainMessages = {
   'domain.exportFormat.md': 'Markdown (canonical list markdown, no &N ids)',
 
   // ── Change-bundle import conflicts ────────────────────────────────────
-  'domain.importConflict.targetNotFound': 'card not found',
+  'domain.importConflict.targetNotFound': 'card not found, or its line is ambiguous',
   'domain.importConflict.notApplicable': 'not applicable to this list',
   'domain.importConflict.needsPrinting': 'card has no printing for that finish',
 

@@ -461,6 +461,16 @@ export function printingOptionsFrom(entry: PrintingTupleWithId): CardPrintingOpt
   return { set, collectorNumber, finish, condition, language, cardId }
 }
 
+/** A line's printing fields (set, collector number, finish, condition, language) and nothing else. */
+export function printingTupleOf(line: PrintingTuple): PrintingTuple
+/** As above, for a line that may be missing: undefined for no line. */
+export function printingTupleOf(line: PrintingTuple | undefined): PrintingTuple | undefined
+export function printingTupleOf(line: PrintingTuple | undefined): PrintingTuple | undefined {
+  if (line === undefined) return undefined
+  const { set, collectorNumber, finish, condition, language } = line
+  return { set, collectorNumber, finish, condition, language }
+}
+
 /**
  * What rides with a copy across a cross-list move, beside its printing: the
  * one statement of the move payload, shared by the move events, a change

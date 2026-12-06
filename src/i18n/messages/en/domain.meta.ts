@@ -478,7 +478,7 @@ export const domainMeta = {
   },
 
   'domain.importConflict.targetNotFound': {
-    description: `${CONFLICT_CONTEXT} The change names a card the target list does not contain.`,
+    description: `${CONFLICT_CONTEXT} Either the change names a card the target list does not contain, or the list holds the card on several lines and the change does not say which of them it was made on.`,
     maxLen: 40,
   },
   'domain.importConflict.notApplicable': {

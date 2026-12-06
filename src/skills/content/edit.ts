@@ -484,9 +484,13 @@ before anything is applied, naming what is wrong and where (\`Move #1 "from" is 
 object.\`); its \`--output json\` envelope's \`messageKey\` is
 \`cli.importChanges.invalidBundle\`.
 
-Changes are re-targeted to each list's current \`&N\` card IDs (by ID when it still
-exists, else by card name); changes whose target card no longer exists are skipped
-and reported. Added cards take the smallest free ID at the point they apply (an ID a
+Changes are re-targeted to each list's current \`&N\` card IDs: an ID is kept while its
+line is still that card (and, for a removal or a move out, still holds the recorded
+printing); otherwise the change goes by card name to the one line it can mean (a
+removal: the line holding its printing; a move out: that line or the card's line with
+no printing; a pinning move: the card's line with no printing; anything else: the
+card's only line). Changes whose target line is gone or cannot be told apart are
+skipped and reported as \`target-not-found\`. Added cards take the smallest free ID at the point they apply (an ID a
 removal earlier in the same batch freed included), and a deck copy that merges onto a
 line the deck already has takes that line's ID; each list's changelog records the ID
 every added card got. A move is applied to both of its lists (removed from the source, added

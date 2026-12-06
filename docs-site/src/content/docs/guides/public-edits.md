@@ -107,11 +107,11 @@ The result is reported per list: how many changes applied, and any that were ski
 
 A change is **skipped** when it no longer fits the list:
 
-| Reason                                 | Typical cause                                                          |
-| -------------------------------------- | ---------------------------------------------------------------------- |
-| `card not found`                       | The card was removed from the list after the site was built            |
-| `not applicable to this list`          | A commander change on a collection, or a label change on a wanted list |
-| `card has no printing for that finish` | A foil or etched finish set on a line that names no printing           |
+| Reason                                     | Typical cause                                                                                                                     |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `card not found, or its line is ambiguous` | The card was removed from the list after the site was built, or the list now holds several lines of it that the change could mean |
+| `not applicable to this list`              | A commander change on a collection, or a label change on a wanted list                                                            |
+| `card has no printing for that finish`     | A foil or etched finish set on a line that names no printing                                                                      |
 
 The other changes still apply. Skipped changes do not fail the run; the CLI prints one `⚠ Skipped` line for each.
 

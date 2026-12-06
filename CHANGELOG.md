@@ -229,6 +229,14 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Importing a change file, restoring edits saved in the browser, and resuming edits over a list that
+  changed: a change whose card ID no longer names the same line (gone, reused by another card, or
+  now on another printing of the card) is applied only to the one line it can mean (a removal goes
+  to the copy of the printing it names) and is otherwise reported as skipped, and several changes
+  to one line stay together on it. Such a change used to land on the first line of that card, which
+  could be another printing or another section. The skip reason now reads "card not found, or its
+  line is ambiguous". The same holds for `ritual import-changes`, the admin Import Changes page and
+  the MCP `import_change_bundle` tool.
 - Admin, Move Cards: a queued move can no longer move a different card when a list changed after
   the page loaded (a card's id is reused once it is removed). Such a move is skipped and counted
   among the skipped moves.

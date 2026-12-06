@@ -142,7 +142,9 @@ test.describe('Import Changes Page', () => {
 
     await expect(main.locator('.alert-error')).toBeVisible({ timeout: 5000 })
     const results = main.locator('.import-changes-result')
-    await expect(results.nth(0)).toContainText('Skipped (card not found): Remove Ghost Card')
+    await expect(results.nth(0)).toContainText(
+      'Skipped (card not found, or its line is ambiguous): Remove Ghost Card',
+    )
     await expect(results.nth(0)).toContainText(
       'Note on Sol Ring was dropped (merged onto an existing line): "from trade"',
     )

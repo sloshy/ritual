@@ -58,6 +58,7 @@ import {
   type ChangeEvent,
   type ListRef,
 } from '../../../src/changes/change-event'
+import type { Card } from '../../../src/card/card'
 import type { DeckData } from '../../../src/list/deck'
 import {
   BINDER,
@@ -1494,6 +1495,55 @@ describe('importChanges', () => {
     expectModelInvariants(step.state, DECK)
   })
 
+  describe('a deck removal whose id is gone', () => {
+    const M10_PRINTING = { set: 'm10', collectorNumber: '146' } as const
+    const removal: ChangeEvent = {
+      id: 'r',
+      timestamp: 1,
+      action: 'remove',
+      cardName: 'Lightning Bolt',
+      ...M10_PRINTING,
+      cardId: 9,
+    }
+    const bolt = (cardId: number, quantity: number, printing: object): Card => ({
+      quantity,
+      name: 'Lightning Bolt',
+      ...printing,
+      cardId,
+    })
+    // The re-aim does not narrow by board or section: only the printing a
+    // removal records tells its line apart.
+    test.each([
+      [
+        'goes to the section holding its printing',
+        { Main: [bolt(1, 4, BOLT_PRINTING)], Sideboard: [bolt(2, 2, M10_PRINTING)] },
+        { loaded: 1, conflicts: [] },
+        [
+          ['Main', [[1, 4]]],
+          ['Sideboard', [[2, 1]]],
+        ],
+      ],
+      [
+        'is a conflict when two sections hold its printing',
+        { Main: [bolt(1, 4, M10_PRINTING)], Sideboard: [bolt(2, 2, M10_PRINTING)] },
+        { loaded: 0, conflicts: [{ change: removal, reason: 'target-not-found' }] },
+        [
+          ['Main', [[1, 4]]],
+          ['Sideboard', [[2, 2]]],
+        ],
+      ],
+    ])('%s', (_name, sections, outcome, after) => {
+      const state = stateOf<DeckData>(deckLoad(deckOf(sections)), DECK)
+      const step = importChanges(state, DECK, [removal])
+
+      expect(step.outcome).toMatchObject({ kind: 'imported', ...outcome })
+      expect(
+        step.state.data.sections.map((s) => [s.name, s.cards.map((c) => [c.cardId, c.quantity])]),
+      ).toEqual(after)
+      expectModelInvariants(step.state, DECK)
+    })
+  })
+
   test('replaces pending edits: the old log and undo stack go, and a reused id is the new card’s', () => {
     const pending = removeEntry(binderState(), 2).state
     const step = importChanges(pending, FLAT, [
@@ -1913,23 +1963,49 @@ describe('resumeSession', () => {
     }
   })
 
-  test('over a list whose number now names another card: re-aimed by name, the other card kept', () => {
-    // `&2` is Opt now: replayed by id, the removal would take Opt.
+  test('over a list whose number now names another card: the removal is a conflict, every line kept', () => {
+    // `&2` is Opt now: replayed by id, the removal would take Opt. By name, the
+    // one Bolt line left is LEA, not the M10 copy that was removed.
+    const remembered = removedSecondBolt()
+    const [removal] = remembered.changes
     const step = resumeSession(
       loadFlat(flatEntries(BOLT, { ...OPT, cardId: 2 }, SOL)),
+      FLAT,
+      remembered,
+    )
+
+    expect(step.outcome).toEqual({
+      kind: 'resumed',
+      how: 're-aimed',
+      restored: 0,
+      conflicts: [{ change: removal!, reason: 'target-not-found' }],
+    })
+    expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
+      ['Lightning Bolt', 1],
+      ['Opt', 2],
+      ['Sol Ring', 3],
+    ])
+    expect(step.state.log.changes).toEqual([])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('over a list whose removed copy moved to another number: re-aimed to it, the other printing kept', () => {
+    // `&2` is Opt now and the M10 Bolt sits at `&4`: the removal follows the
+    // printing it records, not the first Bolt line.
+    const step = resumeSession(
+      loadFlat(flatEntries(BOLT, { ...OPT, cardId: 2 }, SOL, { ...SECOND_BOLT, cardId: 4 })),
       FLAT,
       removedSecondBolt(),
     )
 
     expect(step.outcome).toEqual({ kind: 'resumed', how: 're-aimed', restored: 1, conflicts: [] })
-    // Opt keeps its line. The removal goes to the list's one Bolt line by name,
-    // though that line is another printing: the re-aim's known limit.
-    expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
-      ['Opt', 2],
-      ['Sol Ring', 3],
+    expect(step.state.data.map((e) => [e.name, e.set, e.cardId])).toEqual([
+      ['Lightning Bolt', 'lea', 1],
+      ['Opt', 'xln', 2],
+      ['Sol Ring', SOL.set, 3],
     ])
     expect(step.state.log.changes).toMatchObject([
-      { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 },
+      { action: 'remove', cardName: 'Lightning Bolt', set: 'm10', cardId: 4 },
     ])
     expectModelInvariants(step.state, FLAT)
   })

@@ -9,8 +9,9 @@ import type { CardContextInfo } from '../list-view/card-context'
 import type { ChangePrintingRequest, ListEditorKind, ListModelOps } from './editor-config'
 import type { EditTransaction } from './edit-transaction'
 import { sameDeckLines } from './same-lines'
-import { printingTupleOf } from './flat-model-ops'
+import { printingTupleOf } from '../changes/change-event'
 import { deckLineOf } from './deck-gestures'
+import { retargetLines, type RetargetLine } from './import-changes'
 
 /**
  * Deck-specific helpers wiring a deck into the shared {@link useEditor} engine.
@@ -186,6 +187,11 @@ function deckLines(deck: DeckData): Card[] {
   return deck.sections.flatMap((section) => section.cards)
 }
 
+/** The {@link RetargetLine}s of a deck: every section's lines, in file order. */
+export function deckRetargetLines(deck: DeckData): RetargetLine[] {
+  return retargetLines(deckLines(deck))
+}
+
 /**
  * The deck's half of the editor model's list-type ops: every reader the model
  * needs off a deck; the deck controller supplies the reducer, the copy model,
@@ -193,6 +199,7 @@ function deckLines(deck: DeckData): Card[] {
  */
 export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
   cardNames: (deck) => deckLines(deck).map((card) => card.name),
+  retargetLines: deckRetargetLines,
   namesWithId: (deck, cardId) =>
     deckLines(deck)
       .filter((card) => card.cardId === cardId)

@@ -111,7 +111,12 @@ import {
   type UndoEntry,
 } from './change-log'
 import { tagEditInputs, type CardTagsEdit } from './tag-edits'
-import { importIntoList, refusedToConflicts, type ImportConflict } from './import-changes'
+import {
+  importIntoList,
+  refusedToConflicts,
+  type ImportConflict,
+  type RetargetLine,
+} from './import-changes'
 import { addedCardNamesFrom } from './session-changes'
 import { artUndoActions, type ArtRestore } from './pending-art'
 import {
@@ -180,6 +185,8 @@ export type EditorModelOps<TData> = {
   cardNamesById: (data: TData) => ReadonlyMap<number, string>
   /** The card name on every line, with or without an id. */
   cardNames: (data: TData) => string[]
+  /** Every line that carries an id, with its card and printing, in file order: what an import is re-aimed at. */
+  retargetLines: (data: TData) => readonly RetargetLine[]
   /** The card name of every line carrying `cardId`, in file order (a file may hold a number twice). */
   namesWithId: (data: TData, cardId: number) => readonly string[]
   /**
@@ -1420,7 +1427,7 @@ export function importChanges<TData, TCardEntry>(
   const result = importIntoList({
     data: state.baseline,
     changes: [...imported],
-    currentNames: ops.cardNamesById(state.baseline),
+    lines: ops.retargetLines(state.baseline),
     ops: {
       apply: ops.applyChange,
       cardIds: (data) => lineIds(ops, data),
@@ -1579,8 +1586,9 @@ function resumesVerbatim<TData>(
  * ({@link restoreSession}) when a replay by id lands it as recorded
  * ({@link resumesVerbatim}), re-aimed otherwise, as an import is
  * ({@link importChanges}) and with an import's limits (an edit whose id no
- * longer names its card goes to the first line of that name), so its edits
- * find their cards by name where the lines changed. `restored` counts the live
+ * longer names its card goes to the one line of that card it can mean, and is
+ * reported as a conflict when no line or several fit), so its edits find their
+ * cards by name where the lines changed. `restored` counts the live
  * changes. Refused while a save is out.
  */
 export function resumeSession<TData, TCardEntry>(

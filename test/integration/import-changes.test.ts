@@ -97,7 +97,9 @@ describe('import-changes command (Integration)', () => {
       expect(result.stdout).toContain('applied 1 change')
       // Skipped conflicts are a data-loss signal, so they go to stderr and
       // keep stdout the applied-counts report.
-      expect(result.stderr).toContain('Skipped (card not found): Remove Not In Deck')
+      expect(result.stderr).toContain(
+        'Skipped (card not found, or its line is ambiguous): Remove Not In Deck',
+      )
 
       const deck = await fs.readFile(path.join(dir, 'decks', 'test-deck.md'), 'utf-8')
       expect(deck).toMatch(/Counterspell &\d+/)
@@ -125,7 +127,9 @@ describe('import-changes command (Integration)', () => {
 
       expect(result.exitCode).toBe(0)
       expect(result.stdout).toBe('')
-      expect(result.stderr).toContain('Test Deck: 1 change skipped (card not found: 1)')
+      expect(result.stderr).toContain(
+        'Test Deck: 1 change skipped (card not found, or its line is ambiguous: 1)',
+      )
 
       // The changes themselves still applied.
       const deck = await fs.readFile(path.join(dir, 'decks', 'test-deck.md'), 'utf-8')
@@ -1288,6 +1292,56 @@ describe('applyChangeBundle save replay', () => {
     expect(deck).toMatch(/1 Sol Ring \(2XM:5\) &3\n/)
     expect(deck.match(/Sol Ring \(LEA:1\)/g)).toHaveLength(1)
     expect(deck).toMatch(/1 Sol Ring \(LEA:1\) &\d+\n/)
+  }, 60_000)
+
+  test('a removal whose id is gone takes the line holding its printing, in whichever section', async () => {
+    const deckPath = await writeDeckFile(ws.dir, 'test-deck', {
+      name: 'Test Deck',
+      sections: [
+        {
+          name: 'Main',
+          cards: [
+            { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+          ],
+        },
+        {
+          name: 'Sideboard',
+          cards: [
+            { quantity: 1, name: 'Lightning Bolt', set: 'm10', collectorNumber: '146', cardId: 2 },
+          ],
+        },
+      ],
+    })
+
+    const result = await applyChangeBundle(
+      bundleOf(
+        [
+          {
+            ...DECK_REF,
+            changes: [
+              {
+                id: 'r1',
+                timestamp: 1,
+                action: 'remove',
+                cardName: 'Lightning Bolt',
+                set: 'm10',
+                collectorNumber: '146',
+                cardId: 9,
+              },
+            ],
+          },
+        ],
+        [],
+      ),
+    )
+
+    expect(result.failedCount).toBe(0)
+    expect(result.lists.map((l) => [l.applied, l.conflicts.length])).toEqual([[1, 0]])
+    const deck = await fs.readFile(deckPath, 'utf-8')
+    expect(deck).toContain('1 Lightning Bolt (LEA:161) &1\n')
+    expect(deck).not.toContain('M10:146')
+    const changelog = await fs.readFile(deckPath.replace(/\.md$/, '.changes.md'), 'utf-8')
+    expect(changelog).toMatch(/Removed "Lightning Bolt" \(M10:146\).*&2/)
   }, 60_000)
 
   // Pins the bundle path end to end: the re-target's placeholder ids are

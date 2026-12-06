@@ -1,22 +1,15 @@
 /**
  * The flat lists' half of the editor model's list-type ops (collections and
- * wanted lists alike), and the printing reader every list type shares. Pure:
- * no reactive imports.
+ * wanted lists alike). Pure: no reactive imports.
  */
 
-import type { PrintingTuple } from '../changes/change-event'
+import { printingTupleOf } from '../changes/change-event'
 import { findEntryByIdOrName } from '../changes/entry-targeting'
+import { retargetLines } from './import-changes'
 import type { ListModelOps } from './editor-config'
 import type { FlatEntry } from './flat-entry'
 import { sameFlatLines } from './same-lines'
 import { countsBySection } from './section-helpers'
-
-/** The printing fields of a line, as a set-printing compares them; undefined for no line. */
-export function printingTupleOf(line: PrintingTuple | undefined): PrintingTuple | undefined {
-  if (line === undefined) return undefined
-  const { set, collectorNumber, finish, condition, language } = line
-  return { set, collectorNumber, finish, condition, language }
-}
 
 /**
  * What the model reads off a flat list beyond the reducer and the id map the
@@ -26,6 +19,7 @@ export function printingTupleOf(line: PrintingTuple | undefined): PrintingTuple 
 export function flatModelOps<E extends FlatEntry>(): ListModelOps<E[]> {
   return {
     cardNames: (entries) => entries.map((entry) => entry.name),
+    retargetLines,
     namesWithId: (entries, cardId) =>
       entries.filter((entry) => entry.cardId === cardId).map((entry) => entry.name),
     sameLines: sameFlatLines,

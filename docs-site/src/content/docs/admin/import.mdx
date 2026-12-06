@@ -62,11 +62,11 @@ Nothing is written until you press **Apply N changes to K lists**.
 
 Applying replays every list's changes and every move in one timestamp-ordered stream:
 
-- Each list's changes are re-targeted to its current card IDs: by ID when the card still exists, otherwise by card name.
+- Each list's changes are re-targeted to its current card IDs: an exported card ID is kept while its line is still that card (and, for a removal or a move out, still holds the printing the change records); otherwise the change goes by card name to the one line it can mean: for a removal, the line holding the recorded printing; for a move out, that line or the card's line with no printing; for a pinning move, the card's line with no printing; for any other change, the card's only line. When no line or several lines fit, the change is skipped.
 - Each move is applied on its destination list. That save also takes the copy out of the source list and writes both changelogs.
 - The list files and their changelogs are written.
 
-The result is reported per list: the applied count (moves included), every skipped change with its reason (card not found, not applicable to this list, or the card has no printing for that finish), and any list that failed. A failure stops that list's remaining batches but not the other lists. This is the same engine as the [`import-changes`](/commands/import-changes/) command and the MCP `import_change_bundle` tool.
+The result is reported per list: the applied count (moves included), every skipped change with its reason (card not found or its line ambiguous, not applicable to this list, or the card has no printing for that finish), and any list that failed. A failure stops that list's remaining batches but not the other lists. This is the same engine as the [`import-changes`](/commands/import-changes/) command and the MCP `import_change_bundle` tool.
 
 ## Loading changes into an editor
 
@@ -74,6 +74,6 @@ The deck, collection, and wanted-list editors each have an **Import…** button 
 
 The dialog loads the bundle entry for the list being edited plus every move leaving or arriving at it (matched by slug or display name). Other entries are ignored. A bundle that names no list of this kind and no move touching it is rejected.
 
-- Each change is re-targeted to the current list's card IDs. Added cards get fresh IDs; other changes match by ID when it still exists, otherwise by card name.
-- Changes that cannot be applied are skipped and listed after the import with a reason: the card is not in the list, the action does not apply to this kind of list, or it would set a foil/etched finish on a card with no printing.
+- Each change is re-targeted to the current list's card IDs. Added cards get fresh IDs; for other changes, an exported card ID is kept while its line is still that card (and, for a removal or a move out, still holds the printing the change records); otherwise the change goes by card name to the one line it can mean: for a removal, the line holding the recorded printing; for a move out, that line or the card's line with no printing; for a pinning move, the card's line with no printing; for any other change, the card's only line. When no line or several lines fit, the change is skipped.
+- Changes that cannot be applied are skipped and listed after the import with a reason: the card is not in the list (or which of its lines was meant can't be told), the action does not apply to this kind of list, or it would set a foil/etched finish on a card with no printing.
 - The loaded changes appear in the editor for review. **Save Changes** writes them as a normal edit, recorded in the changelog.

@@ -10,7 +10,6 @@ import {
   resolveList,
 } from '../../list/resolve-list'
 import { isPathWithinDir } from '../../util/path-validation'
-import { cardNamesById, deckCardNamesById } from '../../card/card-id'
 import {
   type ChangeBundle,
   type ChangeBundleListRef,
@@ -20,9 +19,12 @@ import { planImportBatches, type ImportBatch } from './import-batches'
 import {
   createRetargetState,
   importIntoList,
+  retargetLines,
   type ImportConflict,
+  type RetargetLine,
   type RetargetState,
 } from '../../editor/import-changes'
+import { deckRetargetLines } from '../../editor/deck-config'
 import {
   COLLECTION_ID_OPS,
   DECK_ID_OPS,
@@ -233,10 +235,10 @@ async function saveChanges(
   return { applied, droppedNotes }
 }
 
-/** A list as the import engine reads it: its data, its names by id, its hash. */
+/** A list as the import engine reads it: its data, its lines that carry an id, its hash. */
 type LoadedForImport<TData> = {
   data: TData
-  namesById: ReadonlyMap<number, string>
+  lines: readonly RetargetLine[]
   contentHash: string | undefined
   /** The list's front-matter default labels, which the save route replays an arriving move against. */
   listLabels?: CardLabel[]
@@ -277,7 +279,7 @@ const DECK_TARGET: ImportTarget<DeckData> = {
   load: (slug) =>
     loadForImport<DeckLoadResult, DeckData>(handleDeckLoad, 'deck', slug, (body) => ({
       data: body.deck,
-      namesById: deckCardNamesById(body.deck),
+      lines: deckRetargetLines(body.deck),
       contentHash: body.contentHash,
       listLabels: body.labels,
     })),
@@ -296,7 +298,7 @@ const COLLECTION_TARGET: ImportTarget<CollectionCardEntry[]> = {
         const entries = toCollectionCardEntries(body.entries)
         return {
           data: entries,
-          namesById: cardNamesById(entries),
+          lines: retargetLines(entries),
           contentHash: body.contentHash,
           listLabels: body.labels,
         }
@@ -314,7 +316,7 @@ const WANTED_TARGET: ImportTarget<WantedListCardEntry[]> = {
       slug,
       (body) => {
         const entries = toWantedCardEntries(body.entries)
-        return { data: entries, namesById: cardNamesById(entries), contentHash: body.contentHash }
+        return { data: entries, lines: retargetLines(entries), contentHash: body.contentHash }
       },
     ),
   ...WANTED_ID_OPS,
@@ -328,7 +330,7 @@ async function applyToList<TData>(
 ): Promise<ApplyOutcome> {
   const loaded = await target.load(slug)
   if (!loaded.ok) return { retargeted: [], conflicts: [], droppedNotes: [], error: loaded.error }
-  const { data, namesById, contentHash, listLabels } = loaded.data
+  const { data, lines, contentHash, listLabels } = loaded.data
 
   // The save route replays the changes against the file itself and refuses the
   // whole batch when any change does not apply, so the inapplicable ones are
@@ -337,7 +339,7 @@ async function applyToList<TData>(
   const { applied: applicable, conflicts: allConflicts } = importIntoList({
     data,
     changes,
-    currentNames: namesById,
+    lines,
     ops: target,
     state,
     listLabels,
