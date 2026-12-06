@@ -45,9 +45,10 @@ export const CardArtModal: Component<CardArtModalProps> = (props) => {
   })
 
   // The prompt is captured, so `onSaved` reaches the editor that opened the
-  // dialog. No check is needed before closing after the write: the dialog
-  // cannot be dismissed while it is out, so no other custom-art dialog can
-  // have been opened in its place.
+  // dialog. The user cannot dismiss the dialog while the write is out, but
+  // its editor can (the page is left), and another custom-art dialog may be
+  // open by the time the write answers: `onClose` closes this dialog's own
+  // request only, so closing after the write leaves that one alone.
   const write = action(function* (prompt: CardArtPrompt, art: CardArtRef | null) {
     notice.begin()
     try {

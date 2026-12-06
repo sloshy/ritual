@@ -280,7 +280,8 @@ describe('moveFlatCopiesToList', () => {
         collectorNumber: '146',
         finish: 'foil',
         condition: 'NM',
-        language: 'en',
+        // The entry holds `en` resolved; the move records it as written: none.
+        language: undefined,
         tags: ['Burn'],
         labels: ['proxy'],
         cardId: 2,
@@ -293,7 +294,7 @@ describe('moveFlatCopiesToList', () => {
         collectorNumber: '161',
         finish: 'nonfoil',
         condition: 'NM',
-        language: 'en',
+        language: undefined,
         cardId: 1,
         to: BINDER,
       },

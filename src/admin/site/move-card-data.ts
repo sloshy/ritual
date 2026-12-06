@@ -1,6 +1,7 @@
 /**
  * The data the Move Cards page renders, as plain values: a flat list's load
- * body converted to the site entry types, the viewed list's own display data,
+ * body converted to the site entry types (which the admin flat editors hold
+ * their loads as too), the viewed list's own display data,
  * and printings looked up by card name for the cards it does not cover
  * (moved-in cards and search hits). Plain module, no Solid.
  */
@@ -98,29 +99,4 @@ function withCategoriesOf<T extends object>(
   wire: WithCardCategories<object> | undefined,
 ): T & WithCardCategories<object> {
   return wire?.categories === undefined ? entry : { ...entry, categories: wire.categories }
-}
-
-/**
- * A flat load body's entries as the admin flat editors hold them: as sent,
- * without the change engine's mapping. Bug-list candidate 77: the wire entry
- * lacks the site entry's `price` and `fileOrder` (and its resolved finish,
- * condition and language), so the two types do not overlap and only the two
- * typed wrappers below may call this.
- */
-function entriesAsSent<E>(entries: readonly object[]): E[] {
-  return entries as E[]
-}
-
-/** A collection load body's entries as sent ({@link entriesAsSent}), not through {@link collectionEntriesOf}. */
-export function collectionEntriesAsSent(
-  entries: readonly WithCardCategories<CollectionEntry>[],
-): CollectionCardEntry[] {
-  return entriesAsSent(entries)
-}
-
-/** A wanted list load body's entries as sent ({@link entriesAsSent}), not through {@link wantedEntriesOf}. */
-export function wantedEntriesAsSent(
-  entries: readonly WithCardCategories<ParsedWantedEntry>[],
-): WantedListCardEntry[] {
-  return entriesAsSent(entries)
 }

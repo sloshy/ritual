@@ -5,7 +5,7 @@ import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-l
 import { WANTED_EDITOR_KIND } from '../../../editor/wanted-config'
 import { WantedEditorBody } from '../../../site/editor/WantedEditorBody'
 import { adminSearch } from '../editor-backend'
-import { wantedEntriesAsSent } from '../move-card-data'
+import { wantedEntriesOf } from '../move-card-data'
 import * as api from '../api'
 import type { EditorSlugProps } from './ListEditor'
 import { openCardArt } from '../card-art'
@@ -42,7 +42,7 @@ type AdminWantedLoad = FlatLoad<WantedListCardEntry> &
 
 const loadWanted: ListLoader<AdminWantedLoad> = async (slug, signal) => {
   const r = await api.editorList('wanted', slug, signal)
-  const entries = wantedEntriesAsSent(r.entries)
+  const entries = wantedEntriesOf(r.entries)
   return {
     ...adminLoadShared(slug, r),
     data: entries,
@@ -86,7 +86,7 @@ export function WantedListEditor(props: EditorSlugProps): JSX.Element {
       description={source()?.description}
       cardsCardKingdom={source()?.cardsCardKingdom}
       onEditImage={dialogs.openImage}
-      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'wanted', target)}
+      onSetCustomArt={(target) => openCardArt(ctrl.editor, 'wanted', target)}
       overlays={
         <EditorMetadataDialogs
           listType="wanted"

@@ -9,6 +9,7 @@ import {
   createRemoveChange,
   createSetLabelChange,
   createSetNoteChange,
+  type AddRemoveOptions,
   type ListRef,
 } from '../../src/changes/change-event'
 import { toWireChange } from '../../src/changes/wire-changes'
@@ -60,6 +61,23 @@ function writeWishlist(): Promise<string> {
 function changelogOf(filePath: string): string {
   return filePath.replace(/\.md$/, '.changes.md')
 }
+
+/** A changelog's prose bullets, without the fenced event blocks. */
+function changelogProse(changelog: string): string[] {
+  let fenced = false
+  const prose: string[] = []
+  for (const line of changelog.split('\n')) {
+    if (line.startsWith('```')) fenced = !fenced
+    else if (!fenced && line.startsWith('- ')) prose.push(line)
+  }
+  return prose
+}
+
+/** A list file as one save left it, and its changelog's prose bullets. */
+type SavedList = { list: string; prose: string[] }
+
+/** What one save of a collection with moves out left on disk: each list, and the collection's whole changelog. */
+type SavedFiles = { collection: SavedList; deck: SavedList; wanted: SavedList; changelog: string }
 
 describe('POST /api/:type/:slug/save', () => {
   test('a deck save of changes alone writes the replayed deck and reports the allocated id', async () => {
@@ -199,6 +217,111 @@ describe('POST /api/:type/:slug/save', () => {
     expect(logged.find((change) => change.action === 'add')).toMatchObject({
       cardName: 'Lightning Bolt',
       cardId: 2,
+    })
+  })
+
+  test('a bare collection line’s events with the finish and condition resolved write what bare events write', async () => {
+    // The admin flat editors hold a load through the change engine's mapping,
+    // so the events of a bare line carry `finish: 'nonfoil'`, `condition: 'NM'`.
+    // Every list file and every changelog's prose must be byte-for-byte what
+    // the same edit without those fields writes; only the event block names them.
+    const bolt = { set: 'lea', collectorNumber: '161' } as const
+    const solRing = { set: 'c21', collectorNumber: '263' } as const
+    const counterspell = { set: 'lea', collectorNumber: '55' } as const
+    const save = async (
+      resolved: Pick<AddRemoveOptions, 'finish' | 'condition'>,
+    ): Promise<SavedFiles> => {
+      // Each run in a workspace of its own: the same slugs and titles, so the
+      // two runs' files and prose can be compared byte for byte.
+      const run = await bindWorkspace({ config: false })
+      try {
+        const binderPath = await writeCollectionFile(run.dir, 'binder', {
+          title: 'Binder',
+          entries: [
+            { name: 'Lightning Bolt', ...bolt, cardId: 1 },
+            { name: 'Lightning Bolt', ...bolt, finish: 'foil', cardId: 2 },
+            { name: 'Sol Ring', ...solRing, condition: 'LP', cardId: 3 },
+            { name: 'Sol Ring', ...solRing, cardId: 4 },
+            { name: 'Counterspell', ...counterspell, cardId: 5 },
+          ],
+        })
+        // The deck already holds the bare printing the move brings: it merges.
+        const deckPath = await writeDeckFile(run.dir, 'burn', {
+          name: 'Burn',
+          cards: [{ name: 'Lightning Bolt', quantity: 1, ...bolt, cardId: 1 }],
+        })
+        const wantedPath = await writeWantedFile(run.dir, 'wants', {
+          title: 'Wants',
+          entries: [{ name: 'Shock', cardId: 1 }],
+        })
+        const resp = await saveList('collection', 'binder', binderPath, [
+          toWireChange(createAddChange('Lightning Bolt', { ...bolt, ...resolved, cardId: 6 })),
+          toWireChange(createRemoveChange('Sol Ring', { ...solRing, ...resolved, cardId: 4 })),
+          toWireChange(
+            createRemoveChange('Sol Ring', {
+              ...solRing,
+              finish: resolved.finish,
+              condition: 'LP',
+              cardId: 3,
+            }),
+          ),
+          toWireChange(
+            createMoveFromChange('Lightning Bolt', {
+              ...bolt,
+              ...resolved,
+              cardId: 1,
+              to: { type: 'deck', name: 'Burn' },
+            }),
+          ),
+          toWireChange(
+            createMoveFromChange('Counterspell', {
+              ...counterspell,
+              ...resolved,
+              cardId: 5,
+              to: { type: 'wanted', name: 'Wants' },
+            }),
+          ),
+        ])
+        expect(resp.status).toBe(200)
+        const savedList = async (filePath: string): Promise<SavedList> => ({
+          list: await fs.readFile(filePath, 'utf-8'),
+          prose: changelogProse(await fs.readFile(changelogOf(filePath), 'utf-8')),
+        })
+        return {
+          collection: await savedList(binderPath),
+          deck: await savedList(deckPath),
+          wanted: await savedList(wantedPath),
+          changelog: await fs.readFile(changelogOf(binderPath), 'utf-8'),
+        }
+      } finally {
+        await run.dispose()
+      }
+    }
+
+    const bare = await save({})
+    const resolved = await save({ finish: 'nonfoil', condition: 'NM' })
+
+    expect(resolved.collection).toEqual(bare.collection)
+    expect(resolved.deck).toEqual(bare.deck)
+    expect(resolved.wanted).toEqual(bare.wanted)
+    expect(resolved.collection.list).toContain('- Lightning Bolt (LEA:161) &6\n')
+    expect(resolved.collection.prose).toEqual([
+      '- Added "Lightning Bolt" (LEA:161) &6',
+      '- Removed "Sol Ring" (C21:263) &4',
+      '- Removed "Sol Ring" (C21:263) [LP] &3',
+      `- Moved "Lightning Bolt" (LEA:161) &1 to Deck 'Burn'`,
+      `- Moved "Counterspell" (LEA:55) &5 to Wanted list 'Wants'`,
+    ])
+    // The move merged onto the deck's line of the same printing.
+    expect(resolved.deck.list.match(/Lightning Bolt/g)).toHaveLength(1)
+    expect(resolved.deck.list).toContain('2 Lightning Bolt (LEA:161)')
+    expect(resolved.wanted.list).toContain('Counterspell (LEA:55)')
+    // The event block is where the two differ: it records what the save sent.
+    const logged = parseChangelog(resolved.changelog).pages.flatMap((page) => page.changes)
+    expect(logged.find((change) => change.action === 'add')).toMatchObject({
+      cardId: 6,
+      finish: 'nonfoil',
+      condition: 'NM',
     })
   })
 

@@ -6,7 +6,7 @@ import { useFlatListEditController, type FlatLoad } from '../../../editor/flat-l
 import { COLLECTION_EDITOR_KIND } from '../../../editor/collection-config'
 import { CollectionEditorBody } from '../../../site/editor/CollectionEditorBody'
 import { adminSearch } from '../editor-backend'
-import { collectionEntriesAsSent } from '../move-card-data'
+import { collectionEntriesOf } from '../move-card-data'
 import * as api from '../api'
 import type { EditorSlugProps } from './ListEditor'
 import { openCardArt } from '../card-art'
@@ -28,7 +28,7 @@ type AdminCollectionLoad = FlatLoad<CollectionCardEntry> &
 
 const loadCollection: ListLoader<AdminCollectionLoad> = async (slug, signal) => {
   const r = await api.editorList('collection', slug, signal)
-  const entries = collectionEntriesAsSent(r.entries)
+  const entries = collectionEntriesOf(r.entries)
   return {
     ...adminLoadShared(slug, r),
     data: entries,
@@ -72,7 +72,7 @@ export function CollectionEditor(props: EditorSlugProps): JSX.Element {
       description={source()?.description}
       onEditLabels={dialogs.openLabels}
       onEditImage={dialogs.openImage}
-      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'collection', target)}
+      onSetCustomArt={(target) => openCardArt(ctrl.editor, 'collection', target)}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
         <EditorMetadataDialogs

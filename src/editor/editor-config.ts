@@ -39,6 +39,7 @@ import type { CardArtRefs } from './card-art-view'
 import type { SwapSourceProvider } from './swap-printings'
 import type { ManagerRow } from './manager-row'
 import type { ListSource } from './list-source'
+import type { PromptHost } from '../ui/prompt-host'
 
 export type ListItem = { slug: string; name: string }
 
@@ -356,6 +357,11 @@ export type UseEditorResult<TData, TCardEntry> = {
    * handlers and promise continuations.
    */
   rereadFromDisk: () => void
+  /**
+   * The app's prompt host for this editor: what is opened through it is
+   * dismissed when the editor is disposed.
+   */
+  prompts: PromptHost
   /** A save's request for the list on screen is out (the model's flag). For rendering. */
   saving: Accessor<boolean>
   /**

@@ -19,11 +19,17 @@ export type FailFirstOptions = {
   abort?: boolean
   /** How many requests fail before the rest fall back. Defaults to 1. */
   times?: number
+  /**
+   * How many matching requests fall back before the failures start. Defaults
+   * to 0. The admin shell's session probe is the first read of the deck
+   * index, so the selector's own read is failed with `skip: 1`.
+   */
+  skip?: number
 }
 
 /**
- * Fail the first matching request to `url` and hand every later one to the
- * next handler. Call it after the mock for that URL: Playwright runs the
+ * Fail the first matching request to `url` (after `skip` let through) and hand
+ * every later one to the next handler. Call it after the mock for that URL: Playwright runs the
  * handler registered last first, so this sees the request before the mock
  * does. `reads()` counts every matching request, so a test can assert that
  * exactly one retry was made.
@@ -39,6 +45,7 @@ export async function failFirst(
     body = { success: false },
     abort = false,
     times = 1,
+    skip = 0,
   } = options
   let count = 0
   await page.route(url, async (route) => {
@@ -47,7 +54,7 @@ export async function failFirst(
       return
     }
     count += 1
-    if (count > times) await route.fallback()
+    if (count <= skip || count > skip + times) await route.fallback()
     else if (abort) await route.abort()
     else await fulfillJsonRoute(route, body, status)
   })

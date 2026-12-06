@@ -1,9 +1,8 @@
 import type { JSX } from '@solidjs/web'
-import { createMemo, useContext } from 'solid-js'
+import { createMemo } from 'solid-js'
 import type { CollectionCardEntry } from '../../list/site-data'
 import { CollectionPage } from '../CollectionPage'
 import { promptCardLabels } from '../../list-view/label-prompt'
-import { PromptHostContext } from '../../ui/prompt-host'
 import { setLabelsForCards } from '../../editor/collection-labels'
 import { contextInfoFromSelected } from '../../list-view/selected-to-context'
 import { withEntryArt } from '../../editor/card-art-view'
@@ -31,8 +30,6 @@ type CollectionEditorBodyProps = FlatEditorBodyCommonProps<CollectionCardEntry> 
  * share — so deck and wanted editors never see the "Set Label…" affordances.
  */
 export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Element {
-  const prompts = useContext(PromptHostContext)
-
   // The controller's bundle with the collection's label and swap actions.
   const bulkEdit = createMemo((): FlatBulkEdit => {
     const ctrl = props.ctrl
@@ -66,7 +63,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
         const transact = props.ctrl.editor.boundTransact()
         if (transact === null) return
         promptCardLabels(
-          prompts,
+          props.ctrl.editor.prompts,
           'collection',
           labels,
           (state) =>

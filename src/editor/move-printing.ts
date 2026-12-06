@@ -4,6 +4,7 @@
  */
 
 import type { PrintingTuple } from '../changes/change-event'
+import { storedLanguage } from '../card/card-language'
 import type { BulkMoveStep, MovePrinting } from '../list-view/printing-prompt'
 import type { TransactResult } from './editor-config'
 
@@ -16,7 +17,8 @@ export const OWN_PRINTING: MovePrinting = Object.freeze({ kind: 'own' })
  * for `own`, so a name-only line stays name-only and a snapshot taken before
  * the line changed never rides along; for `picked`, the pick with the line's
  * condition, and the pick's language when it has one (a printing that exists
- * only in that language), else the line's own.
+ * only in that language), else the line's own. English is recorded as no
+ * language, as the line is written: an entry resolves `en` on load.
  */
 export function movePrintingOf(line: PrintingTuple, printing: MovePrinting): PrintingTuple {
   if (printing.kind === 'own') {
@@ -25,11 +27,15 @@ export function movePrintingOf(line: PrintingTuple, printing: MovePrinting): Pri
       collectorNumber: line.collectorNumber,
       finish: line.finish,
       condition: line.condition,
-      language: line.language,
+      language: storedLanguage(line.language),
     }
   }
   const { tuple } = printing
-  return { ...tuple, condition: line.condition, language: tuple.language ?? line.language }
+  return {
+    ...tuple,
+    condition: line.condition,
+    language: storedLanguage(tuple.language ?? line.language),
+  }
 }
 
 /**

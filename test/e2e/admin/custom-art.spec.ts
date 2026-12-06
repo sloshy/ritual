@@ -1,5 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page, type Route } from '@playwright/test'
+import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
 import type { CardArtRef } from '../../../src/list/card-art'
 import type { SaveEffect } from '../../../src/changes/save-effects'
 import type { ScryfallCard } from '../../../src/scryfall/types'
@@ -7,7 +8,8 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { collectionLoadBody, expectLockedWhileSaving } from '../helpers/admin-dialogs'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
-import { holdRoute } from '../helpers/hold'
+import { holdRoute, type HeldRoute } from '../helpers/hold'
+import { afterFrames } from '../helpers/frames'
 import { captureDeckSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
 import { TINY_PNG, makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
@@ -84,6 +86,35 @@ async function openArtCollection(page: Page, setup: ArtCollectionSetup = {}): Pr
   await openListEditor(page, 'collection')
   await selectList(page, 'collection', 'art-binder')
   await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+}
+
+/** A collection load body in the route's shape: one bare line per card, at its `&N`. */
+function wireCollection(
+  slug: string,
+  contentHash: string,
+  lines: [ScryfallCard, number][],
+): CollectionFullLoadResult {
+  return {
+    success: true,
+    view: 'full',
+    slug,
+    contentHash,
+    entries: lines.map(([card, cardId]) => ({
+      name: card.name,
+      set: card.set,
+      collectorNumber: card.collector_number,
+      cardId,
+      effectiveLabels: [],
+    })),
+    sectionOrder: ['Main'],
+    cards: Object.fromEntries(
+      lines.map(([card]) => [`${card.set}:${card.collector_number}`, card]),
+    ),
+    printings: Object.fromEntries(lines.map(([card]) => [card.name, [card]])),
+    symbolMap: {},
+    totalCount: lines.length,
+    warnings: [],
+  }
 }
 
 /** Open the tile's ⋯ menu and pick "Set Custom Art…". */
@@ -318,6 +349,45 @@ test.describe('Collection Editor — custom art', () => {
       { cardId: 1, art: null },
     ])
     await expect(tileImage(page)).toHaveAttribute('src', TINY_PNG)
+  })
+})
+
+test.describe('Collection Editor — an art dialog left with its page', () => {
+  test('a write answering after its page was left does not close the dialog opened since', async ({
+    page,
+  }) => {
+    await openArtCollection(page, {
+      load: wireCollection('art-binder', 'hash-1', [
+        [RING, 1],
+        [BOLT, 2],
+      ]),
+    })
+    const requests = await recordArtRoute(page)
+    const held = await holdRoute(page, '**/api/art/collection/art-binder', { method: 'PUT' })
+
+    const first = await openArtModal(page)
+    await first.locator('label', { hasText: 'Image on the web' }).click()
+    await first.locator('#card-art-value').fill(ART_URL)
+    await first.getByRole('button', { name: 'Save', exact: true }).click()
+    await held.arrived
+
+    // Away and back while the write is out: the dialog goes with its page.
+    await page.goBack()
+    await expect(page.locator('.modal-panel', { hasText: 'Custom Art' })).toHaveCount(0)
+    await page.goForward()
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await expect(bolt).toHaveCount(1)
+    await bolt.locator('.edit-btn-context').click()
+    await page.locator('.card-context-menu button', { hasText: 'Set Custom Art…' }).click()
+    const second = page.locator('.modal-panel', { hasText: 'Custom Art' })
+    await expect(second).toContainText('Lightning Bolt')
+
+    held.release()
+    await expect.poll(() => requests).toEqual([{ cardId: 1, art: { url: ART_URL } }])
+    // Frames for the first write's continuation to run before the dialog is read.
+    await afterFrames(page, 2)
+    await expect(second).toBeVisible()
+    await expect(second).toContainText('Lightning Bolt')
   })
 })
 
@@ -771,29 +841,30 @@ test.describe('Collection Editor — the art a save writes', () => {
     return writes
   }
 
-  test('a list left while its save is out still gets the art of the cards the save added', async ({
-    page,
-  }) => {
-    const RESTAGED_URL = 'https://example.test/altered/restaged.png'
-    const COUNTERSPELL = withImage(
-      makeMockScryfallCard({
-        id: 'counterspell-7ed',
-        name: 'Counterspell',
-        set: '7ed',
-        collector_number: '67',
-      }),
-    )
+  const COUNTERSPELL = withImage(
+    makeMockScryfallCard({
+      id: 'counterspell-7ed',
+      name: 'Counterspell',
+      set: '7ed',
+      collector_number: '67',
+    }),
+  )
+
+  /** What {@link addWithArtAndSave} leaves out: the held save, and every art write recorded. */
+  type HeldArtSave = { held: HeldRoute; artWrites: ArtWrite[] }
+
+  /**
+   * `art-binder` beside `other-binder` (served `other`): a Lightning Bolt added
+   * with art and saved, the save held. Its answer gives the Bolt `&2`.
+   */
+  async function addWithArtAndSave(page: Page, other: unknown): Promise<HeldArtSave> {
     await openArtCollection(page, {
       collections: [
         { slug: 'art-binder', name: 'Art Binder' },
         { slug: 'other-binder', name: 'Other Binder' },
       ],
     })
-    await fulfillJson(
-      page,
-      '**/api/collection/other-binder',
-      collectionLoadBody('other-binder', 'hash-o', COUNTERSPELL),
-    )
+    await fulfillJson(page, '**/api/collection/other-binder', other)
     const artWrites = await recordEveryArtWrite(page)
     await mockAddCardSearch(page)
     await answerSave(page, [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }])
@@ -804,6 +875,30 @@ test.describe('Collection Editor — the art a save writes', () => {
     await commitAdd(page)
     await page.locator('.btn-save').click()
     await held.arrived
+    return { held, artWrites }
+  }
+
+  /** Select `other-binder` while the save is out, discarding what it still holds pending. */
+  async function leaveForOther(page: Page): Promise<void> {
+    await page.locator('#collection-select').selectOption('other-binder')
+    await page.locator('.confirm-dialog-actions .btn-danger').click()
+    await expect(page.locator('.card-item', { hasText: 'Counterspell' })).toBeVisible()
+  }
+
+  /** The art write the held save's flush makes: the added Bolt's, under `&2`. */
+  const BOLT_ART_WRITE: ArtWrite = {
+    path: '/api/art/collection/art-binder',
+    body: { cardId: 2, art: { url: ART_URL } },
+  }
+
+  test('a list left while its save is out still gets the art of the cards the save added', async ({
+    page,
+  }) => {
+    const RESTAGED_URL = 'https://example.test/altered/restaged.png'
+    const { held, artWrites } = await addWithArtAndSave(
+      page,
+      collectionLoadBody('other-binder', 'hash-o', COUNTERSPELL),
+    )
 
     // Staged again while the save is out: what the save writes for a list
     // that is left is what Save was clicked with.
@@ -811,19 +906,66 @@ test.describe('Collection Editor — the art a save writes', () => {
     await stageArtInDialog(page, bolt, RESTAGED_URL)
     await expect(bolt.locator('.card-binder img').first()).toHaveAttribute('src', RESTAGED_URL)
 
-    // Away while the save is out, discarding what it still holds pending.
-    await page.locator('#collection-select').selectOption('other-binder')
-    await page.locator('.confirm-dialog-actions .btn-danger').click()
-    await expect(page.locator('.card-item', { hasText: 'Counterspell' })).toBeVisible()
+    await leaveForOther(page)
 
     held.release()
     // The art of the card the save added, under the `&N` its effects reported.
-    const expected: ArtWrite[] = [
-      { path: '/api/art/collection/art-binder', body: { cardId: 2, art: { url: ART_URL } } },
-    ]
-    await expect.poll(() => artWrites).toEqual(expected)
+    await expect.poll(() => artWrites).toEqual([BOLT_ART_WRITE])
     await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
-    expect(artWrites).toEqual(expected)
+    expect(artWrites).toEqual([BOLT_ART_WRITE])
+  })
+
+  test('a list re-opened while its save is out shows the art that save wrote', async ({ page }) => {
+    const { held, artWrites } = await addWithArtAndSave(
+      page,
+      collectionLoadBody('other-binder', 'hash-o', COUNTERSPELL),
+    )
+    // Every later read of the list finds the line the save wrote, and no art
+    // for it yet: the save has reached the file, its answer has not reached
+    // the editor, so the art write that follows it has not been made.
+    await fulfillJson(
+      page,
+      '**/api/collection/art-binder',
+      wireCollection('art-binder', 'hash-2', [
+        [RING, 1],
+        [BOLT, 2],
+      ]),
+      { method: 'GET' },
+    )
+
+    // Away and back while the save is out: a new load of the same list.
+    await leaveForOther(page)
+    await page.locator('#collection-select').selectOption('art-binder')
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await expect(bolt).toHaveCount(1)
+    await expect(bolt.locator('.card-binder img').first()).not.toHaveAttribute('src', ART_URL)
+
+    held.release()
+    await expect.poll(() => artWrites).toEqual([BOLT_ART_WRITE])
+    await expect(bolt.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
+  })
+
+  test('the art a left list’s save wrote stays off the same id of the list on screen', async ({
+    page,
+  }) => {
+    // `other-binder` holds a Lightning Bolt at `&2` too: the art written to
+    // `art-binder`'s `&2` is not this card's.
+    const { held, artWrites } = await addWithArtAndSave(
+      page,
+      wireCollection('other-binder', 'hash-o', [
+        [COUNTERSPELL, 1],
+        [BOLT, 2],
+      ]),
+    )
+    await leaveForOther(page)
+    const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
+    await expect(bolt).toHaveCount(1)
+
+    held.release()
+    await expect.poll(() => artWrites).toEqual([BOLT_ART_WRITE])
+    // Frames for a wrong record to render before the tile is read.
+    await afterFrames(page, 2)
+    await expect(bolt.locator('.card-binder img').first()).not.toHaveAttribute('src', ART_URL)
   })
 
   test('art set while the save is writing other art is written by that save', async ({ page }) => {

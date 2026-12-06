@@ -91,12 +91,64 @@ export function artWritten(
   cardId: number,
   ref: CardArtRef | null,
 ): EditorArtState {
+  const saved = artSaved(art, cardId, ref)
+  return saved.staged.has(cardId) ? resetStagedArt(saved, cardId) : saved
+}
+
+/** The sidecar now holds `ref` for `cardId`: adopt it, leaving what is staged alone. */
+function artSaved(art: EditorArtState, cardId: number, ref: CardArtRef | null): EditorArtState {
   const unchanged = ref === null ? !art.saved.has(cardId) : art.saved.get(cardId) === ref
-  if (unchanged && !art.staged.has(cardId)) return art
+  if (unchanged) return art
   const saved = new Map(art.saved)
   if (ref === null) saved.delete(cardId)
   else saved.set(cardId, ref)
-  return { ...resetStagedArt(art, cardId), saved }
+  return { ...art, saved }
+}
+
+/** Art a save's flush wrote, with the card whose line it was written for. */
+export type FlushedArt = {
+  readonly cardId: number
+  readonly cardName: string
+  readonly art: CardArtRef | null
+}
+
+/** Where a flushed write's id stands in the load it is recorded into. */
+export type FlushedArtLine =
+  /** A line the file holds (`lineIsInFile`), naming `cardName`. */
+  | { readonly kind: 'file'; readonly cardName: string }
+  /** A line this session made under the id, which is not the file's. */
+  | { readonly kind: 'session' }
+  /** No line holds the id. */
+  | { readonly kind: 'none' }
+
+/**
+ * `art` of a load that did not see a save's flush (the list was left and
+ * opened again while the save was out) with what the flush wrote recorded.
+ * `lineOf` places each write's id in that load:
+ *
+ * - on the file's line of the write's card, the write is saved art; anything
+ *   staged under the id since is newer intent and stays;
+ * - on a line this session made, the server now holds art under a number this
+ *   card must not inherit: with nothing staged under the id, a clear is staged
+ *   ({@link stageArt}, as an add over saved art stages one); staged art stays;
+ * - anywhere else (another card's file line, no line) nothing is recorded: the
+ *   next load shows it.
+ */
+export function recordFlushedArt(
+  art: EditorArtState,
+  written: readonly FlushedArt[],
+  lineOf: (cardId: number) => FlushedArtLine,
+): EditorArtState {
+  let next = art
+  for (const write of written) {
+    const line = lineOf(write.cardId)
+    if (line.kind === 'file' && line.cardName === write.cardName) {
+      next = artSaved(next, write.cardId, write.art)
+    } else if (line.kind === 'session' && !next.staged.has(write.cardId)) {
+      next = stageArt(artSaved(next, write.cardId, write.art), write.cardId, null)
+    }
+  }
+  return next
 }
 
 /**

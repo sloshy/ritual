@@ -1,4 +1,5 @@
 import type { ListsResponse } from '../../../src/admin/api/lists'
+import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
 import { test, expect } from '../helpers/test'
 import { type Page, type Route } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
@@ -1050,5 +1051,180 @@ test.describe('Collection Editor — an emptied collection', () => {
     expect(saves()[0]!.changes).toMatchObject([
       { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
     ])
+  })
+})
+
+/** A tile by its `&N`. */
+const tileById = (page: Page, cardId: number) =>
+  page.locator(`.card-item[data-card-id="${cardId}"]`)
+
+/** The collection editor on `body`, served as `GET /api/collection/:slug` sends it. */
+async function openWireCollection(page: Page, body: CollectionFullLoadResult): Promise<void> {
+  await gotoAdminDashboard(page)
+  await fulfillJson(
+    page,
+    '**/api/collections',
+    { collections: [{ slug: body.slug, name: 'Twin Binder' }] },
+    { method: 'GET' },
+  )
+  await fulfillJson(page, `**/api/collection/${body.slug}`, body, { method: 'GET' })
+  await openListEditor(page, 'collection')
+  await selectList(page, 'collection', body.slug)
+  await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+}
+
+test.describe('Collection Editor — the load body as the route sends it', () => {
+  // The entries of `GET /api/collection/:slug` are the parsed lines: a line
+  // with no finish or condition token carries neither field, and no entry
+  // carries a file position or a price. Typed as the route's own result, so
+  // the mock cannot send a field that result does not declare.
+  const bolt = makeMockScryfallCard({
+    id: 'bolt-lea',
+    name: 'Lightning Bolt',
+    cmc: 1,
+    type_line: 'Instant',
+    prices: { usd: '2.00', usd_foil: '9.00' },
+    finishes: ['nonfoil', 'foil'],
+    set: 'lea',
+    set_name: 'Limited Edition Alpha',
+    collector_number: '161',
+  })
+  const body: CollectionFullLoadResult = {
+    success: true,
+    view: 'full',
+    slug: 'twin-binder',
+    contentHash: 'hash-1',
+    entries: [
+      {
+        name: 'Lightning Bolt',
+        set: 'lea',
+        collectorNumber: '161',
+        cardId: 1,
+        section: 'Main',
+        effectiveLabels: [],
+      },
+      {
+        name: 'Lightning Bolt',
+        set: 'lea',
+        collectorNumber: '161',
+        finish: 'foil',
+        cardId: 2,
+        section: 'Main',
+        effectiveLabels: [],
+      },
+    ],
+    sectionOrder: ['Main'],
+    cards: { 'lea:161': bolt, 'Lightning Bolt': bolt },
+    printings: { 'Lightning Bolt': [bolt] },
+    symbolMap: {},
+    totalCount: 2,
+    warnings: [],
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await openWireCollection(page, body)
+  })
+
+  test('two copies of one printing are two lines: each tile shows its own finish and price', async ({
+    page,
+  }) => {
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    // The line without a finish token is the nonfoil copy, priced as one.
+    await expect(tileById(page, 1)).toContainText('$2.00')
+    await expect(tileById(page, 1)).not.toContainText('Foil')
+    await expect(tileById(page, 2)).toContainText('Foil')
+    await expect(tileById(page, 2)).toContainText('$9.00')
+    await expect(page.locator('.page-stats')).toContainText('$11.00')
+  })
+
+  test('the decrement on a bare copy removes that copy, as the nonfoil NM line it reads as', async ({
+    page,
+  }) => {
+    const saves = await captureListSaves<ChangeInput>(page, 'collection', 'twin-binder')
+    await tileById(page, 1).hover()
+    await tileById(page, 1).locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    // The foil copy stays.
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(tileById(page, 2)).toContainText('Foil')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    // The event names the line's finish and condition resolved, as every
+    // other editor's does; the file line and changelog prose stay bare.
+    expect(saves()[0]!.changes).toMatchObject([
+      {
+        action: 'remove',
+        cardName: 'Lightning Bolt',
+        cardId: 1,
+        finish: 'nonfoil',
+        condition: 'NM',
+      },
+    ])
+  })
+
+  test('a copy added and removed again leaves nothing to save', async ({ page }) => {
+    await tileById(page, 1).hover()
+    await tileById(page, 1).locator('.edit-btn-increment').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await tileById(page, 3).hover()
+    await tileById(page, 3).locator('.edit-btn-decrement').click()
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+  })
+})
+
+test.describe('Collection Editor — a bare line of a foil-only printing', () => {
+  const foilOnly = makeMockScryfallCard({
+    id: 'foil-only',
+    name: 'Shimmering Bolt',
+    cmc: 1,
+    type_line: 'Instant',
+    prices: { usd: null, usd_foil: '7.00' },
+    finishes: ['foil'],
+    set: 'sld',
+    set_name: 'Secret Lair Drop',
+    collector_number: '900',
+  })
+  const body: CollectionFullLoadResult = {
+    success: true,
+    view: 'full',
+    slug: 'foil-binder',
+    contentHash: 'hash-1',
+    entries: [
+      {
+        name: 'Shimmering Bolt',
+        set: 'sld',
+        collectorNumber: '900',
+        cardId: 1,
+        section: 'Main',
+        effectiveLabels: [],
+      },
+    ],
+    sectionOrder: ['Main'],
+    cards: { 'sld:900': foilOnly, 'Shimmering Bolt': foilOnly },
+    printings: { 'Shimmering Bolt': [foilOnly] },
+    symbolMap: {},
+    totalCount: 1,
+    warnings: [],
+  }
+
+  test('shows the printing’s foil price and Foil, and its removal does not say foil', async ({
+    page,
+  }) => {
+    await openWireCollection(page, body)
+    const saves = await captureListSaves<ChangeInput>(page, 'collection', 'foil-binder')
+    await expect(tileById(page, 1)).toContainText('Foil')
+    await expect(tileById(page, 1)).toContainText('$7.00')
+    await expect(page.locator('.page-stats')).toContainText('$7.00')
+
+    await tileById(page, 1).hover()
+    await tileById(page, 1).locator('.edit-btn-decrement').click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => saves().length).toBe(1)
+    const [removal] = saves()[0]!.changes
+    expect(removal).toMatchObject({ action: 'remove', cardName: 'Shimmering Bolt', cardId: 1 })
+    expect(removal).not.toHaveProperty('finish', 'foil')
   })
 })

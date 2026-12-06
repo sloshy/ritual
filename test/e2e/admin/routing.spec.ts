@@ -1,12 +1,13 @@
 import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
-import { hash, selectList } from '../helpers/editor-nav'
+import { hash, openDeckWithCards, selectList } from '../helpers/editor-nav'
 import { failFirst } from '../helpers/fail-first'
 import { holdRoute } from '../helpers/hold'
 import { SYNTHETIC_COLLECTION_SLUG, SYNTHETIC_DECK_SLUG } from '../helpers/synthetic-workspace'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { mockCollectionsApi, mockDeckEditorLoad, mockDeckIndex } from '../helpers/mock-admin'
+import { openCardMenu } from '../helpers/list-ui'
 
 /** Assert on the address bar, retrying — URL writes are not tied to a DOM change. */
 const expectHash = (page: Page, expected: string) => expect.poll(() => hash(page)).toBe(expected)
@@ -228,6 +229,20 @@ test.describe('Admin URLs', () => {
     await expect(page.locator('.section-heading')).toContainText('Dashboard')
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     await expectHash(page, '#/')
+  })
+
+  test('a picker opened from the editor closes when the page is left', async ({ page }) => {
+    await gotoAdminDashboard(page)
+    await openDeckWithCards(page, 'emberwild-aggro')
+    const menu = await openCardMenu(page, page.locator('.card-item').first())
+    await menu.locator('.card-context-menu-item', { hasText: 'Move to section…' }).click()
+    await expect(page.locator('.move-picker-item').first()).toBeVisible()
+
+    await page.goBack()
+
+    await expect(page.locator('.section-heading')).toContainText('Dashboard')
+    await expectHash(page, '#/')
+    await expect(page.locator('.move-picker-item')).toHaveCount(0)
   })
 })
 

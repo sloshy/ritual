@@ -1,11 +1,27 @@
 import { describe, expect, test } from 'bun:test'
 import { createRoot } from 'solid-js'
-import { createPromptHost, promptKey, type PromptHost } from '../../../src/ui/prompt-host'
+import {
+  createPromptHost,
+  createPromptScope,
+  promptKey,
+  type PromptHost,
+} from '../../../src/ui/prompt-host'
+import {
+  PRINTING_PROMPT,
+  bulkMoveToList,
+  promptForPrinting,
+  type PickedPrinting,
+} from '../../../src/list-view/printing-prompt'
+import { printingOf } from '../../../src/list-view/printing-of'
+import type { ListRef } from '../../../src/changes/change-event'
+import { makeSelectedCard } from '../../test-utils'
+import { fakePromptHost, settlePrompts } from '../../helpers/fake-prompt-host'
 
 type Request = { name: string }
 const A = promptKey<Request>('a')
 const B = promptKey<Request>('b')
 const ELSEWHERE = promptKey<Request>('elsewhere')
+const BINDER: ListRef = { type: 'collection', name: 'Binder' }
 
 /** Run `body` against a real host offering A and B, inside an owner. */
 function withHost(body: (host: PromptHost) => void): void {
@@ -81,5 +97,158 @@ describe('createPromptHost', () => {
       // @ts-expect-error: an object literal is not a key.
       expect(host.pending({ id: 'a' })).toBeNull()
     })
+  })
+})
+
+describe('closeRequest', () => {
+  test('closes the request it is given and leaves one that replaced it', () => {
+    withHost((host) => {
+      const first = { name: 'first' }
+      const second = { name: 'second' }
+      host.open(A, first)
+      expect(host.closeRequest(A, first)).toBe(true)
+      expect(host.pending(A)).toBeNull()
+      host.open(A, first)
+      host.open(A, second)
+      expect(host.closeRequest(A, first)).toBe(false)
+      expect(host.pending(A)).toBe(second)
+    })
+  })
+})
+
+describe('createPromptScope', () => {
+  test('dismiss closes what the scope opened and runs each onDismiss once', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'a' }, () => dropped.push('a'))
+      expect(scope.prompts.tryOpen(B, { name: 'b' }, () => dropped.push('b'))).toBe(true)
+      scope.dismiss()
+      expect(host.pending(A)).toBeNull()
+      expect(host.pending(B)).toBeNull()
+      expect(dropped.sort()).toEqual(['a', 'b'])
+    })
+  })
+
+  test('a second dismiss asks the host about nothing', () => {
+    const host = fakePromptHost([A, B])
+    const scope = createPromptScope(host)
+    scope.prompts.open(A, { name: 'a' })
+    scope.dismiss()
+    const asked = host.calls.length
+    scope.dismiss()
+    expect(host.calls.slice(asked)).toEqual([])
+  })
+
+  test('a request answered, or replaced by another opener, before dismiss is left alone', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'answered' }, () => dropped.push('answered'))
+      scope.prompts.close(A)
+      scope.prompts.open(B, { name: 'replaced' }, () => dropped.push('replaced'))
+      const other = { name: 'other' }
+      host.open(B, other)
+      scope.dismiss()
+      expect(dropped).toEqual([])
+      expect(host.pending(B)).toBe(other)
+    })
+  })
+
+  test('a request the host refused is not the scope’s: dismiss does not ask about it', () => {
+    const host = fakePromptHost([A, B])
+    const held = { name: 'held' }
+    host.open(A, held)
+    const scope = createPromptScope(host)
+    const dropped: string[] = []
+    const took = scope.prompts.tryOpen(A, { name: 'refused' }, () => dropped.push('refused'))
+    expect(took).toBe(false)
+    scope.dismiss()
+    expect(dropped).toEqual([])
+    expect(host.calls.filter((call) => call.op === 'closeRequest')).toEqual([])
+    expect(host.pending(A)).toBe(held)
+  })
+
+  test('a request the scope replaces with its own next one is dropped, once', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'first' }, () => dropped.push('first'))
+      const second = { name: 'second' }
+      scope.prompts.open(A, second, () => dropped.push('second'))
+      expect(dropped).toEqual(['first'])
+      expect(host.pending(A)).toBe(second)
+      scope.dismiss()
+      expect(dropped).toEqual(['first', 'second'])
+    })
+  })
+
+  test('a request answered before the scope opens the next one is not dropped', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'first' }, () => dropped.push('first'))
+      scope.prompts.close(A)
+      scope.prompts.open(A, { name: 'second' })
+      expect(dropped).toEqual([])
+    })
+  })
+
+  test('a key the app does not offer throws, and the scope records nothing for it', () => {
+    const host = fakePromptHost([A])
+    const scope = createPromptScope(host)
+    expect(() => scope.prompts.open(ELSEWHERE, { name: 'x' })).toThrow()
+    scope.dismiss()
+    expect(host.calls.filter((call) => call.op === 'closeRequest')).toEqual([])
+  })
+
+  test('after dismiss nothing opens, and each refused request is dropped at once', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      scope.dismiss()
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'late' }, () => dropped.push('open'))
+      const took = scope.prompts.tryOpen(B, { name: 'late' }, () => dropped.push('tryOpen'))
+      expect(took).toBe(false)
+      expect(host.pending(A)).toBeNull()
+      expect(host.pending(B)).toBeNull()
+      expect(dropped).toEqual(['open', 'tryOpen'])
+    })
+  })
+
+  test('a bulk move whose scope is dismissed runs to its end, asking for nothing more', async () => {
+    const host = fakePromptHost([PRINTING_PROMPT])
+    const scope = createPromptScope(host)
+    const emitted: string[] = []
+    const cards = [
+      makeSelectedCard({ name: 'Counterspell', printings: [] }),
+      makeSelectedCard({ name: 'Brainstorm', printings: [] }),
+    ]
+    const moved = bulkMoveToList(scope.prompts, cards, BINDER, printingOf, (c) => {
+      emitted.push(c.name)
+      return 'moved'
+    })
+    await settlePrompts()
+    expect(host.pending(PRINTING_PROMPT)?.cardName).toBe('Counterspell')
+    scope.dismiss()
+    expect(await moved).toEqual([])
+    expect(emitted).toEqual([])
+    expect(host.pending(PRINTING_PROMPT)).toBeNull()
+    // The second card's prompt was refused by the dismissed scope: it never reached the host.
+    expect(host.calls.filter((call) => call.op === 'open')).toHaveLength(1)
+  })
+
+  test('a printing prompt dropped with its opener resolves with no printing', async () => {
+    let answer: Promise<PickedPrinting | null> | undefined
+    createRoot((dispose) => {
+      const host = createPromptHost([PRINTING_PROMPT])
+      const scope = createPromptScope(host)
+      answer = promptForPrinting(scope.prompts, 'Sol Ring', [])
+      expect(host.pending(PRINTING_PROMPT)?.cardName).toBe('Sol Ring')
+      scope.dismiss()
+      expect(host.pending(PRINTING_PROMPT)).toBeNull()
+      dispose()
+    })
+    expect(await answer).toBeNull()
   })
 })

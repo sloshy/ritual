@@ -19,7 +19,6 @@ import { lineIsInFile, type LoadMarker } from '../../editor/editor-model'
 import { artDisplay } from '../../editor/editor-art'
 import type { ArtFlushSink, UseEditorResult } from '../../editor/editor-config'
 import type { PendingArt } from '../../editor/pending-art'
-import type { PromptHost } from '../../ui/prompt-host'
 import { nestSync, syncMessage, type SyncText } from '../../sync/message'
 import { CARD_ART_PROMPT } from './card-art-prompt'
 import * as api from './api'
@@ -102,7 +101,6 @@ type ArtAnswer =
  * still names the card, and otherwise left for the next load to show.
  */
 export function openCardArt<TData, TCardEntry>(
-  prompts: PromptHost,
   editor: UseEditorResult<TData, TCardEntry>,
   type: ListType,
   target: CardContextInfo,
@@ -120,7 +118,7 @@ export function openCardArt<TData, TCardEntry>(
     current: artDisplay(state.art).get(cardId) ?? null,
   }))
   if (at === undefined) return
-  prompts.open(CARD_ART_PROMPT, {
+  editor.prompts.open(CARD_ART_PROMPT, {
     listType: type,
     slug: at.load.slug,
     cardId,

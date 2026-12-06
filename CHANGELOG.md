@@ -607,6 +607,19 @@ release changes a file format or a generated file, it ships the change as a
   cards stayed under one section heading.
 - Ctrl+K no longer opens Quick Switch behind an open dialog, where it could not be typed in or
   closed with Escape.
+- Admin collection and wanted list editors: a collection line with no finish token shows its
+  price, counts in the total and shows its Foil state as the copy it is, instead of showing no
+  price; a copy added and removed again leaves nothing to save; and a wanted line's card details
+  say again when it wants any printing or any finish.
+- Admin collection editor: a line with no finish token on a printing that comes only in foil (or
+  only etched) is priced, quoted and marked as that finish, instead of showing no price.
+- Admin: Swap Printings opens at the click while the list selector is retrying a failed load,
+  instead of opening by itself when the retry answers.
+- A move, label, language, printing or custom-art dialog opened from an editor closes when its
+  page is left (Back, Forward), instead of staying open over the next page with buttons that did
+  nothing.
+- Admin editors: custom art written by a save that finished after its list was left and opened
+  again from the list selector shows on the card without another reload.
 
 ## [1.0.0] - 2026-11-25
 

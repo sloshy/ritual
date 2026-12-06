@@ -32,7 +32,7 @@ import { ListPageShell, type ListPageChangelog, type ListPageExport } from './Li
 import type { FlatListPageProps } from './list-page-props'
 import { useListPage, type ListPageList } from './useListPage'
 import { finishName, rarityName } from '../list-view/printing-display'
-import { conditionLabel } from '../card/finish-condition'
+import { conditionLabel, finishOnPrinting } from '../card/finish-condition'
 import { CardSection } from './CardSection'
 import {
   collectionGroupByOptions,
@@ -209,7 +209,12 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
       const price =
         entryPricelessReason(entry) !== undefined
           ? 0
-          : sitePriceForFinish(pricing.reads, card, entry.finish, props.currency)
+          : sitePriceForFinish(
+              pricing.reads,
+              card,
+              finishOnPrinting(card, entry.finish),
+              props.currency,
+            )
       return { ...entry, price }
     })
   })
@@ -227,12 +232,17 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
   const { categoriesFor, categoriesField } = useListCategories(() => props.categories)
 
   // A line as the quote rule sees it: the same row asks for its quote and reads it.
-  const quoteRowOf = (entry: CollectionCardEntry): QuotableRow => ({
-    card: entryCard(entry),
-    finish: entry.finish,
-    language: entryLanguage(entry),
-    priceless: pricelessFacts(entry, entryLabels(entry)),
-  })
+  // Priced and quoted at the finish the line shows on its printing
+  // (`finishOnPrinting`): a bare line of a foil-only printing is that foil.
+  const quoteRowOf = (entry: CollectionCardEntry): QuotableRow => {
+    const card = entryCard(entry)
+    return {
+      card,
+      finish: finishOnPrinting(card, entry.finish),
+      language: entryLanguage(entry),
+      priceless: pricelessFacts(entry, entryLabels(entry)),
+    }
+  }
 
   const toCardData = ({ entry, index, count }: GroupedEntry): CollectionCardData => {
     const row = quoteRowOf(entry)
@@ -432,7 +442,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         onCardClick={() => props.onOpenModal(selectKey())}
         onTooltipEnter={(src, sideways) => page.tooltip.setTooltip({ src, sideways })}
         onTooltipLeave={() => page.tooltip.setTooltip(null)}
-        collectionFinish={entry().finish}
+        collectionFinish={finishOnPrinting(entryCard(entry()), entry().finish)}
         collectionCondition={entry().condition}
         collectionLanguage={entryLanguage(entry())}
         collectionSetCN={setCN()}

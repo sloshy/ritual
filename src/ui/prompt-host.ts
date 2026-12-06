@@ -8,7 +8,10 @@
  * providers and renders one dialog per key it offers, mounted while that key has
  * a request (`PromptOutlet`). Plain modules take the host as an argument;
  * components read it with `useContext(PromptHostContext)`, and a dialog mounted
- * away from the root reads its own request with {@link usePrompt}.
+ * away from the root reads its own request with {@link usePrompt}. An editor
+ * opens its root dialogs through `editor.prompts` instead: a scope
+ * ({@link createPromptScope}) dismissed with the editor, so a dialog does not
+ * outlive the page that opened it.
  *
  * Each key names one dialog and types its request. Requests are held as plain
  * values (they carry callbacks and Scryfall card objects, which must not be
@@ -63,16 +66,29 @@ export type PromptHost = {
   offers: (key: AnyPromptKey) => boolean
   /** The request awaiting the user, or null. Reactive. */
   pending: <T>(key: PromptKey<T>) => T | null
-  /** Open the dialog, replacing a request already open for the same key. */
-  open: <T>(key: PromptKey<T>, prompt: NoInfer<T>) => void
+  /**
+   * Open the dialog, replacing a request already open for the same key.
+   *
+   * `onDismiss` is for an opener that waits on the answer (a printing prompt's
+   * promise): it runs when a scope ({@link createPromptScope}) drops the
+   * request unanswered, at its dismissal or when the scope replaces it with
+   * its own next request. A dismissed scope opens nothing and runs it at once.
+   * The app's own host never runs it: a helper may be handed either.
+   */
+  open: <T>(key: PromptKey<T>, prompt: NoInfer<T>, onDismiss?: () => void) => void
   /**
    * Open the dialog only when no request is pending for `key`, counting one
    * opened earlier in the same frame (which `pending` does not show until the
    * flush). Returns whether this request was opened.
+   *
+   * `onDismiss` as for {@link PromptHost.open}. A refusal answers false
+   * alone, except a dismissed scope's, which runs `onDismiss` and answers false.
    */
-  tryOpen: <T>(key: PromptKey<T>, prompt: NoInfer<T>) => boolean
+  tryOpen: <T>(key: PromptKey<T>, prompt: NoInfer<T>, onDismiss?: () => void) => boolean
   /** Dismiss the dialog's request, if it has one. */
   close: (key: AnyPromptKey) => void
+  /** Dismiss `prompt` when it is still the request pending for `key`. Answers whether it was. */
+  closeRequest: (key: AnyPromptKey, prompt: unknown) => boolean
 }
 
 /**
@@ -111,6 +127,83 @@ export function createPromptHost(offered: readonly AnyPromptKey[]): PromptHost {
         next.delete(key)
         return next
       })
+    },
+    closeRequest: (key, prompt) => {
+      // Decided inside the updater, which sees a request opened or replaced
+      // earlier in this frame.
+      let held = false
+      setRequests((prev) => {
+        held = prev.get(key) === prompt
+        if (!held) return prev
+        const next = new Map(prev)
+        next.delete(key)
+        return next
+      })
+      return held
+    },
+  }
+}
+
+/** One opener's requests: a host to open them through, and their dismissal. */
+export type PromptScope = {
+  /** The app's host, remembering what was opened through it. */
+  prompts: PromptHost
+  /**
+   * Drop every request opened through {@link PromptScope.prompts} that is
+   * still pending, running each one's `onDismiss`, and refuse every later one
+   * the same way. For the opener's disposal.
+   */
+  dismiss: () => void
+}
+
+/** A request a scope opened, with what dropping it owes its caller. */
+type ScopedRequest = { readonly prompt: unknown; readonly onDismiss: (() => void) | undefined }
+
+/**
+ * The requests of one opener over `host`: a dialog rendered at the app root
+ * outlives the page that asked for it, so the opener (an editor) opens its
+ * requests through a scope and dismisses the scope when it is disposed. A
+ * request the user answered, or one another opener replaced, is no longer the
+ * scope's and is left alone.
+ */
+export function createPromptScope(host: PromptHost): PromptScope {
+  const opened = new Map<AnyPromptKey, ScopedRequest>()
+  let dismissed = false
+  return {
+    prompts: {
+      offers: host.offers,
+      pending: host.pending,
+      open: (key, prompt, onDismiss) => {
+        if (dismissed) {
+          onDismiss?.()
+          return
+        }
+        // The scope's own earlier request for the key, still pending, is
+        // replaced unanswered: dropped, as a dismissal drops it.
+        const replaced = opened.get(key)
+        const dropped = replaced !== undefined && host.closeRequest(key, replaced.prompt)
+        host.open(key, prompt)
+        opened.set(key, { prompt, onDismiss })
+        if (dropped) replaced.onDismiss?.()
+      },
+      tryOpen: (key, prompt, onDismiss) => {
+        if (dismissed) {
+          onDismiss?.()
+          return false
+        }
+        const took = host.tryOpen(key, prompt)
+        if (took) opened.set(key, { prompt, onDismiss })
+        return took
+      },
+      close: host.close,
+      closeRequest: host.closeRequest,
+    },
+    dismiss: () => {
+      dismissed = true
+      for (const [key, request] of opened) {
+        if (host.closeRequest(key, request.prompt)) request.onDismiss?.()
+      }
+      opened.clear()
     },
   }
 }

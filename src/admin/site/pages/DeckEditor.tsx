@@ -82,7 +82,7 @@ export function DeckEditor(props: EditorSlugProps): JSX.Element {
       cardsCardKingdom={source()?.cardsCardKingdom}
       onEditLabels={dialogs.openLabels}
       onEditImage={dialogs.openImage}
-      onSetCustomArt={(target) => openCardArt(page.prompts, ctrl.editor, 'deck', target)}
+      onSetCustomArt={(target) => openCardArt(ctrl.editor, 'deck', target)}
       onSwapPrintings={() => ctrl.openSwapPrintings('all')}
       overlays={
         <EditorMetadataDialogs

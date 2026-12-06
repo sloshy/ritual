@@ -1,6 +1,6 @@
 /**
  * What the three admin list editors share: the page's backend half (its
- * defaults, lists, pricing, prompts, selection and transport), the state of
+ * defaults, lists, pricing, selection and transport), the state of
  * the Labels and Cover Image dialogs with the adoption of their answers, and
  * the editor's place among the list views the shell's bulk actions see.
  */
@@ -22,7 +22,6 @@ import type { NamedListRef } from '../../list-view/combined-list'
 import { usePricing } from '../../list-view/pricing'
 import type { ListType } from '../../list/list-type'
 import { listIdentityKey, type ListIdentityKey } from '../../list/list-identity'
-import { PromptHostContext, type PromptHost } from '../../ui/prompt-host'
 import * as api from './api'
 import { createArtFlush } from './card-art'
 import { createAdminCommit } from './editor-commit'
@@ -45,7 +44,6 @@ export type AdminHostConfig = Pick<EditorHostConfig<unknown>, 'currency'> & Admi
 /** What the three admin list editors share. */
 export type AdminEditorPage = {
   readonly defaults: UseEditorDefaultsResult
-  readonly prompts: PromptHost
   /** Sell mode is offered. For rendering. */
   readonly sellOffered: Accessor<boolean>
   readonly selection: PickedSelection
@@ -73,13 +71,11 @@ export function useAdminEditorPage(
   const defaults = useEditorDefaults(listType, 'admin')
   const lists = useAdminLists().lists
   const pricing = usePricing()
-  const prompts = useContext(PromptHostContext)
   // Converted once per lists() change, so the array keeps its identity (and
   // the filter menu's option memos stay warm) across re-renders.
   const shareLists = createMemo(() => listInfosToNamedRefs(lists()))
   return {
     defaults,
-    prompts,
     sellOffered: pricing.sell.offered,
     selection: {
       kind: 'pick',

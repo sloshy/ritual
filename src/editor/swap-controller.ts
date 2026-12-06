@@ -39,8 +39,6 @@ export type SwapController = {
    * transaction: all of them or, when one no longer applies, none.
    */
   applySwapMoves: (moves: SwapMove[]) => void
-  /** The list being edited, as the wizard and the planner name it. */
-  editedListRef: Accessor<NamedListRef>
   /** Real lists (decks and collections other than the edited one) a displaced copy may be sent to. */
   displacedTargets: Accessor<NamedListRef[]>
   /** The wizard's props for the shell to mount, or undefined when the editor has no source provider. Built once. */
@@ -59,6 +57,13 @@ export function createSwapController<TData, TCardEntry>(
   // The wizard's apply answers long after it opened: bound to the list it
   // opened on.
   let swapTransact: Transact<TData, TCardEntry> | null = null
+  // The edited list as the run names it, read by the click that opens the
+  // wizard: plain for the run, so nothing the wizard computes follows the
+  // selector's items (a re-ask of them would hold the wizard's own writes).
+  let editedAtOpen: NamedListRef | null = null
+  // What the wizard's `editedRef` answers while no run is open; it reads the
+  // prop only while a request is open.
+  const noEditedList: NamedListRef = { type: deps.listType, slug: '', name: '' }
 
   const editedListRef = (): NamedListRef => {
     const slug = editor.slug() ?? ''
@@ -97,11 +102,13 @@ export function createSwapController<TData, TCardEntry>(
     const transact = editor.boundTransact()
     if (transact === null) return
     swapTransact = transact
+    editedAtOpen = editedListRef()
     setSwapRequest(buildSwapRequest(targets, scope))
   }
 
   const closeSwapPrintings = (): void => {
     swapTransact = null
+    editedAtOpen = null
     setSwapRequest(null)
   }
 
@@ -126,7 +133,8 @@ export function createSwapController<TData, TCardEntry>(
     onApply: applySwapMoves,
     provider,
     get editedRef() {
-      return editedListRef()
+      // Never `editedListRef()`: that read ties the wizard to the selector's items.
+      return editedAtOpen ?? noEditedList
     },
     displacedTargets,
     get currency() {
@@ -139,7 +147,6 @@ export function createSwapController<TData, TCardEntry>(
     openSwapPrintings,
     closeSwapPrintings,
     applySwapMoves,
-    editedListRef,
     displacedTargets,
     swapWizard,
   }

@@ -27,6 +27,7 @@ import {
   isPending,
   onCleanup,
   onFlush,
+  useContext,
   type Accessor,
 } from 'solid-js'
 import type { CardCategory } from '../card/card-categories'
@@ -43,6 +44,7 @@ import type { CardPrintingOptions, ChangeEvent } from '../changes/change-event'
 import type { CardContextInfo } from '../list-view/card-context'
 import { statusMessage, statusText, type EditorStatusMessage } from './editor-status'
 import { useT } from '../ui/i18n'
+import { PromptHostContext, createPromptScope } from '../ui/prompt-host'
 import { useDialogState } from './useDialogState'
 import {
   addedCardNamesOf,
@@ -51,6 +53,7 @@ import {
   createEditorState,
   isDirty,
   isLineRefusal,
+  lineIsInFile,
   liveCategoriesOf,
   liveChangesOf,
   reloadDue,
@@ -76,7 +79,15 @@ import {
   type BeginSaveOutcome,
   type SaveTicket,
 } from './editor-save'
-import { NO_ART_FLUSH, artDisplay, unattemptedArt, type ArtFlush } from './editor-art'
+import {
+  NO_ART_FLUSH,
+  artDisplay,
+  recordFlushedArt,
+  unattemptedArt,
+  type ArtFlush,
+  type FlushedArt,
+  type FlushedArtLine,
+} from './editor-art'
 import type { PendingArt } from './pending-art'
 import {
   runTransaction,
@@ -335,9 +346,12 @@ export function useEditor<TData, TCardEntry = unknown>(
   let disposed = false
   // Aborted with the editor: a wait for a load must not outlive it.
   const disposal = new AbortController()
+  // The dialogs this editor opens at the app root go with it.
+  const promptScope = createPromptScope(useContext(PromptHostContext))
   onCleanup(() => {
     disposed = true
     disposal.abort()
+    promptScope.dismiss()
   })
 
   // Set while a transaction callback runs. The callback sees only its `tx`:
@@ -497,8 +511,9 @@ export function useEditor<TData, TCardEntry = unknown>(
     return (fn, options) => {
       if (read((state) => bindingIsCurrent(initialBinding, state)) !== true) {
         // A fresh message each time: the toast is keyed on the value, so a
-        // second refusal shows again.
-        raise(statusMessage('ui.editor.listChangedWhileOpen'))
+        // second refusal shows again. Nothing to say once the editor is gone:
+        // a run its disposal dismissed (a bulk move) still reaches here.
+        if (!disposed) raise(statusMessage('ui.editor.listChangedWhileOpen'))
         return NOT_RUN
       }
       return transact(fn, options)
@@ -1122,6 +1137,34 @@ export function useEditor<TData, TCardEntry = unknown>(
   }
 
   /**
+   * The art a stale save's flush wrote, recorded into a later load of the same
+   * list: that load may have read the list before the flush wrote it (the
+   * list was left and opened again while the save was out). Each write names
+   * the card the save was clicked with under the id it was staged under, and
+   * is placed by the session as it stands ({@link recordFlushedArt}): on the
+   * file's line of that card, on a line this session made, or on neither.
+   */
+  const recordStaleFlush = (latest: State, out: SaveOut, flush: ArtFlush): void => {
+    if (latest.load.slug !== out.ticket.slug || flush.landed.length === 0) return
+    const sentNames = ops.cardNamesById(out.ticket.replayed)
+    const written = flush.landed.flatMap((write): FlushedArt[] => {
+      const cardName = sentNames.get(write.stagedId)
+      return cardName === undefined ? [] : [{ cardId: write.cardId, cardName, art: write.art }]
+    })
+    if (written.length === 0) return
+    update((state) => {
+      const names = ops.cardNamesById(state.data)
+      const lineOf = (cardId: number): FlushedArtLine => {
+        const cardName = names.get(cardId)
+        if (cardName === undefined) return { kind: 'none' }
+        return lineIsInFile(state, ops, cardId) ? { kind: 'file', cardName } : { kind: 'session' }
+      }
+      const art = recordFlushedArt(state.art, written, lineOf)
+      return art === state.art ? state : { ...state, art }
+    })
+  }
+
+  /**
    * Settle a save's answer into the session as the last write left it, and
    * report it when the settled list is the one on screen.
    */
@@ -1130,6 +1173,9 @@ export function useEditor<TData, TCardEntry = unknown>(
     const settled =
       latest === null ? null : settleSave(latest, ops, out.ticket, result, flushed.flush)
     if (settled !== null && settled.state !== latest) setSession(() => settled.state)
+    if (latest !== null && settled?.outcome.kind === 'stale') {
+      recordStaleFlush(latest, out, flushed.flush)
+    }
     // A list switch or reload during the request: the answer belongs to a
     // list no longer on screen, which shows neither its success nor its failure.
     if (settled === null || settled.outcome.kind === 'stale' || !reportsFor(settled.state)) return
@@ -1213,6 +1259,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     isLoaded,
     writeBlock,
     rereadFromDisk,
+    prompts: promptScope.prompts,
     saving,
     error,
     saveStatus,

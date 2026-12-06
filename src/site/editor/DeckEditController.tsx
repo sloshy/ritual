@@ -14,7 +14,6 @@ import { promptListMove, promptSectionMove } from '../../list-view/move-prompt'
 import { promptCardLabels } from '../../list-view/label-prompt'
 import { promptCardLanguage } from '../../list-view/language-prompt'
 import { TAGS_PROMPT } from '../../editor/tags-prompt'
-import { PromptHostContext } from '../../ui/prompt-host'
 import { EditorSettingsContext } from '../../editor/editor-settings'
 import { openCategoriesPrompt } from '../../editor/card-categories-edit'
 import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions } from '../../editor/card-tags-edit'
@@ -123,7 +122,6 @@ type DeckEditControllerParams = EditorControllerParams<DeckLoad, DeckData, DeckC
 
 /** Create a {@link DeckEditController}. */
 export function useDeckEditController(params: DeckEditControllerParams): DeckEditController {
-  const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useDeckCardData(() => params.source()?.cards)
 
   const editor = useEditor<DeckData, Card>(
@@ -219,7 +217,7 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
     // replaced since it opened (the binding says so, and publishes nothing).
     if (transact(() => true).kind === 'not-run') return
     void printingForMove(
-      prompts,
+      editor.prompts,
       target.cardName,
       dest,
       livePrintingOf(target.cardName, target.cardIds[0], target),
@@ -301,7 +299,7 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       const transact = editor.boundTransact()
       if (transact === null) return
       const targets = cards.map((c) => ({ cardName: c.name, cardId: c.cardIds[0] }))
-      bulkAddTags(prompts, {
+      bulkAddTags(editor.prompts, {
         suggestions:
           editor.read((state) => tagSuggestions(state.data.sections.flatMap((s) => s.cards))) ?? [],
         apply: (added) => void transact((tx) => addTagsTo(tx, targets, added)),
@@ -318,7 +316,7 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       const transact = editor.boundTransact()
       if (transact === null) return Promise.resolve([])
       return bulkMoveToList(
-        prompts,
+        editor.prompts,
         cards,
         dest,
         (c) => livePrintingOf(c.name, c.cardIds[0], c),
@@ -377,7 +375,6 @@ type DeckEditorBodyProps = EditorBodyCommonProps & {
  * public: the edit banner + export panel + original/edited toggle).
  */
 export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
-  const prompts = useContext(PromptHostContext)
   const settings = useContext(EditorSettingsContext)
   return (
     <EditorShell
@@ -453,7 +450,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   // Deck-only choices: `proxy`, "Not a proxy" and "use list default".
                   const labels = props.ctrl.editor.read((state) => state.listLabels)
                   promptCardLabels(
-                    prompts,
+                    props.ctrl.editor.prompts,
                     'deck',
                     labels,
                     (state) =>
@@ -474,7 +471,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const transact = props.ctrl.editor.boundTransact()
                   props.ctrl.closeContextMenu()
                   if (transact === null) return
-                  prompts.open(TAGS_PROMPT, {
+                  props.ctrl.editor.prompts.open(TAGS_PROMPT, {
                     mode: 'edit',
                     current,
                     suggestions,
@@ -495,7 +492,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const target = menu()
                   props.ctrl.closeContextMenu()
                   openCategoriesPrompt(
-                    prompts,
+                    props.ctrl.editor.prompts,
                     props.ctrl.editor,
                     target.cardName,
                     settings.defaultCategories(),
@@ -511,7 +508,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   props.ctrl.closeContextMenu()
                   if (transact === null) return
                   promptCardLanguage(
-                    prompts,
+                    props.ctrl.editor.prompts,
                     current,
                     (language) =>
                       void transact((tx) =>
@@ -558,7 +555,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   props.ctrl.closeContextMenu()
                   if (transact === null) return
                   promptSectionMove(
-                    prompts,
+                    props.ctrl.editor.prompts,
                     at.order.filter((s) => s !== at.current),
                     (section) => void transact((tx) => moveCardsToSection(tx, [target], section)),
                     () => promptNewSection([target], transact),
@@ -573,8 +570,10 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   const moveToList = props.ctrl.handleMoveCardToList
                   props.ctrl.closeContextMenu()
                   if (transact === null) return
-                  promptListMove(prompts, props.ctrl.editor.moveTargets(), (dest) =>
-                    moveToList(target, dest, transact),
+                  promptListMove(
+                    props.ctrl.editor.prompts,
+                    props.ctrl.editor.moveTargets(),
+                    (dest) => moveToList(target, dest, transact),
                   )
                 }}
               />

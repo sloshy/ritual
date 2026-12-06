@@ -8,6 +8,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor, selectList } from '../helpers/editor-nav'
 import { makeBuylistQuotesResponse } from '../../fixtures/cards'
 import { fulfillJson } from '../helpers/fulfill'
+import { failFirst } from '../helpers/fail-first'
 import { holdRoute } from '../helpers/hold'
 import { mockConfigApi } from '../helpers/mock-admin'
 import {
@@ -107,6 +108,46 @@ test.describe('Swap Printings (admin deck editor)', () => {
     await expect
       .poll(async () => (await binderLines(page)).sort())
       .toEqual(['Dark Ritual|lea:98', 'Sol Ring|c21:263|proxy'].sort())
+  })
+
+  test('the wizard opens and runs while the list selector is being re-asked', async ({ page }) => {
+    // The shell's session probe is the first read of the deck index; the
+    // selector's own read is the second, and fails.
+    await failFirst(page, /\/api\/decks$/, { skip: 1 })
+    // A deep link loads the deck itself, whatever the selector's list did.
+    await gotoAdminDashboard(page, `#/edit/deck/${SYNTHETIC_SWAP_DECK_SLUG}`)
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+    const failure = page.locator('.deck-selector-container .load-failed')
+    await expect(failure).toBeVisible()
+
+    const held = await holdRoute(page, /\/api\/decks$/, { method: 'GET' })
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await held.arrived
+
+    // The retry is out: the wizard still opens at the click, and its apply lands.
+    await page.locator('.editor-action-bar .btn-swap-printings').click()
+    const wizard = wizardOf(page)
+    await expect(wizard).toBeVisible()
+    await cardRow(wizard, 'Counterspell').locator('input').uncheck()
+    await goNext(wizard, 'Sources')
+    await goNext(wizard, 'Mode')
+    await goNext(wizard, 'Pick')
+    // The binder's copy, whichever printing it holds: the test above may have
+    // swapped the two files already (this file's tests run in parallel), and
+    // this test saves nothing.
+    await takeOneButton(
+      candidateRows(wizard).filter({ hasText: 'Test Swap Binder' }).first(),
+    ).click()
+    await goNext(wizard, 'Summary')
+    await expect(wizard).toContainText('Taken from Test Swap Binder')
+    await footerButton(wizard, 'Apply').click()
+    await expect(wizard).toBeHidden()
+    await expect(page.locator('.changes-badge')).toHaveText('2')
+    expect(held.requests()).toBe(1)
+
+    held.release()
+    await expect(failure).toHaveCount(0)
+    await expect(page.locator('.changes-badge')).toHaveText('2')
   })
 })
 

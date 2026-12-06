@@ -7,6 +7,7 @@ import {
   artStateFromLoad,
   artWritten,
   planArtFlush,
+  recordFlushedArt,
   resetStagedArt,
   settleArtAfterSave,
   stageArt,
@@ -15,6 +16,7 @@ import {
   stagedArtOnLines,
   unattemptedArt,
   type EditorArtState,
+  type FlushedArtLine,
 } from '../../../src/editor/editor-art'
 import { artUndoActions, type PendingArt } from '../../../src/editor/pending-art'
 import type { CardArtRef } from '../../../src/list/card-art'
@@ -91,6 +93,86 @@ describe('artWritten', () => {
 
   test('a written clear removes the saved art', () => {
     expect(artWritten(artOf([[3, RING]]), 3, null).saved.has(3)).toBe(false)
+  })
+})
+
+describe('recordFlushedArt', () => {
+  const OTHER: CardArtRef = { url: 'https://example.test/other.png' }
+  const boltWrite = { cardId: 2, cardName: 'Lightning Bolt', art: BOLT } as const
+  /** Each id's line in the load, as `useEditor` classifies it; any other id has none. */
+  const linesOf =
+    (lines: [number, FlushedArtLine][]) =>
+    (cardId: number): FlushedArtLine =>
+      new Map(lines).get(cardId) ?? { kind: 'none' }
+  const fileBolt = linesOf([[2, { kind: 'file', cardName: 'Lightning Bolt' }]])
+
+  test('a write on the file’s line of its card is saved art, and shows', () => {
+    const art = recordFlushedArt(artOf([], [], [1, 2]), [boltWrite], fileBolt)
+
+    expect(art.saved.get(2)).toEqual(BOLT)
+    expect(stagedArtOf(art, 2)).toBeUndefined()
+    expect(artDisplay(art).get(2)).toEqual(BOLT)
+  })
+
+  test('art staged since under that id is newer intent: it stays staged, and shows', () => {
+    const art = recordFlushedArt(artOf([], [[2, OTHER]], [1, 2]), [boltWrite], fileBolt)
+
+    expect(art.saved.get(2)).toEqual(BOLT)
+    expect(stagedArtOf(art, 2)).toEqual(OTHER)
+    expect(artDisplay(art).get(2)).toEqual(OTHER)
+  })
+
+  test('a written clear removes the saved art of the file’s line', () => {
+    const art = recordFlushedArt(
+      artOf([[2, RING]]),
+      [{ cardId: 2, cardName: 'Lightning Bolt', art: null }],
+      fileBolt,
+    )
+
+    expect(art.saved.has(2)).toBe(false)
+    expect(artDisplay(art).has(2)).toBe(false)
+  })
+
+  test('a line this session made under the id gets a staged clear, so it does not wear that art', () => {
+    const art = recordFlushedArt(
+      artOf([], [], [1]),
+      [boltWrite],
+      linesOf([[2, { kind: 'session' }]]),
+    )
+
+    expect(stagedArtOf(art, 2)).toBeNull()
+    expect(artDisplay(art).has(2)).toBe(false)
+  })
+
+  test('a line this session made under the id keeps the art staged for it', () => {
+    const before = artOf([], [[2, OTHER]], [1])
+    const art = recordFlushedArt(before, [boltWrite], linesOf([[2, { kind: 'session' }]]))
+
+    expect(art).toBe(before)
+  })
+
+  test('a write whose id names another card on the file’s line, or no line, is left for the next load', () => {
+    const before = artOf([], [], [1, 2])
+    const counterspell = linesOf([[2, { kind: 'file', cardName: 'Counterspell' }]])
+
+    expect(recordFlushedArt(before, [boltWrite], counterspell)).toBe(before)
+    expect(recordFlushedArt(before, [boltWrite], linesOf([]))).toBe(before)
+  })
+
+  test('records each write of one flush on its own, leaving art staged under another id alone', () => {
+    const art = recordFlushedArt(
+      artOf([], [[1, OTHER]], [1, 2, 3]),
+      [boltWrite, { cardId: 3, cardName: 'Lightning Bolt', art: RING }],
+      linesOf([
+        [1, { kind: 'file', cardName: 'Sol Ring' }],
+        [2, { kind: 'file', cardName: 'Lightning Bolt' }],
+        [3, { kind: 'file', cardName: 'Counterspell' }],
+      ]),
+    )
+
+    expect(art.saved.get(2)).toEqual(BOLT)
+    expect(art.saved.has(3)).toBe(false)
+    expect(stagedArtOf(art, 1)).toEqual(OTHER)
   })
 })
 

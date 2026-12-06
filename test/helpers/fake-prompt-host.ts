@@ -1,17 +1,21 @@
 /**
  * A plain {@link PromptHost} for unit tests: the requests in a map, answered at
- * once (no flush), and every `open` / `tryOpen` / `close` recorded in order.
- * It records the calls a prompt opener makes, which the real host does not.
+ * once (no flush), and every `open` / `tryOpen` / `close` / `closeRequest`
+ * recorded in order. It records the calls a prompt opener makes, which the
+ * real host does not.
  */
 
 import type { AnyPromptKey, PromptHost, PromptKey } from '../../src/ui/prompt-host'
 
 /** One call the code under test made on the host, by key id. */
-export type PromptCall = { op: Extract<keyof PromptHost, 'open' | 'tryOpen' | 'close'>; id: string }
+export type PromptCall = {
+  op: Extract<keyof PromptHost, 'open' | 'tryOpen' | 'close' | 'closeRequest'>
+  id: string
+}
 
 /** The host plus what was done to it. */
 export type FakePromptHost = PromptHost & {
-  /** Every `open`, `tryOpen` and `close`, in call order. */
+  /** Every `open`, `tryOpen`, `close` and `closeRequest`, in call order. */
   calls: PromptCall[]
 }
 
@@ -42,6 +46,12 @@ export function fakePromptHost(offered: readonly AnyPromptKey[]): FakePromptHost
     close: (key) => {
       calls.push({ op: 'close', id: key.id })
       requests.delete(key)
+    },
+    closeRequest: (key, prompt) => {
+      calls.push({ op: 'closeRequest', id: key.id })
+      if (requests.get(key) !== prompt) return false
+      requests.delete(key)
+      return true
     },
   }
 }

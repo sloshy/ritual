@@ -3,7 +3,6 @@ import { type Accessor, Show, createMemo, createSignal, useContext } from 'solid
 import type { CardTag } from '../card/card-tags'
 import { addTagsTo, bulkAddTags, setTagsOn, tagSuggestions, type TagTarget } from './card-tags-edit'
 import { TAGS_PROMPT } from './tags-prompt'
-import { PromptHostContext } from '../ui/prompt-host'
 import { EditorSettingsContext } from './editor-settings'
 import { openCategoriesPrompt } from './card-categories-edit'
 import type { ListRef, PrintingTuple } from '../changes/change-event'
@@ -114,7 +113,6 @@ export function copyTargets(target: CardContextInfo): TagTarget[] {
 export function useFlatListEditController<E extends FlatEntry>(
   params: FlatListControllerParams<E>,
 ): FlatListController<E> {
-  const prompts = useContext(PromptHostContext)
   const [cardData, cardActions] = useEntryCardData(() => params.source()?.cards)
 
   const editor = useEditor<E[], E>(
@@ -215,7 +213,7 @@ export function useFlatListEditController<E extends FlatEntry>(
     // replaced since it opened (the binding says so, and publishes nothing).
     if (transact(() => true).kind === 'not-run') return
     void printingForMove(
-      prompts,
+      editor.prompts,
       target.cardName,
       dest,
       livePrintingOf({ name: target.cardName, cardIds: target.cardIds }, target),
@@ -281,7 +279,7 @@ export function useFlatListEditController<E extends FlatEntry>(
       const targets = cards.flatMap((c) =>
         copyTargets({ cardName: c.name, card: null, cardIds: c.cardIds, quantity: 1 }),
       )
-      bulkAddTags(prompts, {
+      bulkAddTags(editor.prompts, {
         suggestions: editor.read((state) => tagSuggestions(state.data)) ?? [],
         apply: (added) => void transact((tx) => addTagsTo(tx, targets, added)),
         onApplied,
@@ -292,7 +290,7 @@ export function useFlatListEditController<E extends FlatEntry>(
       const transact = editor.boundTransact()
       if (transact === null) return Promise.resolve([])
       return bulkMoveToList(
-        prompts,
+        editor.prompts,
         cards,
         dest,
         (c) => livePrintingOf(c, c),
@@ -339,7 +337,6 @@ type SectionMoveAt = { current: string | undefined; order: readonly string[] }
 export function FlatListContextMenu<E extends FlatEntry>(
   props: FlatListContextMenuProps<E>,
 ): JSX.Element {
-  const prompts = useContext(PromptHostContext)
   const settings = useContext(EditorSettingsContext)
   return (
     <Show when={props.ctrl.contextMenu()}>
@@ -430,7 +427,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               const transact = props.ctrl.editor.boundTransact()
               props.ctrl.closeContextMenu()
               if (transact === null) return
-              prompts.open(TAGS_PROMPT, {
+              props.ctrl.editor.prompts.open(TAGS_PROMPT, {
                 mode: 'edit',
                 current,
                 suggestions,
@@ -444,7 +441,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               const target = menu()
               props.ctrl.closeContextMenu()
               openCategoriesPrompt(
-                prompts,
+                props.ctrl.editor.prompts,
                 props.ctrl.editor,
                 target.cardName,
                 settings.defaultCategories(),
@@ -465,7 +462,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.ctrl.closeContextMenu()
               if (transact === null) return
               promptCardLanguage(
-                prompts,
+                props.ctrl.editor.prompts,
                 current,
                 (language) =>
                   void transact((tx) => setLanguageOn(tx, copyTargets(target), language)),
@@ -489,7 +486,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.ctrl.closeContextMenu()
               if (transact === null) return
               promptSectionMove(
-                prompts,
+                props.ctrl.editor.prompts,
                 at.order.filter((s) => s !== at.current),
                 (section) => void transact((tx) => moveCardsToSection(tx, [target], section)),
                 () => promptNewSection([target], transact),
@@ -504,7 +501,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               const moveToList = props.ctrl.handleMoveCardToList
               props.ctrl.closeContextMenu()
               if (transact === null) return
-              promptListMove(prompts, props.ctrl.editor.moveTargets(), (dest) =>
+              promptListMove(props.ctrl.editor.prompts, props.ctrl.editor.moveTargets(), (dest) =>
                 moveToList(target, dest, transact),
               )
             }}

@@ -150,6 +150,26 @@ export function displayFinish(
 }
 
 /**
+ * The finish a line shows on its printing, for display only. An editor holds a
+ * bare line as nonfoil (the file says nothing), which on a foil-only or
+ * etched-only printing is that printing's own finish ({@link
+ * defaultPrintingFinish}), priced and badged as one. A stated foil or etched
+ * is kept as stated, as {@link displayFinish} keeps it, even on a printing
+ * that does not come in it. Never written back to an entry or into an event:
+ * what the line records is its own `finish`. With no printing to ask,
+ * `finish` itself.
+ */
+export function finishOnPrinting(
+  printing: ScryfallCard | null | undefined,
+  finish: Finish,
+): Finish {
+  if (!printing || finish !== 'nonfoil') return finish
+  return printingFinishes(printing).includes('nonfoil')
+    ? 'nonfoil'
+    : defaultPrintingFinish(printing)
+}
+
+/**
  * Whether a finish is a claim about a *specific printing*. `nonfoil` is the
  * absence of such a claim — clearing a line back to plain — so it is the one
  * finish a name-only line can carry meaningfully.

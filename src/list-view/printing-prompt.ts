@@ -38,18 +38,23 @@ export function promptForPrinting(
   printings: ScryfallCard[],
 ): Promise<PickedPrinting | null> {
   return new Promise((resolve) => {
-    prompts.open(PRINTING_PROMPT, {
-      cardName,
-      printings,
-      onSelect: (printing, finish) => {
-        prompts.close(PRINTING_PROMPT)
-        resolve({ printing, finish })
+    prompts.open(
+      PRINTING_PROMPT,
+      {
+        cardName,
+        printings,
+        onSelect: (printing, finish) => {
+          prompts.close(PRINTING_PROMPT)
+          resolve({ printing, finish })
+        },
+        onSkip: () => {
+          prompts.close(PRINTING_PROMPT)
+          resolve(null)
+        },
       },
-      onSkip: () => {
-        prompts.close(PRINTING_PROMPT)
-        resolve(null)
-      },
-    })
+      // Dropped with its opener: the card is skipped.
+      () => resolve(null),
+    )
   })
 }
 

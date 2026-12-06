@@ -4,6 +4,7 @@ import {
   declaredFinishes,
   defaultPrintingFinish,
   displayFinish,
+  finishOnPrinting,
   isCondition,
   isFinish,
   printingFinishes,
@@ -94,6 +95,32 @@ describe('displayFinish', () => {
     // null and undefined are the same case: lookups return one or the other.
     expect(displayFinish(null, undefined)).toBe('nonfoil')
     expect(displayFinish(undefined, undefined)).toBe('nonfoil')
+  })
+})
+
+describe('finishOnPrinting', () => {
+  test('a finish the printing comes in is kept', () => {
+    const both = makeScryfallCard({ finishes: ['nonfoil', 'foil'] })
+    expect(finishOnPrinting(both, 'nonfoil')).toBe('nonfoil')
+    expect(finishOnPrinting(both, 'foil')).toBe('foil')
+  })
+
+  test("nonfoil on a printing that does not come in it reads as the printing's own finish", () => {
+    // A bare line resolved to nonfoil on a foil-only printing is that foil.
+    expect(finishOnPrinting(makeScryfallCard({ finishes: ['foil'] }), 'nonfoil')).toBe('foil')
+    expect(finishOnPrinting(makeScryfallCard({ finishes: ['etched'] }), 'nonfoil')).toBe('etched')
+  })
+
+  test('a stated foil or etched is kept on a printing that does not come in it', () => {
+    expect(finishOnPrinting(makeScryfallCard({ finishes: ['nonfoil'] }), 'foil')).toBe('foil')
+    expect(finishOnPrinting(makeScryfallCard({ finishes: ['nonfoil', 'foil'] }), 'etched')).toBe(
+      'etched',
+    )
+  })
+
+  test('with no printing to ask, the finish is kept', () => {
+    expect(finishOnPrinting(null, 'foil')).toBe('foil')
+    expect(finishOnPrinting(undefined, 'nonfoil')).toBe('nonfoil')
   })
 })
 
