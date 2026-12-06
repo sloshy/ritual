@@ -30,6 +30,23 @@ import { usePricing } from '../list-view/pricing'
  */
 type SourcePart = { kind: 'list'; list: NamedListRef } | { kind: 'separator'; text: string }
 
+/** One piece's row. */
+type SourcePartViewProps = { readonly part: SourcePart }
+
+/** A source list's link, or the separator text between two of them. */
+const SourcePartView: Component<SourcePartViewProps> = (props) => (
+  <Show
+    when={props.part.kind === 'list' ? props.part.list : undefined}
+    fallback={props.part.kind === 'separator' ? props.part.text : ''}
+  >
+    {(list) => (
+      <a class="combined-source-name" href={listHref(list().type, list().slug)}>
+        {list().name}
+      </a>
+    )}
+  </Show>
+)
+
 interface CombinedListPageProps {
   /** True when viewing every list ("All" was chosen in the modal or navbar). */
   all: boolean
@@ -167,19 +184,8 @@ export const CombinedListPage: Component<CombinedListPageProps> = (props) => {
                   fallback={
                     <p class="combined-sources">
                       {t('site.combined.combining')}{' '}
-                      <For each={sourceParts()}>
-                        {(part) =>
-                          part.kind === 'separator' ? (
-                            part.text
-                          ) : (
-                            <a
-                              class="combined-source-name"
-                              href={listHref(part.list.type, part.list.slug)}
-                            >
-                              {part.list.name}
-                            </a>
-                          )
-                        }
+                      <For each={sourceParts()} keyed={false}>
+                        {(part) => <SourcePartView part={part()} />}
                       </For>
                     </p>
                   }

@@ -591,6 +591,9 @@ export function useQuickSwitchShortcut(toggle: () => void): void {
       if (e.key !== 'k' && e.key !== 'K') return
       if (!e.ctrlKey) return
       e.preventDefault()
+      // A native dialog is modal: Quick Switch would open beneath its top
+      // layer, inert, where it can take neither focus nor Escape.
+      if (document.querySelector('dialog[open]') !== null) return
       toggle()
     }
     document.addEventListener('keydown', handler)

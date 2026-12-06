@@ -602,6 +602,11 @@ release changes a file format or a generated file, it ships the change as a
 - Admin: **Remove all selected** and **Move all to list** now say how many selected copies were
   left because they are not saved in their list yet (a move still queued on the Move Cards page,
   or a line with no id).
+- Collection and wanted-list editors: when a list's second section is removed while it is open,
+  its cards are shown ungrouped and the Group menu says so. The menu used to read Type while the
+  cards stayed under one section heading.
+- Ctrl+K no longer opens Quick Switch behind an open dialog, where it could not be typed in or
+  closed with Escape.
 
 ## [1.0.0] - 2026-11-25
 

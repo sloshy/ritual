@@ -222,13 +222,21 @@ function offersGroupBy<G extends GroupBy>(groupBys: readonly G[], groupBy: Group
   return values.includes(groupBy)
 }
 
-/** `groupBy` when the page offers it now, else `fallback`. */
+/**
+ * `groupBy` when the page offers it now, else `fallback` (the page's default).
+ * A default the page no longer offers either (a flat list that opened with two
+ * sections and has since lost one) gives way to no grouping, and then to the
+ * first grouping offered: the answer is always one the dropdown can show.
+ */
 export function availableGroupBy<G extends GroupBy>(
   groupBy: GroupBy,
   available: GroupAvailability<G>,
   fallback: G,
 ): G {
-  return offersGroupBy(available.groupBys, groupBy) ? groupBy : fallback
+  const offered = available.groupBys
+  if (offersGroupBy(offered, groupBy)) return groupBy
+  if (offersGroupBy(offered, fallback)) return fallback
+  return offered.find((value) => value === 'none') ?? offered[0] ?? fallback
 }
 
 /**

@@ -31,12 +31,14 @@ import {
   makeDeckSummary,
   makeSiteIndex,
   mockPublicSiteCollectionWithTags,
+  mockPublicSiteCombinedLists,
   mockPublicSiteDeckForFilters,
   mockPublicSiteDeckWithDoubleFacedCard,
   mockPublicSiteForTrade,
 } from '../helpers/mock-public-site'
 import { enterEditMode, openEditTags } from '../helpers/list-ui'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
+import { expectSameNode, markNode } from '../helpers/node-identity'
 
 /**
  * Switching the UI language at runtime.
@@ -386,6 +388,36 @@ test.describe('public site language switch', () => {
     await pickLanguage(page, PSEUDO_LOCALE)
     await expectPseudo(error, true)
     await expect(error).not.toContainText('not valid JSON')
+    await expectNotReloaded(page)
+  })
+
+  test('the combined view’s source line survives a language switch', async ({ page }) => {
+    await mockPublicSiteCombinedLists(page)
+    await fulfillJson(
+      page,
+      '**/index.json',
+      makeSiteIndex({
+        decks: [makeDeckSummary({ slug: 'cv-deck', name: 'CV Deck', cardCount: 3 })],
+        collections: [makeCollectionSummary({ slug: 'cv-box', name: 'CV Box', cardCount: 1 })],
+        availableLocales: [localeTag('en'), PSEUDO_LOCALE],
+      }),
+    )
+    await page.goto('#/combined?lists=deck:cv-deck,collection:cv-box')
+    const sources = page.locator('.combined-sources')
+    const firstLink = page.locator('.combined-source-name').first()
+    await expect(page.locator('.combined-source-name')).toHaveText(['CV Deck', 'CV Box'], {
+      timeout: 15_000,
+    })
+    await markNode(firstLink)
+    await markPage(page)
+
+    await pickLanguage(page, PSEUDO_LOCALE)
+
+    await expectPseudo(sources, true)
+    // The line's pieces are the same lists in the same order: the switch
+    // relabels the sentence around them and keeps their links.
+    await expect(page.locator('.combined-source-name')).toHaveText(['CV Deck', 'CV Box'])
+    await expectSameNode(firstLink)
     await expectNotReloaded(page)
   })
 

@@ -1224,6 +1224,15 @@ describe('availableGroupBy', () => {
     expect(availableGroupBy('printing', { groupBys: OFFERED }, 'type')).toBe('type')
     expect(availableGroupBy('on-buylist', { groupBys: OFFERED }, 'type')).toBe('type')
   })
+
+  test('a fallback the page no longer offers either gives way to no grouping', () => {
+    const offered: readonly GroupBy[] = ['type', 'cmc', 'none']
+    expect(availableGroupBy('section', { groupBys: offered }, 'section')).toBe('none')
+  })
+
+  test('with neither the fallback nor no grouping offered, the first grouping is in force', () => {
+    expect(availableGroupBy('section', { groupBys: OFFERED }, 'section')).toBe('type')
+  })
 })
 
 describe('availableSortLayers', () => {

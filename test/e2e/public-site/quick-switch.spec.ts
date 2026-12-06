@@ -60,6 +60,25 @@ test.describe('Quick Switch', () => {
     await expect(page.locator('.quick-switch-dialog')).toBeVisible()
   })
 
+  test('Ctrl+K does nothing while a dialog is open', async ({ page }) => {
+    await page.goto('#/deck/azorius-control')
+    await page.getByRole('button', { name: /Combine with list/ }).click()
+    const modal = page.locator('.combine-modal')
+    await expect(modal).toBeVisible()
+
+    // Under the modal's top layer Quick Switch would be inert: no focus, no Escape.
+    await page.keyboard.press('Control+k')
+    await expect(page.locator('.quick-switch-dialog')).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await expect(page.locator('.quick-switch-dialog')).toHaveCount(0)
+
+    await page.keyboard.press('Control+k')
+    await expect(page.locator('.quick-switch-dialog')).toBeVisible()
+    await expect(page.locator('.quick-switch-input')).toBeFocused()
+  })
+
   test('opening is never held by the list details download', async ({ page }) => {
     const held = await holdRoute(page, /\/(decks|collections|wanted)\/[^/]+\.json$/)
     await page.locator('.quick-switch-trigger').click()
