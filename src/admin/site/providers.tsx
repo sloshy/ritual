@@ -65,7 +65,8 @@ export function AdminProviders(props: ParentProps): JSX.Element {
   // The shared list pages read the public site's session; the admin never fills it.
   const siteSession = createSiteSession({ lists: () => [] })
   const tradeBoard = createTradeBoard(prompts)
-  const pricing = createPricing({
+  // The admin follows no shared links: nothing applies a link's session to the store.
+  const { pricing } = createPricing({
     config: admin.priceConfig,
     sellOffered: session.sellOffered,
     // The admin always has its own API behind it.

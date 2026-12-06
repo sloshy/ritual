@@ -50,8 +50,8 @@ export const GROUP_BY_LABELS = {
 } as const satisfies Record<GroupBy, GroupByMessageKey>
 
 /**
- * Every grouping, derived from the label table rather than restated — the URL
- * sync's `group=` whitelist. `satisfies Record<GroupBy, …>` above makes the key
+ * Every grouping, derived from the label table rather than restated — the link
+ * parser's `group=` whitelist. `satisfies Record<GroupBy, …>` above makes the key
  * set exactly `GroupBy`, so a new grouping can never be legal in a dropdown yet
  * silently dropped from a shared link (the sort side does the same with
  * `SORT_BYS`).
@@ -92,9 +92,8 @@ const DECK_GROUP_BYS = [
 
 /**
  * The deck page's group-by options. Every builder here takes `sellMode` (and
- * `hasSections`) as a parameter rather than reading the live toolbar signal, so
- * the URL sync can ask for the *full* option set — what a shared link may
- * legally name — while the dropdown shows only what is currently offered.
+ * `hasSections`) as a parameter and stays plain: the list page asks with its
+ * live sell mode, once, for what it offers now.
  */
 export const deckGroupByOptions = (sellMode: boolean): readonly GroupByOption[] =>
   groupByOptionsFrom([...DECK_GROUP_BYS, ...CATEGORY_GROUP_BYS, ...sellIf(sellMode), 'none'])

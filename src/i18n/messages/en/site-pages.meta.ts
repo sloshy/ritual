@@ -643,6 +643,10 @@ export const sitePagesMeta = {
     description:
       'Browser console line logged when a shared Trade Editor link could not be applied (its cards could not be looked up); the error follows it.',
   },
+  'site.trade.applyingLink': {
+    description:
+      "Shown on the Trade page while a shared link's lists are loading; the add controls are disabled until then.",
+  },
   'site.trade.includeDecks': {
     description: "Toggle that widens the left column's search to include cards already in decks.",
   },

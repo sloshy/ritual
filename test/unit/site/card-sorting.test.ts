@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  availableGroupBy,
+  availableSortLayers,
   compareBySortLayers,
+  isSellGroupBy,
+  isSellSortBy,
+  offeredGroupByOptions,
+  offeredSortBys,
+  replaceSellSortLayers,
+  sameSortLayers,
   groupAndSortCards,
   getCardTypeCategory,
   colorIdentityHeading,
@@ -1121,5 +1129,192 @@ describe('section grouping headings', () => {
       ['section:Ramp', 'Ramp'],
       ['section:Sideboard', { messageKey: 'domain.board.sideboard' }],
     ])
+  })
+})
+
+describe('sell-mode fields', () => {
+  test('the buylist groupings and sorts are sell mode’s, the others are not', () => {
+    expect(isSellGroupBy('on-buylist')).toBe(true)
+    expect(isSellGroupBy('buylist-price')).toBe(true)
+    expect(isSellGroupBy('price')).toBe(false)
+    expect(isSellSortBy('buylist-spread')).toBe(true)
+    expect(isSellSortBy('price')).toBe(false)
+  })
+})
+
+describe('replaceSellSortLayers', () => {
+  test('a buylist layer reads as price, keeping its direction', () => {
+    expect(replaceSellSortLayers([{ sortBy: 'buylist-price', reverse: true }])).toEqual([
+      { sortBy: 'price', reverse: true },
+    ])
+  })
+
+  test('a buylist layer whose replacement is already sorted on is dropped', () => {
+    const layers: SortLayer[] = [
+      { sortBy: 'price', reverse: false },
+      { sortBy: 'buylist-spread', reverse: true },
+      { sortBy: 'name', reverse: false },
+    ]
+    expect(replaceSellSortLayers(layers)).toEqual([
+      { sortBy: 'price', reverse: false },
+      { sortBy: 'name', reverse: false },
+    ])
+  })
+
+  test('answers the layers themselves when none changed', () => {
+    const layers: SortLayer[] = [{ sortBy: 'name', reverse: false }]
+    expect(replaceSellSortLayers(layers)).toBe(layers)
+  })
+})
+
+describe('offeredSortBys', () => {
+  const BASE: readonly SortBy[] = ['name', 'cmc', 'price']
+
+  test.each<[string, boolean, boolean, readonly SortBy[]]>([
+    ['the page’s own fields', false, true, BASE],
+    [
+      'sell mode’s appended while it is on',
+      true,
+      true,
+      [...BASE, 'buylist-price', 'buylist-spread'],
+    ],
+    ['no price field with no price store', false, false, ['name', 'cmc']],
+    [
+      'the buylist fields stay with no price store',
+      true,
+      false,
+      ['name', 'cmc', 'buylist-price', 'buylist-spread'],
+    ],
+  ])('%s', (_label, sellMode, prices, expected) => {
+    expect(offeredSortBys(BASE, sellMode, prices)).toEqual(expected)
+  })
+
+  test('answers the page’s fields themselves outside sell mode with prices displayed', () => {
+    expect(offeredSortBys(BASE, false, true)).toBe(BASE)
+  })
+})
+
+describe('offeredGroupByOptions', () => {
+  const OPTIONS = [{ value: 'type' }, { value: 'price' }, { value: 'buylist-price' }] as const
+
+  test('keeps the price grouping while prices are displayed, answering the options themselves', () => {
+    expect(offeredGroupByOptions(OPTIONS, true)).toBe(OPTIONS)
+  })
+
+  test('drops the price grouping with no price store, and only it', () => {
+    expect(offeredGroupByOptions(OPTIONS, false)).toEqual([
+      { value: 'type' },
+      { value: 'buylist-price' },
+    ])
+  })
+})
+
+describe('availableGroupBy', () => {
+  const OFFERED: readonly GroupBy[] = ['type', 'cmc', 'price']
+
+  test('a grouping the page offers is in force', () => {
+    expect(availableGroupBy('cmc', { groupBys: OFFERED }, 'type')).toBe('cmc')
+  })
+
+  test('the price grouping is in force when it is offered', () => {
+    expect(availableGroupBy('price', { groupBys: OFFERED }, 'type')).toBe('price')
+  })
+
+  test('a grouping the page does not offer reads as the fallback', () => {
+    expect(availableGroupBy('printing', { groupBys: OFFERED }, 'type')).toBe('type')
+    expect(availableGroupBy('on-buylist', { groupBys: OFFERED }, 'type')).toBe('type')
+  })
+})
+
+describe('availableSortLayers', () => {
+  const OFFERED: readonly SortBy[] = ['name', 'cmc', 'price']
+  const ON = { sortBys: OFFERED }
+
+  test('answers the layers themselves when nothing changes', () => {
+    const layers: SortLayer[] = [
+      { sortBy: 'cmc', reverse: true },
+      { sortBy: 'name', reverse: false },
+    ]
+    expect(availableSortLayers(layers, ON, 'name')).toBe(layers)
+  })
+
+  test('a price layer is kept when price is offered', () => {
+    const layers: SortLayer[] = [{ sortBy: 'price', reverse: true }]
+    expect(availableSortLayers(layers, ON, 'name')).toBe(layers)
+  })
+
+  test('a buylist sort outside sell mode reads as price, keeping its direction', () => {
+    const layers: SortLayer[] = [{ sortBy: 'buylist-price', reverse: true }]
+    expect(availableSortLayers(layers, ON, 'name')).toEqual([{ sortBy: 'price', reverse: true }])
+  })
+
+  test('a buylist sort outside sell mode with no price store falls back', () => {
+    const layers: SortLayer[] = [{ sortBy: 'buylist-price', reverse: true }]
+    const offered = { sortBys: offeredSortBys(OFFERED, false, false) }
+    expect(availableSortLayers(layers, offered, 'cmc')).toEqual([{ sortBy: 'cmc', reverse: false }])
+  })
+
+  test('a buylist sort the page offers (sell mode on) is kept', () => {
+    const layers: SortLayer[] = [{ sortBy: 'buylist-price', reverse: false }]
+    const sell = { sortBys: offeredSortBys(OFFERED, true, true) }
+    expect(availableSortLayers(layers, sell, 'name')).toBe(layers)
+  })
+
+  test('a field the page does not offer is left out', () => {
+    const layers: SortLayer[] = [
+      { sortBy: 'set-code', reverse: false },
+      { sortBy: 'cmc', reverse: false },
+    ]
+    expect(availableSortLayers(layers, ON, 'name')).toEqual([{ sortBy: 'cmc', reverse: false }])
+  })
+
+  test('a field is kept once: a buylist layer that reads as an earlier price layer is dropped', () => {
+    const layers: SortLayer[] = [
+      { sortBy: 'price', reverse: false },
+      { sortBy: 'buylist-spread', reverse: true },
+    ]
+    expect(availableSortLayers(layers, ON, 'name')).toEqual([{ sortBy: 'price', reverse: false }])
+  })
+
+  test('an empty result is one layer on the fallback', () => {
+    const layers: SortLayer[] = [{ sortBy: 'set-code', reverse: true }]
+    expect(availableSortLayers(layers, ON, 'cmc')).toEqual([{ sortBy: 'cmc', reverse: false }])
+  })
+
+  test('the input is left untouched', () => {
+    const layers: SortLayer[] = [{ sortBy: 'buylist-price', reverse: true }]
+    availableSortLayers(layers, ON, 'name')
+    expect(layers).toEqual([{ sortBy: 'buylist-price', reverse: true }])
+  })
+})
+
+describe('sameSortLayers', () => {
+  test('the same fields and directions in the same order', () => {
+    expect(
+      sameSortLayers([{ sortBy: 'name', reverse: false }], [{ sortBy: 'name', reverse: false }]),
+    ).toBe(true)
+  })
+
+  test.each<[string, SortLayer[], SortLayer[]]>([
+    [
+      'another direction',
+      [{ sortBy: 'name', reverse: false }],
+      [{ sortBy: 'name', reverse: true }],
+    ],
+    ['another field', [{ sortBy: 'name', reverse: false }], [{ sortBy: 'cmc', reverse: false }]],
+    [
+      'another order',
+      [
+        { sortBy: 'name', reverse: false },
+        { sortBy: 'cmc', reverse: false },
+      ],
+      [
+        { sortBy: 'cmc', reverse: false },
+        { sortBy: 'name', reverse: false },
+      ],
+    ],
+    ['another length', [{ sortBy: 'name', reverse: false }], []],
+  ])('%s differs', (_label, a, b) => {
+    expect(sameSortLayers(a, b)).toBe(false)
   })
 })

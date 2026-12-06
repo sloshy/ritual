@@ -1,13 +1,34 @@
+import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
-import type { Page } from '@playwright/test'
-import { FILTER_DECK_CARDS, mockPublicSiteDeckForFilters } from '../helpers/mock-public-site'
-import { openFilterMenu } from '../helpers/filter-menu'
-import { expectVisibleCards } from '../helpers/list-ui'
+import {
+  FILTER_DECK_CARDS,
+  mockPublicSiteCollectionForPriceSources,
+  mockPublicSiteCollectionForSell,
+  mockPublicSiteDeckForFilters,
+  mockPublicSiteForQuickSwitchWithPrimer,
+} from '../helpers/mock-public-site'
+import { filterRow, openFilterMenu } from '../helpers/filter-menu'
+import {
+  enterEditMode,
+  expectVisibleCards,
+  gotoList,
+  groupSelect,
+  leaveEditMode,
+  openHeaderUtility,
+  sortSelect,
+} from '../helpers/list-ui'
+import { failFirst } from '../helpers/fail-first'
+import { afterFrames } from '../helpers/frames'
+import { liveHash, setHashHandled, urlHash } from '../helpers/hash'
 
-const groupSelect = (page: Page) =>
-  page.locator('.toolbar-group', { hasText: 'Group:' }).locator('select')
-const sortSelect = (page: Page) =>
-  page.locator('.toolbar-group', { hasText: 'Sort:' }).locator('select')
+/**
+ * A hash's query as a plain record, for comparing links whatever their key
+ * order. The query is everything after the first `?`, as the router reads it.
+ */
+const queryOf = (hash: string): Record<string, string> => {
+  const at = hash.indexOf('?')
+  return Object.fromEntries(new URLSearchParams(at === -1 ? '' : hash.slice(at + 1)))
+}
 
 test.describe('List view shareable URL', () => {
   test.beforeEach(async ({ page }) => {
@@ -31,13 +52,14 @@ test.describe('List view shareable URL', () => {
     await page.locator('#filter-name').fill('green')
     await page.getByRole('button', { name: 'Hide Lands' }).click()
 
-    await expect.poll(() => new URL(page.url()).hash.split('?')[1] ?? '').toContain('view=list')
-    const query = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
-    expect(query.get('view')).toBe('list')
-    expect(query.get('group')).toBe('cmc')
-    expect(query.get('sort')).toBe('price')
-    expect(query.get('name')).toBe('green')
-    expect(query.get('noLands')).toBe('1')
+    await expect.poll(() => queryOf(urlHash(page)).view).toBe('list')
+    expect(queryOf(urlHash(page))).toMatchObject({
+      view: 'list',
+      group: 'cmc',
+      sort: 'price',
+      name: 'green',
+      noLands: '1',
+    })
   })
 
   test('returning a setting to its default removes its parameter from the URL', async ({
@@ -51,7 +73,7 @@ test.describe('List view shareable URL', () => {
 
     // Deck default group is 'type'; selecting it again clears the param.
     await groupSelect(page).selectOption('type')
-    await expect.poll(() => new URL(page.url()).hash).not.toContain('group=')
+    await expect.poll(() => urlHash(page)).not.toContain('group=')
   })
 
   test('deactivating a filter removes its parameter from the URL', async ({ page }) => {
@@ -63,7 +85,7 @@ test.describe('List view shareable URL', () => {
     await expect.poll(() => page.url()).toContain('noLands=1')
 
     await page.getByRole('button', { name: 'Hide Lands' }).click()
-    await expect.poll(() => new URL(page.url()).hash).not.toContain('noLands')
+    await expect.poll(() => urlHash(page)).not.toContain('noLands')
   })
 
   test('card size is captured in the URL and restored on load', async ({ page }) => {
@@ -152,5 +174,278 @@ test.describe('List view shareable URL', () => {
     await expect(page.locator('[data-view="binder"]')).toHaveClass(/active/)
     await expect(groupSelect(page)).toHaveValue('type')
     await expect(sortSelect(page)).toHaveValue('name')
+  })
+
+  test('the view set before editing is back after Done', async ({ page }) => {
+    await gotoList(page, '#/deck/test-filter-deck')
+    await groupSelect(page).selectOption('cmc')
+    await expect.poll(() => urlHash(page)).toBe('#/deck/test-filter-deck?group=cmc')
+
+    await enterEditMode(page)
+    await leaveEditMode(page)
+    await expect(groupSelect(page)).toHaveValue('cmc')
+    expect(await liveHash(page)).toBe('#/deck/test-filter-deck?group=cmc')
+  })
+
+  test('a link to the list on screen without a view leaves the view, and the address shows it again', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/test-filter-deck?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+
+    // The same list: an in-view navigation, so the page stays.
+    await setHashHandled(page, '#/deck/test-filter-deck')
+    await expect.poll(() => liveHash(page)).toBe('#/deck/test-filter-deck?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+  })
+
+  test('a link to the list on screen with another view leaves the page alone and stays in the address bar', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/test-filter-deck?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+
+    // The same list, naming a view of its own: not applied, and not rewritten.
+    await setHashHandled(page, '#/deck/test-filter-deck?group=cmc')
+    // The router handled the arrival in its listener; a mirror write it caused
+    // lands in the flush after it, within two frames.
+    await afterFrames(page, 2)
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await expect(groupSelect(page)).toHaveValue('type')
+    expect(await liveHash(page)).toBe('#/deck/test-filter-deck?group=cmc')
+
+    // The page's next change writes the page's own view over the link.
+    await page.locator('[data-view="binder"]').click()
+    await expect.poll(() => urlHash(page)).toBe('#/deck/test-filter-deck')
+  })
+
+  test('with a stranded filter, a name typed before another filter is clicked survives and commits', async ({
+    page,
+  }) => {
+    // A deck offers no `sale` chip: the link's label filter is stranded, so the
+    // filters in force are a copy rebuilt on every store write.
+    await gotoList(page, '#/deck/test-filter-deck?view=list&labels=sale')
+    await expectVisibleCards(page, FILTER_DECK_CARDS)
+    await openFilterMenu(page)
+    const name = page.locator('#filter-name')
+    await name.fill('elf green')
+    // Inside the name field's debounce window, by a click that does not blur it.
+    await page
+      .locator('.filter-menu-panel button', { hasText: 'Hide Lands' })
+      .evaluate((button) => button.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await expect(name).toHaveValue('elf green')
+    await expectVisibleCards(page, ['Green Elf'])
+  })
+
+  test("with a stranded filter, a refused mana value keeps its message through another filter's click", async ({
+    page,
+  }) => {
+    await gotoList(page, '#/deck/test-filter-deck?view=list&labels=sale')
+    await expectVisibleCards(page, FILTER_DECK_CARDS)
+    await openFilterMenu(page)
+    const field = page.locator('#filter-mana-value')
+    const error = filterRow(page, 'filter-mana-value').locator('.filter-error')
+    // Refused on the debounced commit: nothing reaches the filters.
+    await field.fill('1.5')
+    await expect(error).toHaveText('Mana value must be a non-negative integer')
+    // A click that does not blur the field.
+    await page
+      .locator('.filter-menu-panel button', { hasText: 'Hide Lands' })
+      .evaluate((button) => button.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await expect(
+      page.locator('.filter-menu-panel button', { hasText: 'Hide Lands' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await expect(error).toHaveText('Mana value must be a non-negative integer')
+    await expect(field).toHaveValue('1.5')
+  })
+
+  test('a link left whole is not applied by a rebuild', async ({ page }) => {
+    await gotoList(page, '#/deck/test-filter-deck?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await setHashHandled(page, '#/deck/test-filter-deck?group=cmc')
+
+    // Done builds the read view again: from what the page showed, not the link.
+    await enterEditMode(page)
+    await leaveEditMode(page)
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await expect(groupSelect(page)).toHaveValue('type')
+    await expect.poll(() => liveHash(page)).toBe('#/deck/test-filter-deck?view=list')
+  })
+})
+
+test.describe('List view shareable URL: the primer toggle', () => {
+  test.beforeEach(async ({ page }) => {
+    // No heading: an expanded primer heading fails the page (the renderer's
+    // `<Tag>` for `h2`…`h6`), so no contents list is rendered either.
+    await mockPublicSiteForQuickSwitchWithPrimer(page, 'Attack early and often.')
+  })
+
+  const readMore = (page: Page): Locator =>
+    page.locator('.deck-primer').getByRole('button', { name: 'Read more' })
+  const showLess = (page: Page): Locator =>
+    page.locator('.deck-primer').getByRole('button', { name: 'Show less' })
+
+  test("Show less in the editor leaves the read view's state for Done", async ({ page }) => {
+    await gotoList(page, '#/deck/mono-red-aggro?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+
+    await enterEditMode(page)
+    await readMore(page).click()
+    await expect(showLess(page)).toBeVisible()
+    // A primer contents link's href: it carries no query, so the address bar is
+    // left without the view.
+    await setHashHandled(page, '#/deck/mono-red-aggro/primer/game-plan')
+    await expect.poll(() => urlHash(page)).toBe('#/deck/mono-red-aggro/primer/game-plan')
+    await showLess(page).click()
+    await expect(readMore(page)).toBeVisible()
+    await leaveEditMode(page)
+
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await expect.poll(() => queryOf(urlHash(page))).toEqual({ view: 'list' })
+  })
+
+  test('Read more on a link left whole does not apply the link on a rebuild', async ({ page }) => {
+    await gotoList(page, '#/deck/mono-red-aggro?view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    // The same deck, naming a view of its own: left whole.
+    await setHashHandled(page, '#/deck/mono-red-aggro?group=cmc')
+    await afterFrames(page, 2)
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await expect(groupSelect(page)).toHaveValue('type')
+
+    await readMore(page).click()
+    await expect(showLess(page)).toBeVisible()
+    await enterEditMode(page)
+    await leaveEditMode(page)
+
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    await expect(groupSelect(page)).toHaveValue('type')
+  })
+})
+
+test.describe('List view shareable URL: session state', () => {
+  test('the store a link names is applied when the link is opened, and not again when the page is rebuilt', async ({
+    page,
+  }) => {
+    await mockPublicSiteCollectionForPriceSources(page, {
+      priceSources: ['tcgplayer', 'cardmarket', 'cardkingdom'],
+    })
+    await failFirst(page, '**/collections/sell-binder.json')
+    await page.goto('#/collection/sell-binder?prices=cardmarket')
+    const failure = page.locator('main .load-failed')
+    await expect(failure).toContainText('Failed to load data.')
+
+    // The store the link names is in force while its list has failed to load.
+    const picker = page.locator('#price-store')
+    await openHeaderUtility(page, picker)
+    await expect(picker).toHaveValue('cardmarket')
+
+    // A pick made since survives the page being built again.
+    await picker.selectOption('cardkingdom')
+    await failure.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.locator('.card-item').first()).toBeVisible()
+    await expect(picker).toHaveValue('cardkingdom')
+  })
+
+  test('pasting a link with a price store into the open app applies it', async ({ page }) => {
+    await mockPublicSiteCollectionForPriceSources(page, {
+      priceSources: ['tcgplayer', 'cardmarket'],
+    })
+    await page.goto('#/collections')
+    const picker = page.locator('#price-store')
+    await openHeaderUtility(page, picker)
+    await expect(picker).toHaveValue('tcgplayer')
+
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/sell-binder?prices=cardmarket'
+    })
+    await expect(page.locator('h1.page-title')).toHaveText('Sell Binder')
+    await expect(picker).toHaveValue('cardmarket')
+  })
+
+  test('a grouping the page does not offer is ignored and leaves the link', async ({ page }) => {
+    await mockPublicSiteCollectionForPriceSources(page)
+    await gotoList(page, '#/collection/sell-binder?group=printing&view=list')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    // The collection's default grouping: its cards sit in one section.
+    await expect(groupSelect(page)).toHaveValue('none')
+    await expect.poll(() => urlHash(page)).toBe('#/collection/sell-binder?view=list')
+  })
+
+  test('sell mode turned off while editing stays off after Done', async ({ page }) => {
+    await mockPublicSiteCollectionForSell(page)
+    await gotoList(page, '#/collection/sell-binder?sell=1')
+    const toggle = page.locator('.toolbar-sell-toggle')
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    await enterEditMode(page)
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await leaveEditMode(page)
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect.poll(() => urlHash(page)).not.toContain('sell=')
+  })
+
+  test('a link to the list on screen that carries only a price store is applied and stays in the address', async ({
+    page,
+  }) => {
+    await mockPublicSiteCollectionForPriceSources(page, {
+      priceSources: ['tcgplayer', 'cardmarket'],
+    })
+    await gotoList(page, '#/collection/sell-binder?view=list')
+    const picker = page.locator('#price-store')
+    await openHeaderUtility(page, picker)
+    await expect(picker).toHaveValue('tcgplayer')
+
+    await setHashHandled(page, '#/collection/sell-binder?prices=cardmarket')
+    await expect(picker).toHaveValue('cardmarket')
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    // The page writes its view back beside the link's store.
+    await expect
+      .poll(async () => queryOf(await liveHash(page)))
+      .toEqual({ prices: 'cardmarket', view: 'list' })
+  })
+
+  test('a link to the list on screen that names a view and a store is left whole', async ({
+    page,
+  }) => {
+    await mockPublicSiteCollectionForPriceSources(page, {
+      priceSources: ['tcgplayer', 'cardmarket'],
+    })
+    await gotoList(page, '#/collection/sell-binder')
+    const picker = page.locator('#price-store')
+    await openHeaderUtility(page, picker)
+    await expect(picker).toHaveValue('tcgplayer')
+
+    await setHashHandled(page, '#/collection/sell-binder?view=list&prices=cardmarket')
+    // The router handled the arrival in its listener; what it wrote lands in
+    // the flush after it, within two frames.
+    await afterFrames(page, 2)
+    await expect(picker).toHaveValue('tcgplayer')
+    await expect(page.locator('[data-view="binder"]')).toHaveClass(/active/)
+    expect(await liveHash(page)).toBe('#/collection/sell-binder?view=list&prices=cardmarket')
+
+    // The page's next change writes its own view over the link: the store was
+    // never applied, so the address carries none.
+    await page.locator('[data-view="list"]').click()
+    await expect.poll(() => urlHash(page)).toBe('#/collection/sell-binder?view=list')
+    await expect(picker).toHaveValue('tcgplayer')
+  })
+
+  test('a link carrying only a price store followed in edit mode keeps the view after Done', async ({
+    page,
+  }) => {
+    await mockPublicSiteCollectionForPriceSources(page, {
+      priceSources: ['tcgplayer', 'cardmarket'],
+    })
+    await gotoList(page, '#/collection/sell-binder?view=list')
+    await enterEditMode(page)
+    await setHashHandled(page, '#/collection/sell-binder?prices=cardmarket')
+    await leaveEditMode(page)
+
+    await expect(page.locator('[data-view="list"]')).toHaveClass(/active/)
+    const picker = page.locator('#price-store')
+    await openHeaderUtility(page, picker)
+    await expect(picker).toHaveValue('cardmarket')
   })
 })

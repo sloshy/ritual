@@ -233,6 +233,7 @@ export const sitePagesMessages = {
   'site.trade.autocompleteFailedLog': 'Card name suggestions failed:',
   'site.trade.printingsFailedLog': 'Loading the printings of a card failed:',
   'site.trade.sharedLinkFailedLog': 'Applying the shared trade link failed:',
+  'site.trade.applyingLink': 'Loading the shared trade…',
   'site.trade.includeDecks': 'Include cards in decks',
 
   // ── Trade column ──────────────────────────────────────────────────────

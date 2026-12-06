@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { Accessor } from 'solid-js'
 
 export type DebouncedInput = {
@@ -52,10 +52,14 @@ export function useDebouncedInput(
   options: DebouncedInputOptions = {},
 ): DebouncedInput {
   const { delayMs = 250, resetOn } = options
+  // The external value, gated on its value: a re-run upstream that leaves it
+  // the same (the filters in force rebuilt by another field's write) neither
+  // resets the draft nor drops the pending commit.
+  const seed = createMemo(external)
   // Re-syncs to an external change (reset, URL restore, currency reset).
   const [draft, setDraft] = createSignal(() => {
     resetOn?.()
-    return external()
+    return seed()
   })
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -81,7 +85,7 @@ export function useDebouncedInput(
   createEffect(
     () => {
       resetOn?.()
-      return external()
+      return seed()
     },
     () => cancel(),
     { defer: true },

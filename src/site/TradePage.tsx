@@ -29,7 +29,7 @@ import { TradePrintingPicker } from './TradePrintingPicker'
 import { useTradeData } from './useTradeData'
 import type { TradeSearchEntry } from './trade-entries'
 import { MIN_AUTOCOMPLETE_LENGTH, useCardSearch } from './useCardSearch'
-import { encodeTradeToParams, hasTradeParams } from './trade-url-encode'
+import { encodeTradeToParams, hasTradeParams, TRADE_HASH, TRADE_PARAMS } from './trade-url-encode'
 import { decodeTradeFromParams, type DecodedTrade } from './trade-url-decode'
 import type { TradeDecodeWarning } from './trade-url-decode'
 import { hasSpecificPrinting } from '../card/card-printing'
@@ -50,6 +50,8 @@ import { call } from '../ui/action'
 import { useDebounced } from '../ui/debounce'
 import { isAbortError } from '../util/errors'
 import { searchDebounceOverride } from '../config/search-debounce'
+import { LoadingNote } from '../ui/LoadingNote'
+import { ViewAddressContext } from './routing'
 
 /**
  * The card-name search box's debounce. Its own, not the configured
@@ -84,16 +86,9 @@ function formatDecodeWarning(t: TranslateFn, w: TradeDecodeWarning): string {
   }
 }
 
-/** The query part of the page's hash: the trade a shared link carries. */
-function readHashParams(): URLSearchParams {
-  const hash = window.location.hash
-  const qIdx = hash.indexOf('?')
-  return qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams()
-}
-
-/** The trade page's own link, without a trade. */
-function tradeBase(): string {
-  return `${window.location.origin}${window.location.pathname}#/trade`
+/** The full link for a trade page hash, for the clipboard. */
+function tradeUrl(hash: string): string {
+  return `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`
 }
 
 /**
@@ -144,10 +139,16 @@ export const TradePage: Component<TradePageProps> = (props) => {
   const t = useT()
   const backend = useContext(SiteBackendContext)
   const board = useContext(TradeBoardContext)
+  const address = useContext(ViewAddressContext)
 
-  // The trade a shared link carries, read once: the page applies it once.
-  const sharedTradeParams = readHashParams()
-  const linkNeedsDecks = sharedTradeParams.has('leftSideDeckIds')
+  // The trade this page's link carries. The page is built per followed link,
+  // so it is read once.
+  const sharedTradeParams = new URLSearchParams(address.query())
+  const linkCarriesTrade = hasTradeParams(sharedTradeParams)
+  // True while this page's link is still to be applied: its lists are loading.
+  // The add controls are locked meanwhile, because the link's rows replace the board's.
+  const [applyingLink, setApplyingLink] = createSignal(linkCarriesTrade)
+  const linkNeedsDecks = sharedTradeParams.has(TRADE_PARAMS.leftDeck)
 
   const [leftSort, setLeftSort] = createSignal<TradeSortState>({ by: 'name', reverse: false })
   const [leftQuery, setLeftQuery] = createSignal('')
@@ -289,6 +290,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
   }
 
   const handleLeftSelect = (item: AutocompleteItem) => {
+    if (applyingLink()) return
     if (item.kind !== 'local') return
     const entry = item.entry
     if (entry.sourceKind === 'deck' && !hasSpecificPrinting(entry)) {
@@ -317,6 +319,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
   }
 
   const handleRightSelect = (item: AutocompleteItem) => {
+    if (applyingLink()) return
     if (item.kind === 'local') {
       // A wanted list records the printing you'd *like*, not the one being
       // offered, so it never picks for you — the picker opens with whatever the
@@ -462,7 +465,12 @@ export const TradePage: Component<TradePageProps> = (props) => {
   onCleanup(() => linkWait.abort())
 
   const handleResetRequest = () => {
-    if (board.left.cards().length === 0 && board.right.cards().length === 0) return
+    if (board.left.cards().length === 0 && board.right.cards().length === 0) {
+      // An empty board has nothing to confirm; a link still being applied is
+      // dropped at once.
+      if (applyingLink()) handleResetConfirm()
+      return
+    }
     setResetConfirmOpen(true)
   }
 
@@ -471,7 +479,8 @@ export const TradePage: Component<TradePageProps> = (props) => {
     board.right.setCards([])
     board.releaseLink()
     linkWait.abort()
-    window.history.replaceState({}, '', tradeBase())
+    setApplyingLink(false)
+    address.replace(() => TRADE_HASH)
     setResetConfirmOpen(false)
   }
 
@@ -498,12 +507,11 @@ export const TradePage: Component<TradePageProps> = (props) => {
 
   const handleCopyLink = () => {
     const params = encodeTradeToParams(board.left.cards(), board.right.cards())
-    const urlStr =
-      params.toString().length > 0 ? `${tradeBase()}?${params.toString()}` : tradeBase()
-    window.history.replaceState({}, '', urlStr)
-    // The board already holds this link's trade: coming back to it applies nothing.
-    board.claimLink(params.toString())
-    void navigator.clipboard.writeText(urlStr).then(
+    const hash = params.toString().length > 0 ? `${TRADE_HASH}?${params.toString()}` : TRADE_HASH
+    // The board already holds this link's trade: coming back to it applies
+    // nothing. Claimed only when the address took the link.
+    if (address.replace(() => hash)) board.claimLink(params.toString())
+    void navigator.clipboard.writeText(tradeUrl(hash)).then(
       () => showToast(t('site.trade.linkCopied'), copyButtonRef),
       () => showToast(t('site.trade.linkCopyFailed'), copyButtonRef),
     )
@@ -574,7 +582,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
     if (decoded.warnings.length > 0) setDecodeWarnings(decoded.warnings)
   }
   onSettled(() => {
-    if (!hasTradeParams(sharedTradeParams)) return
+    if (!linkCarriesTrade) return
     void Promise.resolve()
       .then(() =>
         until(
@@ -597,6 +605,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
         if (isAbortError(error)) return
         console.error(tIn(appliedLocaleTag(), 'site.trade.sharedLinkFailedLog'), error)
       })
+      .finally(() => setApplyingLink(false))
   })
 
   return (
@@ -684,6 +693,10 @@ export const TradePage: Component<TradePageProps> = (props) => {
         </button>
       </div>
 
+      <Show when={applyingLink()}>
+        <LoadingNote>{t('site.trade.applyingLink')}</LoadingNote>
+      </Show>
+
       <div class="trade-columns">
         <TradeColumn
           side="left"
@@ -709,6 +722,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
             onChange: () => setIncludeDecks((prev) => !prev),
           }}
           hidden={activePane() === 'right'}
+          addLocked={applyingLink()}
           onTooltipEnter={handleTooltipEnter}
           onTooltipLeave={handleTooltipLeave}
         />
@@ -731,6 +745,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
           mode={rightMode()}
           modeControl={rightModeControl()}
           hidden={activePane() === 'left'}
+          addLocked={applyingLink()}
           onTooltipEnter={handleTooltipEnter}
           onTooltipLeave={handleTooltipLeave}
         />

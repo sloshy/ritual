@@ -16,11 +16,8 @@ import {
   type NamedListRef,
 } from '../list-view/combined-list'
 import {
-  updateShareSelection,
   type CardFilterContext,
-  type CardFilters,
   type ListShareKeys,
-  type ShareFilterField,
   type ShareIndex,
   type ShareLoad,
 } from './card-filters'
@@ -223,8 +220,10 @@ async function loadPublicShare(
  */
 export function useShareFilterContext(filters: CardFiltersControl): () => CardFilterContext {
   const cache = useContext(ListShareContext)
-  // Gated, so the index re-asks only when a chip changes, not on every filter
-  // write that rebuilds the selection arrays.
+  // Gated: the concatenation is a new array on every run, and the memo re-runs
+  // on any write to a selection and, while a value is stranded (the filters in
+  // force are then a copy), on a change to any field. The index re-asks only
+  // when a chip changes.
   const keys = createMemo(
     (): readonly ListRefKey[] => [...filters.filters.sharedWith, ...filters.filters.notSharedWith],
     { equals: sameItems },
@@ -250,8 +249,9 @@ export interface ShareListsForPage {
 
 /**
  * The single spelling of "every list except this one, plus my own key": feeds
- * a page's share-filter options (`others`) and its URL-sync `currentShareList`
- * (`selfKey`), so the two can never disagree about which list is "this page".
+ * a page's share-filter options (`others`) and the read-time guard that
+ * ignores a share chip naming the page's own list (`selfKey`, the filters'
+ * `ownShareKey`), so the two can never disagree about which list is "this page".
  */
 export function shareListsExcluding(
   lists: readonly NamedListRef[] | undefined,
@@ -262,31 +262,4 @@ export function shareListsExcluding(
     others: (lists ?? []).filter((list) => listRefKey(list) !== selfKey),
     selfKey,
   }
-}
-
-/**
- * Drop `selfKey` from both share selections, writing only when a chip actually
- * names it. `useListViewUrlSync` already strips the current list from URL
- * state, but that sync is inert where URL state is off (the admin editors,
- * Move Cards) — and those surfaces keep one page component mounted across slug
- * switches, so a chip naming the newly opened list would survive and filter
- * the list against itself. Pages call this whenever their slug changes.
- */
-export function pruneOwnShareSelections(filters: CardFiltersControl, selfKey: ListRefKey): void {
-  // Composed through updateShareSelection — the selections' single writer, so
-  // the disjointness invariant keeps exactly one owner — but only for a field
-  // that actually holds the key: the writer rebuilds the field it is handed,
-  // and an untouched selection must keep its array identity for the memos
-  // keyed on it.
-  let patch: Pick<CardFilters, ShareFilterField> | undefined
-  for (const field of ['sharedWith', 'notSharedWith'] as const) {
-    const base = patch ?? filters.filters
-    if (!base[field].includes(selfKey)) continue
-    patch = updateShareSelection(
-      base,
-      field,
-      base[field].filter((key) => key !== selfKey),
-    )
-  }
-  if (patch) filters.update(patch)
 }

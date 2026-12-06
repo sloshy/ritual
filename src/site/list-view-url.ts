@@ -41,11 +41,16 @@ import {
 import { GROUP_BYS } from './list-page-options'
 import { foldCardCategory, parseCardCategory } from '../card/card-categories'
 import { normalizeCardTag, parseCardTag } from '../card/card-tags'
+import { NO_URL_SESSION, URL_SESSION_KEYS, type UrlSession } from '../list-view/pricing'
+import { routeCarriesListView, splitHash, type Arrival } from './routing'
 
-/** The per-page defaults that determine which group/sort values are omitted from the URL. */
-export type ListViewDefaults = {
-  groupBy: GroupBy
-  sortBy: SortBy
+/**
+ * A page's default grouping and sort: what stays out of the link, and what
+ * leaving sell mode reverts to. `G` is the page's own grouping union.
+ */
+export type ListViewDefaults<G extends GroupBy = GroupBy> = {
+  readonly groupBy: G
+  readonly sortBy: SortBy
 }
 
 /** The full serializable toolbar + filter state for a list view. */
@@ -71,16 +76,13 @@ export type ListViewState = {
 }
 
 /** A partial state parsed from the URL; absent keys keep their page default. */
-export type ListViewOverrides = {
+export type ListViewOverrides = UrlSession & {
   viewMode?: ViewMode
   cardSize?: CardSize
   groupBy?: GroupBy
   sortLayers?: SortLayer[]
   reverseGroups?: boolean
   priceGroupStrategy?: PriceGroupStrategy
-  sellMode?: boolean
-  buyer?: BuyerId
-  priceSource?: PriceSource
   filters?: Partial<CardFilters>
 }
 
@@ -577,4 +579,77 @@ export function parseListViewParams(params: URLSearchParams): ListViewOverrides 
 
   if (Object.keys(filters).length > 0) overrides.filters = filters
   return overrides
+}
+
+/** The session-wide state a hash query carries: sell mode, its buyer, the price store. Empty when it names none. */
+export function readUrlSession(query: string): UrlSession {
+  const parsed: UrlSession = parseListViewParams(new URLSearchParams(query))
+  const session: UrlSession = {}
+  const pick = <K extends keyof UrlSession>(key: K): void => {
+    if (parsed[key] !== undefined) session[key] = parsed[key]
+  }
+  for (const key of URL_SESSION_KEYS) pick(key)
+  return session
+}
+
+/**
+ * The list-view state a hash query carries, as written, or undefined when it
+ * carries none. What a page cannot apply is its own to ignore.
+ */
+export function listViewOverridesOf(query: string): ListViewOverrides | undefined {
+  const params = new URLSearchParams(query)
+  return hasListViewParams(params) ? parseListViewParams(params) : undefined
+}
+
+/**
+ * The list-view parameters a link carries for `state`, as a query string
+ * without the `?`: a value at its default is left out. Equal states give equal
+ * strings, so the string is the view as the link would carry it.
+ */
+export function listViewQuery(state: ListViewState, defaults: ListViewDefaults): string {
+  const params = new URLSearchParams()
+  writeListViewParams(params, state, defaults)
+  return params.toString()
+}
+
+/**
+ * `hash` with its list-view parameters replaced by those of `view` (a
+ * {@link listViewQuery}): the path and foreign keys are kept, a list-view key
+ * `view` leaves out leaves the link.
+ */
+export function withListViewQuery(hash: string, view: string): string {
+  const { path, query } = splitHash(hash)
+  const params = new URLSearchParams(query)
+  const written = new URLSearchParams(view)
+  for (const key of Object.values(KEYS)) if (!written.has(key)) params.delete(key)
+  for (const [key, value] of written) params.set(key, value)
+  const next = params.toString()
+  return next.length > 0 ? `${path}?${next}` : path
+}
+
+/** The list-view keys that are session state: they name no view of a page's own. */
+const SESSION_KEYS: ReadonlySet<keyof ListViewOverrides> = new Set<keyof ListViewOverrides>(
+  URL_SESSION_KEYS,
+)
+
+/**
+ * Whether a hash query names a list view of its own: list-view state beyond
+ * the session's (sell mode, its buyer, the price store).
+ */
+export function carriesListView(query: string): boolean {
+  const overrides = listViewOverridesOf(query)
+  return (
+    overrides !== undefined &&
+    (Object.keys(overrides) as (keyof ListViewOverrides)[]).some((key) => !SESSION_KEYS.has(key))
+  )
+}
+
+/** Whether a followed link names a list view of its own: a list-view route whose query carries one. */
+export function namesListView(arrival: Arrival): boolean {
+  return routeCarriesListView(arrival.route) && carriesListView(arrival.query)
+}
+
+/** What a followed link asks of the session: only a list view's link carries any. */
+export function linkSession(arrival: Arrival): Readonly<UrlSession> {
+  return routeCarriesListView(arrival.route) ? readUrlSession(arrival.query) : NO_URL_SESSION
 }

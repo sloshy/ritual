@@ -1,11 +1,12 @@
 import { createSignal } from 'solid-js'
 import type { Accessor, Setter } from 'solid-js'
-import type {
-  ViewMode,
-  CardSize,
-  SortBy,
-  SortLayer,
-  PriceGroupStrategy,
+import {
+  defaultSortLayers,
+  type ViewMode,
+  type CardSize,
+  type SortBy,
+  type SortLayer,
+  type PriceGroupStrategy,
 } from '../list-view/card-sorting'
 import { usePointerCoarse } from '../ui/useMediaQuery'
 
@@ -59,7 +60,7 @@ export function useToolbarState<G extends string>(
     (seed?.groupBy ?? defaults?.groupBy ?? 'type') as Exclude<G, Function>,
   )
   const [sortLayers, setSortLayers] = createSignal<SortLayer[]>(
-    seed?.sortLayers ?? [{ sortBy: defaults?.sortBy ?? 'name', reverse: false }],
+    seed?.sortLayers ?? defaultSortLayers(defaults?.sortBy ?? 'name'),
   )
   const [reverseGroups, setReverseGroups] = createSignal(seed?.reverseGroups ?? false)
   const [priceGroupStrategy, setPriceGroupStrategy] = createSignal<PriceGroupStrategy>(

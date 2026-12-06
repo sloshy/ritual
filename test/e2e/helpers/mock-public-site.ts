@@ -2823,6 +2823,22 @@ export async function mockPublicSiteForQuickSwitch(page: Page): Promise<void> {
   await fulfillJson(page, '**/wanted/high-priority.json', MOCK_QUICK_SWITCH_WANTED_HIGH_PRIORITY)
 }
 
+/**
+ * The quick-switch site with a primer on Mono Red Aggro (by default a heading
+ * and a paragraph), so its deck page offers Read more. Registered after the
+ * quick-switch mocks, so this deck answer wins.
+ */
+export async function mockPublicSiteForQuickSwitchWithPrimer(
+  page: Page,
+  primer = '## Game plan\n\nAttack early and often.',
+): Promise<void> {
+  await mockPublicSiteForQuickSwitch(page)
+  await fulfillJson(page, '**/decks/mono-red-aggro.json', {
+    ...MOCK_QUICK_SWITCH_DECK_MONO_RED,
+    deck: { ...MOCK_QUICK_SWITCH_DECK_MONO_RED.deck, primer },
+  })
+}
+
 // ===== Index toolbar lists =====
 
 // Index with multiple decks, collections, and wanted lists, each given distinct

@@ -249,9 +249,8 @@ export interface CardFilters {
   /**
    * Selected buylist chips, matched with OR semantics against whether the buyer
    * is currently buying the card. Empty = no buylist filtering. Only reachable in
-   * sell mode; `useListViewUrlSync` drops the URL param on pages that do not
-   * support it, so a shared link cannot leave a list filtered by a control the
-   * page never shows.
+   * sell mode; outside it {@link withoutUnavailableFilters} ignores it, so a
+   * shared link cannot leave a list filtered by a control the page never shows.
    */
   onBuylist: BuylistFilterOption[]
   /**
@@ -329,12 +328,66 @@ function matchesMoneyThreshold(
   return compareNumeric(actual, op, threshold)
 }
 
-/** Every filter field that exists only in sell mode; cleared and stripped together. */
-export const SELL_MODE_FILTER_KEYS = [
-  'onBuylist',
-  'buylistPrice',
-  'buylistPriceOp',
-] as const satisfies readonly (keyof CardFilters)[]
+/**
+ * The members of a `labels=` selection this page actually offers: empty when
+ * none of them survive, which is no label filter at all rather than a
+ * selection that matches nothing.
+ *
+ * A shared link is pasted across pages: a collection's `labels=sale` landing on
+ * a deck (which carries `proxy` alone) must not empty the list behind a chip
+ * the deck's toolbar cannot show or clear. Narrowing rather than dropping keeps
+ * the honorable half of a mixed selection — `labels=sale,proxy` on a deck
+ * filters to proxies.
+ */
+export function offeredLabels(
+  labels: readonly CardLabelSelection[],
+  available: readonly CardLabelSelection[],
+): CardLabelSelection[] {
+  const offered = new Set<CardLabelSelection>(available)
+  return labels.filter((label) => offered.has(label))
+}
+
+/** What a page can apply now. */
+export type FilterAvailability = {
+  /** Sell mode is on for this page: the buylist filters apply. */
+  readonly sell: boolean
+  /** The site displays prices: the price filter and the hide-unpriced toggle apply. */
+  readonly prices: boolean
+  /** The label chips the page offers. */
+  readonly labels: readonly CardLabelSelection[]
+  /** The page's own list, which its share filters never name; undefined on a multi-list surface. */
+  readonly ownShareKey: ListRefKey | undefined
+}
+
+/**
+ * `filters` without what this page cannot apply now: the buylist filters
+ * outside sell mode, the price filter and hide-unpriced with no price store,
+ * labels the page has no chip for, and a share chip naming the page's own
+ * list. Returns `filters` itself when nothing is dropped, so a store read
+ * through it keeps tracking the one field a reader touches.
+ */
+export function withoutUnavailableFilters(
+  filters: CardFilters,
+  available: FilterAvailability,
+): CardFilters {
+  // Decided first, by reading only the fields the rules name.
+  const sell = !available.sell && (filters.onBuylist.length > 0 || filters.buylistPrice !== null)
+  const prices = !available.prices && (filters.price !== null || filters.hideUnpriced)
+  const labels = filters.labels.some((label) => !available.labels.includes(label))
+  const own = available.ownShareKey
+  const shared = own !== undefined && filters.sharedWith.includes(own)
+  const notShared = own !== undefined && filters.notSharedWith.includes(own)
+  if (!sell && !prices && !labels && !shared && !notShared) return filters
+  return {
+    ...filters,
+    // The operator is left: it is inert alone.
+    ...(sell ? { onBuylist: [], buylistPrice: null } : {}),
+    ...(prices ? { price: null, hideUnpriced: false } : {}),
+    ...(labels ? { labels: offeredLabels(filters.labels, available.labels) } : {}),
+    ...(shared ? { sharedWith: filters.sharedWith.filter((key) => key !== own) } : {}),
+    ...(notShared ? { notSharedWith: filters.notSharedWith.filter((key) => key !== own) } : {}),
+  }
+}
 
 function isLand(card: CardData): boolean {
   return card.cmc === 0 && (card.type.includes('Land') || card.type.includes('Basic'))

@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { urlHash } from '../helpers/hash'
 import { type Locator, type Page } from '@playwright/test'
 import { mockPublicSiteCollectionForSell, type BuylistApiWatch } from '../helpers/mock-public-site'
 import { openFilterMenu } from '../helpers/filter-menu'
@@ -607,7 +608,7 @@ test.describe('Sell mode', () => {
 
     await expect
       .poll(() => {
-        const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '')
+        const params = new URLSearchParams(urlHash(page).split('?')[1] ?? '')
         return {
           sell: params.get('sell'),
           buyer: params.get('buyer'),
@@ -621,5 +622,24 @@ test.describe('Sell mode', () => {
     await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
     await switchToListView(page)
     await expectVisibleCards(page, ['Bought Card'])
+  })
+
+  test('a shared sell link opens in sell mode and stays there across navigation', async ({
+    page,
+  }) => {
+    await gotoList(page, '#/collection/sell-binder?sell=1')
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+
+    // Away to the index, and back by a link that names no sell mode.
+    await page.evaluate(() => {
+      window.location.hash = '#/collections'
+    })
+    await expect(page.locator('h1.section-title')).toHaveText('My Collections')
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/sell-binder'
+    })
+    await expect(page.locator('h1.page-title')).toHaveText('Sell Binder')
+    await expect(page.locator(SELL_TOGGLE)).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => urlHash(page)).toContain('sell=1')
   })
 })

@@ -36,7 +36,8 @@ import {
 } from '../changes/change-bundle'
 import { SiteSessionContext } from './site-session'
 import { QuickSwitch, useQuickSwitchShortcut } from './QuickSwitch'
-import { routeIdentity, useRouting } from './useRouting'
+import { listRouteOf, routeIdentity, SiteRoutingContext } from './routing'
+import { hasTradeParams } from './trade-url-encode'
 import { SiteDataContext, useSiteRevalidation } from './site-data'
 import { SiteBackendContext } from './site-backend'
 import { SiteBoot } from './SiteBoot'
@@ -65,7 +66,6 @@ import { PromptHostContext } from '../ui/prompt-host'
 import { PromptOutlet } from '../ui/PromptOutlet'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { TradePrintingPicker } from './TradePrintingPicker'
-import { FIND_PRINTINGS_PROMPT } from '../list-view/find-printings'
 import { FindPrintingsModal } from './FindPrintingsModal'
 import { MOVE_PROMPT } from '../list-view/move-prompt'
 import { MoveTargetPicker } from './MoveTargetPicker'
@@ -93,11 +93,19 @@ import { useHideOnScroll } from './useHideOnScroll'
 // half the catalog — out of this bundle. Module scope, before anything renders.
 registerSiteMessages()
 
+/**
+ * The followed trade link the Trade page is built for. The object exists to be
+ * a new identity per followed link, which the keyed `Show` builds the page
+ * for; its `query` only names the link, and has no reader.
+ */
+type TradeLinkKey = { readonly query: string }
+const NO_TRADE_LINK: TradeLinkKey = Object.freeze({ query: '' })
+
 function App() {
   const i18n = useI18n()
   const { t } = i18n
   const prompts = useContext(PromptHostContext)
-  const { route, visible } = useRouting()
+  const { route, visible } = useContext(SiteRoutingContext)
   const site = useContext(SiteDataContext)
   const backend = useContext(SiteBackendContext)
   const tradeBoard = useContext(TradeBoardContext)
@@ -106,7 +114,7 @@ function App() {
   // The transient dialogs below reset whenever the *view* changes.
   //
   // Keyed on a `routeIdentity` **memo**, not on the route object and not on a
-  // bare accessor. `useRouting` writes a fresh `Route` object on every parse,
+  // bare accessor. The router writes a fresh `Route` object on every parse,
   // and a derivation recomputes whenever a source it read changes, so only a
   // memo's `===` gate stops navigation *within* one view (a deck primer anchor,
   // a toolbar control mirroring itself into the hash) from closing a dialog the
@@ -195,16 +203,22 @@ function App() {
 
   useQuickSwitchShortcut(() => setQuickSwitchOpen((v) => !v))
 
-  // The find-printings dialog is a prompt-host request, so the view change closes it here.
-  createEffect(viewIdentity, () => prompts.close(FIND_PRINTINGS_PROMPT), { defer: true })
+  // The followed link that carries a trade. A new object for each one, the
+  // same link followed twice included, so the page is built again for it; a
+  // bare `#/trade` is no link.
+  const tradeLink = createMemo<TradeLinkKey>(() => {
+    const r = route()
+    return r.page === 'trade' && hasTradeParams(new URLSearchParams(r.query))
+      ? { query: r.query }
+      : NO_TRADE_LINK
+  })
 
   // Page identity, not the whole route object: intra-page hash changes (a
   // primer TOC anchor) are not a new page.
   const routePageKey = createMemo(() => {
     const r = route()
-    return r.page === 'deck' || r.page === 'collection' || r.page === 'wanted'
-      ? `${r.page}:${r.slug}`
-      : r.page
+    const list = listRouteOf(r)
+    return list === null ? r.page : `${list.page}:${list.slug}`
   })
   useSiteRevalidation(site, routePageKey)
 
@@ -675,10 +689,12 @@ function App() {
                 />
               </Match>
               <Match when={route().page === 'trade'}>
-                <TradePage
-                  useScryfallImgUrls={site.useScryfallImgUrls()}
-                  currency={pricing.view.currency()}
-                />
+                <Show when={tradeLink()} keyed>
+                  <TradePage
+                    useScryfallImgUrls={site.useScryfallImgUrls()}
+                    currency={pricing.view.currency()}
+                  />
+                </Show>
               </Match>
               <Match when={route().page === 'find'}>
                 <FindPage

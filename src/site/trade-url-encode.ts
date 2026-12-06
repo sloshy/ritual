@@ -7,6 +7,17 @@ import { defaultFinishForCard, resolveTradeFinish } from './trade-finish'
  * English — a bare token means `en`, like a bare card line. Tilde rather than a
  * second colon so the finish and language suffixes cannot be confused.
  */
+/** The Trade page's own address, with no shared trade. */
+export const TRADE_HASH = '#/trade'
+
+/** The query parameters a shared trade link carries: one per side and source. */
+export const TRADE_PARAMS = {
+  leftCollection: 'leftSideColIds',
+  leftDeck: 'leftSideDeckIds',
+  rightWanted: 'rightSideWantedIds',
+  rightScryfall: 'rightSideScryfall',
+} as const
+
 function languageSuffix(card: TradeCardEntry): string {
   const language = displayLanguage(card.language)
   return language === 'en' ? '' : `~${language}`
@@ -88,21 +99,16 @@ export function encodeTradeToParams(
 ): URLSearchParams {
   const params = new URLSearchParams()
   const leftCol = encodeCollectionCards(leftCards)
-  if (leftCol) params.set('leftSideColIds', leftCol)
+  if (leftCol) params.set(TRADE_PARAMS.leftCollection, leftCol)
   const leftDeck = encodeDeckCards(leftCards)
-  if (leftDeck) params.set('leftSideDeckIds', leftDeck)
+  if (leftDeck) params.set(TRADE_PARAMS.leftDeck, leftDeck)
   const rightWanted = encodeWantedCards(rightCards)
-  if (rightWanted) params.set('rightSideWantedIds', rightWanted)
+  if (rightWanted) params.set(TRADE_PARAMS.rightWanted, rightWanted)
   const rightSf = encodeScryfallCards(rightCards)
-  if (rightSf) params.set('rightSideScryfall', rightSf)
+  if (rightSf) params.set(TRADE_PARAMS.rightScryfall, rightSf)
   return params
 }
 
 export function hasTradeParams(params: URLSearchParams): boolean {
-  return (
-    params.has('leftSideColIds') ||
-    params.has('leftSideDeckIds') ||
-    params.has('rightSideWantedIds') ||
-    params.has('rightSideScryfall')
-  )
+  return Object.values(TRADE_PARAMS).some((key) => params.has(key))
 }

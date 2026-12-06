@@ -10,8 +10,8 @@ import {
 const values = (options: readonly { value: string }[]): string[] => options.map((o) => o.value)
 
 // The `value` half of every option is a persisted URL token: `group=` carries it
-// in a shared link, and the URL sync validates an incoming value against exactly
-// the set these builders return with `sellMode: true`. The order is what the
+// in a shared link, and a page applies an incoming value only while the set
+// these builders return for its sell mode holds it. The order is what the
 // dropdown shows, so every row below asserts the whole array rather than
 // membership — a reordering is as visible a change as a missing option.
 //

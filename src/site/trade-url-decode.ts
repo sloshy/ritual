@@ -3,6 +3,7 @@ import type { TradeSearchEntry } from './trade-entries'
 import { isCardLanguage, storedLanguage, type CardLanguage } from '../card/card-language'
 import type { ScryfallCard } from '../scryfall/types'
 import { resolveTradeFinish } from './trade-finish'
+import { TRADE_PARAMS } from './trade-url-encode'
 import { cardLookupSource, fetchCardsByIds } from './card-lookup'
 import type { DataConnection } from '../list-view/api-base'
 
@@ -442,10 +443,10 @@ export async function decodeTradeFromParams(
   const warnings: TradeDecodeWarning[] = []
   const sfIdsToFetch = new Set<string>()
 
-  const leftCol = params.get('leftSideColIds') ?? ''
-  const leftDeck = params.get('leftSideDeckIds') ?? ''
-  const rightWanted = params.get('rightSideWantedIds') ?? ''
-  const rightSf = params.get('rightSideScryfall') ?? ''
+  const leftCol = params.get(TRADE_PARAMS.leftCollection) ?? ''
+  const leftDeck = params.get(TRADE_PARAMS.leftDeck) ?? ''
+  const rightWanted = params.get(TRADE_PARAMS.rightWanted) ?? ''
+  const rightSf = params.get(TRADE_PARAMS.rightScryfall) ?? ''
 
   collectSfIdsFromGroupedParam(leftDeck, sfIdsToFetch)
   collectSfIdsFromGroupedParam(rightWanted, sfIdsToFetch)

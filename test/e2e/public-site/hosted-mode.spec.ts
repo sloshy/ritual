@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { urlHash } from '../helpers/hash'
 import { type Page } from '@playwright/test'
 import type { DeckDetail, SiteIndex } from '../../../src/list/site-data'
 import type { ScryfallCard } from '../../../src/scryfall/types'
@@ -1055,5 +1056,26 @@ test.describe('Hosted public site', () => {
     await page.locator('.btn-update-prices').click()
     await expect(page.locator('.price-refresh-failed')).toHaveText('Could not update prices.')
     await expect(page.locator('.site-live-badge')).toHaveText('Live')
+  })
+
+  test('a buylist filter is ignored once a live site stops offering sell mode', async ({
+    page,
+  }) => {
+    let offered = true
+    await mockPublicSiteCollectionForSell(page, {
+      indexOverrides: () => ({ apiBaseUrl: '', sellMode: offered }),
+    })
+    await gotoList(page, '#/collection/sell-binder?view=list&sell=1&buylist=on')
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.card-item')).toHaveCount(1)
+    await expect(page.locator('.filter-menu-badge')).toHaveText('1')
+
+    offered = false
+    await reaskIndex(page)
+    await expect(page.locator('.toolbar-sell-toggle')).toHaveCount(0)
+    // Every card is back, no filter counts, and the link drops the filter.
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.filter-menu-badge')).toHaveCount(0)
+    await expect.poll(() => urlHash(page)).toBe('#/collection/sell-binder?view=list')
   })
 })

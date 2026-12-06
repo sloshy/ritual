@@ -21,7 +21,6 @@ import {
   onCleanup,
   useContext,
   type Accessor,
-  type SignalOptions,
 } from 'solid-js'
 import {
   DEFAULT_BUYER,
@@ -74,6 +73,33 @@ export type UrlSession = {
   priceSource?: PriceSource | undefined
 }
 
+/** Every member of {@link UrlSession}, so a new member fails to compile until it is listed. */
+const URL_SESSION_FIELDS = {
+  sellMode: true,
+  buyer: true,
+  priceSource: true,
+} as const satisfies Record<keyof UrlSession, true>
+
+/** The members of {@link UrlSession}: the link keys that name no view of a page's own. */
+export const URL_SESSION_KEYS = Object.keys(URL_SESSION_FIELDS) as readonly (keyof UrlSession)[]
+
+/** A link that asks nothing of the session. */
+export const NO_URL_SESSION: Readonly<UrlSession> = Object.freeze({})
+
+/**
+ * What `session` asks of the store where sell mode is offered or not: its sell
+ * mode and buyer count only where sell mode is offered, as a link's `sell=1`
+ * itself does; its price store counts everywhere.
+ */
+function sessionWhere(
+  session: Readonly<UrlSession> | undefined,
+  sellOffered: boolean,
+): Readonly<UrlSession> {
+  if (session === undefined) return NO_URL_SESSION
+  if (sellOffered) return session
+  return session.priceSource === undefined ? NO_URL_SESSION : { priceSource: session.priceSource }
+}
+
 export type PricingInputs = {
   /**
    * Enabled stores and the default store. Settled wherever the store is
@@ -87,6 +113,11 @@ export type PricingInputs = {
   transport: Accessor<BuylistFetcher | null>
   /** Public `'baked'`, admin `'live'`. */
   quoteSource: QuoteSourceKind
+  /**
+   * What the link the app opened with asked for: the store's first values.
+   * Absent where no link carries session state (the admin).
+   */
+  initial?: Readonly<UrlSession>
 }
 
 export type SellMode = {
@@ -111,7 +142,7 @@ export type SellMode = {
   cartBuyer: Accessor<BuyerId | null>
   /** The click path: paint the control first, then turn the mode on. */
   engage: () => void
-  /** Set at once, dropping a pending engage: turning off, and state that arrives from a link. */
+  /** Set at once, dropping a pending engage: turning off, and state that arrives with a link. */
   set: (next: boolean) => void
   setBuyer: (next: BuyerId) => void
 }
@@ -193,8 +224,16 @@ export type Pricing = {
   view: PriceView
   quotes: QuoteBook
   reads: PriceReads
-  /** Apply what a link asked for. A link's store is not a user pick: no `onPicked` listener runs. */
-  applyUrlSession: (session: UrlSession) => void
+}
+
+/** The pricing store as its creator holds it: the store, and the writer only the creator calls. */
+export type PricingStore = {
+  readonly pricing: Pricing
+  /**
+   * Apply what a followed link asked for. Called from the navigation's handler.
+   * A link's store is not a user pick: no `onPicked` listener runs.
+   */
+  readonly applyUrlSession: (session: Readonly<UrlSession>) => void
 }
 
 /**
@@ -202,20 +241,20 @@ export type Pricing = {
  * state: the quotes are requested for what sell mode and the view show, so a
  * view that read them back would never settle.
  */
-export function createPricing(inputs: PricingInputs): Pricing {
+export function createPricing(inputs: PricingInputs): PricingStore {
   // --- sell mode ---
-  // A page opened from a shared link writes these while it sets up
-  // (`applyUrlSession` from `useListViewUrlSync`), until that moves to the
-  // navigation; hence `ownedWrite` on all four.
-  const URL_WRITTEN = { ownedWrite: true } satisfies SignalOptions<unknown>
-  // The user's switch. It turns itself off when the deployment stops offering
-  // sell mode, and a returning offer does not turn it back on.
-  const [on, setOn] = createSignal<boolean>(
-    (prev) => (inputs.sellOffered() ? (prev ?? false) : false),
-    URL_WRITTEN,
+  // The user's switch, starting from the link the app opened with. It turns
+  // itself off when the deployment stops offering sell mode, and a returning
+  // offer does not turn it back on. The link is the first value only: it is
+  // never read again, so nothing re-applies it.
+  const [on, setOn] = createSignal<boolean>((prev) =>
+    inputs.sellOffered() ? (prev ?? inputs.initial?.sellMode === true) : false,
   )
-  const [buyer, setBuyer] = createSignal<BuyerId>(DEFAULT_BUYER, URL_WRITTEN)
-  const [engaging, setEngaging] = createSignal(false, URL_WRITTEN)
+  // A link's buyer counts only where sell mode is offered.
+  const [buyer, setBuyer] = createSignal<BuyerId>(
+    (prev) => prev ?? sessionWhere(inputs.initial, inputs.sellOffered()).buyer ?? DEFAULT_BUYER,
+  )
+  const [engaging, setEngaging] = createSignal(false)
   // Gated again where it is read, and every write below is guarded too. The
   // gate keeps a write from showing while the mode is not offered; the guard
   // keeps it from being stored at all, since a writable derivation keeps a
@@ -266,7 +305,7 @@ export function createPricing(inputs: PricingInputs): Pricing {
   // --- price view ---
   // The store picked on purpose (the header, a dialog, a shared link); null
   // until then, when the view follows the configured default.
-  const [picked, setPicked] = createSignal<PriceSource | null>(null, URL_WRITTEN)
+  const [picked, setPicked] = createSignal<PriceSource | null>(inputs.initial?.priceSource ?? null)
   const enabled = createMemo(() => pricesEnabledFor(inputs.config()))
   const offered = createMemo<readonly PriceSource[]>(() => offeredPriceSources(inputs.config()), {
     equals: sameItems,
@@ -384,7 +423,7 @@ export function createPricing(inputs: PricingInputs): Pricing {
     setQuoteError(null)
   }
 
-  return {
+  const pricing: Pricing = {
     sell: {
       offered: inputs.sellOffered,
       active,
@@ -418,10 +457,15 @@ export function createPricing(inputs: PricingInputs): Pricing {
       invalidate,
     },
     reads: { usdSource, sellActive: active, quoteFor },
+  }
+  return {
+    pricing,
+    // Called by the navigation that follows a link, never by a page.
     applyUrlSession: (session) => {
-      if (session.sellMode) set(true)
-      if (session.buyer) setBuyer(session.buyer)
-      if (session.priceSource) setPicked(session.priceSource)
+      const asked = sessionWhere(session, inputs.sellOffered())
+      if (asked.sellMode) set(true)
+      if (asked.buyer) setBuyer(asked.buyer)
+      if (asked.priceSource) setPicked(asked.priceSource)
     },
   }
 }

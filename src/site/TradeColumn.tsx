@@ -132,6 +132,8 @@ export interface TradeColumnProps {
   mode: TradeColumnMode
   modeControl: TradeColumnModeControl
   hidden: boolean
+  /** The column's add controls are locked: a shared link's trade is still loading. */
+  addLocked: boolean
   onTooltipEnter: (src: string, sideways: boolean) => void
   onTooltipLeave: () => void
 }
@@ -272,6 +274,7 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
             value={props.searchQuery}
             onInput={(e) => handleInputChange(e.target.value)}
             onKeyDown={handleKeyDown}
+            disabled={props.addLocked}
             onFocus={() => {
               cancelPendingHide()
               setShowSuggest(props.searchQuery.length >= 2)
@@ -297,6 +300,7 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
                 <input
                   type="checkbox"
                   checked={toggle().active}
+                  disabled={props.addLocked}
                   onChange={() => toggle().onChange()}
                 />
                 <span class="switch" />
@@ -309,7 +313,7 @@ export const TradeColumn: Component<TradeColumnProps> = (props) => {
           </Show>
         </div>
 
-        <Show when={showSuggest()}>
+        <Show when={showSuggest() && !props.addLocked}>
           <div class="search-suggest">
             <Show
               when={props.autocompleteItems.length > 0}

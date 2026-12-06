@@ -20,7 +20,6 @@ import { useMobileLayout, usePointerCoarse } from '../ui/useMediaQuery'
 import { BottomSheet } from '../ui/BottomSheet'
 import { CardSelectionContext } from '../list-view/useCardSelection'
 import type { SellModeControl } from '../list-view/sell-mode'
-import { usePricing } from '../list-view/pricing'
 import { BUYERS, buyerName, parseBuyerId, type BuyerId } from '../buylist'
 import type { MessageKey } from '../i18n/messages/en'
 import { useI18n } from '../ui/i18n'
@@ -51,10 +50,12 @@ interface ToolbarProps {
   cardSize: CardSize
   onCardSizeChange: (size: CardSize) => void
   groupBy: string
+  /** The groupings the page offers now (no price grouping while prices are hidden). */
   groupByOptions: SelectOption[]
   onGroupByChange: (value: string) => void
   /** The ordered multi-level sort. Always non-empty. */
   sortLayers: SortLayer[]
+  /** The sort fields the page offers now (no price sort while prices are hidden). */
   sortByOptions: SelectOption<SortBy>[]
   /** Replace the entire sort-layer list (add/remove/reorder/edit a layer). */
   onSortLayersChange: (layers: SortLayer[]) => void
@@ -192,7 +193,6 @@ function ToolbarSelect<T extends string>(props: ToolbarSelectProps<T>): JSX.Elem
  */
 export const Toolbar: Component<ToolbarProps> = (props) => {
   const { t, locale } = useI18n()
-  const pricing = usePricing()
   const selection = useContext(CardSelectionContext)
   const { stuck, sentinelRef } = useStuck()
   const mobile = useMobileLayout()
@@ -339,23 +339,10 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
     </Show>
   )
 
-  // With prices hidden (`priceSources: []`), the price grouping and sort make
-  // no sense — every value would be 0 — so their options disappear with the
-  // rest of the price UI. The buylist (sell mode) options are money the buyer
-  // pays and deliberately stay.
-  const groupByOptions = () =>
-    pricing.view.enabled()
-      ? props.groupByOptions
-      : props.groupByOptions.filter((o) => o.value !== 'price')
-  const sortByOptions = () =>
-    pricing.view.enabled()
-      ? props.sortByOptions
-      : props.sortByOptions.filter((o) => o.value !== 'price')
-
   const groupSelect = () => (
     <ToolbarSelect
       value={props.groupBy}
-      options={groupByOptions()}
+      options={props.groupByOptions}
       onChange={props.onGroupByChange}
     />
   )
@@ -379,8 +366,8 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
   // field is somehow taken.
   const firstUnusedSort = (): SortBy => {
     const used = new Set(props.sortLayers.map((l) => l.sortBy))
-    const opt = sortByOptions().find((o) => !used.has(o.value))
-    return opt?.value ?? sortByOptions()[0]?.value ?? 'name'
+    const opt = props.sortByOptions.find((o) => !used.has(o.value))
+    return opt?.value ?? props.sortByOptions[0]?.value ?? 'name'
   }
   const setLayerField = (index: number, sortBy: SortBy) =>
     props.onSortLayersChange(props.sortLayers.map((l, i) => (i === index ? { ...l, sortBy } : l)))
@@ -392,7 +379,7 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
     props.onSortLayersChange([...props.sortLayers, { sortBy: firstUnusedSort(), reverse: false }])
   const removeLayer = (index: number) =>
     props.onSortLayersChange(props.sortLayers.filter((_, i) => i !== index))
-  const canAddLayer = () => props.sortLayers.length < sortByOptions().length
+  const canAddLayer = () => props.sortLayers.length < props.sortByOptions.length
 
   const sortControls = () => (
     <div class="toolbar-sort-layers">
@@ -404,7 +391,7 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
           <div class="toolbar-sort-layer">
             <ToolbarSelect
               value={layer().sortBy}
-              options={sortByOptions()}
+              options={props.sortByOptions}
               onChange={(sortBy) => setLayerField(index, sortBy)}
             />
             <button

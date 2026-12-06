@@ -13,10 +13,5 @@
     "solid/reactivity": {
       "count": 3
     }
-  },
-  "src/site/useListPage.ts": {
-    "solid/reactivity": {
-      "count": 1
-    }
   }
 }

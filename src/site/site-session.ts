@@ -45,6 +45,8 @@ type CardNavSession = {
    * by identity, and each request stores its own copy. Not reactive.
    */
   readonly take: (target: CardNavTarget) => boolean
+  /** Drop the pending target: its navigation ended somewhere else. */
+  readonly clear: () => void
 }
 
 /** The list open in the public editor. Read only from handlers, so a plain slot. */
@@ -91,6 +93,7 @@ export function createSiteSession(inputs: SiteSessionInputs): SiteSession {
     cardNav: {
       pending,
       request: (target) => setPending({ ...target }),
+      clear: () => setPending(null),
       take: (target) => {
         if (claimed === target) return false
         claimed = target

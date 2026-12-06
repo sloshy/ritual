@@ -65,6 +65,7 @@ import { resolveCardPreview } from '../card/image-sources'
 import { CardSection } from './CardSection'
 import { printingKey } from '../card/printing-key'
 import { PrimerRenderer, buildToc } from './PrimerRenderer'
+import { ViewAddressContext } from './routing'
 import {
   selectionMoveCarry,
   useCardSelection,
@@ -93,8 +94,8 @@ type DeckTradePicker = { cardName: string; printings: ScryfallCard[]; deckEntry:
  */
 const DECK_LABEL_FILTERS: readonly CardLabelSelection[] = labelFiltersFor('deck')
 
-// The sort fields this page offers, in order — shared by the toolbar's dropdown
-// options and the URL sync's validation of incoming sort layers.
+// The sort fields this page offers, in order: its toolbar's dropdown, and the
+// fields a link's sort may name here (any other is ignored where the sort is read).
 const DECK_SORT_BYS: readonly SortBy[] = [
   'name',
   'cmc',
@@ -963,6 +964,8 @@ type ExpandablePrimerProps = {
 }
 
 function ExpandablePrimer(props: ExpandablePrimerProps) {
+  // The view's address: inert in the admin, where the primer only expands.
+  const address = useContext(ViewAddressContext)
   const t = useT()
   // Re-expands whenever the route navigates to the primer or a specific section,
   // and otherwise keeps whatever the reader chose.
@@ -995,11 +998,8 @@ function ExpandablePrimer(props: ExpandablePrimerProps) {
               aria-expanded="false"
               onClick={() => {
                 setExpanded(true)
-                history.replaceState(
-                  null,
-                  '',
-                  deckPrimerHash(props.slug, true, window.location.hash),
-                )
+                const slug = props.slug
+                address.repath((hash) => deckPrimerHash(slug, true, hash))
               }}
             >
               {t('site.list.readMore')}
@@ -1036,11 +1036,8 @@ function ExpandablePrimer(props: ExpandablePrimerProps) {
             aria-expanded="true"
             onClick={() => {
               setExpanded(false)
-              history.replaceState(
-                null,
-                '',
-                deckPrimerHash(props.slug, false, window.location.hash),
-              )
+              const slug = props.slug
+              address.repath((hash) => deckPrimerHash(slug, false, hash))
             }}
           >
             {t('site.list.showLess')}

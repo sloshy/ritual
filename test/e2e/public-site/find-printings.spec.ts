@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { afterFrames } from '../helpers/frames'
 import { failFirst } from '../helpers/fail-first'
 import { enterEditMode, gotoList, openFindPrintings } from '../helpers/list-ui'
 import { mockPublicSiteForFindPrintings } from '../helpers/mock-public-site'
@@ -203,5 +204,49 @@ test.describe('Find Other Printings modal', () => {
     const modal = page.locator('.find-printings-modal')
     await expect(modal.locator('.find-printings-summary')).toHaveText('4 copies across 2 lists')
     await expect(modal.locator('.find-printings-group-name').first()).toHaveText('Print Deck')
+  })
+
+  test('a copy whose list was never reached is not highlighted on a later visit', async ({
+    page,
+  }) => {
+    await openFindPrintings(page, 'Steam Vents')
+    // The copy's navigation is overtaken inside the fade by one to the index.
+    await page.evaluate(() => {
+      window.addEventListener(
+        'hashchange',
+        () => {
+          window.location.hash = '#/'
+        },
+        { once: true },
+      )
+    })
+    await page
+      .locator('.find-printings-group')
+      .nth(1)
+      .locator('.card-item[data-card-id="2"] .card-binder')
+      .click()
+    await expect(page).toHaveURL(/#\/$/)
+    await expect(page.locator('h1')).toContainText('My Decks')
+
+    // Any highlight the visit shows is recorded, one that came and went included.
+    await page.evaluate(() => {
+      const seen = { highlighted: false }
+      ;(window as unknown as { highlightSeen: typeof seen }).highlightSeen = seen
+      new MutationObserver(() => {
+        if (document.querySelector('.card-nav-highlight') !== null) seen.highlighted = true
+      }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] })
+    })
+    await page.evaluate(() => {
+      window.location.hash = '#/collection/print-binder'
+    })
+    await expect(page.locator('.page-title')).toHaveText('Print Binder')
+    await expect(page.locator('.card-item[data-card-id="2"]')).toBeVisible()
+    // A claimed target is highlighted one frame after the cards render: two frames on, none was.
+    await afterFrames(page, 2)
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { highlightSeen: { highlighted: boolean } }).highlightSeen,
+      ),
+    ).toEqual({ highlighted: false })
   })
 })

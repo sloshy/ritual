@@ -513,6 +513,22 @@ release changes a file format or a generated file, it ships the change as a
   report buylist prices as unavailable.
 - Public site: Find Other Printings prices every list's copies under the Card Kingdom store, which
   sell mode views. Copies in lists that had not been opened yet used to read N/A.
+- Public site: following a link to another list while the current one is still loading no longer
+  strips that link's sort, grouping or filters.
+- Public site: a shared link's price store and sell mode are applied once, when the link is opened:
+  the header shows the link's store while the list loads, and rebuilding the page (Try again after
+  a failed load) no longer puts it back over a store picked since.
+- Public site, Trade: a shared trade link opened while the Trade page is on screen is applied, and
+  the add controls are locked until a shared link's trade has loaded.
+- Public site: a card picked in Find Other Printings is no longer highlighted on a later visit when
+  its list was never opened; Read more, Show less, Copy Link and Reset pressed while a page is
+  fading out no longer cancel the navigation.
+- Public site: entering edit mode no longer clears the list's sort, grouping and filters from the
+  address bar; the view you had is back after Done.
+- Admin: the list editors no longer add view parameters to the address bar (a reload dropped
+  them), and a deck primer's Read more no longer rewrites the admin's address.
+- Public site: the address bar keeps showing the list's view after an in-page link (a primer
+  heading) and after choosing other lists in the combined view.
 
 ## [1.0.0] - 2026-11-25
 

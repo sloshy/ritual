@@ -18,7 +18,8 @@ import type { SellModeProps } from '../list-view/sell-mode'
 import { finishName, rarityName } from '../list-view/printing-display'
 import { CardSection } from './CardSection'
 import { ListPageShell } from './ListPageShell'
-import { useListPage, type ListPageDefaults } from './useListPage'
+import { useListPage } from './useListPage'
+import type { ListViewDefaults } from './list-view-url'
 import {
   useCombinedSelection,
   type SelectionListId,
@@ -38,8 +39,9 @@ import {
 } from '../card/card-labels'
 import { useI18n, useT } from '../ui/i18n'
 
-// The sort fields the combined view offers, in order — shared by the toolbar's
-// dropdown options and the URL sync's validation of incoming sort layers.
+// The sort fields the combined view offers, in order: its toolbar's dropdown,
+// and the fields a link's sort may name here (any other is ignored where the
+// sort is read).
 const COMBINED_SORT_BYS: readonly SortBy[] = [
   'name',
   'cmc',
@@ -52,7 +54,7 @@ const COMBINED_SORT_BYS: readonly SortBy[] = [
 ]
 
 /** Group by source list, sorted by name — the view's URL-omitted default. */
-const COMBINED_DEFAULTS: ListPageDefaults<GroupBy> = { groupBy: 'source', sortBy: 'name' }
+const COMBINED_DEFAULTS: ListViewDefaults = { groupBy: 'source', sortBy: 'name' }
 
 /**
  * The label chips a combined view offers — and the `labels=` values a shared
@@ -152,9 +154,8 @@ export const CombinedCardsView: Component<CombinedCardsViewProps> = (props) => {
     combinedLabelFilters(props.selectionLists.map((l) => l.kind)),
   )
 
-  // `sellMode` is a parameter rather than a read of the toolbar signal so the URL
-  // sync can ask for the *full* option set (what a shared link may legally name)
-  // while the dropdown shows only what is currently offered.
+  // The options for a sell mode: the page asks with its live one. They follow
+  // the view's sections and collections, which change with its list set.
   const groupByOptionsFor = (sellMode: boolean): readonly GroupByOption[] =>
     combinedGroupByOptions(sellMode, sectionOrder().length >= 2, hasCollections())
 

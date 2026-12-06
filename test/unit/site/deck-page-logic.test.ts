@@ -106,6 +106,12 @@ describe('deckPrimerHash', () => {
     )
   })
 
+  test('the query is everything after the first ?, as the router reads it', () => {
+    expect(deckPrimerHash('my-deck', true, '#/deck/my-deck?name=why?&view=list')).toBe(
+      '#/deck/my-deck/primer?name=why?&view=list',
+    )
+  })
+
   test('a hash with no query string yields no trailing question mark', () => {
     expect(deckPrimerHash('my-deck', false, '')).toBe('#/deck/my-deck')
   })

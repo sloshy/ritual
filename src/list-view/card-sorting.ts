@@ -18,6 +18,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import type { ListRefKey } from './combined-list'
 import { isPricelessCard } from './priceless'
 import { sectionNameParam } from '../list/deck-format'
+import { sameFields, sameItems } from '../ui/equals'
 
 export type ViewMode = 'binder' | 'list' | 'overlap' | 'stack'
 export type CardSize = 'large' | 'medium' | 'small'
@@ -110,8 +111,8 @@ export const SORT_BYS = Object.keys(SORT_BY_LABELS) as readonly SortBy[]
 
 /**
  * The groupings sell mode adds, in the order they appear after the ordinary
- * ones. Shared so every list page's dropdown — and the URL whitelist that
- * validates a shared link's `group=` — offer exactly the same set. Values, not
+ * ones. Shared so every list page's dropdown offers exactly the same set, and
+ * leaving sell mode knows which groupings it hides. Values, not
  * labelled options: the labels live in one `GroupBy`-total table beside the
  * pages that build the dropdowns.
  */
@@ -134,16 +135,125 @@ export const SELL_SORT_BYS = [
 ] as const satisfies readonly SortBy[]
 
 /**
- * A page's sort fields, with sell mode's appended when the page offers them.
- * One helper so a page's toolbar dropdown and its URL-sync whitelist can never
- * be given different answers — they were, and a collection page's sort dropdown
- * silently lacked an option its shared links accepted.
+ * The sort fields a page offers now: its own, sell mode's appended while sell
+ * mode is on, and `price` only while the site displays prices (with none,
+ * every value would be 0). The buylist fields are money the buyer pays and
+ * stay. One function, so the dropdown and the sort in force are never given
+ * different answers.
  */
-export function sortByValuesFor(
+export function offeredSortBys(
   base: readonly SortBy[],
-  sellMode: boolean | undefined,
+  sellMode: boolean,
+  prices: boolean,
 ): readonly SortBy[] {
-  return sellMode ? [...base, ...SELL_SORT_BYS] : base
+  const values = sellMode ? [...base, ...SELL_SORT_BYS] : base
+  return prices ? values : values.filter((value) => value !== 'price')
+}
+
+/**
+ * The grouping options a page offers now, from those it offers in the current
+ * sell mode: the `price` grouping only while the site displays prices, as
+ * {@link offeredSortBys}. Returns `options` itself while prices are displayed.
+ */
+export function offeredGroupByOptions<O extends Pick<SelectOptionKey<GroupBy>, 'value'>>(
+  options: readonly O[],
+  prices: boolean,
+): readonly O[] {
+  return prices ? options : options.filter((option) => option.value !== 'price')
+}
+
+/** Whether a grouping is one sell mode contributes (and therefore hides on exit). */
+export function isSellGroupBy(groupBy: GroupBy): boolean {
+  return SELL_GROUP_BYS.some((value) => value === groupBy)
+}
+
+/** Whether a sort field is one sell mode contributes. */
+export function isSellSortBy(sortBy: SortBy): boolean {
+  return SELL_SORT_BYS.some((value) => value === sortBy)
+}
+
+/** One ascending layer on `sortBy`: a page's default sort, and the sort when no layer survives. */
+export function defaultSortLayers(sortBy: SortBy): SortLayer[] {
+  return [{ sortBy, reverse: false }]
+}
+
+/**
+ * Each layer's field through `replace`, keeping its direction: `undefined`
+ * drops the layer, and a field is kept once. Returns `layers` itself when no
+ * layer changed.
+ */
+function replaceSortFields(
+  layers: SortLayer[],
+  replace: (sortBy: SortBy) => SortBy | undefined,
+): SortLayer[] {
+  const kept: SortLayer[] = []
+  const seen = new Set<SortBy>()
+  for (const layer of layers) {
+    const sortBy = replace(layer.sortBy)
+    if (sortBy === undefined || seen.has(sortBy)) continue
+    seen.add(sortBy)
+    kept.push(sortBy === layer.sortBy ? layer : { ...layer, sortBy })
+  }
+  return sameItems(layers, kept) ? layers : kept
+}
+
+/**
+ * Swap each buylist sort layer for its ordinary equivalent, keeping the layer's
+ * direction. Both buylist fields order by money, so `price` is the sort that
+ * survives the mode — dropping the layer outright would instead throw away the
+ * ordering the user asked for. A layer whose replacement is already sorted on
+ * is dropped rather than duplicated; every page offering sell mode offers
+ * `price`, so the replacement is always a field its dropdown can show. Returns
+ * `layers` itself when no layer changed.
+ */
+export function replaceSellSortLayers(layers: SortLayer[]): SortLayer[] {
+  return replaceSortFields(layers, (sortBy) => (isSellSortBy(sortBy) ? 'price' : sortBy))
+}
+
+/** The sort fields a page offers now ({@link offeredSortBys}). */
+export type SortAvailability = { readonly sortBys: readonly SortBy[] }
+
+/** The groupings a page offers now (the values of {@link offeredGroupByOptions}). */
+export type GroupAvailability<G extends GroupBy> = { readonly groupBys: readonly G[] }
+
+/** Whether `groupBy` is one of `groupBys`. */
+function offersGroupBy<G extends GroupBy>(groupBys: readonly G[], groupBy: GroupBy): groupBy is G {
+  const values: readonly GroupBy[] = groupBys
+  return values.includes(groupBy)
+}
+
+/** `groupBy` when the page offers it now, else `fallback`. */
+export function availableGroupBy<G extends GroupBy>(
+  groupBy: GroupBy,
+  available: GroupAvailability<G>,
+  fallback: G,
+): G {
+  return offersGroupBy(available.groupBys, groupBy) ? groupBy : fallback
+}
+
+/**
+ * `layers` as the page can apply them now: a buylist sort outside sell mode
+ * reads as `price` with its direction, a field the page does not offer is left
+ * out (so a `price` layer with no price store, which offers no `price`), a
+ * field is kept once, and an empty result is one layer on `fallback`. Returns
+ * `layers` itself when nothing changes.
+ */
+export function availableSortLayers(
+  layers: SortLayer[],
+  available: SortAvailability,
+  fallback: SortBy,
+): SortLayer[] {
+  const offered = new Set<SortBy>(available.sortBys)
+  const kept = replaceSortFields(layers, (field) => {
+    const sortBy = isSellSortBy(field) && !offered.has(field) ? 'price' : field
+    return offered.has(sortBy) ? sortBy : undefined
+  })
+  return kept.length > 0 ? kept : defaultSortLayers(fallback)
+}
+
+/** The same fields and directions in the same order. */
+export function sameSortLayers(a: readonly SortLayer[], b: readonly SortLayer[]): boolean {
+  return sameItems(a, b, sameFields<SortLayer>({ sortBy: Object.is, reverse: Object.is }))
 }
 
 /**

@@ -26,13 +26,15 @@ Ask in this order and stop at the first yes.
 
 | Question                                          | Home                                                                                                                                      |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Should a shared link or a reload reproduce it?    | The URL hash (`src/site/list-view-url.ts`, `src/admin/site/routing.ts`).                                                                  |
+| Should a shared link or a reload reproduce it?    | The URL hash (`src/site/list-view-url.ts`, the address of the view on screen in `src/site/routing.ts`, `src/admin/site/routing.ts`).      |
 | Does the server or a built file own it?           | An async memo or a store created from a function. The client holds a view, not a copy. Change it through an action, then reload the view. |
 | Does one component read and write it?             | A signal or store in that component.                                                                                                      |
 | Do nearby components need it?                     | Their common parent, passed down as props.                                                                                                |
 | Do distant components, or the whole app, need it? | A store created in a provider and read with `useContext`. App-wide providers sit at the app root.                                         |
 
 Module scope holds constants and `createContext` calls, nothing reactive. No `createSignal`, `createStore`, `createMemo` or `createEffect` runs while a module loads. A plain (non-reactive) module variable is fine for something set once before the first render and never changed.
+
+A page never reads a link's state from `window.location` and never rewrites the address with `history.replaceState`; it navigates by an `href` or by setting the hash. The public router owns the address: it reads a link once per navigation, applies what a link it takes asks of app-wide state in the frame that writes the route (a link to the view on screen that names its own view is left unapplied, in the address bar, for a reload), and hands the view on screen its query (`ViewAddress.query`, plain, read once while a page is built) and a guarded `replace` (and `repath`, which moves the path without taking the query as the view's own), which do nothing while a navigation is on its way or once the address bar names another view.
 
 A state module exports a store type, a `createX(inputs)` factory and a default-less `XContext`. The factory never calls `useContext`: what it needs from another store is an argument, wired in the app's `providers.tsx` (`src/site/providers.tsx`, `src/admin/site/providers.tsx`), which calls each factory once. A missing provider throws; do not wrap `useContext` in a hook that re-checks. A context gets a default only when the default is a real, inert fallback. Pass stores, accessors and functions in `value`, never a value read at provider setup.
 
@@ -56,7 +58,7 @@ Before writing `createEffect`, go down this list and stop at the first that fits
 4. A writable derivation, `createSignal(() => source())`, when local state starts from, or resets with, something else: a draft seeded from a prop, a dialog field that clears when its subject changes. Put a memo in front when only a change of the seed's **value** should reset the local edit. Remounting with `<Show keyed>` is the other way to reset a subtree: a page that shows one list at a time is keyed on that list, so its sort, grouping and filters start again from the link or the defaults for each list and are never re-seeded while it is mounted.
 5. The event handler or action that causes the change, when "X happened, so also do Y".
 6. `onSettled`, for setup that starts after the first render. Return the teardown.
-7. `createEffect`, only at an imperative boundary: `localStorage`, `document`, observers, timers, focus, scroll, a third-party widget.
+7. `createEffect`, only at an imperative boundary: `localStorage`, `document`, the address bar (through `ViewAddress.replace` or `ViewAddress.repath`), observers, timers, focus, scroll, a third-party widget.
 
 An effect whose apply phase writes a signal or store is a relay (`EFFECT_RELAY_TEAR`): everything reading the copy paints one flush behind everything reading the source. The only state an effect writes is what a callback from the outside world reports (a listener, a timer, an observer measuring layout).
 

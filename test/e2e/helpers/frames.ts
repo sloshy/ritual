@@ -42,3 +42,25 @@ export async function runFramesOnly(page: Page, selector: string): Promise<numbe
     return document.querySelectorAll(query).length
   }, selector)
 }
+
+/**
+ * Resolve after `frames` animation frames in the page. An absence bound tied
+ * to a known mechanism: use it only where the write being ruled out would land
+ * within that many frames of an event the test has already observed (a
+ * reactive flush, a one-frame highlight), and say which in a comment. It is no
+ * substitute for waiting on something the page shows. It never resolves under
+ * {@link holdFrames}, which queues the frames it counts.
+ */
+export async function afterFrames(page: Page, frames: number): Promise<void> {
+  await page.evaluate(
+    (count) =>
+      new Promise<void>((resolve) => {
+        const step = (left: number): void => {
+          if (left === 0) resolve()
+          else requestAnimationFrame(() => step(left - 1))
+        }
+        step(count)
+      }),
+    frames,
+  )
+}

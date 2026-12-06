@@ -2,14 +2,21 @@ import { describe, test, expect } from 'bun:test'
 import {
   type ListViewDefaults,
   type ListViewState,
+  carriesListView,
   hasListViewParams,
+  linkSession,
+  listViewQuery,
+  listViewOverridesOf,
+  namesListView,
   parseListViewParams,
+  readUrlSession,
   withLabelsParam,
+  withListViewQuery,
   writeListViewParams,
 } from '../../src/site/list-view-url'
+import { hashQuery, routeOf } from '../../src/site/routing'
+import { TRADE_PARAMS } from '../../src/site/trade-url-encode'
 import { type CardFilters, createDefaultCardFilters } from '../../src/site/card-filters'
-import { offeredLabels, stripCurrentShareList } from '../../src/site/useListViewUrlSync'
-import { labelFiltersFor } from '../../src/card/card-labels'
 
 const DEFAULTS: ListViewDefaults = { groupBy: 'type', sortBy: 'name' }
 
@@ -753,62 +760,6 @@ describe('share filter parameters', () => {
   })
 })
 
-describe('stripCurrentShareList (a page never filters against itself)', () => {
-  test("removes the page's own refKey from both selections, without mutating the input", () => {
-    const filters: Partial<CardFilters> = {
-      sharedWith: ['deck:alpha', 'deck:beta'],
-      notSharedWith: ['deck:alpha', 'wanted:someday'],
-    }
-    const stripped = stripCurrentShareList(filters, 'deck:alpha')
-    expect(stripped.sharedWith).toEqual(['deck:beta'])
-    expect(stripped.notSharedWith).toEqual(['wanted:someday'])
-    // Pure: the input keeps its original selections.
-    expect(filters.sharedWith).toEqual(['deck:alpha', 'deck:beta'])
-    expect(filters.notSharedWith).toEqual(['deck:alpha', 'wanted:someday'])
-  })
-
-  test('a selection left empty is removed entirely, not applied as empty', () => {
-    const stripped = stripCurrentShareList({ sharedWith: ['deck:alpha'] }, 'deck:alpha')
-    expect('sharedWith' in stripped).toBe(false)
-  })
-
-  test('leaves selections that never named the page untouched', () => {
-    const stripped = stripCurrentShareList(
-      { sharedWith: ['deck:beta'], name: 'bolt' },
-      'deck:alpha',
-    )
-    expect(stripped).toEqual({ sharedWith: ['deck:beta'], name: 'bolt' })
-  })
-})
-
-describe('offeredLabels (per-page narrowing of a URL selection)', () => {
-  const DECK_CHIPS = labelFiltersFor('deck')
-
-  test('keeps a selection the page offers', () => {
-    expect(offeredLabels(['proxy'], DECK_CHIPS)).toEqual(['proxy'])
-    expect(offeredLabels(['sale', 'trade'], labelFiltersFor('collection'))).toEqual([
-      'sale',
-      'trade',
-    ])
-  })
-
-  test('drops a selection none of whose values this page offers', () => {
-    // A collection link pasted onto a deck: filtering on `sale` there would
-    // empty the list behind a chip the deck's toolbar cannot show or clear.
-    expect(offeredLabels(['sale'], DECK_CHIPS)).toBeUndefined()
-    expect(offeredLabels(['keep'], DECK_CHIPS)).toBeUndefined()
-  })
-
-  test('narrows a mixed selection to the offered half', () => {
-    expect(offeredLabels(['sale', 'proxy'], DECK_CHIPS)).toEqual(['proxy'])
-  })
-
-  test('a page with no labels at all drops every selection', () => {
-    expect(offeredLabels(['none'], labelFiltersFor('wanted'))).toBeUndefined()
-    expect(offeredLabels(['proxy'], undefined)).toBeUndefined()
-  })
-})
-
 describe('withLabelsParam', () => {
   test('appends the normalized filter, picking the right joiner', () => {
     expect(withLabelsParam('#/combined?all=collection', ['trade', 'sale'])).toBe(
@@ -943,5 +894,145 @@ describe('sell mode parameters', () => {
   test('hasListViewParams recognizes the sell-mode keys', () => {
     expect(hasListViewParams(new URLSearchParams('sell=1'))).toBe(true)
     expect(hasListViewParams(new URLSearchParams('buylist=on'))).toBe(true)
+  })
+})
+
+describe('readUrlSession', () => {
+  test('reads sell mode, its buyer and the price store', () => {
+    expect(readUrlSession('sell=1&buyer=cardkingdom&prices=cardmarket&view=list')).toEqual({
+      sellMode: true,
+      buyer: 'cardkingdom',
+      priceSource: 'cardmarket',
+    })
+  })
+
+  test('is empty for a query that names none of them', () => {
+    expect(readUrlSession('view=list&sort=name')).toEqual({})
+    expect(readUrlSession('')).toEqual({})
+  })
+
+  test('leaves out a value it cannot read', () => {
+    expect(readUrlSession('sell=yes&buyer=nobody&prices=nowhere')).toEqual({})
+  })
+})
+
+describe('listViewOverridesOf', () => {
+  test('is undefined for a query without list-view keys', () => {
+    expect(listViewOverridesOf('')).toBeUndefined()
+    expect(listViewOverridesOf(`${TRADE_PARAMS.leftCollection}=1&locale=fr`)).toBeUndefined()
+  })
+
+  test('is the state as written, foreign keys ignored', () => {
+    expect(listViewOverridesOf('view=list&group=printing&locale=fr')).toEqual({
+      viewMode: 'list',
+      groupBy: 'printing',
+    })
+  })
+})
+
+describe('carriesListView', () => {
+  test.each<[string, boolean]>([
+    ['', false],
+    ['view=list', true],
+    ['group=printing', true],
+    ['labels=keep', true],
+    // Session keys alone name no view of the page's own.
+    ['prices=cardmarket&sell=1&buyer=cardkingdom', false],
+    ['prices=cardmarket&view=list', true],
+    // A foreign key is no list-view state.
+    ['locale=fr', false],
+    // A value the parser cannot read is no state: the key alone names no view.
+    ['group=banana', false],
+  ])('%p: %p', (query, expected) => {
+    expect(carriesListView(query)).toBe(expected)
+  })
+})
+
+describe('namesListView', () => {
+  test('a list route whose query names a view', () => {
+    const arrival = {
+      hash: '#/deck/a?view=list',
+      route: routeOf('#/deck/a?view=list'),
+      query: 'view=list',
+    }
+    expect(namesListView(arrival)).toBe(true)
+  })
+
+  test('a route that takes no list-view state names none, whatever its query', () => {
+    const arrival = {
+      hash: '#/trade?view=list',
+      route: routeOf('#/trade?view=list'),
+      query: 'view=list',
+    }
+    expect(namesListView(arrival)).toBe(false)
+  })
+})
+
+describe('linkSession', () => {
+  test("a list route's link asks for its session keys", () => {
+    const hash = '#/collection/binder?prices=cardmarket&sell=1&view=list'
+    expect(linkSession({ hash, route: routeOf(hash), query: hashQuery(hash) })).toEqual({
+      priceSource: 'cardmarket',
+      sellMode: true,
+    })
+  })
+
+  test('a route that is no list view applies nothing', () => {
+    const hash = '#/find?prices=cardmarket&sell=1'
+    expect(linkSession({ hash, route: routeOf(hash), query: hashQuery(hash) })).toEqual({})
+  })
+})
+
+describe('listViewQuery', () => {
+  test('is the list-view parameters alone, a default state empty', () => {
+    expect(listViewQuery(defaultState({ viewMode: 'list' }), DEFAULTS)).toBe('view=list')
+    expect(listViewQuery(defaultState(), DEFAULTS)).toBe('')
+  })
+
+  test('two spellings of one view give one string', () => {
+    const labelled = (labels: CardFilters['labels']): ListViewState =>
+      defaultState({ filters: { ...createDefaultCardFilters(), labels } })
+    expect(listViewQuery(labelled(['sale', 'trade']), DEFAULTS)).toBe(
+      listViewQuery(labelled(['trade', 'sale']), DEFAULTS),
+    )
+  })
+})
+
+describe('withListViewQuery', () => {
+  test('replaces every list-view key and keeps the path and foreign keys', () => {
+    const full = `#/deck/alpha?locale=fr&${listViewQuery(
+      defaultState({
+        viewMode: 'list',
+        cardSize: 'small',
+        groupBy: 'cmc',
+        reverseGroups: true,
+        priceGroupStrategy: 'five',
+        sellMode: true,
+        filters: {
+          ...createDefaultCardFilters(),
+          name: 'bolt',
+          hideLands: true,
+          onBuylist: ['on'],
+        },
+      }),
+      DEFAULTS,
+    )}`
+    expect(withListViewQuery(full, '')).toBe('#/deck/alpha?locale=fr')
+    expect(withListViewQuery(full, 'view=list')).toBe('#/deck/alpha?locale=fr&view=list')
+  })
+
+  test('an empty view leaves a bare hash', () => {
+    expect(withListViewQuery('#/collection/binder?view=list', '')).toBe('#/collection/binder')
+    expect(withListViewQuery('#/collection/binder', '')).toBe('#/collection/binder')
+  })
+
+  test('writes what writeListViewParams writes onto the hash’s own query', () => {
+    const hash = '#/collection/binder?view=list&locale=fr&group=cmc'
+    const state = defaultState({ cardSize: 'small', groupBy: 'price' })
+    const params = new URLSearchParams(hashQuery(hash))
+    writeListViewParams(params, state, DEFAULTS)
+    expect(withListViewQuery(hash, listViewQuery(state, DEFAULTS))).toBe(
+      `#/collection/binder?${params.toString()}`,
+    )
   })
 })

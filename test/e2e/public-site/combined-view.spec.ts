@@ -2,6 +2,9 @@ import { test, expect } from '../helpers/test'
 import { type Page } from '@playwright/test'
 import { openFilterMenu } from '../helpers/filter-menu'
 import { holdRoute } from '../helpers/hold'
+import { afterFrames } from '../helpers/frames'
+import { liveHash } from '../helpers/hash'
+import { sortSelect } from '../helpers/list-ui'
 import { mockPublicSiteCombinedLists } from '../helpers/mock-public-site'
 
 /**
@@ -33,9 +36,6 @@ async function gotoCombined(page: Page, query = 'lists=deck:cv-deck,collection:c
   await expect(page.locator('.page-title')).toHaveText('Combined List', { timeout: 15_000 })
   await page.waitForSelector('.card-item', { timeout: 15_000 })
 }
-
-const sortSelect = (page: Page) =>
-  page.locator('.toolbar-group', { hasText: 'Sort:' }).locator('select')
 
 test.describe('Combined list view', () => {
   test.beforeEach(async ({ page }) => {
@@ -334,5 +334,25 @@ test.describe('Combined list view', () => {
     await expect(page.locator('.card-item')).toHaveCount(3)
     await expect(page.locator('.loading-spinner')).toHaveCount(0)
     await expect(sortSelect(page)).toHaveValue('price')
+  })
+
+  test('a new selection whose link names its own view keeps that link in the address bar', async ({
+    page,
+  }) => {
+    await gotoCombined(page, 'lists=deck:cv-deck')
+    await sortSelect(page).selectOption('price')
+    await expect.poll(() => liveHash(page)).toContain('sort=price')
+
+    const held = await holdRoute(page, '**/collections/cv-box.json')
+    await navigateCombined(page, 'lists=deck:cv-deck,collection:cv-box&view=list')
+    await held.arrived
+    held.release()
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.loading-spinner')).toHaveCount(0)
+    // The view carries over, as for a link that names none.
+    await expect(sortSelect(page)).toHaveValue('price')
+    // A mirror write lands in the flush that showed the cards: two frames on, none has.
+    await afterFrames(page, 2)
+    expect(await liveHash(page)).toBe('#/combined?lists=deck:cv-deck,collection:cv-box&view=list')
   })
 })

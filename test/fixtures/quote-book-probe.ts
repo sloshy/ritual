@@ -205,7 +205,7 @@ function pricingOver(transport: Accessor<BuylistFetcher | null>): ProbeStore {
       sellOffered: () => true,
       transport,
       quoteSource: 'live',
-    }),
+    }).pricing,
     dispose,
   }))
 }

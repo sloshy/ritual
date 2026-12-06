@@ -80,6 +80,21 @@ export async function enterEditMode(page: Page, hash?: string): Promise<void> {
   await expect(page.locator('.edit-banner')).toBeVisible()
 }
 
+/** Leave edit mode by the navbar Edit toggle; the read view is back when the banner goes. */
+export async function leaveEditMode(page: Page): Promise<void> {
+  await openHeaderUtility(page, page.locator('.btn-edit'))
+  await page.locator('.btn-edit').click()
+  await expect(page.locator('.edit-banner')).toHaveCount(0)
+}
+
+/** The list toolbar's group-by dropdown. */
+export const groupSelect = (page: Page): Locator =>
+  page.locator('.toolbar-group', { hasText: 'Group:' }).locator('select')
+
+/** The list toolbar's first sort-field dropdown. */
+export const sortSelect = (page: Page): Locator =>
+  page.locator('.toolbar-group', { hasText: 'Sort:' }).locator('select')
+
 /**
  * Hover a card tile and click its selection checkbox. The checkbox is a
  * toggle: this selects an unselected card and deselects a selected one.

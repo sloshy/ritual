@@ -3,6 +3,9 @@ import type { DeckFullLoadResult } from '../../../src/admin/api/load-results'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openListEditor } from '../helpers/editor-nav'
+import { afterFrames } from '../helpers/frames'
+import { liveHash } from '../helpers/hash'
+import { groupSelect } from '../helpers/list-ui'
 import { fulfillJson } from '../helpers/fulfill'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 
@@ -116,5 +119,23 @@ test.describe('Admin Editor — pinned toolbar layout', () => {
     // ...and the pinned toolbar must never start left of the sidebar's right edge.
     const sidebarRight = sidebarBox!.x + sidebarBox!.width
     expect(toolbarBox!.x).toBeGreaterThanOrEqual(sidebarRight - 1)
+  })
+
+  test('the editor keeps view parameters out of the address bar', async ({ page }) => {
+    await openListEditor(page, 'deck')
+    const select = page.locator('.deck-selector')
+    await page.waitForFunction(
+      () => (document.querySelector('.deck-selector')?.children.length ?? 0) > 1,
+      { timeout: 10_000 },
+    )
+    await select.selectOption('test-big-deck')
+    await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
+    const hash = await liveHash(page)
+
+    await groupSelect(page).selectOption('cmc')
+    await expect(page.locator('[data-section="cmc:1"] .section-divider')).toBeVisible()
+    // The mirror would write in the flush that rendered the regrouping: two frames on, none has.
+    await afterFrames(page, 2)
+    expect(await liveHash(page)).toBe(hash)
   })
 })

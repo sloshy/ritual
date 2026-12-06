@@ -1,4 +1,5 @@
 import { isCommanderSection, isExtraSection, isSideboardSection } from '../list/deck-format'
+import { hashQuery } from './routing'
 
 /** The one field {@link partitionDeckCards} reads off a card. */
 export type SectionedCard = { section: string }
@@ -42,11 +43,12 @@ export function partitionDeckCards<C extends SectionedCard>(
 
 /**
  * Rebuild the deck hash for a primer toggle, preserving any shareable list-view
- * query string. `hash` is the current `window.location.hash`, passed in rather
- * than read so the rule is testable without a DOM.
+ * query string. `hash` is the address the write replaces, passed in rather
+ * than read so the rule is testable without a DOM. The query is everything
+ * after the first `?`, as the router reads it.
  */
 export function deckPrimerHash(slug: string, primerOpen: boolean, hash: string): string {
-  const query = hash.split('?')[1]
+  const query = hashQuery(hash)
   const base = `#/deck/${slug}${primerOpen ? '/primer' : ''}`
   return query ? `${base}?${query}` : base
 }

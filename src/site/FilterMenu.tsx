@@ -91,13 +91,16 @@ function useNumericFilterInput(
   parse: (raw: string) => NumericFilterParse,
   apply: (value: number | null) => void,
 ): NumericFilterInput {
+  const committed = createMemo(current)
   // An externally-cleared value leaves no error to show; any other change of
-  // the store value keeps the message.
+  // the store value keeps the message. Only a change of the committed value
+  // clears it, not a re-run that leaves it the same (the filters in force are a
+  // rebuilt copy while a value is stranded).
   const [error, setError] = createSignal<ParameterlessKey | null>((prev) =>
-    current() === null ? null : (prev ?? null),
+    committed() === null ? null : (prev ?? null),
   )
   const input = useDebouncedInput(
-    () => numericFieldText(current()),
+    () => numericFieldText(committed()),
     (raw) => {
       const parsed = parse(raw)
       setError(parsed.ok ? null : parsed.error)

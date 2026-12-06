@@ -5,8 +5,9 @@
  *
  * Reactivity contract: every config field that is read repeatedly is an
  * accessor, and every accessor is read where the original page read it. The
- * URL's list-view state is read once, before the toolbar and filters are
- * created, and seeds them (`readListViewUrlSeed`).
+ * URL's list-view state is read once from the view's address, before the
+ * toolbar and filters are created, and seeds them as written: what the page
+ * cannot apply now is ignored where the state is read.
  *
  * One ordering constraint on callers: the memos behind `cards`, `filterSource`,
  * `valued` and `quotable` must be declared *above* the `useListPage` call. `createMemo`
@@ -15,7 +16,6 @@
  */
 import type { CardCategory } from '../card/card-categories'
 import {
-  createEffect,
   createMemo,
   createSignal,
   onSettled,
@@ -27,11 +27,17 @@ import { buyerName, cartWarningRef, type BuylistQuoteRequest } from '../buylist'
 import type { CardLabelSelection } from '../card/card-labels'
 import {
   CARD_SIZE_WIDTHS,
+  availableGroupBy,
+  availableSortLayers,
   groupAndSortCards,
+  isSellGroupBy,
+  offeredGroupByOptions,
+  offeredSortBys,
+  replaceSellSortLayers,
+  sameSortLayers,
   isEstimatedPrice,
   groupTotalPrice,
   sortByOptions,
-  sortByValuesFor,
   type CardData,
   type CardGroup,
   type GroupBy,
@@ -40,8 +46,9 @@ import {
   type SortByMessageKey,
 } from '../list-view/card-sorting'
 import { listTypeEstimatesPrices } from '../pricing/price-summary'
-import { listRefKey, type CombinedListRef, type NamedListRef } from '../list-view/combined-list'
+import type { CombinedListRef, NamedListRef } from '../list-view/combined-list'
 import { usePricing } from '../list-view/pricing'
+import { sameFields, sameItems } from '../ui/equals'
 import { tagSuggestions } from '../editor/card-tags-edit'
 import {
   buildSelectionEditActions,
@@ -58,6 +65,7 @@ import type { PriceCurrency } from '../pricing/price-currency'
 import { useT } from '../ui/i18n'
 import { useTooltip, type UseTooltipResult } from '../ui/useTooltip'
 import { useCardNavScroll } from './card-nav'
+import { ViewAddressContext } from './routing'
 import {
   collectArtTags,
   collectCardTypes,
@@ -70,12 +78,7 @@ import {
 } from './card-filters'
 import type { ExtraExportFormat } from './ExportMenu'
 import type { GroupByOption } from './list-page-options'
-import {
-  pruneOwnShareSelections,
-  shareListsExcluding,
-  useShareFilterContext,
-  type ShareListsForPage,
-} from './list-shares'
+import { shareListsExcluding, useShareFilterContext, type ShareListsForPage } from './list-shares'
 import { usePublicPriceControls } from './PriceControls'
 import {
   sellableFromCardData,
@@ -84,46 +87,35 @@ import {
   type SellValueSummary,
 } from './sell-value'
 import { useCardFilters, type CardFiltersControl } from './useCardFilters'
-import { readListViewUrlSeed, useListViewUrlSync } from './useListViewUrlSync'
+import { listViewOverridesOf, type ListViewDefaults, type ListViewState } from './list-view-url'
+import { useListViewUrlSync } from './useListViewUrlSync'
 import { useReadCardMenu, type UseReadCardMenuResult } from './useReadCardMenu'
-import {
-  createSellSummary,
-  useSellMode,
-  type SellModeDefaults,
-  type UseSellModeResult,
-} from './useSellMode'
+import { createSellSummary, useSellMode, type UseSellModeResult } from './useSellMode'
 import { useToolbarState, type UseToolbarStateResult } from './useToolbarState'
 import type { PriceRefresh } from './usePriceRefresh'
+
+/** Two grouping options with the same value and label key. */
+const sameGroupByOption = sameFields<GroupByOption>({ value: Object.is, label: Object.is })
 
 /**
  * The one list a page shows: its type, its current name and its slug. The page
  * builds it once and hands it to both its selection and {@link useListPage}.
  */
 export type ListPageList = SelectionListSource & {
-  /** The page's slug, when it has one. Reactive: admin surfaces switch it in place. */
+  /** The page's slug, when it has one. Reactive: the page is mounted per list; a rename reaches it here. */
   slug: Accessor<string | undefined>
 }
 
 /**
- * The page's effective default grouping and sort — the same type
- * {@link useSellMode} reverts to, not a structural twin, so the two cannot drift.
- */
-export type ListPageDefaults<G extends GroupBy> = SellModeDefaults<G>
-
-/**
- * The vocabulary this page's toolbar offers. `sortBys` and `defaults` are read
- * **once at setup** — the URL sync takes them plain and returns early when
- * disabled — so each must follow from the page's *kind*, not from data arriving
- * later, as must the first read of `availableLabels`. `groupByOptionsFor` is the
- * exception: a function, called at setup for the URL whitelist and live on every
- * dropdown read, which lets the flat pages close over a reactive `hasSections()`.
+ * The vocabulary this page's toolbar offers. `defaults` is read **once at
+ * setup**, and `sortBys` on each run of the offered sorts (which follow sell
+ * mode and pricing), so each must follow from the page's *kind*, not from data
+ * arriving later. `groupByOptionsFor` is a function, called while the page is
+ * built and again whenever sell mode changes, which lets the flat pages close
+ * over a reactive `hasSections()`.
  */
 export type ListPageOptions<G extends GroupBy> = {
-  /**
-   * The group-by choices, given whether sell mode is on. A parameter rather than
-   * a read of the live toggle: the URL sync validates a shared link against the
-   * *full* set, while the dropdown offers only what is on.
-   */
+  /** The group-by choices, given whether sell mode is on. */
   groupByOptionsFor: (sellMode: boolean) => readonly GroupByOption<G>[]
   /** The sort fields this page offers, in order, before sell mode's are folded in. */
   sortBys: readonly SortBy[]
@@ -132,11 +124,12 @@ export type ListPageOptions<G extends GroupBy> = {
   /**
    * The label chips the filter row offers, and the `labels=` values a link may
    * name. An accessor: the combined view's chips follow its list *set*, which
-   * changes without a remount. The URL sync still reads it once, at setup.
+   * changes without a remount, and a label it does not offer is ignored where
+   * the filters are read.
    */
   availableLabels: Accessor<readonly CardLabelSelection[]>
   /** The page's effective default group/sort, so default values stay out of the URL. */
-  defaults: ListPageDefaults<G>
+  defaults: ListViewDefaults<G>
 }
 
 /**
@@ -156,7 +149,7 @@ export type ListPageConfig<G extends GroupBy, C extends CardData> = {
   selection: CardSelectionControl
   /**
    * The one list this page shows; absent on a multi-list surface, which has no
-   * slug for the share filters, their slug-switch prune, or card-nav to key on.
+   * slug for the share filters or card-nav to key on.
    */
   list?: ListPageList
   options: ListPageOptions<G>
@@ -277,7 +270,7 @@ export type ListPageChrome = {
 
 /**
  * What a page reads back. The group-by union survives inside the hook (the
- * toolbar and URL sync need it) and is erased here, so a page needs no argument.
+ * grouping in force and the defaults keep it) and is erased here, so a page needs no argument.
  */
 export type ListPageState<C extends CardData> = ListPageChrome & {
   /** The filtered main view — what the grouped sections render. */
@@ -311,85 +304,105 @@ export function useListPage<G extends GroupBy, C extends CardData>(
     return list && slug ? { type: list.kind, slug } : null
   }
   // The share filters never offer the page's own list — a card trivially
-  // "shares" with the list it is on. One memo feeds the toolbar's options, the
-  // URL sync's self-stripping, and the slug-switch prune below.
+  // "shares" with the list it is on.
   const shareRefs = createMemo<ShareListsForPage | undefined>(() => {
     const ref = listRef()
     return ref ? shareListsExcluding(config.shareLists(), ref) : undefined
   })
-  // A parameter, not a read of the live mode, for the same reason as the
-  // group-by options below.
-  const sortValuesFor = (sellMode: boolean): readonly SortBy[] =>
-    sortByValuesFor(config.options.sortBys, sellMode)
-  // A shared link's view, read once and seeded into the toolbar and filters as
-  // they are created, so it applies on the first render.
-  const urlSeed = config.enableUrlState()
-    ? readListViewUrlSeed<G>({
-        groupByValues: config.options
-          .groupByOptionsFor(config.enableSellMode())
-          .map((o) => o.value),
-        sortByValues: sortValuesFor(config.enableSellMode()),
-        // The same chips the toolbar draws, so a `labels=` param can only ask for
-        // something this page can also show and clear.
-        availableLabels: config.options.availableLabels(),
-        supportsSellMode: config.enableSellMode(),
-        // A shared URL's share-filter params naming this page itself are
-        // stripped — the page never offers its own list as an option.
-        currentShareList: shareRefs()?.selfKey,
-      })
-    : null
-  const toolbar = useToolbarState<G>(
-    {
-      groupBy: config.options.defaults.groupBy,
-      sortBy: config.options.defaults.sortBy,
-    },
-    urlSeed?.toolbar,
-  )
-  const cardFilters = useCardFilters(urlSeed?.filters)
-  const shareContext = useShareFilterContext(cardFilters)
-  const otherShareLists = (): readonly NamedListRef[] =>
-    shareRefs()?.others ?? config.shareLists() ?? []
-  // Admin surfaces (the editors, Move Cards) keep this page mounted across slug
-  // switches with URL state off, so `currentShareList` stripping never runs
-  // there — a chip naming the newly opened list would survive and filter the
-  // list against itself. An effect has no equality check, so the prune itself bails
-  // without a store write when no chip names this list.
-  createEffect(
-    () => {
-      const ref = listRef()
-      return ref ? listRefKey(ref) : undefined
-    },
-    (selfKey) => {
-      if (selfKey) pruneOwnShareSelections(cardFilters, selfKey)
-    },
-    { defer: true },
-  )
-  // A plain accessor, not a memo: `createMemo` evaluates eagerly, and `sell` is
-  // declared below. Rebuilding a short array on read costs nothing.
-  const groupByOptions = (): SelectOption[] =>
-    config.options
-      .groupByOptionsFor(sell.active())
-      .map((o) => ({ value: o.value, label: t(o.label) }))
-  useListViewUrlSync({
-    toolbar,
-    filters: cardFilters,
-    defaults: config.options.defaults,
-    enabled: config.enableUrlState(),
-    supportsSellMode: config.enableSellMode(),
-    seed: urlSeed,
-  })
-
+  const address = useContext(ViewAddressContext)
+  // The page's own list as a share key, or undefined on a multi-list surface.
+  const ownShareKey = createMemo(() => shareRefs()?.selfKey)
   const sell = useSellMode({
-    toolbar,
     supported: config.enableSellMode,
     baked: config.bakedBuylist,
     // Read by the notice alone, which feeds nothing the cards read.
     hasCards: () => config.cards().length > 0,
     quotable: config.quotable,
     selected: selection.selected,
-    filters: cardFilters,
-    defaults: config.options.defaults,
+    onLeave: () => leaveSellMode(),
   })
+  // Whether this page keeps its view in the address bar. It follows from where
+  // the page is mounted (the public read views), never from data.
+  const urlState = config.enableUrlState() === true
+  // The view the page's link carries, as written: what this page cannot apply
+  // is ignored where the state is read, so nothing is validated here.
+  const linked = urlState ? listViewOverridesOf(address.query()) : undefined
+  const toolbar = useToolbarState<GroupBy>(
+    { groupBy: config.options.defaults.groupBy, sortBy: config.options.defaults.sortBy },
+    linked,
+  )
+  const cardFilters = useCardFilters(linked?.filters, () => ({
+    sell: sell.active(),
+    prices: pricing.view.enabled(),
+    labels: config.options.availableLabels(),
+    ownShareKey: ownShareKey(),
+  }))
+  // What the page offers now: sell mode's groupings and sort fields while it
+  // is on, and the price ones only while the site displays prices. The
+  // dropdowns, the grouping and sort in force and `setGroupBy` all read these.
+  const offeredGroupBys = createMemo(
+    () =>
+      offeredGroupByOptions(
+        config.options.groupByOptionsFor(sell.active()),
+        pricing.view.enabled(),
+      ),
+    { equals: (a, b) => sameItems(a, b, sameGroupByOption) },
+  )
+  const offeredSorts = createMemo(
+    () => offeredSortBys(config.options.sortBys, sell.active(), pricing.view.enabled()),
+    { equals: sameItems },
+  )
+  const groupBy = createMemo<G>(() =>
+    availableGroupBy(
+      toolbar.groupBy(),
+      { groupBys: offeredGroupBys().map((o) => o.value) },
+      config.options.defaults.groupBy,
+    ),
+  )
+  const sortLayers = createMemo(
+    () =>
+      availableSortLayers(
+        toolbar.sortLayers(),
+        { sortBys: offeredSorts() },
+        config.options.defaults.sortBy,
+      ),
+    { equals: sameSortLayers },
+  )
+  // The user's exit from sell mode. Its controls go away with the toggle, so
+  // what they set is cleared in the click. (A withdrawn offer clears nothing:
+  // the stranded values are ignored where they are read, and apply again if the
+  // user turns sell mode back on.)
+  const leaveSellMode = (): void => {
+    cardFilters.update({ onBuylist: [], buylistPrice: null })
+    if (isSellGroupBy(toolbar.groupBy())) toolbar.setGroupBy(() => config.options.defaults.groupBy)
+    toolbar.setSortLayers(replaceSellSortLayers(toolbar.sortLayers()))
+  }
+  useListViewUrlSync({
+    enabled: urlState,
+    defaults: config.options.defaults,
+    state: (): ListViewState => ({
+      viewMode: toolbar.viewMode(),
+      cardSize: toolbar.cardSize(),
+      groupBy: groupBy(),
+      sortLayers: sortLayers(),
+      reverseGroups: toolbar.reverseGroups(),
+      priceGroupStrategy: toolbar.priceGroupStrategy(),
+      // False on a page that does not offer sell mode, so its link never gains a `sell=` it cannot honour.
+      sellMode: sell.active(),
+      buyer: pricing.sell.buyer(),
+      // Only an explicit choice is shareable: sell mode's courtesy default is
+      // reproduced on the recipient's side by `sell=1` itself, and writing it
+      // here would promote it to an explicit pick when the link is opened.
+      ...(pricing.view.explicit() ? { priceSource: pricing.view.store() } : {}),
+      filters: cardFilters.everyField(),
+    }),
+  })
+  const shareContext = useShareFilterContext(cardFilters)
+  const otherShareLists = (): readonly NamedListRef[] =>
+    shareRefs()?.others ?? config.shareLists() ?? []
+  // A plain accessor: rebuilding a short array on read costs nothing.
+  const groupByOptions = (): SelectOption[] =>
+    offeredGroupBys().map((o) => ({ value: o.value, label: t(o.label) }))
   const [showChangelog, setShowChangelog] = createSignal(false)
 
   const tooltip = useTooltip()
@@ -475,8 +488,8 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   const cardGroups = createMemo((): CardGroup<C>[] =>
     groupAndSortCards(
       filteredCards(),
-      toolbar.groupBy(),
-      toolbar.sortLayers(),
+      groupBy(),
+      sortLayers(),
       config.sectionOrder(),
       toolbar.priceGroupStrategy(),
       config.currency(),
@@ -489,15 +502,17 @@ export function useListPage<G extends GroupBy, C extends CardData>(
   // safe to pass through unchanged; the type above is what the shell may read.
   const toolbarView: ListPageToolbarView = {
     ...toolbar,
+    // After the spread: the shell and the pages read the grouping and sort in force.
+    groupBy,
+    sortLayers,
     // Looked up rather than cast: the shell hands the toolbar a plain string, and
     // a value this page does not offer must not become its group-by.
     setGroupBy: (value) => {
-      const option = config.options.groupByOptionsFor(sell.active()).find((o) => o.value === value)
+      const option = offeredGroupBys().find((o) => o.value === value)
       if (option) toolbar.setGroupBy(() => option.value)
     },
     groupByOptions,
-    sortByOptions: () =>
-      sortByOptions(sortValuesFor(sell.active()), config.options.sortByOverrides),
+    sortByOptions: () => sortByOptions(offeredSorts(), config.options.sortByOverrides),
     setCodeOptions,
     cardTypeOptions,
     oracleTagOptions,

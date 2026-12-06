@@ -1,4 +1,5 @@
 import { combinedAllHref } from '../list-view/combined-list'
+import { TRADE_HASH } from './trade-url-encode'
 import type { MessageKey } from '../i18n/messages/en'
 
 export type NavDestination = {
@@ -28,7 +29,7 @@ export const NAV_DESTINATIONS = [
   { key: 'collections', label: 'domain.nav.collections', href: '#/collections', icon: '▤' },
   { key: 'wanted', label: 'domain.nav.wanted', href: '#/wanted', icon: '★' },
   { key: 'all', label: 'domain.nav.all', href: combinedAllHref(), icon: '▣' },
-  { key: 'trade', label: 'domain.nav.trade', href: '#/trade', icon: '⇄' },
+  { key: 'trade', label: 'domain.nav.trade', href: TRADE_HASH, icon: '⇄' },
   { key: 'find', label: 'domain.nav.find', href: '#/find', icon: '⌕' },
 ] as const satisfies readonly NavDestination[]
 

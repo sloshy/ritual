@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { urlHash } from '../helpers/hash'
 import { type Locator, type Page } from '@playwright/test'
 import {
   mockPublicSiteCollectionForPriceSources,
@@ -6,7 +7,7 @@ import {
   mockPublicSiteQuotedBinders,
   QUOTED_BINDERS_CARD,
 } from '../helpers/mock-public-site'
-import { gotoList, openFindPrintings } from '../helpers/list-ui'
+import { gotoList, groupSelect, openFindPrintings, sortSelect } from '../helpers/list-ui'
 import type { SiteIndex } from '../../../src/list/site-data'
 
 /**
@@ -179,6 +180,23 @@ test.describe('header price-store picker', () => {
     await expect(page.locator('.page-stats')).toBeVisible()
     await expect(page.locator('.page-stats')).not.toContainText('$')
     await expect(page.locator(SOURCE_SELECT)).toHaveCount(0)
+  })
+
+  test('a link’s price filter, grouping and sort are ignored on a site that shows no prices', async ({
+    page,
+  }) => {
+    await mockPublicSiteCollectionForPriceSources(page, { priceSources: [] })
+    // The cards cost 10, 20 and 30: applied, the threshold would leave one.
+    await gotoList(
+      page,
+      '#/collection/sell-binder?view=list&price=25&priceOp=%3E&noUnpriced=1&group=price&sort=price',
+    )
+    await expect(page.locator('.card-item')).toHaveCount(3)
+    await expect(page.locator('.filter-menu-badge')).toHaveCount(0)
+    await expect(groupSelect(page)).toHaveValue('none')
+    await expect(sortSelect(page)).toHaveValue('file-order')
+    // The link keeps only what the page applies.
+    await expect.poll(() => urlHash(page)).toBe('#/collection/sell-binder?view=list')
   })
 })
 

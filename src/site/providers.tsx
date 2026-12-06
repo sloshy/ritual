@@ -24,6 +24,16 @@ import { createBuylistFetcher, type BuylistFetcher } from '../list-view/buylist-
 import { samePriceViewConfig, type PriceViewConfig } from '../list-view/price-view'
 import { createPricing, PricingContext } from '../list-view/pricing'
 import { createEditorSettings, EditorSettingsContext } from '../editor/editor-settings'
+import { cardNavMatchesList, type CardNavListId } from './card-nav'
+import { linkSession, namesListView } from './list-view-url'
+import {
+  createSiteRouting,
+  currentArrival,
+  listRouteOf,
+  SiteRoutingContext,
+  ViewAddressContext,
+  type Route,
+} from './routing'
 
 /**
  * The public site's root stores, created once and provided to the whole app,
@@ -91,9 +101,13 @@ export function SiteProviders(props: ParentProps): JSX.Element {
  * pricing store reads the index's price stores and sell offer, and quotes on
  * demand while a live backend answers; the editor settings read the index's
  * default language, search delay and category suggestions.
+ *
+ * The router is created here too, from one read of the address bar: its first
+ * route, and the pricing store's first session state.
  */
 export function SiteConfigProviders(props: ParentProps): JSX.Element {
   const site = useContext(SiteDataContext)
+  const prompts = useContext(PromptHostContext)
   const session = createSiteSession({ lists: site.lists })
   // The index in force is settled below the gate and is written, never
   // re-asked, so these and the editor settings derive from it.
@@ -107,18 +121,47 @@ export function SiteConfigProviders(props: ParentProps): JSX.Element {
       ? createBuylistFetcher({ url: apiUrl(site.backend.base(), 'api/buylist/quotes') })
       : null,
   )
-  const pricing = createPricing({
+  // The link the app opened with, read once: the router's first route and the
+  // pricing store's first session state.
+  const opened = currentArrival()
+  const { pricing, applyUrlSession } = createPricing({
     config: priceConfig,
     sellOffered: site.sellMode,
     transport,
     quoteSource: 'baked',
+    initial: linkSession(opened),
+  })
+  const routing = createSiteRouting(opened, {
+    namesView: namesListView,
+    // What a taken link asks of the session is written here, in the frame
+    // that shows it.
+    onLink: (arrival) => applyUrlSession(linkSession(arrival)),
+    // A link opened another view: the dialogs close, and a card-nav target
+    // aimed at a view that was not reached is dropped.
+    onViewChange: (arrival) => {
+      prompts.close(FIND_PRINTINGS_PROMPT)
+      const target = session.cardNav.pending()
+      if (target !== null && !cardNavMatchesList(target, routeList(arrival.route))) {
+        session.cardNav.clear()
+      }
+    },
   })
   const editorSettings = createEditorSettings(site.index)
   return (
     <SiteSessionContext value={session}>
       <PricingContext value={pricing}>
-        <EditorSettingsContext value={editorSettings}>{props.children}</EditorSettingsContext>
+        <EditorSettingsContext value={editorSettings}>
+          <SiteRoutingContext value={routing}>
+            <ViewAddressContext value={routing.address}>{props.children}</ViewAddressContext>
+          </SiteRoutingContext>
+        </EditorSettingsContext>
       </PricingContext>
     </SiteSessionContext>
   )
+}
+
+/** The one list a route shows, or null. */
+function routeList(route: Route): CardNavListId | null {
+  const list = listRouteOf(route)
+  return list === null ? null : { type: list.page, slug: list.slug }
 }

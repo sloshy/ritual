@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { urlHash } from '../helpers/hash'
 import { type Page } from '@playwright/test'
 import {
   mockPublicSiteCollectionsForLabels,
@@ -31,7 +32,7 @@ type HashParts = { path: string; all: string | null; labels: string | null }
  * which percent-encodes the comma in `labels=sale,trade`.
  */
 function hashParts(page: Page): HashParts {
-  const [path = '', query = ''] = new URL(page.url()).hash.split('?')
+  const [path = '', query = ''] = urlHash(page).split('?')
   const params = new URLSearchParams(query)
   return { path, all: params.get('all'), labels: params.get('labels') }
 }

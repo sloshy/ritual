@@ -57,8 +57,8 @@ import {
 import { lookupPrintingCard, printingKey } from '../card/printing-key'
 import { languageLabel, storedLanguage, type CardLanguage } from '../card/card-language'
 
-// The sort fields this page offers, in order — shared by the toolbar's dropdown
-// options and the URL sync's validation of incoming sort layers.
+// The sort fields this page offers, in order: its toolbar's dropdown, and the
+// fields a link's sort may name here (any other is ignored where the sort is read).
 const COLLECTION_SORT_BYS: readonly SortBy[] = [
   'file-order',
   'name',

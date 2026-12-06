@@ -3,19 +3,13 @@ import {
   buildListShareKeys,
   createListShareCache,
   loadShare,
-  pruneOwnShareSelections,
   shareIndexFor,
   shareListsExcluding,
   type ListShareCache,
   type ListShareSource,
   type ShareEntryRef,
 } from '../../../src/site/list-shares'
-import {
-  createDefaultCardFilters,
-  type CardFilters,
-  type ListShareKeys,
-} from '../../../src/site/card-filters'
-import type { CardFiltersControl } from '../../../src/site/useCardFilters'
+import type { ListShareKeys } from '../../../src/site/card-filters'
 import {
   listRefKey,
   type CombinedListRef,
@@ -313,55 +307,5 @@ describe('shareListsExcluding', () => {
     const result = shareListsExcluding(undefined, { type: 'wanted', slug: 'wish' })
     expect(result.others).toEqual([])
     expect(result.selfKey).toBe('wanted:wish')
-  })
-})
-
-describe('pruneOwnShareSelections', () => {
-  /** A filters control fake that records every patch `update` receives. */
-  type FakeFiltersControl = { control: CardFiltersControl; patches: Partial<CardFilters>[] }
-
-  function fakeFiltersControl(
-    sharedWith: ListRefKey[],
-    notSharedWith: ListRefKey[],
-  ): FakeFiltersControl {
-    const filters: CardFilters = { ...createDefaultCardFilters(), sharedWith, notSharedWith }
-    const patches: Partial<CardFilters>[] = []
-    const control: CardFiltersControl = {
-      filters,
-      update: (patch) => {
-        patches.push(patch)
-        Object.assign(filters, patch)
-      },
-      reset: () => {},
-      resetEpoch: () => 0,
-      activeCount: () => 0,
-      narrowingCount: () => 0,
-    }
-    return { control, patches }
-  }
-
-  test('removes the self key from both selections in one update', () => {
-    const { control, patches } = fakeFiltersControl(
-      ['deck:self', 'deck:other'],
-      ['deck:self', 'collection:binder'],
-    )
-    pruneOwnShareSelections(control, 'deck:self')
-    expect(patches.length).toBe(1)
-    expect(control.filters.sharedWith).toEqual(['deck:other'])
-    expect(control.filters.notSharedWith).toEqual(['collection:binder'])
-  })
-
-  test('writes nothing when no chip names the self key', () => {
-    const { control, patches } = fakeFiltersControl(['deck:other'], ['collection:binder'])
-    pruneOwnShareSelections(control, 'deck:self')
-    expect(patches.length).toBe(0)
-  })
-
-  test('the untouched selection keeps its array identity', () => {
-    const notShared = ['collection:binder' as ListRefKey]
-    const { control } = fakeFiltersControl(['deck:self'], notShared)
-    pruneOwnShareSelections(control, 'deck:self')
-    expect(control.filters.sharedWith).toEqual([])
-    expect(control.filters.notSharedWith).toBe(notShared)
   })
 })

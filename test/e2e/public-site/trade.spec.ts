@@ -1,4 +1,5 @@
 import { test, expect } from '../helpers/test'
+import { urlHash } from '../helpers/hash'
 import { type Page, type Route } from '@playwright/test'
 import { fulfillJson } from '../helpers/fulfill'
 import {
@@ -775,7 +776,7 @@ test.describe('Trade Page', () => {
     await page.locator('.primary-toolbar button', { hasText: 'Reset' }).click()
     await page.locator('.trade-confirm-modal button', { hasText: 'Clear trade' }).click()
     await expect(page.locator('.trade-col[data-side="left"] .trade-row-name-text')).toHaveCount(0)
-    expect(new URL(page.url()).hash).not.toContain('?')
+    expect(urlHash(page)).not.toContain('?')
   })
 
   test('Update prices refetches Scryfall data and reprices loaded cards only', async ({ page }) => {
@@ -913,5 +914,138 @@ test.describe('Trade Page', () => {
     await page.keyboard.type(':3')
     await expect(modal.locator('.trade-picker-item')).toHaveCount(1)
     await expect(modal.locator('.trade-picker-pagination-info')).toHaveCount(0)
+  })
+
+  test('a second shared link opened on the Trade page replaces the board', async ({ page }) => {
+    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
+    const leftNames = page.locator('.trade-col[data-side="left"] .trade-row-name-text')
+    await expect(leftNames).toHaveText(['Lightning Bolt'])
+
+    // Another trade link while the page is on screen: an in-view navigation.
+    await page.evaluate(() => {
+      window.location.hash = '#/trade?leftSideColIds=Trade%20Collection%3A4'
+    })
+    await expect(leftNames).toHaveText(['Sol Ring'])
+  })
+
+  test('the add controls are locked until a shared link’s trade is on the board', async ({
+    page,
+  }) => {
+    const collection = await holdRoute(page, '**/collections/trade-collection.json')
+    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
+    await collection.arrived
+
+    const leftSearch = page.locator('.trade-col[data-side="left"] .search-input')
+    const rightSearch = page.locator('.trade-col[data-side="right"] .search-input')
+    const note = page.locator('.trade-page').getByRole('status').filter({
+      hasText: 'Loading the shared trade…',
+    })
+    await expect(note).toBeVisible()
+    await expect(leftSearch).toBeDisabled()
+    await expect(rightSearch).toBeDisabled()
+    const leftToggle = page.locator('.trade-col[data-side="left"] .search-mode-toggle input')
+    const rightToggle = page.locator('.trade-col[data-side="right"] .search-mode-toggle input')
+    await expect(leftToggle).toBeDisabled()
+    await expect(rightToggle).toBeDisabled()
+
+    collection.release()
+    await expect(page.locator('.trade-col[data-side="left"] .trade-row-name-text')).toHaveText([
+      'Lightning Bolt',
+    ])
+    await expect(note).toHaveCount(0)
+    await expect(leftSearch).toBeEnabled()
+    await expect(rightSearch).toBeEnabled()
+    await expect(leftToggle).toBeEnabled()
+    await expect(rightToggle).toBeEnabled()
+  })
+
+  test('Reset while a shared link is loading unlocks the page and applies nothing', async ({
+    page,
+  }) => {
+    // A row on the board, so Reset asks before clearing it.
+    await gotoList(page, '#/collection/trade-collection')
+    const ring = page.locator('.card-item', { hasText: 'Sol Ring' }).first()
+    await ring.locator('.card-binder').hover()
+    await ring.locator('.card-trade-btn').click()
+    await expect(page.locator('.trade-add-toast')).toContainText('Sol Ring')
+
+    const collection = await holdRoute(page, '**/collections/trade-collection.json')
+    await page.evaluate(() => {
+      window.location.hash = '#/trade?leftSideColIds=Trade%20Collection%3A1'
+    })
+    await expect(page.locator('h1')).toContainText('Trade Editor')
+    await collection.arrived
+    const leftSearch = page.locator('.trade-col[data-side="left"] .search-input')
+    await expect(leftSearch).toBeDisabled()
+
+    await page.locator('.primary-toolbar button', { hasText: 'Reset' }).click()
+    await page.locator('.trade-confirm-modal button', { hasText: 'Clear trade' }).click()
+    await expect(leftSearch).toBeEnabled()
+    await expect(page.locator('.trade-page').getByText('Loading the shared trade…')).toHaveCount(0)
+
+    // The link's lists land: they feed the search, and the trade stays empty.
+    collection.release()
+    await leftSearch.fill('Lightning')
+    await expect(
+      page.locator('.trade-col[data-side="left"] .search-suggest .search-suggest-row').first(),
+    ).toContainText('Lightning Bolt')
+    await expect(page.locator('.trade-col .trade-row-name-text')).toHaveCount(0)
+  })
+
+  test('Reset on a freshly opened shared link unlocks at once and applies nothing', async ({
+    page,
+  }) => {
+    const collection = await holdRoute(page, '**/collections/trade-collection.json')
+    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
+    await collection.arrived
+    const leftSearch = page.locator('.trade-col[data-side="left"] .search-input')
+    await expect(leftSearch).toBeDisabled()
+
+    // The board is empty: nothing to confirm, the link is dropped at once.
+    await page.locator('.primary-toolbar button', { hasText: 'Reset' }).click()
+    await expect(page.locator('.trade-confirm-modal')).toHaveCount(0)
+    await expect(leftSearch).toBeEnabled()
+    await expect(page).toHaveURL(/#\/trade$/)
+
+    // The link's lists land: they feed the search, and the trade stays empty.
+    collection.release()
+    await leftSearch.fill('Lightning')
+    await expect(
+      page.locator('.trade-col[data-side="left"] .search-suggest .search-suggest-row').first(),
+    ).toContainText('Lightning Bolt')
+    await expect(page.locator('.trade-col .trade-row-name-text')).toHaveCount(0)
+  })
+
+  test('Back to the Trade link inside the fade does not rebuild the page', async ({ page }) => {
+    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
+    const leftNames = page.locator('.trade-col[data-side="left"] .trade-row-name-text')
+    await expect(leftNames).toHaveText(['Lightning Bolt'])
+    const rightSearch = page.locator('.trade-col[data-side="right"] .search-input')
+    await expect(rightSearch).toBeEnabled()
+    await rightSearch.fill('Typed')
+
+    // Leave for the index, and come back from a listener after the router's:
+    // inside the fade, so the fade ends on the hash the page was built for.
+    // Resolves when the page fades back in: whatever the fade's end builds is built by then.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const fade = document.querySelector('.page-transition')!
+          let faded = false
+          new MutationObserver((_records, observer) => {
+            if (fade.classList.contains('page-hidden')) faded = true
+            else if (faded && fade.classList.contains('page-visible')) {
+              observer.disconnect()
+              resolve()
+            }
+          }).observe(fade, { attributeFilter: ['class'] })
+          window.addEventListener('hashchange', () => history.back(), { once: true })
+          window.location.hash = '#/'
+        }),
+    )
+    await expect(page).toHaveURL(/#\/trade\?leftSideColIds=/)
+    await expect(rightSearch).toHaveValue('Typed')
+    await expect(rightSearch).toBeEnabled()
+    await expect(page.locator('.trade-page').getByText('Loading the shared trade…')).toHaveCount(0)
   })
 })

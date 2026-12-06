@@ -11,41 +11,18 @@
  * over what both kinds need.
  */
 
-import { createEffect, createMemo, type Accessor } from 'solid-js'
+import { createMemo, type Accessor } from 'solid-js'
 import type { BuylistQuoteRequest } from '../buylist'
 import { NO_QUOTE_REQUESTS, hasBakedQuotes } from '../list-view/buylist-quotes'
 import type { BakedBuylist } from '../list/site-data'
 import type { QuoteReads } from '../list-view/price-view'
 import { usePricing } from '../list-view/pricing'
 import { syncRef, type SyncMessageRef } from '../sync/message'
-import type { SortBy, SortLayer } from '../list-view/card-sorting'
-import { SELL_GROUP_BYS, SELL_SORT_BYS } from '../list-view/card-sorting'
-import type { CardFilters } from './card-filters'
-import type { CardFiltersControl } from './useCardFilters'
 import { summarizeSellValue, type SellableCard, type SellValueSummary } from './sell-value'
 import type { SellModeControl } from '../list-view/sell-mode'
 import type { SelectedCard } from '../list-view/useCardSelection'
-import type { UseToolbarStateResult } from './useToolbarState'
 
-/**
- * The toolbar slice this hook drives; kept narrow so pages can pass their whole
- * toolbar. Generic over the page's own grouping union rather than widened to
- * `string`, so the grouping this hook restores on exit is one the page's
- * dropdown can actually show.
- */
-type SellToolbarState<G extends string> = Pick<
-  UseToolbarStateResult<G>,
-  'sortLayers' | 'setSortLayers' | 'groupBy' | 'setGroupBy'
->
-
-/** What grouping and sorting revert to when a buylist choice is abandoned. */
-export type SellModeDefaults<G extends string> = {
-  groupBy: G
-  sortBy: SortBy
-}
-
-export type UseSellModeInput<G extends string> = {
-  toolbar: SellToolbarState<G>
+export type UseSellModeInput = {
   /**
    * Whether this page can offer sell mode: the deployment offers it. Settled
    * when the page mounts (below the boot gate), and reactive because it changes
@@ -69,10 +46,8 @@ export type UseSellModeInput<G extends string> = {
   quotable: Accessor<readonly BuylistQuoteRequest[]>
   /** The page's own selection scope (never the cross-list one). */
   selected: Accessor<SelectedCard[]>
-  /** The page's filter store, so leaving sell mode can clear the buylist chips. */
-  filters: CardFiltersControl
-  /** What grouping and sorting revert to when a buylist choice is abandoned. */
-  defaults: SellModeDefaults<G>
+  /** The page's part of the user's exit from sell mode, run in the click before the mode turns off. */
+  onLeave: () => void
 }
 
 export type UseSellModeResult = {
@@ -89,7 +64,7 @@ export type UseSellModeResult = {
 /** Why a quoted page has no buylist prices: the build carried no buyer feed. */
 const NOT_BAKED = syncRef('site.sell.notBaked')
 
-export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSellModeResult {
+export function useSellMode(input: UseSellModeInput): UseSellModeResult {
   const pricing = usePricing()
   // Sell mode can be left on in the toolbar (or arrive via a shared URL) on a
   // page that turns out not to support it; gating the read here means no
@@ -123,8 +98,9 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
     // Reads the engaging flag too, so a second click during the deferral turns
     // the mode back off, matching the pressed button the user is clicking
     // rather than the mode that has not landed yet. `set` cancels the pending
-    // flip.
+    // flip. The page clears what the mode's controls set first, in the click.
     if (pricing.sell.active() || pricing.sell.engaging()) {
+      input.onLeave()
       pricing.sell.set(false)
       return
     }
@@ -145,36 +121,6 @@ export function useSellMode<G extends string>(input: UseSellModeInput<G>): UseSe
   )
 
   const summary = createSellSummary(pricing.reads, active, input.selected)
-
-  // Leaving sell mode must not strand the state its controls set. The buylist
-  // chips, the buylist groupings and the buylist sort all disappear with the
-  // toggle, so anything still selecting them would keep narrowing or reordering
-  // the list with no visible control to undo it. The filter and toolbar reads
-  // below are deliberately in the apply phase: snapshots taken on the exit
-  // edge, not dependencies that should re-run it.
-  // Until the page ignores stranded sell state where it reads it (the list
-  // page's filters, grouping and sort), this effect is also what unwinds a
-  // withdrawn offer.
-  createEffect(active, (isActive, wasActive) => {
-    if (isActive || wasActive !== true) return
-    // Guarded per field, not written unconditionally: handing the store a
-    // fresh `[]` would count as a change and re-run every filter memo, the
-    // badge, and the URL sync on an exit that changed nothing.
-    const cleared: Partial<CardFilters> = {}
-    if (input.filters.filters.onBuylist.length > 0) cleared.onBuylist = []
-    if (input.filters.filters.buylistPrice !== null) cleared.buylistPrice = null
-    if (Object.keys(cleared).length > 0) input.filters.update(cleared)
-    if (isSellGroupBy(input.toolbar.groupBy())) {
-      input.toolbar.setGroupBy(() => input.defaults.groupBy)
-    }
-    const current = input.toolbar.sortLayers()
-    const layers = replaceSellSortLayers(current)
-    if (layers.length !== current.length || layers.some((l, i) => l !== current[i])) {
-      input.toolbar.setSortLayers(
-        layers.length > 0 ? layers : [{ sortBy: input.defaults.sortBy, reverse: false }],
-      )
-    }
-  })
 
   return { active, control, summary, unavailable }
 }
@@ -202,34 +148,4 @@ export function createSellSummary(
   cards: Accessor<readonly SellableCard[]>,
 ): Accessor<SellValueSummary> {
   return createMemo(() => summarizeSellValue(reads, active() ? cards() : []))
-}
-
-/** Whether a grouping is one sell mode contributes (and therefore hides on exit). */
-function isSellGroupBy(groupBy: string): boolean {
-  return SELL_GROUP_BYS.some((value) => value === groupBy)
-}
-
-/** Whether a sort field is one sell mode contributes. */
-function isSellSortBy(sortBy: SortLayer['sortBy']): boolean {
-  return (SELL_SORT_BYS as readonly SortBy[]).includes(sortBy)
-}
-
-/**
- * Swap each buylist sort layer for its ordinary equivalent, keeping the layer's
- * direction. Both buylist fields order by money, so `price` is the sort that
- * survives the mode — dropping the layer outright would instead throw away the
- * ordering the user asked for. A layer whose replacement is already sorted on
- * is dropped rather than duplicated; every page offering sell mode offers
- * `price`, so the replacement is always a field its dropdown can show.
- */
-function replaceSellSortLayers(layers: SortLayer[]): SortLayer[] {
-  const kept: SortLayer[] = []
-  const seen = new Set<SortBy>()
-  for (const layer of layers) {
-    const sortBy = isSellSortBy(layer.sortBy) ? 'price' : layer.sortBy
-    if (seen.has(sortBy)) continue
-    seen.add(sortBy)
-    kept.push(sortBy === layer.sortBy ? layer : { ...layer, sortBy })
-  }
-  return kept
 }
