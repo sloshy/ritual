@@ -95,6 +95,9 @@ test.describe('Find Other Printings modal', () => {
     await expect(modal.locator('.find-printings-group-name')).toHaveText(
       'Current List — Print Deck',
     )
+    await expect(modal.locator('.failed-lists-note')).toHaveText(
+      'Could not load Print Binder. Results may be incomplete.',
+    )
     expect(binder.reads()).toBe(1)
   })
 

@@ -25,6 +25,8 @@ type TradeData = {
   wanted: TradeSide
   /** The decks' entries, downloaded once asked for. */
   decks: TradeSide
+  /** The lists whose entries could not be loaded, across the sides. */
+  failed: Accessor<readonly NamedListRef[]>
   /** Search the collections (and the decks while `includeDecks` is on) by partial card name. */
   searchLeft: (query: string) => TradeSearchEntry[]
   /** Search the wanted lists by partial card name. */
@@ -72,11 +74,17 @@ export function useTradeData(params: UseTradeDataParams): TradeData {
   const collections = entriesOf(listsOf('collection'))
   const wanted = entriesOf(listsOf('wanted'))
   const decks = entriesOf(listsOf('deck'))
+  // Decks answer none until they are wanted.
+  const failed = createMemo(
+    (): readonly NamedListRef[] => [...collections.failed(), ...wanted.failed(), ...decks.failed()],
+    { equals: sameListRefs },
+  )
 
   return {
     collections,
     wanted,
     decks,
+    failed,
     searchLeft: (query) =>
       searchTradeEntries(
         query,

@@ -17,6 +17,7 @@ import { scoreMatch } from './quick-switch-search'
 import type { CardCandidate } from './quick-switch-candidates'
 import { buildCandidates, cardNameKey, totalQuantityByName } from './quick-switch-candidates'
 import { NO_LISTS, useListDetailsSource } from './list-details-source'
+import { FailedListsNote } from './FailedListsNote'
 import { SiteDataContext } from './site-data'
 import {
   getSummaryEstimatedPriceCount,
@@ -285,7 +286,11 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
   // dialog is never held: list and commander rows are searchable at once, card
   // and printing rows join when the details land.
   const everOpened = createMemo((prev: boolean = false) => prev || opened())
-  const { value: details, busy: detailsBusy } = useListDetailsSource({
+  const {
+    value: details,
+    busy: detailsBusy,
+    failed: detailsFailed,
+  } = useListDetailsSource({
     lists: () => (everOpened() ? site.lists() : NO_LISTS),
     seedSessionCache: true,
     build: (load): readonly LoadedDetail[] => load.lists.map(toLoadedDetail),
@@ -564,6 +569,7 @@ export const QuickSwitch: Component<QuickSwitchProps> = (props) => {
               </For>
             </Show>
           </div>
+          <FailedListsNote lists={detailsFailed()} />
           <div class="quick-switch-footer">
             <For each={QUICK_SWITCH_KEYS}>
               {(hint) => (

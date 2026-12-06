@@ -10,6 +10,7 @@ import { CARD_SIZE_WIDTHS } from '../list-view/card-sorting'
 import { SessionCacheContext } from '../list-view/session-cache'
 import { SiteDataContext } from './site-data'
 import { NO_LISTS, useListDetailsSource } from './list-details-source'
+import { FailedListsNote } from './FailedListsNote'
 import { TooltipOverlay } from '../ui/TooltipOverlay'
 import { useTooltip } from '../ui/useTooltip'
 import { sameItems } from '../ui/equals'
@@ -66,9 +67,14 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
   // component outlives page navigation. A list the site gains or loses
   // re-downloads them, with the results on screen kept meanwhile. Deferred and
   // never rejecting, so opening the dialog holds nothing and it needs no
-  // boundary; a list that fails is logged and skipped by the shared loader.
+  // boundary; a list that fails is logged by the shared loader and named in
+  // the note under the controls.
   const requested = createMemo((prev: boolean = false) => prev || request() !== null)
-  const { value: loaded, busy: searching } = useListDetailsSource({
+  const {
+    value: loaded,
+    busy: searching,
+    failed,
+  } = useListDetailsSource({
     lists: () => (requested() ? site.lists() : NO_LISTS),
     seedSessionCache: true,
     build: (load): readonly LoadedListDetail[] => load.lists,
@@ -178,6 +184,9 @@ export const FindPrintingsModal: Component<FindPrintingsModalProps> = (props) =>
           </button>
         </div>
       </div>
+      <Show when={!searching()}>
+        <FailedListsNote lists={failed()} />
+      </Show>
 
       <div
         class={[

@@ -29,7 +29,7 @@ export type ListDetailsSourceOptions<T> = {
   readonly build: (load: ListDetailsLoad) => T
   /**
    * The value before the first download lands, for no lists, and for a
-   * download that failed as a whole.
+   * download whose builder threw (every requested list then reads as failed).
    */
   readonly none: NoInfer<T>
 }
@@ -42,12 +42,19 @@ export type ListDetailsSource<T> = {
   readonly loaded: Accessor<boolean>
   /** The first download is out, or a changed list set is re-downloading. */
   readonly busy: Accessor<boolean>
+  /** The lists the last download that landed could not load; none before one lands. */
+  readonly failed: Accessor<readonly NamedListRef[]>
 }
 
-/** The deferred source's value: the built value and whether a download has landed. */
+/**
+ * The deferred source's value: the built value, whether a download has
+ * landed, and which lists failed.
+ */
 type LandedDetails<T> = {
   readonly value: T
   readonly loaded: boolean
+  /** The lists of that download that could not be loaded. */
+  readonly failed: readonly NamedListRef[]
 }
 
 /**
@@ -59,8 +66,11 @@ type LandedDetails<T> = {
  * set answers `none` synchronously, as loaded.
  *
  * The loader cannot reject (a deferred source must not): it takes no abort
- * signal, the shared loader logs and skips a list that fails, and the chain
- * ends in a catch that logs anything else and answers `none`, as loaded.
+ * signal, the shared loader logs a list that fails and leaves it out of the
+ * load (`failed` names it), and the chain ends in a catch that logs anything
+ * else and answers `none`'s value, as loaded, with every requested list as
+ * failed. A builder that throws therefore names lists that did download: the
+ * reader cannot tell which list broke it.
  */
 export function useListDetailsSource<T>(
   options: ListDetailsSourceOptions<T>,
@@ -68,7 +78,7 @@ export function useListDetailsSource<T>(
   const backend = useContext(SiteBackendContext)
   const sessionCache = useContext(SessionCacheContext)
   const pricing = usePricing()
-  const none: LandedDetails<T> = { value: options.none, loaded: true }
+  const none: LandedDetails<T> = { value: options.none, loaded: true, failed: NO_LISTS }
   const details = createDeferred(
     (): LandedDetails<T> | Promise<LandedDetails<T>> => {
       const connection = backend.connection()
@@ -79,20 +89,25 @@ export function useListDetailsSource<T>(
         : loadListDetails(connection, refs)
       return (
         load
-          .then((landed): LandedDetails<T> => ({ value: options.build(landed), loaded: true }))
+          .then((landed): LandedDetails<T> => ({
+            value: options.build(landed),
+            loaded: true,
+            failed: landed.failed,
+          }))
           // Anything the builder throws; the loader itself skips a list that fails.
-          .catch((error: unknown) => {
+          .catch((error: unknown): LandedDetails<T> => {
             console.error(error)
-            return none
+            return { value: options.none, loaded: true, failed: refs }
           })
       )
     },
-    { loadingValue: { value: options.none, loaded: false } },
+    { loadingValue: { value: options.none, loaded: false, failed: NO_LISTS } },
   )
   const loaded = (): boolean => details().loaded
   return {
     value: () => details().value,
     loaded,
     busy: () => !loaded() || isPending(() => details()),
+    failed: () => details().failed,
   }
 }

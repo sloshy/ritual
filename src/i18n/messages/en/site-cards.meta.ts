@@ -453,6 +453,10 @@ export const siteCardsMeta = {
     maxLen: 12,
   },
   'site.tradePicker.loading': { description: 'Status while the printings are being fetched.' },
+  'site.tradePicker.printingsFailed': {
+    description:
+      'Shown in the trade page\'s printing picker in place of the list when the card\'s printings could not be fetched, beside a "Try again" button.',
+  },
   'site.tradePicker.pageInfo': {
     description:
       'Position within the paged printing list plus the total. {page} is the current page, {total} how many pages there are, {count} how many printings matched.',

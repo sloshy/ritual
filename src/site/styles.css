@@ -2823,7 +2823,8 @@ body.theme-editor-active {
   margin-bottom: 0.8rem;
 }
 
-.find-warning {
+.find-warning,
+.failed-lists-note {
   background: var(--warning-bg, oklch(28% 0.07 70));
   border: 1px solid var(--warning-border, oklch(45% 0.13 70));
   color: var(--text-primary);
@@ -2831,6 +2832,12 @@ body.theme-editor-active {
   padding: 0.6rem 0.8rem;
   margin-bottom: 0.8rem;
   font-size: 0.8125rem;
+}
+
+/* Inside a dialog the note sits under the results, without the page's bottom margin. */
+.find-printings-modal .failed-lists-note,
+.quick-switch-dialog .failed-lists-note {
+  margin: 0.5rem 0.75rem 0;
 }
 
 .find-summary {

@@ -529,6 +529,12 @@ release changes a file format or a generated file, it ships the change as a
   them), and a deck primer's Read more no longer rewrites the admin's address.
 - Public site: the address bar keeps showing the list's view after an in-page link (a primer
   heading) and after choosing other lists in the combined view.
+- A shared trade link opened over another trade replaces both sides. A link with cards on one side
+  only used to leave the other side's earlier cards on the board.
+- On the Trade page, a printing picker whose lookup failed says so and offers Try again. It used to
+  open empty.
+- The Find page, Find Other Printings, Quick Switch and the Trade page say which lists could not be
+  loaded. They used to leave those lists out and report the rest as the whole answer.
 
 ## [1.0.0] - 2026-11-25
 

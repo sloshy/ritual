@@ -495,6 +495,10 @@ export const sitePagesMeta = {
     description:
       'Browser console line logged when the detail of one list could not be loaded, by every view that loads several lists at once (the combined view, Find, Find Other Printings, swap printings); the error follows it. {list} is the list as a type:slug token (an identifier, never translated).',
   },
+  'site.lists.failedToLoad': {
+    description:
+      "Shown on the Find page, in Find Other Printings, in Quick Switch and on the Trade page when one or more lists could not be downloaded, so what was found may be missing their cards. {lists} is the lists' names, already joined as a list in the reader's language.",
+  },
   'site.combined.empty': {
     description: 'Shown when a combined view has loaded successfully but holds no cards.',
   },
@@ -634,10 +638,6 @@ export const sitePagesMeta = {
   'site.trade.autocompleteFailedLog': {
     description:
       "Browser console line logged when the Trade Editor's card-name suggestions (the names offered while typing a search) could not be fetched; the error follows it.",
-  },
-  'site.trade.printingsFailedLog': {
-    description:
-      'Browser console line logged when the Trade Editor could not fetch the printings (editions) of the card picked from its search; the error follows it.',
   },
   'site.trade.sharedLinkFailedLog': {
     description:

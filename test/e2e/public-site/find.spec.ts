@@ -268,6 +268,9 @@ test.describe('Find page', () => {
     await page.locator('.find-input').fill('Sol Ring')
     await searchButton.click()
     await expect(page.locator('.find-warning')).toContainText('1 card could not be found')
+    await expect(page.locator('.failed-lists-note')).toHaveText(
+      'Could not load Find Box. Results may be incomplete.',
+    )
     await expect(page.locator('.find-input')).toHaveValue('Sol Ring')
     expect(box.reads()).toBe(1)
 
@@ -282,6 +285,7 @@ test.describe('Find page', () => {
     held.release()
     await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
     await expect(page.locator('.find-warning')).toHaveCount(0)
+    await expect(page.locator('.failed-lists-note')).toHaveCount(0)
     await expect(page.locator('.find-input')).toHaveValue('')
     await expect(searchButton).toHaveText('Search')
     expect(box.reads()).toBe(2)
@@ -301,6 +305,9 @@ test.describe('Find page', () => {
     await expect(page.locator('.find-warning')).toContainText('1 card could not be found')
     await expect(searchButton).toHaveText('Search')
     await expect(searchButton).toBeEnabled()
+    await expect(page.locator('.failed-lists-note')).toHaveText(
+      'Could not load Find Deck, Find Attic, Find Box, Find Wanted. Results may be incomplete.',
+    )
     expect(details.reads()).toBe(4)
 
     // The retry fails again: the download added no list, and the search still ends.
@@ -315,6 +322,7 @@ test.describe('Find page', () => {
     await searchButton.click()
     await expect(page.locator('[data-section="Find Box"]')).toContainText('Sol Ring')
     await expect(page.locator('.find-warning')).toHaveCount(0)
+    await expect(page.locator('.failed-lists-note')).toHaveCount(0)
     await expect(searchButton).toHaveText('Search')
   })
 

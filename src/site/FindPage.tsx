@@ -52,6 +52,7 @@ import { enabledScopeRefs, missingListRefs, unionListRefs } from '../list-view/f
 import { ListScopePicker } from '../list-view/ListScopePicker'
 import { SiteSessionContext } from './site-session'
 import { LoadBoundary } from '../ui/LoadBoundary'
+import { FailedListsNote } from './FailedListsNote'
 import { settled } from '../ui/action'
 
 /** Whether a search replaces the current results or merges into them. */
@@ -86,6 +87,8 @@ export const FindPage: Component<FindPageProps> = (props) => {
   const [searched, setSearched] = createSignal(false)
   const [matchedKeys, setMatchedKeys] = createSignal<Set<string>>(new Set<string>())
   const [notFoundCount, setNotFoundCount] = createSignal(0)
+  /** The lists in the last search's scope that could not be loaded. */
+  const [unloaded, setUnloaded] = createSignal<readonly NamedListRef[]>([])
   const [modalTile, setModalTile] = createSignal<CombinedCardData | null>(null)
 
   // Page-local multi-selection (a set of select-keys). Deliberately NOT backed by
@@ -187,16 +190,18 @@ export const FindPage: Component<FindPageProps> = (props) => {
       // download must not widen the search past what was actually loaded.
       const refs = enabledRefs()
       const scope = new Set(refs.map(listRefKey))
+      /** The lists in scope whose details are not loaded. */
+      const missingInScope = (): readonly NamedListRef[] =>
+        missingListRefs(
+          loaded().map((list) => list.ref),
+          refs,
+        )
       const before = requested()
       const next = setRequested((prev) => unionListRefs(prev, refs))
       if (next === before) {
         // Nothing new to request, but a list in scope whose download failed
         // is still missing: ask again, reading as pending until it answers.
-        const unloaded = missingListRefs(
-          loaded().map((list) => list.ref),
-          refs,
-        )
-        if (unloaded.length > 0) {
+        if (missingInScope().length > 0) {
           affects(loaded)
           void refresh(loaded)
         }
@@ -221,6 +226,8 @@ export const FindPage: Component<FindPageProps> = (props) => {
       // Leave only the unmatched names behind for the user to revise or re-search.
       setText(notFound.join('\n'))
       setNotFoundCount(notFound.length)
+      // The download has landed: a list in scope that is still missing failed.
+      setUnloaded(missingInScope())
       setSearched(true)
     } catch (error) {
       // The page unmounted while the lists downloaded: nothing is left to show.
@@ -403,6 +410,7 @@ export const FindPage: Component<FindPageProps> = (props) => {
           {t('site.find.notFound', { count: notFoundCount() })}
         </div>
       </Show>
+      <FailedListsNote lists={unloaded()} />
 
       {/* The results' reads never pend on a first load (the details start as an
           empty list); the boundary is for an unexpected throw. */}

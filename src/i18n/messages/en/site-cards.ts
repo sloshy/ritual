@@ -186,6 +186,7 @@ export const siteCardsMessages = {
   'site.tradePicker.title': 'Select Printing: {name}',
   'site.tradePicker.wantedTag': 'Wanted',
   'site.tradePicker.loading': 'Loading printings…',
+  'site.tradePicker.printingsFailed': 'Could not load the printings for this card.',
   'site.tradePicker.pageInfo': {
     $plural: 'count',
     one: 'Page {page} of {total} · {count} printing',

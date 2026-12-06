@@ -27,6 +27,7 @@ import { TradeColumn } from './TradeColumn'
 import type { AutocompleteItem, TradeColumnMode, TradeColumnModeControl } from './TradeColumn'
 import { TradePrintingPicker } from './TradePrintingPicker'
 import { useTradeData } from './useTradeData'
+import { FailedListsNote } from './FailedListsNote'
 import type { TradeSearchEntry } from './trade-entries'
 import { MIN_AUTOCOMPLETE_LENGTH, useCardSearch } from './useCardSearch'
 import { encodeTradeToParams, hasTradeParams, TRADE_HASH, TRADE_PARAMS } from './trade-url-encode'
@@ -570,15 +571,17 @@ export const TradePage: Component<TradePageProps> = (props) => {
   // asked. The board applies a link once: a remount with the same link in the
   // address bar (Back from a list) keeps what was added since, while a board
   // with no rows takes the link again (its lists may have failed to load the
-  // first time). A decode that lands after the page went away, or after a
+  // first time). An applied link replaces both sides, a side it names no rows
+  // for included. A decode that lands after the page went away, or after a
   // Reset, applies nothing. The three writes land in one frame.
   const linkKey = sharedTradeParams.toString()
   const applySharedTrade = (decoded: DecodedTrade): void => {
     if (linkWait.signal.aborted) return
     const boardEmpty = board.left.cards().length === 0 && board.right.cards().length === 0
     if (!board.claimLink(linkKey) && !boardEmpty) return
-    if (decoded.left.length > 0) board.left.setCards(decoded.left)
-    if (decoded.right.length > 0) board.right.setCards(decoded.right)
+    // The link's trade is the whole board: a side it has no rows for is emptied.
+    board.left.setCards(decoded.left)
+    board.right.setCards(decoded.right)
     if (decoded.warnings.length > 0) setDecodeWarnings(decoded.warnings)
   }
   onSettled(() => {
@@ -696,6 +699,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
       <Show when={applyingLink()}>
         <LoadingNote>{t('site.trade.applyingLink')}</LoadingNote>
       </Show>
+      <FailedListsNote lists={tradeData.failed()} />
 
       <div class="trade-columns">
         <TradeColumn
@@ -783,6 +787,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
             printings={cardSearch.printings()}
             desiredPrintings={p().desiredPrintings}
             loading={cardSearch.printingsBusy()}
+            failure={cardSearch.printingsFailure()}
             useScryfallImgUrls={props.useScryfallImgUrls}
             currency={props.currency}
             onSelect={handlePickerSelect}

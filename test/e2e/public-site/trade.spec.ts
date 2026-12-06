@@ -10,6 +10,7 @@ import {
 } from '../helpers/mock-public-site'
 import { addToLeft } from '../helpers/trade-page'
 import { holdRoute } from '../helpers/hold'
+import { failFirst } from '../helpers/fail-first'
 import { gotoList, selectTile } from '../helpers/list-ui'
 
 /**
@@ -307,6 +308,89 @@ test.describe('Trade Page', () => {
     await expect(page.locator('.trade-col[data-side="right"] .trade-row-name-text')).toContainText(
       'Mana Crypt',
     )
+  })
+
+  test('printing picker: a failed lookup says so, and Try again loads the printings', async ({
+    page,
+  }) => {
+    // Aborted, not a 500: an error status falls through to the fuzzy
+    // `cards/named` request, which the trade mocks do not serve.
+    const search = await failFirst(page, '**/api.scryfall.com/cards/search**', { abort: true })
+    await page.goto('#/trade')
+    await scryfallAddToRight(page, 'Mana Crypt')
+
+    const modal = page.locator('.trade-picker-modal')
+    await expect(modal.locator('.load-failed')).toContainText(
+      'Could not load the printings for this card.',
+    )
+    // The failure is a value: the dialog's header stays.
+    await expect(modal.locator('.trade-picker-title')).toContainText('Mana Crypt')
+
+    await modal.getByRole('button', { name: 'Try again' }).click()
+    await expect(modal.locator('.trade-picker-item').first()).toBeVisible()
+    await expect(modal.locator('.load-failed')).toHaveCount(0)
+    expect(search.reads()).toBe(2)
+  })
+
+  test('printing picker: Try again is one request, stays on the failure line, and a retry abandoned by closing the picker does not block the next one', async ({
+    page,
+  }) => {
+    // Request 1 is aborted, request 2 held until released, request 3 aborted,
+    // and later ones answered by the mock.
+    let searches = 0
+    const secondArrived = Promise.withResolvers<void>()
+    const releaseSecond = Promise.withResolvers<void>()
+    await page.route('**/api.scryfall.com/cards/search**', async (route) => {
+      searches += 1
+      if (searches === 1 || searches === 3) {
+        await route.abort()
+      } else if (searches === 2) {
+        secondArrived.resolve()
+        await releaseSecond.promise
+        await route.fallback()
+      } else {
+        await route.fallback()
+      }
+    })
+    await page.goto('#/trade')
+    await scryfallAddToRight(page, 'Mana Crypt')
+
+    const modal = page.locator('.trade-picker-modal')
+    const failed = modal.locator('.load-failed')
+    const tryAgain = modal.getByRole('button', { name: 'Try again' })
+    await expect(failed).toContainText('Could not load the printings for this card.')
+    await expect(modal.locator('.trade-picker-title')).toContainText('Mana Crypt')
+
+    // Two clicks in one frame ask once; the failure line stays, its button disabled.
+    await tryAgain.evaluate((button: HTMLButtonElement) => {
+      button.click()
+      button.click()
+    })
+    await secondArrived.promise
+    await expect(tryAgain).toBeDisabled()
+    await expect(failed).toContainText('Could not load the printings for this card.')
+    expect(searches).toBe(2)
+
+    // Closed mid-retry. Request 2 stays out through the reopen: answered
+    // first, it would fill the session cache and the reopen would ask nothing.
+    await modal.locator('.trade-picker-close').click()
+    await expect(modal).toHaveCount(0)
+
+    // The same card again, from the same suggestion (the column stays in Scryfall mode).
+    const rightColumn = page.locator('.trade-col[data-side="right"]')
+    await rightColumn.locator('.search-input').fill('Mana Crypt')
+    await rightColumn.locator('.search-suggest-row').first().click({ force: true })
+    await expect(failed).toContainText('Could not load the printings for this card.')
+    await expect(tryAgain).toBeEnabled()
+    expect(searches).toBe(3)
+
+    await tryAgain.click()
+    await expect(modal.locator('.trade-picker-item').first()).toBeVisible()
+    await expect(failed).toHaveCount(0)
+    expect(searches).toBe(4)
+    // The abandoned retry's answer, landing last, changes nothing on screen.
+    releaseSecond.resolve()
+    await expect(modal.locator('.trade-picker-item').first()).toBeVisible()
   })
 
   test('printing picker: a finish clicked on an unselected printing is the finish added', async ({
@@ -916,17 +1000,57 @@ test.describe('Trade Page', () => {
     await expect(modal.locator('.trade-picker-pagination-info')).toHaveCount(0)
   })
 
-  test('a second shared link opened on the Trade page replaces the board', async ({ page }) => {
-    await page.goto('#/trade?leftSideColIds=Trade%20Collection%3A1')
-    const leftNames = page.locator('.trade-col[data-side="left"] .trade-row-name-text')
-    await expect(leftNames).toHaveText(['Lightning Bolt'])
-
-    // Another trade link while the page is on screen: an in-view navigation.
-    await page.evaluate(() => {
-      window.location.hash = '#/trade?leftSideColIds=Trade%20Collection%3A4'
-    })
-    await expect(leftNames).toHaveText(['Sol Ring'])
+  test('a list that cannot be loaded is named on the page', async ({ page }) => {
+    await page.route('**/collections/trade-collection.json', (route) =>
+      route.fulfill({ status: 500, body: 'down' }),
+    )
+    await page.goto('#/trade')
+    await expect(page.locator('.trade-page .failed-lists-note')).toHaveText(
+      'Could not load Trade Collection. Results may be incomplete.',
+    )
+    const leftSearch = page.locator('.trade-col[data-side="left"] .search-input')
+    await leftSearch.fill('Lightning')
+    // Unchanged, and now explained by the note: the collection could not be read.
+    await expect(page.locator('.trade-col[data-side="left"] .search-suggest-empty')).toHaveText(
+      'No matches. Try a different query.',
+    )
   })
+
+  // A second link with rows for one side only, opened while the page shows a
+  // trade on both: an in-view navigation that replaces the whole board.
+  const ONE_SIDED_LINKS = [
+    {
+      side: 'left',
+      other: 'right',
+      hash: 'leftSideColIds=Trade%20Collection%3A4',
+      names: ['Sol Ring'],
+    },
+    {
+      side: 'right',
+      other: 'left',
+      hash: 'rightSideScryfall=x1%40trade-counterspell-id',
+      names: ['Counterspell'],
+    },
+  ] as const
+  for (const link of ONE_SIDED_LINKS) {
+    test(`a second shared link with ${link.side} rows only empties the ${link.other} side`, async ({
+      page,
+    }) => {
+      await page.goto(
+        '#/trade?leftSideColIds=Trade%20Collection%3A1&rightSideWantedIds=Trade%20Wanted%20List%3A1%40trade-crypt-id',
+      )
+      const names = (side: 'left' | 'right') =>
+        page.locator(`.trade-col[data-side="${side}"] .trade-row-name-text`)
+      await expect(names('left')).toHaveText(['Lightning Bolt'])
+      await expect(names('right')).toHaveText(['Mana Crypt'])
+
+      await page.evaluate((hash) => {
+        window.location.hash = `#/trade?${hash}`
+      }, link.hash)
+      await expect(names(link.side)).toHaveText([...link.names])
+      await expect(names(link.other)).toHaveCount(0)
+    })
+  }
 
   test('the add controls are locked until a shared link’s trade is on the board', async ({
     page,

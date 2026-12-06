@@ -177,6 +177,7 @@ export const sitePagesMessages = {
   'site.combined.combining': 'Combining:',
   'site.combined.loadFailed': 'Failed to load one or more lists.',
   'site.lists.loadFailedLog': 'Failed to load {list}:',
+  'site.lists.failedToLoad': 'Could not load {lists}. Results may be incomplete.',
   'site.combined.empty': 'No cards to show.',
 
   // ── Search results page ───────────────────────────────────────────────
@@ -231,7 +232,6 @@ export const sitePagesMessages = {
   'site.trade.cacheNote': "Searches use the hosted API's card cache.",
   'site.trade.searchScryfall': 'Search Scryfall instead',
   'site.trade.autocompleteFailedLog': 'Card name suggestions failed:',
-  'site.trade.printingsFailedLog': 'Loading the printings of a card failed:',
   'site.trade.sharedLinkFailedLog': 'Applying the shared trade link failed:',
   'site.trade.applyingLink': 'Loading the shared trade…',
   'site.trade.includeDecks': 'Include cards in decks',

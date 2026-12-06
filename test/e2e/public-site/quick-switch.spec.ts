@@ -96,6 +96,9 @@ test.describe('Quick Switch', () => {
     })
     await expect(cardRows).toHaveCount(1)
     await expect(cardRows).toContainText('Mono Red Aggro')
+    await expect(page.locator('.quick-switch-dialog .failed-lists-note')).toHaveText(
+      'Could not load Main Binder. Results may be incomplete.',
+    )
   })
 
   test('a result row keeps its element while the query narrows', async ({ page }) => {

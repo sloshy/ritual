@@ -21,6 +21,8 @@ import { useTooltip } from '../ui/useTooltip'
 import { PrintingFilter } from '../ui/PrintingFilter'
 import { filterPrintingsByQuery } from '../card/collector-query'
 import { sameItems } from '../ui/equals'
+import { LoadFailed } from '../ui/LoadFailed'
+import type { PrintingsFailure } from './useCardSearch'
 
 export interface TradePrintingPickerProps {
   cardName: string
@@ -32,6 +34,12 @@ export interface TradePrintingPickerProps {
    */
   desiredPrintings?: string[]
   loading: boolean
+  /**
+   * The lookup failed: shown in place of the list, with Try again. `null` is a
+   * lookup that has not failed; `undefined` is a caller whose printings are
+   * already in hand and cannot fail.
+   */
+  failure?: PrintingsFailure | null
   useScryfallImgUrls?: boolean
   currency: PriceCurrency
   onSelect: (printing: ScryfallCard, finish: Finish) => void
@@ -268,89 +276,105 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
       <PrintingFilter
         value={filterText()}
         onChange={setFilterText}
-        active={!props.loading && languageNotice() === null}
+        active={!props.loading && !props.failure && languageNotice() === null}
       />
       <Show when={props.loading}>
         <div class="trade-picker-loading">{t('site.tradePicker.loading')}</div>
       </Show>
       <Show when={!props.loading}>
-        <div class="trade-picker-list">
-          <Show when={orderedPrintings().length === 0 && props.printings.length > 0}>
-            <div class="empty-state">{t('ui.printingFilter.noMatches')}</div>
-          </Show>
-          <For each={pagedPrintings()}>
-            {(printing) => (
-              <PickerItem
-                printing={printing}
-                desired={isDesired(printing)}
-                useScryfallImgUrls={props.useScryfallImgUrls}
-                currency={props.currency}
-                selectedPrinting={selectedPrinting()}
-                selectedFinish={selectedFinish()}
-                onSelectPrinting={selectPrinting}
-                onSelectFinish={selectFinish}
-                onTooltipEnter={(src, sideways) => tip.setTooltip({ src, sideways })}
-                onTooltipLeave={() => tip.setTooltip(null)}
-              />
-            )}
-          </For>
-        </div>
-        <Show when={totalPages() > 1}>
-          <div class="trade-picker-pagination">
-            <button
-              class="btn btn-secondary"
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              disabled={page() === 0}
-            >
-              {t('site.pagination.prev')}
-            </button>
-            <span class="trade-picker-pagination-info">
-              {t('site.tradePicker.pageInfo', {
-                page: page() + 1,
-                total: totalPages(),
-                count: orderedPrintings().length,
-              })}
-            </span>
-            <button
-              class="btn btn-secondary"
-              onClick={() => setPage((p) => Math.min(totalPages() - 1, p + 1))}
-              disabled={page() >= totalPages() - 1}
-            >
-              {t('site.pagination.next')}
-            </button>
-          </div>
-        </Show>
-        <Show when={selectedPrinting()}>
-          <Show
-            when={languageNotice()}
-            fallback={
-              <div class="trade-picker-actions">
-                <button class="btn btn-success" onClick={handleConfirm}>
-                  {t('site.trade.addAction')}
-                </button>
-                <button class="btn btn-secondary" onClick={() => props.onClose()}>
-                  {t('ui.dialog.cancel')}
-                </button>
+        <Show
+          when={props.failure}
+          fallback={
+            <>
+              <div class="trade-picker-list">
+                <Show when={orderedPrintings().length === 0 && props.printings.length > 0}>
+                  <div class="empty-state">{t('ui.printingFilter.noMatches')}</div>
+                </Show>
+                <For each={pagedPrintings()}>
+                  {(printing) => (
+                    <PickerItem
+                      printing={printing}
+                      desired={isDesired(printing)}
+                      useScryfallImgUrls={props.useScryfallImgUrls}
+                      currency={props.currency}
+                      selectedPrinting={selectedPrinting()}
+                      selectedFinish={selectedFinish()}
+                      onSelectPrinting={selectPrinting}
+                      onSelectFinish={selectFinish}
+                      onTooltipEnter={(src, sideways) => tip.setTooltip({ src, sideways })}
+                      onTooltipLeave={() => tip.setTooltip(null)}
+                    />
+                  )}
+                </For>
               </div>
-            }
-          >
-            {(notice) => (
-              <div class="trade-picker-actions">
-                <span class="trade-picker-language-notice">
-                  {t('site.tradePicker.languageNotice', {
-                    language: formatLanguageList([notice()], locale()),
-                    token: notice(),
-                  })}
-                </span>
-                <button class="btn btn-success" onClick={handleConfirm}>
-                  {t('site.tradePicker.continue')}
-                </button>
-                <button class="btn btn-secondary" onClick={() => setLanguageNotice(null)}>
-                  {t('site.tradePicker.back')}
-                </button>
-              </div>
-            )}
-          </Show>
+              <Show when={totalPages() > 1}>
+                <div class="trade-picker-pagination">
+                  <button
+                    class="btn btn-secondary"
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    disabled={page() === 0}
+                  >
+                    {t('site.pagination.prev')}
+                  </button>
+                  <span class="trade-picker-pagination-info">
+                    {t('site.tradePicker.pageInfo', {
+                      page: page() + 1,
+                      total: totalPages(),
+                      count: orderedPrintings().length,
+                    })}
+                  </span>
+                  <button
+                    class="btn btn-secondary"
+                    onClick={() => setPage((p) => Math.min(totalPages() - 1, p + 1))}
+                    disabled={page() >= totalPages() - 1}
+                  >
+                    {t('site.pagination.next')}
+                  </button>
+                </div>
+              </Show>
+              <Show when={selectedPrinting()}>
+                <Show
+                  when={languageNotice()}
+                  fallback={
+                    <div class="trade-picker-actions">
+                      <button class="btn btn-success" onClick={handleConfirm}>
+                        {t('site.trade.addAction')}
+                      </button>
+                      <button class="btn btn-secondary" onClick={() => props.onClose()}>
+                        {t('ui.dialog.cancel')}
+                      </button>
+                    </div>
+                  }
+                >
+                  {(notice) => (
+                    <div class="trade-picker-actions">
+                      <span class="trade-picker-language-notice">
+                        {t('site.tradePicker.languageNotice', {
+                          language: formatLanguageList([notice()], locale()),
+                          token: notice(),
+                        })}
+                      </span>
+                      <button class="btn btn-success" onClick={handleConfirm}>
+                        {t('site.tradePicker.continue')}
+                      </button>
+                      <button class="btn btn-secondary" onClick={() => setLanguageNotice(null)}>
+                        {t('site.tradePicker.back')}
+                      </button>
+                    </div>
+                  )}
+                </Show>
+              </Show>
+            </>
+          }
+        >
+          {(failure) => (
+            <LoadFailed
+              error={failure().error}
+              messageKey="site.tradePicker.printingsFailed"
+              retrying={failure().retrying}
+              onRetry={() => failure().onRetry()}
+            />
+          )}
         </Show>
       </Show>
     </Modal>
