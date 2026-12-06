@@ -187,9 +187,19 @@ function deckLines(deck: DeckData): Card[] {
   return deck.sections.flatMap((section) => section.cards)
 }
 
-/** The {@link RetargetLine}s of a deck: every section's lines, in file order. */
+/**
+ * The {@link RetargetLine}s of a deck: every section's lines, in file order,
+ * each with what it holds (its copies, label override and tags).
+ */
 export function deckRetargetLines(deck: DeckData): RetargetLine[] {
-  return retargetLines(deckLines(deck))
+  return deckLines(deck).flatMap((card) =>
+    retargetLines([card]).map((line) => ({
+      ...line,
+      quantity: card.quantity,
+      ...(card.labels === undefined ? {} : { labels: card.labels }),
+      ...(card.tags === undefined ? {} : { tags: card.tags }),
+    })),
+  )
 }
 
 /**

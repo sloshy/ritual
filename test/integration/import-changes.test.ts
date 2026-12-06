@@ -1384,6 +1384,38 @@ describe('applyChangeBundle save replay', () => {
     expect(changelog).toContain('Added "Lightning Bolt" &2')
   }, 60_000)
 
+  test('a deck `+` recorded under a pinned line’s id joins that line', async () => {
+    const deckPath = await writeDeckFile(ws.dir, 'test-deck', {
+      name: 'Test Deck',
+      cards: [
+        { quantity: 3, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 9 },
+      ],
+    })
+
+    const result = await applyChangeBundle(
+      bundleOf(
+        [
+          {
+            ...DECK_REF,
+            // What a deck tile's `+` records: the line's id and no printing.
+            changes: [
+              { id: 'a1', timestamp: 1, action: 'add', cardName: 'Lightning Bolt', cardId: 9 },
+            ],
+          },
+        ],
+        [],
+      ),
+    )
+
+    expect(result.failedCount).toBe(0)
+    expect(result.lists.map((l) => [l.applied, l.conflicts.length])).toEqual([[1, 0]])
+    const deck = await fs.readFile(deckPath, 'utf-8')
+    expect(deck).toContain('4 Lightning Bolt (LEA:161) &9\n')
+    expect(deck.match(/Lightning Bolt/g)).toHaveLength(1)
+    const changelog = await fs.readFile(deckPath.replace(/\.md$/, '.changes.md'), 'utf-8')
+    expect(changelog).toContain('Added "Lightning Bolt" &9')
+  }, 60_000)
+
   test('a list receiving more changes than one save carries is saved in chunks under one changelog entry', async () => {
     const wantedPath = await writeWantedFile(ws.dir, 'wishlist', {
       title: 'Wishlist',

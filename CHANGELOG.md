@@ -637,6 +637,10 @@ release changes a file format or a generated file, it ships the change as a
   line of the same card by name.
 - Collection pages: identical copies ticked one by one and sent with **Add to Trade** all reach the
   trade. Only one of them did unless Group Duplicates was on.
+- Importing a change file, restoring edits saved in the browser, and resuming edits over a list
+  that changed: a copy added with a deck card's `+` joins its line. It used to become a
+  second line of the card with no printing when the line names one. The same holds for
+  `ritual import-changes`, the admin Import Changes page and the MCP `import_change_bundle` tool.
 
 ## [1.0.0] - 2026-11-25
 

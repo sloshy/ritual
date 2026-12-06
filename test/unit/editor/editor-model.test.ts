@@ -39,6 +39,7 @@ import {
 import { NO_ART_FLUSH, stagedArtOf } from '../../../src/editor/editor-art'
 import { createEditTransaction, type EditTransaction } from '../../../src/editor/edit-transaction'
 import { addCopies, removeCategory } from '../../../src/editor/edit-gestures'
+import { incrementDeckCard } from '../../../src/editor/deck-gestures'
 import { structurallyEqual } from '../../../src/editor/same-lines'
 import { loadChanges } from '../../../src/editor/change-log'
 import {
@@ -2089,6 +2090,33 @@ describe('resumeSession', () => {
     const relabelled = stateOf<DeckData, unknown>(deckLoad(deck, { labels: ['proxy'] }), DECK)
     const step = resumeSession(relabelled, DECK, remembered)
     expect(step.outcome).toMatchObject({ kind: 'resumed', how: 're-aimed' })
+  })
+
+  test('a deck `+` on a pinned line, resumed over the line with fewer copies: re-aimed onto that line', () => {
+    const bolt = { quantity: 3, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 9 } as const
+    const sol = { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
+    const loaded = stateOf<DeckData, Card>(deckLoad(deckOf({ Main: [bolt, sol] })), DECK)
+    const tx = createEditTransaction(loaded, DECK)
+    expect(incrementDeckCard(tx, 'Lightning Bolt', 9).kind).toBe('recorded')
+    const remembered: RememberedSession<DeckData> = {
+      changes: tx.state.log.changes,
+      baseline: loaded.baseline,
+      listLabels: loaded.listLabels,
+    }
+    const fresh = stateOf<DeckData, unknown>(
+      deckLoad(deckOf({ Main: [{ ...bolt, quantity: 2 }, sol] })),
+      DECK,
+    )
+    const step = resumeSession(fresh, DECK, remembered)
+
+    expect(step.outcome).toEqual({ kind: 'resumed', how: 're-aimed', restored: 1, conflicts: [] })
+    expect(
+      step.state.data.sections.flatMap((s) => s.cards.map((c) => [c.quantity, c.set, c.cardId])),
+    ).toEqual([
+      [3, BOLT_PRINTING.set, 9],
+      [1, SOL_PRINTING.set, 3],
+    ])
+    expectModelInvariants(step.state, DECK)
   })
 
   test('over a list holding a number twice: re-aimed, even over the list it was recorded against', () => {

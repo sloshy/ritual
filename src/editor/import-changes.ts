@@ -14,7 +14,13 @@ import { hasSpecificPrinting } from '../card/card-printing'
 import { applyConditionUpdate } from '../card/finish-condition'
 import type { MessageKey } from '../i18n/messages/en'
 import type { MissReason, UnmatchedChange } from '../changes/apply-batch'
-import type { CardLabel } from '../card/card-labels'
+import {
+  effectiveLabels,
+  sameCardLabels,
+  type CardLabel,
+  type SignedCardLabel,
+} from '../card/card-labels'
+import { sameCardTags, type CardTag } from '../card/card-tags'
 import { replayAssigningIds, type IdReplayOps, type PinLanding } from '../changes/replay-ids'
 
 /**
@@ -197,11 +203,22 @@ export function settleRetargetState(
 type LineIdentity = { cardId: number; name: string }
 
 /**
+ * What a deck line holds beside its printing, as loaded: the copies on it,
+ * its label override and its tags. Only a deck's lines carry them (see
+ * {@link RetargetParams.joinsLiveLine}).
+ */
+export type DeckLineHolding = {
+  quantity?: number
+  labels?: readonly SignedCardLabel[]
+  tags?: readonly CardTag[]
+}
+
+/**
  * One line of the list an import is aimed at, as the re-aim reads it: the
  * `&N` it carries, its card, and the printing it holds. A line without an id
  * is not listed: no event can name it.
  */
-export type RetargetLine = Readonly<PrintingTuple & LineIdentity>
+export type RetargetLine = Readonly<PrintingTuple & LineIdentity & DeckLineHolding>
 
 /** A list line as {@link retargetLines} reads it: its id may be absent. */
 type ListLine = PrintingTupleWithId & { name: string }
@@ -238,6 +255,17 @@ type RetargetParams = {
    * re-targeted as one; otherwise (the default) it pins a line of the list.
    */
   pins?: PinLanding
+  /**
+   * Whether the list type lands an `add` on the line its `cardId` names
+   * (`IdReplayOps.targetsLiveLine`: a deck). There an `add` that records no
+   * printing, whose exported id still names a line of its card that this
+   * import has not drained, and whose label override and tags are the line's
+   * as loaded, joins that line. The lines then carry their
+   * {@link DeckLineHolding}.
+   */
+  joinsLiveLine?: boolean
+  /** The list's default labels, against which a join compares labels as the merge rule does. */
+  listLabels?: readonly CardLabel[]
 }
 
 /**
@@ -380,7 +408,8 @@ const withCardId = (change: ChangeEvent, cardId: number): ChangeEvent =>
  * come from the source list at export time and rarely match the live list, so:
  *
  * - `add` and `move-to` changes get a fresh ID from `allocateId` (both *create*
- *   an entry in this list, so an exported ID is nothing to target), and later
+ *   an entry in this list, so an exported ID is nothing to target), except in a
+ *   deck, below; later
  *   changes that referenced that card by its exported ID are remapped to it. A
  *   second add/move-to naming an exported id already allocated here reuses
  *   that id: the exporting editor put those copies on one line (a deck merges
@@ -390,7 +419,18 @@ const withCardId = (change: ChangeEvent, cardId: number): ChangeEvent =>
  *   as the copy last added under its card's name (a bundle move recorded on
  *   its source side carries no destination id, so a follow-up edit on the copy
  *   it brought in can only be found that way); one that carries an id is
- *   reached through that id alone.
+ *   reached through that id alone. In a deck (`joinsLiveLine`) an `add` that
+ *   records no printing (a deck `+` records the line's id, label override and
+ *   tags), whose exported id still names a line of its card that the changes
+ *   of this call have not drained (removals, moves out and splitting pins
+ *   take a copy each, a joined copy adds one), and whose label override and
+ *   tags are that line's as loaded (compared as the merge rule compares them),
+ *   is not given a fresh id: it keeps the number, the replay lands it on that
+ *   line, and the number is remembered as that line for the card, keeping a
+ *   resolution that already named that line for the card with what this
+ *   import did to it. An arrival that records a printing, and a `move-to`,
+ *   always take a fresh id: the replay's merge rule folds such a copy onto a
+ *   line of its kind.
  * - every other card change is aimed at the one line it can mean. What the
  *   change records about its line is a {@link LineFit}: a removal the printing
  *   it took (exactly, or loosely: a line stored without a finish also fits a
@@ -455,7 +495,18 @@ const withCardId = (change: ChangeEvent, cardId: number): ChangeEvent =>
  * with no id, the later is the one a follow-up reaches. An id carried in
  * `idMap` from an earlier batch is not re-checked against this batch's lines.
  * A settle that forgets a placeholder the replay never created lets a later
- * batch judge that exported id afresh.
+ * batch judge that exported id afresh. A printing-less `add` joins a line of
+ * its card that holds its number, whatever printing that line holds: a `+` on
+ * a deck line records the line's id, label override and tags and no printing,
+ * so a number recycled here to another line of the same card, with the same
+ * labels and tags, takes the copy. A `+` whose recorded labels or tags are not
+ * the line's as loaded (made while the line's labels or tags differed, even
+ * when that edit was later taken back) is not joined: it lands as a copy of
+ * its own (merged by the replay's merge rule or started as a line), and later
+ * changes under that number then follow the copy's own line. The drain count
+ * reads a line's quantity as loaded and cannot see a copy a placeholder
+ * arrival merges onto the line at replay, so a `+` after such a merge and a
+ * take can be left unjoined (it lands as it did before the join existed).
  *
  * Pure and deterministic given the same inputs, so it is unit-tested directly.
  */
@@ -476,6 +527,19 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
     arrivedHere.has(line) || isProvisionalId(line.cardId)
   const retargeted: ChangeEvent[] = []
   const conflicts: ImportConflict[] = []
+
+  /**
+   * Per loaded deck line (`&N`), the copies the changes of this call took off
+   * it less the copies they joined onto it. A line whose count reaches its
+   * quantity is drained: no `add` joins it (it stays a candidate for every
+   * other change). The next batch reloads the lines.
+   */
+  const taken = new Map<number, number>()
+  const take = (cardId: number, copies: number): void => {
+    taken.set(cardId, (taken.get(cardId) ?? 0) + copies)
+  }
+  const isDrained = (line: RetargetLine): boolean =>
+    line.quantity !== undefined && (taken.get(line.cardId) ?? 0) >= line.quantity
 
   /** This batch's line under `cardId`, unless a change of this call ended it. */
   const lineAt = (cardId: number): RetargetLine | undefined =>
@@ -630,6 +694,28 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
     unresolved.delete(change.cardId)
   }
 
+  /**
+   * The line an `add` joins under `exportedId`, where the list type lands a
+   * copy on the line its id names ({@link RetargetParams.joinsLiveLine}): the
+   * add records no printing (a deck `+` records the line's id, label override
+   * and tags), the number still names a line of the same card here that this
+   * call has not drained, and the add's labels and tags are that line's as
+   * loaded, compared as the merge rule compares them.
+   */
+  const joinedLine = (change: AddChange, exportedId: number): RetargetLine | undefined => {
+    if (params.joinsLiveLine !== true || hasSpecificPrinting(change)) return undefined
+    const line = lineAt(exportedId)
+    // A line that arrives without its holding cannot be judged: it is not joined.
+    if (line === undefined || line.quantity === undefined) return undefined
+    if (line.name !== change.cardName || isDrained(line)) return undefined
+    const { listLabels } = params
+    const sameLabels = sameCardLabels(
+      effectiveLabels(line.labels, listLabels),
+      effectiveLabels(change.labels, listLabels),
+    )
+    return sameLabels && sameCardTags(line.tags, change.tags) ? line : undefined
+  }
+
   for (const change of changes) {
     if (
       change.action === 'move-to' &&
@@ -649,6 +735,8 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
       // writes its printing there.
       if (inPlace || params.pins === 'in-place') {
         landed(change, change.cardName, change.replacesCardId, pinned)
+      } else {
+        take(pinned, 1)
       }
       const mapped = change.cardId === undefined ? undefined : idMap.get(change.cardId)
       const newId = inPlace ? pinned : (mapped ?? allocateId())
@@ -661,7 +749,25 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
       // A pin on an `append` list lands here too, keeping its exported
       // `replacesCardId`: the decoder requires it beside a `replacement`, and
       // the wanted reducer never reads it.
-      const mapped = change.cardId === undefined ? undefined : idMap.get(change.cardId)
+      const exportedId = change.cardId
+      const mapped = exportedId === undefined ? undefined : idMap.get(exportedId)
+      const joined =
+        change.action === 'add' && exportedId !== undefined && mapped === undefined
+          ? joinedLine(change, exportedId)
+          : undefined
+      if (joined !== undefined && exportedId !== undefined) {
+        // The copy keeps its id, and the replay lands it on that line. A
+        // resolution that already names the line for the card is kept, with
+        // what this import did to the line.
+        const prior = resolved.get(exportedId)
+        if (prior?.name !== change.cardName || prior.line.cardId !== joined.cardId) {
+          resolved.set(exportedId, { name: change.cardName, line: joined })
+        }
+        unresolved.get(exportedId)?.delete(change.cardName)
+        take(joined.cardId, -1)
+        retargeted.push(change)
+        continue
+      }
       const newId = mapped ?? allocateId()
       recordArrival(change, newId)
       retargeted.push(withCardId(change, newId))
@@ -686,6 +792,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
       continue
     }
     landed(change, cardName, exportedId, target)
+    if (change.action === 'remove' || change.action === 'move-from') take(target, 1)
     retargeted.push(target === exportedId ? change : withCardId(change, target))
   }
 
@@ -739,6 +846,8 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
     allocateId: provisionalIdAllocator(),
     state,
     pins: params.ops.pins,
+    joinsLiveLine: params.ops.targetsLiveLine,
+    listLabels: params.listLabels,
   })
   const replayed = replayAssigningIds(params.data, retargeted, params.ops, {
     listLabels: params.listLabels,

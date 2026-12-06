@@ -576,7 +576,9 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         'applied to both its source and destination list, with a changelog entry on each; a ' +
         'move with "pinsCardId" pins a name-only line of the destination instead of adding a ' +
         'copy, and one with "replacement" adds that printing back to the source. ' +
-        'Changes are re-targeted to current card IDs (an ID that no longer names its line ' +
+        'Changes are re-targeted to current card IDs (a deck copy added with no printing ' +
+        'under the ID of a line of that card that is still there joins it; an ID that ' +
+        'no longer names its line ' +
         'falls back to the one line of the card the change can mean); ones whose target ' +
         'line is gone or cannot be told apart, whose action cannot apply to the list, or ' +
         'which would set a foil/etched ' +

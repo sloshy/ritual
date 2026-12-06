@@ -492,7 +492,9 @@ no printing; a pinning move: the card's line with no printing; anything else: th
 card's only line). Changes whose target line is gone or cannot be told apart are
 skipped and reported as \`target-not-found\`. Added cards take the smallest free ID at the point they apply (an ID a
 removal earlier in the same batch freed included), and a deck copy that merges onto a
-line the deck already has takes that line's ID; each list's changelog records the ID
+line the deck already has takes that line's ID (a deck copy added with no printing under the
+\`&N\` of a line of that card that is still there, with that line's labels and tags,
+joins it); each list's changelog records the ID
 every added card got. A move is applied to both of its lists (removed from the source, added
 to the destination) and a changelog entry is written on each. Every touched list gets
 a changelog entry, and a failed list (e.g. one that no longer exists) is reported
