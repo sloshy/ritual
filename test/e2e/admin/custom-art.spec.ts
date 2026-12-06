@@ -10,7 +10,13 @@ import { openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
 import { holdRoute, type HeldRoute } from '../helpers/hold'
 import { afterFrames } from '../helpers/frames'
-import { captureDeckSaves, mockDeckEditorLoad } from '../helpers/mock-admin'
+import {
+  captureDeckSaves,
+  collectionBody,
+  collectionLine,
+  mockDeckEditorLoad,
+  type CollectionBodyExtra,
+} from '../helpers/mock-admin'
 import { TINY_PNG, makeMockScryfallCard, withImage } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
 import { expectPseudo, languageSelect, offerLocales, PSEUDO_LOCALE } from '../helpers/i18n'
@@ -57,7 +63,7 @@ type ArtCollectionSetup = {
   /** The selector's collections. */
   collections?: { slug: string; name: string }[]
   /** `art-binder`'s load body. */
-  load?: unknown
+  load?: CollectionFullLoadResult
 }
 
 async function openArtCollection(page: Page, setup: ArtCollectionSetup = {}): Promise<void> {
@@ -88,33 +94,22 @@ async function openArtCollection(page: Page, setup: ArtCollectionSetup = {}): Pr
   await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
 }
 
-/** A collection load body in the route's shape: one bare line per card, at its `&N`. */
+/**
+ * A collection load body in the route's shape: one bare line per card, at the
+ * `&N` given beside it.
+ */
 function wireCollection(
   slug: string,
   contentHash: string,
   lines: [ScryfallCard, number][],
+  extra: CollectionBodyExtra = {},
 ): CollectionFullLoadResult {
-  return {
-    success: true,
-    view: 'full',
+  return collectionBody(
     slug,
-    contentHash,
-    entries: lines.map(([card, cardId]) => ({
-      name: card.name,
-      set: card.set,
-      collectorNumber: card.collector_number,
-      cardId,
-      effectiveLabels: [],
-    })),
-    sectionOrder: ['Main'],
-    cards: Object.fromEntries(
-      lines.map(([card]) => [`${card.set}:${card.collector_number}`, card]),
-    ),
-    printings: Object.fromEntries(lines.map(([card]) => [card.name, [card]])),
-    symbolMap: {},
-    totalCount: lines.length,
-    warnings: [],
-  }
+    lines.map(([card, cardId]) => collectionLine(card, { cardId })),
+    lines.map(([card]) => card),
+    { contentHash, ...extra },
+  )
 }
 
 /** Open the tile's ⋯ menu and pick "Set Custom Art…". */
@@ -743,29 +738,19 @@ test.describe('Collection Editor — a copy added on a removed card’s id', () 
       { method: 'GET' },
     )
     // Sol Ring `&1` has saved art; Lightning Bolt `&2` has none.
-    const ring = collectionLoadBody('art-binder', 'hash-1', RING) as Record<string, unknown>
-    const [ringEntry] = ring.entries as Record<string, unknown>[]
-    await fulfillJson(page, '**/api/collection/art-binder', {
-      ...ring,
-      entries: [
-        ringEntry,
-        {
-          name: BOLT.name,
-          set: BOLT.set,
-          collectorNumber: BOLT.collector_number,
-          finish: 'nonfoil',
-          condition: 'NM',
-          price: 3,
-          fileOrder: 1,
-          section: 'Main',
-          cardId: 2,
-        },
-      ],
-      cards: { 'c21:263': RING, 'lea:161': BOLT },
-      printings: { [RING.name]: [RING], [BOLT.name]: [BOLT] },
-      customArt: { '1': { url: ART_URL } },
-      totalCount: 2,
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/art-binder',
+      wireCollection(
+        'art-binder',
+        'hash-1',
+        [
+          [RING, 1],
+          [BOLT, 2],
+        ],
+        { customArt: { '1': { url: ART_URL } } },
+      ),
+    )
     await openListEditor(page, 'collection')
     await selectList(page, 'collection', 'art-binder')
     const ringTile = page.locator('.card-item', { hasText: 'Sol Ring' })
@@ -857,7 +842,10 @@ test.describe('Collection Editor — the art a save writes', () => {
    * `art-binder` beside `other-binder` (served `other`): a Lightning Bolt added
    * with art and saved, the save held. Its answer gives the Bolt `&2`.
    */
-  async function addWithArtAndSave(page: Page, other: unknown): Promise<HeldArtSave> {
+  async function addWithArtAndSave(
+    page: Page,
+    other: CollectionFullLoadResult,
+  ): Promise<HeldArtSave> {
     await openArtCollection(page, {
       collections: [
         { slug: 'art-binder', name: 'Art Binder' },
@@ -1014,29 +1002,11 @@ test.describe('Collection Editor — the art a save writes', () => {
     page,
   }) => {
     // Sol Ring `&1` and Lightning Bolt `&2`, both in the file.
-    const ring = collectionLoadBody('art-binder', 'hash-1', RING) as Record<string, unknown>
-    const [ringEntry] = ring.entries as Record<string, unknown>[]
     await openArtCollection(page, {
-      load: {
-        ...ring,
-        entries: [
-          ringEntry,
-          {
-            name: BOLT.name,
-            set: BOLT.set,
-            collectorNumber: BOLT.collector_number,
-            finish: 'nonfoil',
-            condition: 'NM',
-            price: 3,
-            fileOrder: 1,
-            section: 'Main',
-            cardId: 2,
-          },
-        ],
-        cards: { 'c21:263': RING, 'lea:161': BOLT },
-        printings: { [RING.name]: [RING], [BOLT.name]: [BOLT] },
-        totalCount: 2,
-      },
+      load: wireCollection('art-binder', 'hash-1', [
+        [RING, 1],
+        [BOLT, 2],
+      ]),
     })
     const log: string[] = []
     const artRequests = await recordArtRoute(page, { log })

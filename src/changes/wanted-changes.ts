@@ -9,12 +9,8 @@ import { removeTarget, updateTarget } from './entry-targeting.js'
 import { wantedState } from '../list/wanted-entries'
 import type { ApplyChangeOptions } from './apply-batch'
 
-type WantedListChangeInput = ChangeInput & {
-  fileOrder?: number
-}
-
 /** An `add` as this reducer receives it. */
-type WantedAdd = Extract<WantedListChangeInput, { action: 'add' }>
+type WantedAdd = Extract<ChangeInput, { action: 'add' }>
 
 /** Append the entry an `add` (or a `move-to` landing as one, with its `note`) creates. */
 function appendEntry(
@@ -53,7 +49,7 @@ function appendEntry(
  */
 export function applyChangeToWantedList(
   entries: WantedListCardEntry[],
-  change: WantedListChangeInput,
+  change: ChangeInput,
   options?: ApplyChangeOptions,
 ): WantedListCardEntry[] {
   switch (change.action) {
@@ -170,7 +166,6 @@ export function applyChangeToWantedList(
           finish: change.finish,
           condition: change.condition,
           language: change.language,
-          fileOrder: change.fileOrder,
         },
         options,
       )

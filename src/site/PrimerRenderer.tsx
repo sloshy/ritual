@@ -15,7 +15,7 @@ type PrimerRendererProps = {
 }
 
 // ---------------------------------------------------------------------------
-// Heading ID generation (must match primer-parser.ts logic)
+// Heading IDs (must match primer-parser.ts logic)
 // ---------------------------------------------------------------------------
 
 function headingId(text: string): string {

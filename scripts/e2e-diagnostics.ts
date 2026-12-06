@@ -1,50 +1,37 @@
 #!/usr/bin/env bun
 /**
- * Aggregate a Solid-diagnostics report run of the Playwright suite and keep
- * `test/e2e/solid-diagnostics-allowlist.json` (the shrink-only allowlist the
- * fixture in `test/e2e/helpers/test.ts` enforces) honest.
+ * Aggregate a Solid-diagnostics report run of the Playwright suite.
  *
  *   RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e   # fails nothing, writes the report
  *   bun run scripts/e2e-diagnostics.ts               # print per-project/per-code counts
  *   bun run scripts/e2e-diagnostics.ts --top 10      # … with the top locations per code
- *   bun run scripts/e2e-diagnostics.ts --check       # fail on stale or missing entries
- *   bun run scripts/e2e-diagnostics.ts --write       # rewrite the allowlist to what was seen
+ *   bun run scripts/e2e-diagnostics.ts --check       # fail on any structural code or page error
  *
- * `--check` and `--write` are meant for a **full** report run. After a
- * partial one (`--project admin`), `--write` keeps the allowlist entries of
- * the projects the report has no records for, and `--check` fails naming them. `--check` fails when the
- * allowlist holds a code the run did not see (the fix landed: delete the entry,
- * or `--write`) and when the run saw a code the allowlist lacks (it would fail
- * an enforcing run), and whenever any uncaught page error (`PAGE_ERROR`) was
- * seen: no allowlist can hold one. It always compares against the allowlist
- * as it was before a `--write` in the same call. `--write` drops what was fixed and records what was seen;
- * `scripts/shrink-guard.ts` (run by every precommit mode) refuses a
- * committed allowlist that grew against `HEAD`.
+ * `--check` reads whatever the last report run covered, so its pass line says
+ * how many tests and projects that was.
  *
- * Codes a test allowed for itself with `allowDiagnostics` are left out of the
- * allowlist: they are that test's business, not the project's. So are the
- * advisory codes (`ADVISORY_CODES`): the output lists them per project in two
- * sections of their own — the ones the console showed, and the `info`
- * findings the attribution engine reported on Solid's structured channel
- * only — as the worklist they are, never as allowlist entries.
+ * The fixture in `test/e2e/helpers/test.ts` fails a test on any structural
+ * code its own `allowDiagnostics` does not name; there is no project
+ * allowlist. `--check` exits non-zero when the report run saw any structural
+ * code or any uncaught page error (`PAGE_ERROR`) outside such a test.
+ *
+ * Codes a test allowed for itself with `allowDiagnostics` are left out. The
+ * advisory codes (`ADVISORY_CODES`) are listed per project in two sections of
+ * their own: the ones the console showed, and the `info` findings the
+ * attribution engine reported on Solid's structured channel only. They are a
+ * worklist and never fail `--check`.
  */
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import {
-  checkAllowlist,
   checkPassed,
-  observedAllowlist,
+  checkReport,
   parseReport,
   type CodeTable,
   type ProjectSummary,
   summarize,
 } from '../test/e2e/helpers/diagnostics-report'
-import {
-  ALLOWLIST_FILE,
-  REPORT_FILE,
-  readAllowlist,
-  serializeAllowlist,
-} from '../test/e2e/helpers/solid-diagnostics'
+import { REPORT_FILE } from '../test/e2e/helpers/solid-diagnostics'
 
 function readReportFile(): string {
   if (!fs.existsSync(REPORT_FILE)) {
@@ -77,8 +64,8 @@ function printTable(heading: string, table: CodeTable, top: number): void {
 function print(projects: Map<string, ProjectSummary>, top: number): void {
   for (const [name, project] of [...projects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     console.log(`\n${name} (${project.tests} tests)`)
-    printTable('structural (allowlisted, enforced):', project.codes, top)
-    printTable('uncaught page errors (never allowlisted):', project.pageErrors, top)
+    printTable('structural (enforced):', project.codes, top)
+    printTable('uncaught page errors (enforced):', project.pageErrors, top)
     printTable('advisory (console, never enforced):', project.advisory, top)
     printTable('advisory (structured channel only, info):', project.structured, top)
     if (project.malformedStructured > 0) {
@@ -92,7 +79,7 @@ function printList(heading: string, items: string[]): void {
 }
 
 /** The flags `parseArgs` reads. */
-type Flags = { top?: string; check?: boolean; write?: boolean }
+type Flags = { top?: string; check?: boolean }
 
 let values: Flags
 try {
@@ -100,18 +87,17 @@ try {
     options: {
       top: { type: 'string' },
       check: { type: 'boolean' },
-      write: { type: 'boolean' },
     },
     strict: true,
     allowPositionals: false,
   }).values
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
-  console.error('Usage: bun run scripts/e2e-diagnostics.ts [--top N] [--check] [--write]')
+  console.error('Usage: bun run scripts/e2e-diagnostics.ts [--top N] [--check]')
   process.exit(2)
 }
 const top = values.top === undefined ? 0 : Number(values.top)
-if (!Number.isInteger(top) || top < 0) {
+if ((values.top !== undefined && values.top.trim() === '') || !Number.isInteger(top) || top < 0) {
   console.error('--top takes a non-negative integer')
   process.exit(2)
 }
@@ -124,27 +110,18 @@ if (problems.length > 0) {
 const projects = summarize(records)
 print(projects, top)
 
-// Read once, before any write: `--check` judges the allowlist the run was enforced against.
-const allowlist = readAllowlist()
-if (values.write === true) {
-  fs.writeFileSync(ALLOWLIST_FILE, serializeAllowlist(observedAllowlist(projects, allowlist)))
-  console.log(`\nWrote ${ALLOWLIST_FILE}`)
-}
 if (values.check === true) {
-  const result = checkAllowlist(projects, allowlist)
+  const result = checkReport(projects)
   printList(
-    'Stale allowlist entries (not seen in this run; delete them or run --write)',
-    result.stale,
+    'Structural codes seen (an enforcing run fails on them; fix the cause)',
+    result.structural,
   )
   printList(
-    'Codes seen but not allowlisted (an enforcing run fails on them; fix the cause)',
-    result.missing,
-  )
-  printList('Allowlisted projects this report has no records for (a partial run?)', result.unrun)
-  printList(
-    'Uncaught page errors (never allowlisted; fix them or allow them per test)',
+    'Uncaught page errors (fix them, or allow them in the test that provokes them)',
     result.pageErrors,
   )
   if (!checkPassed(result)) process.exit(1)
-  console.log('\nAllowlist matches the run.')
+  console.log(
+    `\nNo structural code and no page error in ${result.tests} tests across ${result.projects} projects.`,
+  )
 }

@@ -12,6 +12,7 @@ import { resolveCardPreview } from '../card/image-sources'
 import { resolveWantedCardEntry } from './resolve-card'
 import { sourceCard, type SourceCardMaps } from './source-cards'
 import type { CardData } from './card-sorting'
+import { sameItems } from '../ui/equals'
 import {
   lineSelectKey,
   selectionKey,
@@ -186,12 +187,11 @@ export function parseCombinedQuery(query: string): CombinedSelection {
 
 /** Same lists in the same order (type, slug and name). */
 export function sameListRefs(a: readonly NamedListRef[], b: readonly NamedListRef[]): boolean {
-  if (a === b) return true
-  if (a.length !== b.length) return false
-  return a.every((ref, i) => {
-    const other = b[i]!
-    return ref.type === other.type && ref.slug === other.slug && ref.name === other.name
-  })
+  return sameItems(
+    a,
+    b,
+    (ref, other) => ref.type === other.type && ref.slug === other.slug && ref.name === other.name,
+  )
 }
 
 // ----- Detail loading -----

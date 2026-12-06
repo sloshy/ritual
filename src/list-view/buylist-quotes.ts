@@ -215,7 +215,7 @@ export type QuoteShelf = {
 
 /** The session's quotes. Immutable: a fold returns a new book, or the same one when nothing changed. */
 export type QuoteBookState = {
-  /** The feed generation these quotes belong to; `invalidate` starts the next. */
+  /** The feed epoch these quotes belong to; `invalidate` starts the next. */
   readonly epoch: number
   readonly shelves: ReadonlyMap<BuyerId, QuoteShelf>
 }
@@ -227,7 +227,7 @@ const NO_QUOTES: ReadonlyMap<string, BuylistQuote> = new Map()
 
 const EMPTY_SHELF: QuoteShelf = { quotes: NO_QUOTES, resolved: new Set() }
 
-/** A book holding no quotes, for the feed generation `epoch`. */
+/** A book holding no quotes, for the feed epoch `epoch`. */
 export function emptyQuoteBook(epoch: number): QuoteBookState {
   return { epoch, shelves: new Map() }
 }

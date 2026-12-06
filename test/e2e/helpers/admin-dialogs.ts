@@ -1,7 +1,9 @@
 import { expect } from './test'
 import type { Locator, Page, Route } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
 import { fulfillJson } from './fulfill'
+import { collectionBody, collectionLine, type CollectionBodyExtra } from './mock-admin'
 
 /**
  * Shared steps for the admin editor's list-metadata and custom-art dialog specs
@@ -12,32 +14,16 @@ import { fulfillJson } from './fulfill'
  */
 
 /** A collection's full load body holding one copy of `card` as `&1`, with no default labels. */
-export function collectionLoadBody(slug: string, contentHash: string, card: ScryfallCard): unknown {
-  return {
-    success: true,
-    slug,
-    view: 'full',
+export function collectionLoadBody(
+  slug: string,
+  contentHash: string,
+  card: ScryfallCard,
+  extra: CollectionBodyExtra = {},
+): CollectionFullLoadResult {
+  return collectionBody(slug, [collectionLine(card, { cardId: 1 })], [card], {
     contentHash,
-    entries: [
-      {
-        name: card.name,
-        set: card.set,
-        collectorNumber: card.collector_number,
-        finish: 'nonfoil',
-        condition: 'NM',
-        price: 2,
-        fileOrder: 0,
-        section: 'Main',
-        cardId: 1,
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { [`${card.set}:${card.collector_number}`]: card },
-    printings: { [card.name]: [card] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  }
+    ...extra,
+  })
 }
 
 /** One of the two collections {@link mockTwoCollections} serves. */
@@ -54,7 +40,7 @@ export type TwoCollections = {
   /** Loaded with hash `hash-b`. */
   b: MockedCollection
   /** What B's load body carries beyond the one card (its default labels, its cover). */
-  bFrontMatter: Record<string, unknown>
+  bFrontMatter: CollectionBodyExtra
   /** The front matter A's metadata write answers with. */
   aWritten: Record<string, unknown>
 }
@@ -80,10 +66,11 @@ export async function mockTwoCollections(page: Page, setup: TwoCollections): Pro
     `**/api/collection/${setup.a.slug}`,
     collectionLoadBody(setup.a.slug, 'hash-a', setup.a.card),
   )
-  await fulfillJson(page, `**/api/collection/${setup.b.slug}`, {
-    ...(collectionLoadBody(setup.b.slug, 'hash-b', setup.b.card) as Record<string, unknown>),
-    ...setup.bFrontMatter,
-  })
+  await fulfillJson(
+    page,
+    `**/api/collection/${setup.b.slug}`,
+    collectionLoadBody(setup.b.slug, 'hash-b', setup.b.card, setup.bFrontMatter),
+  )
   await fulfillJson(page, `**/api/metadata/collection/${setup.a.slug}`, {
     success: true,
     slug: setup.a.slug,

@@ -141,17 +141,13 @@ type ToolbarSelectProps<T extends string> = {
 /**
  * A toolbar `<select>` whose option list can change while it is mounted.
  *
- * Turning sell mode on or off adds and removes group/sort options, and the
- * pages rebuild those option arrays on every read, so the option list is
- * recreated wholesale. A plain `value={...}` binding does not re-run for that —
- * it only tracks the value — so the browser falls back to the first option and
- * the control ends up naming a grouping the page is not using. Marking the
- * matching option `selected` ties the displayed choice to the value however the
- * list is rebuilt.
- *
- * Non-keyed `<For keyed={false}>` for the same reason the sort layers use it: the
- * options are a positional list rebuilt on every read, so reference keying would
- * tear down and recreate every `<option>` on any change.
+ * Turning sell mode on or off, or a list gaining or losing its second section,
+ * adds and removes options, and the pages rebuild the option rows on every
+ * read. The options are keyed by their value, so each `<option>` element keeps
+ * its value for its whole life: a positional list would reuse the element at an
+ * index for a different value, and the `<select>` would then show whatever now
+ * sits where its choice was. With stable options the `value` binding alone
+ * decides what is shown, so no option is marked `selected`.
  */
 function ToolbarSelect<T extends string>(props: ToolbarSelectProps<T>): JSX.Element {
   // The DOM hands back a plain string, so the chosen option is resolved against
@@ -166,12 +162,8 @@ function ToolbarSelect<T extends string>(props: ToolbarSelectProps<T>): JSX.Elem
       value={props.value}
       onChange={(e) => select(e.currentTarget.value)}
     >
-      <For keyed={false} each={props.options}>
-        {(opt) => (
-          <option value={opt().value} selected={opt().value === props.value}>
-            {opt().label}
-          </option>
-        )}
+      <For each={props.options} keyed={(option) => option.value}>
+        {(opt) => <option value={opt().value}>{opt().label}</option>}
       </For>
     </select>
   )

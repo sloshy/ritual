@@ -13,9 +13,16 @@ import { applyChangeToCollection } from '../../../src/changes/collection-changes
 import type { CollectionCardEntry } from '../../../src/list/site-data'
 import { makeMockScryfallCard } from '../helpers/mock-cards'
 import { addCardFromSearch, disableSearchDebounce } from '../helpers/search-modal'
-import { captureListSaves, type CapturedSave } from '../helpers/mock-admin'
 import { holdRoute } from '../helpers/hold'
 import { groupSelect, openCardMenu, selectTile } from '../helpers/list-ui'
+import {
+  captureListSaves,
+  collectionBody,
+  collectionLine,
+  collectionLoadEntry,
+  type CapturedSave,
+  type CollectionLine,
+} from '../helpers/mock-admin'
 
 /**
  * Add `section` in Manage Sections, then move `cardName`'s tile into it from
@@ -61,6 +68,14 @@ const MOCK_STATIC_ORB = makeMockScryfallCard({
   image_uris: { normal: 'https://img.example/static-orb.jpg' },
 })
 
+/** A bare Sol Ring line (C21:167 in Main), with what `overrides` set on it. */
+const ringLine = (overrides: Partial<CollectionLine> = {}): CollectionLine =>
+  collectionLine(MOCK_SOL_RING, overrides)
+
+/** A bare Static Orb line (TMP:319 in Main), with what `overrides` set on it. */
+const orbLine = (overrides: Partial<CollectionLine> = {}): CollectionLine =>
+  collectionLine(MOCK_STATIC_ORB, overrides)
+
 /** A change as the save request carries it: the wire form, no session envelope. */
 type WireSavedChange = { action: string; id?: unknown; timestamp?: unknown }
 
@@ -81,28 +96,11 @@ test.describe('Collection Editor sections', () => {
       { method: 'GET' },
     )
 
-    await fulfillJson(page, '**/api/collection/test-sections', {
-      success: true,
-      slug: 'test-sections',
-      entries: [
-        {
-          name: 'Sol Ring',
-          set: 'c21',
-          collectorNumber: '167',
-          finish: 'nonfoil',
-          condition: 'NM',
-          price: 0,
-          fileOrder: 0,
-          section: 'Main',
-          cardId: 1,
-        },
-      ],
-      sectionOrder: ['Main'],
-      cards: { 'c21:167': MOCK_SOL_RING, 'Sol Ring': MOCK_SOL_RING },
-      printings: { 'Sol Ring': [MOCK_SOL_RING] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/test-sections',
+      collectionBody('test-sections', [ringLine({ cardId: 1 })], [MOCK_SOL_RING]),
+    )
 
     await fulfillJson(page, '**/api/collection/test-sections/save', (route: Route) => {
       savedBody = JSON.parse(route.request().postData() ?? '{}')
@@ -369,27 +367,15 @@ test.describe('Collection Editor — the page default', () => {
       { collections: [{ slug: 'one-section', name: 'One Section' }] },
       { method: 'GET' },
     )
-    const entry = (name: string, set: string, collectorNumber: string, at: number) => ({
-      name,
-      set,
-      collectorNumber,
-      finish: 'nonfoil',
-      condition: 'NM',
-      price: 0,
-      fileOrder: at,
-      section: 'Main',
-      cardId: at + 1,
-    })
-    await fulfillJson(page, '**/api/collection/one-section', {
-      success: true,
-      slug: 'one-section',
-      entries: [entry('Sol Ring', 'c21', '167', 0), entry('Static Orb', 'tmp', '319', 1)],
-      sectionOrder: ['Main'],
-      cards: { 'c21:167': MOCK_SOL_RING, 'tmp:319': MOCK_STATIC_ORB },
-      printings: { 'Sol Ring': [MOCK_SOL_RING], 'Static Orb': [MOCK_STATIC_ORB] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/one-section',
+      collectionBody(
+        'one-section',
+        [ringLine({ cardId: 1 }), orbLine({ cardId: 2 })],
+        [MOCK_SOL_RING, MOCK_STATIC_ORB],
+      ),
+    )
     await openListEditor(page, 'collection')
     await selectList(page, 'collection', 'one-section')
     await expect(page.locator('.card-item')).toHaveCount(2)
@@ -422,28 +408,11 @@ test.describe('Collection Editor — add card from search', () => {
       { method: 'GET' },
     )
 
-    await fulfillJson(page, '**/api/collection/binder', {
-      success: true,
-      slug: 'binder',
-      entries: [
-        {
-          name: 'Sol Ring',
-          set: 'c21',
-          collectorNumber: '167',
-          finish: 'nonfoil',
-          condition: 'NM',
-          price: 0,
-          fileOrder: 0,
-          section: 'Main',
-          cardId: 1,
-        },
-      ],
-      sectionOrder: ['Main'],
-      cards: { 'c21:167': MOCK_SOL_RING, 'Sol Ring': MOCK_SOL_RING },
-      printings: { 'Sol Ring': [MOCK_SOL_RING] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/binder',
+      collectionBody('binder', [ringLine({ cardId: 1 })], [MOCK_SOL_RING]),
+    )
 
     await fulfillJson(page, '**/api/collection/binder/save', (route: Route) => {
       savedBody = JSON.parse(route.request().postData() ?? '{}')
@@ -569,50 +538,22 @@ test.describe('Collection Editor — move to list keeps the copy’s labels and 
         { listType: 'deck', slug: 'burn', name: 'Burn' },
       ],
     } satisfies ListsResponse)
-    const sol = (cardId: number, extra: Record<string, unknown>): Record<string, unknown> => ({
-      name: 'Sol Ring',
-      set: 'c21',
-      collectorNumber: '167',
-      finish: 'nonfoil',
-      condition: 'NM',
-      price: 0,
-      fileOrder: cardId - 1,
-      section: 'Main',
-      cardId,
-      ...extra,
-    })
-    await fulfillJson(page, '**/api/collection/move-binder', {
-      success: true,
-      slug: 'move-binder',
-      // The list default `sale` is what the second copy (no override) carries.
-      labels: ['sale'],
-      // Static Orb stays behind: an emptied collection hides the editor chrome.
-      entries: [
-        sol(1, { labels: ['proxy'], note: 'home print' }),
-        sol(2, { note: 'mint' }),
-        {
-          name: 'Static Orb',
-          set: 'tmp',
-          collectorNumber: '319',
-          finish: 'nonfoil',
-          condition: 'NM',
-          price: 0,
-          fileOrder: 2,
-          section: 'Main',
-          cardId: 3,
-        },
-      ],
-      sectionOrder: ['Main'],
-      cards: {
-        'c21:167': MOCK_SOL_RING,
-        'Sol Ring': MOCK_SOL_RING,
-        'tmp:319': MOCK_STATIC_ORB,
-        'Static Orb': MOCK_STATIC_ORB,
-      },
-      printings: { 'Sol Ring': [MOCK_SOL_RING], 'Static Orb': [MOCK_STATIC_ORB] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/move-binder',
+      collectionBody(
+        'move-binder',
+        [
+          ringLine({ cardId: 1, labels: ['proxy'], note: 'home print' }),
+          ringLine({ cardId: 2, note: 'mint' }),
+          // Static Orb stays behind: an emptied collection hides the editor chrome.
+          orbLine({ cardId: 3 }),
+        ],
+        [MOCK_SOL_RING, MOCK_STATIC_ORB],
+        // The list default `sale` is what the second copy (no override) carries.
+        { labels: ['sale'] },
+      ),
+    )
     await fulfillJson(page, '**/api/collection/move-binder/save', (route: Route) => {
       saved = (JSON.parse(route.request().postData() ?? '{}') as { changes: SavedMove[] }).changes
       return { success: true, message: 'Saved', contentHash: 'hash-2', effects: [] }
@@ -704,21 +645,11 @@ test.describe('Collection Editor — the screen holds what the save writes', () 
       { collections: [{ slug: 'binder', name: 'Binder' }] },
       { method: 'GET' },
     )
-    await fulfillJson(page, '**/api/collection/binder', {
-      success: true,
-      slug: 'binder',
-      entries: ENTRIES,
-      sectionOrder: ['Main'],
-      cards: {
-        'c21:167': MOCK_SOL_RING,
-        'Sol Ring': MOCK_SOL_RING,
-        'hou:83': MOCK_ABRADE,
-        Abrade: MOCK_ABRADE,
-      },
-      printings: { 'Sol Ring': [MOCK_SOL_RING], Abrade: [MOCK_ABRADE] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/binder',
+      collectionBody('binder', ENTRIES.map(collectionLoadEntry), [MOCK_SOL_RING, MOCK_ABRADE]),
+    )
     saves = await captureListSaves<ChangeInput>(page, 'collection', 'binder')
     await fulfillJson(page, '**/api/autocomplete*', (route: Route) => {
       const query = new URL(route.request().url()).searchParams.get('q') ?? ''
@@ -864,22 +795,17 @@ test.describe('Collection Editor — a click on a card that changed since it was
       { collections: [{ slug: 'two-rings', name: 'Two Rings' }] },
       { method: 'GET' },
     )
-    // A foil copy with an id, then a nonfoil copy of the same printing without
-    // one: a removal by name reaches the foil copy, not the one clicked.
-    const entry = { name: 'Sol Ring', set: 'c21', collectorNumber: '167', condition: 'NM' }
-    await fulfillJson(page, '**/api/collection/two-rings', {
-      success: true,
-      slug: 'two-rings',
-      entries: [
-        { ...entry, finish: 'foil', price: 0, fileOrder: 0, section: 'Main', cardId: 1 },
-        { ...entry, finish: 'nonfoil', price: 0, fileOrder: 1, section: 'Main' },
-      ],
-      sectionOrder: ['Main'],
-      cards: { 'c21:167': FOIL_RING, 'Sol Ring': FOIL_RING },
-      printings: { 'Sol Ring': [FOIL_RING] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    // A foil copy with an id, then a bare (nonfoil) copy of the same printing
+    // without one: a removal by name reaches the foil copy, not the one clicked.
+    await fulfillJson(
+      page,
+      '**/api/collection/two-rings',
+      collectionBody(
+        'two-rings',
+        [collectionLine(FOIL_RING, { finish: 'foil', cardId: 1 }), collectionLine(FOIL_RING)],
+        [FOIL_RING],
+      ),
+    )
     await openListEditor(page, 'collection')
     await selectList(page, 'collection', 'two-rings')
   }
@@ -939,43 +865,18 @@ test.describe('Collection Editor — a click on a card that changed since it was
       { collections: [{ slug: 'one-idless', name: 'One Idless' }] },
       { method: 'GET' },
     )
-    const ring = { name: 'Sol Ring', set: 'c21', collectorNumber: '167', condition: 'NM' }
     const loads: number[] = []
     // The file as the editor first reads it: Sol Ring has no id. Once a save
     // has numbered it, every later read answers it under `&2`.
-    await fulfillJson(page, '**/api/collection/one-idless', () => {
+    await fulfillJson(page, '**/api/collection/one-idless', (): CollectionFullLoadResult => {
       loads.push(loads.length + 1)
       const numbered = loads.length > 1
-      return {
-        success: true,
-        slug: 'one-idless',
-        entries: [
-          {
-            name: 'Static Orb',
-            set: 'tmp',
-            collectorNumber: '319',
-            finish: 'nonfoil',
-            condition: 'NM',
-            price: 0,
-            fileOrder: 0,
-            section: 'Main',
-            cardId: 1,
-          },
-          {
-            ...ring,
-            finish: 'nonfoil',
-            price: 0,
-            fileOrder: 1,
-            section: 'Main',
-            ...(numbered ? { cardId: 2 } : {}),
-          },
-        ],
-        sectionOrder: ['Main'],
-        cards: { 'c21:167': MOCK_SOL_RING, 'tmp:319': MOCK_STATIC_ORB },
-        printings: { 'Sol Ring': [MOCK_SOL_RING], 'Static Orb': [MOCK_STATIC_ORB] },
-        symbolMap: {},
-        contentHash: numbered ? 'hash-2' : 'hash-1',
-      }
+      return collectionBody(
+        'one-idless',
+        [orbLine({ cardId: 1 }), ringLine(numbered ? { cardId: 2 } : {})],
+        [MOCK_SOL_RING, MOCK_STATIC_ORB],
+        { contentHash: numbered ? 'hash-2' : 'hash-1' },
+      )
     })
     await fulfillJson(page, '**/api/collection/one-idless/save', {
       success: true,
@@ -1012,28 +913,11 @@ test.describe('Collection Editor — an emptied collection', () => {
       { collections: [{ slug: 'one-card', name: 'One Card' }] },
       { method: 'GET' },
     )
-    await fulfillJson(page, '**/api/collection/one-card', {
-      success: true,
-      slug: 'one-card',
-      entries: [
-        {
-          name: 'Sol Ring',
-          set: 'c21',
-          collectorNumber: '167',
-          finish: 'nonfoil',
-          condition: 'NM',
-          price: 0,
-          fileOrder: 0,
-          section: 'Main',
-          cardId: 1,
-        },
-      ],
-      sectionOrder: ['Main'],
-      cards: { 'c21:167': MOCK_SOL_RING, 'Sol Ring': MOCK_SOL_RING },
-      printings: { 'Sol Ring': [MOCK_SOL_RING] },
-      symbolMap: {},
-      contentHash: 'hash-1',
-    })
+    await fulfillJson(
+      page,
+      '**/api/collection/one-card',
+      collectionBody('one-card', [ringLine({ cardId: 1 })], [MOCK_SOL_RING]),
+    )
     const saves = await captureListSaves<ChangeInput>(page, 'collection', 'one-card')
 
     await openListEditor(page, 'collection')
@@ -1089,37 +973,11 @@ test.describe('Collection Editor — the load body as the route sends it', () =>
     set_name: 'Limited Edition Alpha',
     collector_number: '161',
   })
-  const body: CollectionFullLoadResult = {
-    success: true,
-    view: 'full',
-    slug: 'twin-binder',
-    contentHash: 'hash-1',
-    entries: [
-      {
-        name: 'Lightning Bolt',
-        set: 'lea',
-        collectorNumber: '161',
-        cardId: 1,
-        section: 'Main',
-        effectiveLabels: [],
-      },
-      {
-        name: 'Lightning Bolt',
-        set: 'lea',
-        collectorNumber: '161',
-        finish: 'foil',
-        cardId: 2,
-        section: 'Main',
-        effectiveLabels: [],
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'lea:161': bolt, 'Lightning Bolt': bolt },
-    printings: { 'Lightning Bolt': [bolt] },
-    symbolMap: {},
-    totalCount: 2,
-    warnings: [],
-  }
+  const body = collectionBody(
+    'twin-binder',
+    [collectionLine(bolt, { cardId: 1 }), collectionLine(bolt, { finish: 'foil', cardId: 2 })],
+    [bolt],
+  )
 
   test.beforeEach(async ({ page }) => {
     await openWireCollection(page, body)
@@ -1202,28 +1060,7 @@ test.describe('Collection Editor — a bare line of a foil-only printing', () =>
     set_name: 'Secret Lair Drop',
     collector_number: '900',
   })
-  const body: CollectionFullLoadResult = {
-    success: true,
-    view: 'full',
-    slug: 'foil-binder',
-    contentHash: 'hash-1',
-    entries: [
-      {
-        name: 'Shimmering Bolt',
-        set: 'sld',
-        collectorNumber: '900',
-        cardId: 1,
-        section: 'Main',
-        effectiveLabels: [],
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'sld:900': foilOnly, 'Shimmering Bolt': foilOnly },
-    printings: { 'Shimmering Bolt': [foilOnly] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  }
+  const body = collectionBody('foil-binder', [collectionLine(foilOnly, { cardId: 1 })], [foilOnly])
 
   test('shows the printing’s foil price and Foil, and its removal does not say foil', async ({
     page,

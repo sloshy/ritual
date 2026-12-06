@@ -149,7 +149,7 @@ describe('applyChangeToWantedList', () => {
   })
 
   describe('remove', () => {
-    test('removes entry by name match when no fileOrder', () => {
+    test('removes entry by name match', () => {
       const entries = [makeEntry(), makeEntry({ name: 'Sol Ring', fileOrder: 1 })]
       const result = applyChangeToWantedList(entries, {
         action: 'remove',

@@ -43,13 +43,14 @@ test.describe('Wanted List Editor — adding a pinned copy of a card already lis
       { method: 'GET' },
     )
 
-    await fulfillJson(page, '**/api/wanted/test-pinned-add', {
+    await fulfillJson<WantedFullLoadResult>(page, '**/api/wanted/test-pinned-add', {
       success: true,
       view: 'full',
       slug: 'test-pinned-add',
+      totalCount: 1,
       contentHash: 'hash-1',
       // Pins no printing, so it renders the by-name representative (LEA).
-      entries: [{ name: 'Lightning Bolt', fileOrder: 0, cardId: 1 }],
+      entries: [{ name: 'Lightning Bolt', cardId: 1 }],
       sectionOrder: [],
       // Only the representative is keyed by name: M10 is not in the map yet, which
       // is exactly the state the added copy has to repair.
@@ -108,10 +109,11 @@ test.describe('Wanted List Editor — an empty list', () => {
       { wantedLists: [{ slug: 'empty-wants', name: 'Empty Wants' }] },
       { method: 'GET' },
     )
-    await fulfillJson(page, '**/api/wanted/empty-wants', {
+    await fulfillJson<WantedFullLoadResult>(page, '**/api/wanted/empty-wants', {
       success: true,
       view: 'full',
       slug: 'empty-wants',
+      totalCount: 0,
       contentHash: 'hash-1',
       entries: [],
       sectionOrder: [],

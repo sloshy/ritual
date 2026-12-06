@@ -19,7 +19,8 @@
  * All modes build assets only (`build:assets`) rather than the full
  * `--compile` binary — the type check reads the generated modules
  * (`src/generated/*.ts`), but never the compiled executable. The binary is
- * built only by `test:it` / `test:e2e`, which actually exercise it.
+ * built only by `test:it`, which actually exercises it (`test:e2e` builds
+ * assets only, like these modes).
  *
  * Scheduling: `build:assets` writes the generated assets (`src/generated/*.ts`,
  * `*.compiled.js`, `*.compiled.css`). Only checks that READ those assets must
@@ -86,21 +87,11 @@ type Plan = {
 
 const CODE_FILE_PATTERN = /\.(js|ts|tsx)$/
 /**
- * Files that define what lint enforces: the config, the project rules, the
- * untranslated baseline, and the bulk suppressions (a hand-edited count is
- * only caught by linting every file it names).
+ * Files that define what lint enforces: the config, the project rules and the
+ * untranslated baseline.
  */
-const LINT_DEFINITION = /^(?:eslint\.config\.js|eslint-rules\/.*|eslint-suppressions\.json)$/
-const DISPLAY_ORDER = [
-  'build',
-  'typecheck',
-  'lint',
-  'locales',
-  'baseline',
-  'ratchets',
-  'test:unit',
-  'format',
-]
+const LINT_DEFINITION = /^(?:eslint\.config\.js|eslint-rules\/.*)$/
+const DISPLAY_ORDER = ['build', 'typecheck', 'lint', 'locales', 'baseline', 'test:unit', 'format']
 
 /** The `ritual/no-untranslated-literal` ratchet. */
 const UNTRANSLATED_BASELINE = 'eslint-rules/untranslated-baseline.json'
@@ -121,19 +112,6 @@ function baselineGuard(staged: boolean): Check {
       '--guard',
       ...(staged ? ['--staged'] : []),
     ],
-    needsBuild: false,
-  }
-}
-
-/**
- * The other shrink-only ratchets: the `eslint-plugin-solid` bulk suppressions
- * (`eslint-suppressions.json`; ESLint itself fails on an unused one, this
- * fails on growth) and the e2e Solid diagnostics allowlist. Every mode.
- */
-function ratchetGuard(staged: boolean): Check {
-  return {
-    name: 'ratchets',
-    cmd: ['bun', 'run', 'scripts/shrink-guard.ts', ...(staged ? ['--staged'] : [])],
     needsBuild: false,
   }
 }
@@ -247,7 +225,6 @@ async function planChecks(mode: Mode): Promise<Plan> {
           { name: 'lint', cmd: ['bun', 'run', 'lint'], needsBuild: false },
           LOCALES_CHECK,
           baselineGuard(false),
-          ratchetGuard(false),
           UNIT_TEST_CHECK,
           // `bun fmt` reads `.gitignore`, so the build's outputs are never in scope.
           { name: 'format', cmd: ['bun', 'fmt', '--no-script', '--check'], needsBuild: false },
@@ -265,7 +242,6 @@ async function planChecks(mode: Mode): Promise<Plan> {
           { name: 'lint', cmd: ['bun', 'run', 'lint', '--cache'], needsBuild: false },
           LOCALES_CHECK,
           baselineGuard(false),
-          ratchetGuard(false),
           UNIT_TEST_CHECK,
         ],
       }
@@ -301,7 +277,7 @@ async function planChecks(mode: Mode): Promise<Plan> {
         checks.push(LOCALES_CHECK)
       }
       if (staged.length > 0 || removed.length > 0) {
-        checks.push(baselineGuard(true), ratchetGuard(true))
+        checks.push(baselineGuard(true))
       }
       if (codeFiles.length > 0) {
         checks.push(

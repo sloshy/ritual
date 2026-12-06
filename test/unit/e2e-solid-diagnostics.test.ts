@@ -8,28 +8,25 @@ import {
 } from '../../src/ui/dev-attribution'
 import {
   ADVISORY_CODES,
-  ALLOWLIST_COMMENT,
   ATTRIBUTION_FLAG,
   FOOTER_PHRASES,
   FindingCollector,
   PAGE_ERROR,
   STRUCTURED_DIAGNOSTIC_TAG,
   attributionRequested,
+  checkAllowDiagnostics,
   diagnosticsMode,
   locationKey,
   normalizeText,
-  parseAllowlist,
   parseStructuredEvent,
-  serializeAllowlist,
   solidCodeOf,
   unexpectedFindings,
   type CodeFindings,
   type ReportRecord,
 } from '../e2e/helpers/solid-diagnostics'
 import {
-  checkAllowlist,
   checkPassed,
-  observedAllowlist,
+  checkReport,
   parseReport,
   parseReportLine,
   summarize,
@@ -179,77 +176,49 @@ describe('FindingCollector', () => {
   })
 })
 
-describe('the allowlist', () => {
-  test.each([
-    ['not json', 'not JSON'],
-    ['[]', 'expected an object keyed by Playwright project'],
-    ['{"admin":[]}', 'expected an object keyed by code'],
-    ['{"admin":{"NOT_A_CODE":1}}', 'unknown code NOT_A_CODE'],
-    ['{"admin":{"SILENT_HOLD":3}}', 'advisory'],
-    ['{"admin":{"PAGE_ERROR":1}}', 'PAGE_ERROR is never allowlisted'],
-    ['{"admin":{"EFFECT_RELAY_TEAR":-1}}', 'expected a count'],
-    ['{"admin":{"EFFECT_RELAY_TEAR":1.5}}', 'expected a count'],
-    ['{"admin":{"EFFECT_RELAY_TEAR":"3"}}', 'expected a count'],
-  ])('refuses %p', (raw, reason) => {
-    const parsed = parseAllowlist(raw)
-    expect(typeof parsed).toBe('string')
-    expect(parsed).toContain(reason)
-  })
-
-  test('skips $comment and keeps structural entries', () => {
-    expect(parseAllowlist('{"$comment":"x","admin":{"EFFECT_RELAY_TEAR":3}}')).toEqual({
-      admin: { EFFECT_RELAY_TEAR: 3 },
-    })
-  })
-
-  test('serializes sorted, with the note first and a trailing newline, and parses back', () => {
-    const allowlist = {
-      zeta: { UNSTABLE_MEMO_OUTPUT: 2, EFFECT_RELAY_TEAR: 1 },
-      admin: { STRICT_READ_UNTRACKED: 5 },
-    }
-    const text = serializeAllowlist(allowlist)
-    expect(text.endsWith('}\n')).toBe(true)
-    expect(Object.keys(JSON.parse(text) as object)).toEqual(['$comment', 'admin', 'zeta'])
-    expect(Object.keys((JSON.parse(text) as Record<string, object>).zeta ?? {})).toEqual([
-      'EFFECT_RELAY_TEAR',
-      'UNSTABLE_MEMO_OUTPUT',
-    ])
-    expect((JSON.parse(text) as Record<string, string>).$comment).toBe(ALLOWLIST_COMMENT)
-    expect(parseAllowlist(text)).toEqual(allowlist)
-  })
-})
-
 describe('unexpectedFindings: what fails a test', () => {
-  const entry = { STRICT_READ_UNTRACKED: 10 }
-
-  test('an advisory code never fails, even unlisted', () => {
-    expect(unexpectedFindings([finding('HOT_SCOPE_TIME')], undefined, [])).toEqual([])
+  test.each([...ADVISORY_CODES])('the advisory code %s never fails', (code) => {
+    expect(unexpectedFindings([finding(code)], [])).toEqual([])
   })
 
-  test('a project-allowlisted code passes; an unlisted structural code fails', () => {
-    const unexpected = unexpectedFindings(
-      [finding('STRICT_READ_UNTRACKED'), finding('EFFECT_RELAY_TEAR')],
-      entry,
-      [],
-    )
-    expect(unexpected.map((found) => found.code)).toEqual(['EFFECT_RELAY_TEAR'])
+  test('a structural code fails unless the test allowed it for itself', () => {
+    const found = [finding('STRICT_READ_UNTRACKED'), finding('EFFECT_RELAY_TEAR')]
+    expect(unexpectedFindings(found, []).map((one) => one.code)).toEqual([
+      'STRICT_READ_UNTRACKED',
+      'EFFECT_RELAY_TEAR',
+    ])
+    expect(unexpectedFindings(found, ['EFFECT_RELAY_TEAR']).map((one) => one.code)).toEqual([
+      'STRICT_READ_UNTRACKED',
+    ])
   })
 
-  test('a code the test allowed for itself passes', () => {
-    expect(
-      unexpectedFindings([finding('EFFECT_RELAY_TEAR')], entry, ['EFFECT_RELAY_TEAR']),
-    ).toEqual([])
-  })
-
-  test('a page error fails unless the test allowed it, whatever the project entry says', () => {
+  test('a page error fails unless the test allowed it', () => {
     const pageError = [finding(PAGE_ERROR)]
-    expect(unexpectedFindings(pageError, { [PAGE_ERROR]: 1 }, [])).toHaveLength(1)
-    expect(unexpectedFindings(pageError, entry, [PAGE_ERROR])).toEqual([])
+    expect(unexpectedFindings(pageError, [])).toHaveLength(1)
+    expect(unexpectedFindings(pageError, [PAGE_ERROR])).toEqual([])
   })
 
   test('every advisory code is a real Solid code and none is structural', () => {
     expect(ADVISORY_CODES.size).toBe(16)
     expect(ADVISORY_CODES.has('EFFECT_RELAY_TEAR')).toBe(false)
+  })
+})
+
+describe('checkAllowDiagnostics: what a test may allow itself', () => {
+  test('a structural code and a page error stand', () => {
+    expect(checkAllowDiagnostics(['EFFECT_RELAY_TEAR', PAGE_ERROR])).toBe(undefined)
+  })
+
+  test('an unknown code is refused', () => {
+    expect(checkAllowDiagnostics(['NOT_A_SOLID_CODE'])).toBe(
+      'allowDiagnostics: unknown code NOT_A_SOLID_CODE',
+    )
+  })
+
+  test('an advisory code is refused: it never fails a test', () => {
+    expect(checkAllowDiagnostics(['HOT_SCOPE_TIME'])).toBe(
+      'allowDiagnostics: HOT_SCOPE_TIME is advisory and never fails a test; drop it',
+    )
   })
 })
 
@@ -295,6 +264,14 @@ describe('structured-channel events', () => {
 })
 
 describe('report aggregation', () => {
+  test('a report line whose location is malformed is unreadable', () => {
+    const line = JSON.stringify({
+      ...record('admin', []),
+      codes: [{ code: 'EFFECT_RELAY_TEAR', count: 1, locations: [{ key: 'at src/x.ts:1:1' }] }],
+    })
+    expect(parseReportLine(line)).toBe('no codes list')
+  })
+
   test('a report line must be a whole record; a torn one is named by line number', () => {
     expect(parseReportLine('{"project":"admin"')).toContain('not JSON')
     expect(parseReportLine('{"project":"admin"}')).toBe('no file')
@@ -331,46 +308,58 @@ describe('report aggregation', () => {
     expect(admin?.structured.get('EFFECT_RELAY_TEAR')?.count).toBe(3)
   })
 
-  test('the observed allowlist writes structural codes only and keeps unrun projects', () => {
+  test('check reports every structural code and any page error, sorted, with what it covered', () => {
     const projects = summarize([
+      record('public-site', [finding('UNSTABLE_LIST_IDENTITY'), finding(PAGE_ERROR)]),
       record('admin', [
+        finding('STRICT_READ_UNTRACKED'),
         finding('EFFECT_RELAY_TEAR', 2),
-        finding(PAGE_ERROR),
+        finding(PAGE_ERROR, 2),
         finding('HOT_SCOPE_TIME'),
       ]),
     ])
-    const previous = {
-      admin: { STRICT_READ_UNTRACKED: 9 },
-      'public-site': { EFFECT_RELAY_TEAR: 4 },
-    }
-    expect(observedAllowlist(projects, previous)).toEqual({
-      admin: { EFFECT_RELAY_TEAR: 2 },
-      'public-site': { EFFECT_RELAY_TEAR: 4 },
-    })
-  })
-
-  test('check reports stale, missing, unrun projects and any page error', () => {
-    const projects = summarize([
-      record('admin', [finding('EFFECT_RELAY_TEAR'), finding(PAGE_ERROR, 2)]),
-    ])
-    const result = checkAllowlist(projects, {
-      admin: { STRICT_READ_UNTRACKED: 1 },
-      'public-site': { EFFECT_RELAY_TEAR: 1 },
-    })
+    const result = checkReport(projects)
     expect(result).toEqual({
-      stale: ['admin STRICT_READ_UNTRACKED'],
-      missing: ['admin EFFECT_RELAY_TEAR'],
-      unrun: ['public-site'],
-      pageErrors: ['admin ×2'],
+      structural: [
+        'admin EFFECT_RELAY_TEAR ×2',
+        'admin STRICT_READ_UNTRACKED ×1',
+        'public-site UNSTABLE_LIST_IDENTITY ×1',
+      ],
+      pageErrors: ['admin ×2', 'public-site ×1'],
+      tests: 2,
+      projects: 2,
     })
     expect(checkPassed(result)).toBe(false)
   })
 
-  test('check passes when the allowlist matches and nothing else was seen', () => {
+  test.each([
+    ['a structural code alone', finding('EFFECT_RELAY_TEAR')],
+    ['a page error alone', finding(PAGE_ERROR)],
+  ])('check fails on %s', (_, found) => {
+    expect(checkPassed(checkReport(summarize([record('admin', [found])])))).toBe(false)
+  })
+
+  test.each([PAGE_ERROR, 'EFFECT_RELAY_TEAR'])(
+    "a test's allowance of %s covers that test only",
+    (code) => {
+      const result = checkReport(
+        summarize([record('admin', [finding(code)], [code]), record('admin', [finding(code)])]),
+      )
+      if (code === PAGE_ERROR) expect(result.pageErrors).toEqual(['admin ×1'])
+      else expect(result.structural).toEqual([`admin ${code} ×1`])
+    },
+  )
+
+  test('check passes when only advisory, structured-channel and test-allowed codes were seen', () => {
     const projects = summarize([
-      record('admin', [finding('EFFECT_RELAY_TEAR'), finding('HOT_SCOPE_TIME')]),
+      record(
+        'admin',
+        [finding('HOT_SCOPE_TIME'), finding(PAGE_ERROR)],
+        [PAGE_ERROR],
+        [finding('EFFECT_RELAY_TEAR')],
+      ),
       record('mcp-oauth', []),
     ])
-    expect(checkPassed(checkAllowlist(projects, { admin: { EFFECT_RELAY_TEAR: 1 } }))).toBe(true)
+    expect(checkPassed(checkReport(projects))).toBe(true)
   })
 })

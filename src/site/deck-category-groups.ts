@@ -73,20 +73,16 @@ export function boardSectionKey(board: string): BoardSectionKey {
 }
 
 /**
- * A category group nested inside one board. `key` is the board's
- * {@link boardSectionKey} and the grouper's key (`board:Main/category:ramp`), split at the first `/`;
- * `heading` nests the grouper's heading inside the board's.
+ * The category groups nested inside each board, in board order. A group's
+ * `key` is the board's {@link boardSectionKey} and the grouper's key
+ * (`board:Main/category:ramp`), split at the first `/`; its `heading` nests the
+ * grouper's heading inside the board's.
  */
-export interface DeckBoardGroup<C extends CardData = CardData> extends CardGroup<C> {
-  /** The board this group nests under — the outer half of `key`. */
-  board: string
-}
-
 export function groupDeckBoardsByCategory<C extends CardData>(
   boards: readonly DeckBoardCards<C>[],
   options: DeckCategoryGroupOptions,
-): DeckBoardGroup<C>[] {
-  const nested: DeckBoardGroup<C>[] = []
+): CardGroup<C>[] {
+  const nested: CardGroup<C>[] = []
   for (const board of boards) {
     // A mutable copy: the grouper sorts its buckets in place.
     // `sectionOrder`, `priceGroupStrategy` and `currency` are inert under the two
@@ -109,7 +105,6 @@ export function groupDeckBoardsByCategory<C extends CardData>(
           board: sectionNameParam(board.label),
           category: group.heading,
         }),
-        board: board.label,
         cards: group.cards,
         // Conditional, never `undefined`: `CardSection.secondaryOf` reads the
         // bare category, and the Uncategorized group (and every `'category'`

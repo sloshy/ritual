@@ -383,7 +383,9 @@ const ThemeVarSwatch: Component<ThemeVarSwatchProps> = (props) => {
 
   // While the popover is open, keep its viewport position in sync with the
   // anchor swatch — the toolbar itself can scroll internally (overflow-y),
-  // and the window can be resized.
+  // and the window can be resized. The apply measures layout and writes `pos`
+  // (an info-level `EFFECT_RELAY_TEAR`): accepted, because a layout measurement
+  // can only be taken once the DOM is there, and the tear is the cost of measuring.
   createEffect(
     () => props.isOpen,
     (isOpen) => {

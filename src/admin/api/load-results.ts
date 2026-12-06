@@ -224,6 +224,9 @@ export type CollectionFullLoadResult = FlatFullLoadResult<WithCardCategories<Col
 /** `GET /api/collection/:slug` — entries plus the section order and content hash. */
 export type CollectionLoadResult = CollectionCardsLoadResult | CollectionFullLoadResult
 
+/** One entry of a collection load body, with its categories. */
+export type CollectionLoadEntry = CollectionFullLoadResult['entries'][number]
+
 /** `GET /api/wanted/:slug?view=cards` — entries plus the section order. Never carries `labels`. */
 export type WantedCardsLoadResult = FlatCardsLoadResult<WithCardCategories<ParsedWantedEntry>> & {
   labels?: never

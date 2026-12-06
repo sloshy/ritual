@@ -30,11 +30,8 @@ function raiseToError(entry) {
 
 /**
  * `eslint-plugin-solid`'s `v2` preset, every rule it turns on raised to
- * `error`: a warning neither fails the run nor can be bulk-suppressed, and the
- * violations that predate the preset are bulk-suppressed in
- * `eslint-suppressions.json` (ESLint's native suppressions). That file only
- * shrinks: lint fails on a suppression that no longer matches anything, so a
- * fix is followed by `bun run lint --prune-suppressions`.
+ * `error`, since a warning does not fail the run. There is no suppressions
+ * file: a reported violation is fixed at its cause.
  */
 const SOLID_RULES = Object.fromEntries(
   Object.entries(solidV2.rules).map(([rule, entry]) => [rule, raiseToError(entry)]),

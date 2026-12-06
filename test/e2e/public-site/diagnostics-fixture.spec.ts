@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import type { Page } from '@playwright/test'
-import { PAGE_ERROR } from '../helpers/solid-diagnostics'
+import { PAGE_ERROR, diagnosticsMode } from '../helpers/solid-diagnostics'
 
 /**
  * A self-test of the Solid diagnostics fixture (`test/e2e/helpers/test.ts`):
@@ -13,8 +13,9 @@ import { PAGE_ERROR } from '../helpers/solid-diagnostics'
  * It lives in the `public-site` project so it runs exactly once (the admin
  * projects would run it twice, and it needs neither server: the pages are
  * `about:blank`). It allows the two codes it provokes for itself, so the
- * project allowlist plays no part and the guard stays whole for every other
- * test.
+ * guard stays whole for every other test. A second test allows nothing and
+ * expects the fixture's teardown to fail it (skipped in a report run, which
+ * fails nothing).
  */
 
 test.use({ allowDiagnostics: ['STRICT_READ_UNTRACKED', PAGE_ERROR] })
@@ -68,4 +69,18 @@ test('the fixture collects from the page, a popup and a page of a new context', 
   } finally {
     await other.close()
   }
+})
+
+test.describe('a structural code the test did not allow', () => {
+  test.use({ allowDiagnostics: [] })
+
+  test('fails the test at teardown', async ({ page }) => {
+    test.skip(diagnosticsMode() === 'report', 'a report run fails nothing')
+    // The fixture's own teardown throws: that throw is the failure expected here.
+    test.fail()
+    await page.goto('about:blank')
+    await page.evaluate(() => {
+      console.warn('[STRICT_READ_UNTRACKED] self-test')
+    })
+  })
 })

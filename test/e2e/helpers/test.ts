@@ -10,9 +10,8 @@
  * diagnostics (`[CODE] …`, codes read from `solid-js/diagnostics.json`) and the
  * uncaught page errors, unhandled promise rejections among them, which count
  * under the pseudo-code `PAGE_ERROR`. At teardown it fails the test when a code
- * that is on neither the project's allowlist
- * (`test/e2e/solid-diagnostics-allowlist.json`, which only shrinks) nor the
- * test's own `allowDiagnostics` was reported.
+ * that is not advisory and not in the test's own `allowDiagnostics` was
+ * reported. There is no project allowlist: a diagnostic is fixed at its cause.
  *
  * Every page also asks the dev bundle for Solid's attribution engine
  * (`src/ui/dev-attribution.ts`), which adds the attribution-only codes. Its
@@ -39,7 +38,6 @@ import {
   type WebError,
 } from '@playwright/test'
 import {
-  ALLOWLIST_FILE,
   ATTRIBUTION_ENV,
   ATTRIBUTION_FLAG,
   FindingCollector,
@@ -47,11 +45,9 @@ import {
   REPORT_FILE,
   STRUCTURED_DIAGNOSTIC_TAG,
   attributionRequested,
+  checkAllowDiagnostics,
   diagnosticsMode,
-  isAdvisory,
-  isKnownCode,
   parseStructuredEvent,
-  readAllowlist,
   solidCodeOf,
   unexpectedFindings,
   type CodeFindings,
@@ -63,9 +59,8 @@ export { FindingCollector }
 
 export type DiagnosticsOptions = {
   /**
-   * Codes this test may report (a structural Solid code or `PAGE_ERROR`),
-   * beside the project's allowlist. Advisory codes never fail a test, so
-   * naming one here is refused.
+   * Codes this test may report (a structural Solid code or `PAGE_ERROR`).
+   * Advisory codes never fail a test, so naming one here is refused.
    */
   allowDiagnostics: readonly string[]
 }
@@ -76,7 +71,6 @@ type DiagnosticsFixtures = {
 }
 
 const MODE = diagnosticsMode()
-const ALLOWLIST = readAllowlist()
 
 /**
  * Whether pages ask for Solid's attribution engine: always in a report run,
@@ -140,7 +134,7 @@ function describeUnexpected(
   collector: FindingCollector,
 ): string {
   const lines = [
-    `Solid dev diagnostics not on the allowlist for project "${project}" (${ALLOWLIST_FILE}).`,
+    `Solid dev diagnostics or uncaught page errors reported in project "${project}".`,
     'Fix the cause (node_modules/solid-js/skills/reactivity-diagnostics/SKILL.md has one section per code);',
     "a test that provokes one on purpose opts out with test.use({ allowDiagnostics: ['CODE'] }).",
     `Attribution-only codes go away with ${ATTRIBUTION_ENV}=0, which helps tell them from the plain dev build's.`,
@@ -154,15 +148,6 @@ function describeUnexpected(
     for (const line of first.split('\n').slice(0, 12)) lines.push(`    ${line}`)
   }
   return lines.join('\n')
-}
-
-function checkAllowDiagnostics(allowDiagnostics: readonly string[]): void {
-  for (const code of allowDiagnostics) {
-    if (!isKnownCode(code)) throw new Error(`allowDiagnostics: unknown code ${code}`)
-    if (isAdvisory(code)) {
-      throw new Error(`allowDiagnostics: ${code} is advisory and never fails a test; drop it`)
-    }
-  }
 }
 
 function recordReport(
@@ -189,7 +174,8 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
 
   solidDiagnostics: [
     async ({ browser, context, allowDiagnostics }, use, testInfo) => {
-      checkAllowDiagnostics(allowDiagnostics)
+      const refused = checkAllowDiagnostics(allowDiagnostics)
+      if (refused !== undefined) throw new Error(refused)
       const collector = new FindingCollector()
       const structured = new FindingCollector()
       let malformedStructured = 0
@@ -219,7 +205,8 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
       }
       const watched = new Set<BrowserContext>()
       // A context the test opens mid-test gets its init script asynchronously;
-      // the promise is kept and awaited at teardown so a failure surfaces.
+      // the promise is kept and settled at teardown, its failure ignored (a
+      // context closed before the script landed has no page left to report).
       const preparing: Promise<unknown>[] = []
       const watch = (watchedContext: BrowserContext): void => {
         if (watched.has(watchedContext)) return
@@ -264,7 +251,7 @@ export const test = base.extend<DiagnosticsOptions & DiagnosticsFixtures>({
         return
       }
       const project = testInfo.project.name
-      const unexpected = unexpectedFindings(findings, ALLOWLIST[project], allowDiagnostics)
+      const unexpected = unexpectedFindings(findings, allowDiagnostics)
       if (unexpected.length === 0) return
       const message = describeUnexpected(project, unexpected, collector)
       // A test that already failed keeps its own error as the headline.

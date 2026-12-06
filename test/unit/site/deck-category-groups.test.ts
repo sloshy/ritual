@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  boardSectionKey,
   groupDeckBoardsByCategory,
   isCategoryGroupBy,
   type DeckBoardCards,
-  type DeckBoardGroup,
   type DeckCategoryGroupOptions,
 } from '../../../src/site/deck-category-groups'
-import type { CardData, SortLayer } from '../../../src/list-view/card-sorting'
+import type { CardData, CardGroup, SortLayer } from '../../../src/list-view/card-sorting'
 import { makeCardData as makeCard } from '../../test-utils'
 import { english } from '../../helpers/sync-text'
 
 /** A nested group's heading, rendered in English. */
-function heading(group: DeckBoardGroup<CardData>): string {
+function heading(group: CardGroup<CardData>): string {
   return english(group.heading)
 }
 
@@ -113,7 +113,7 @@ describe('groupDeckBoardsByCategory', () => {
 
   test('a board with no cards contributes no group', () => {
     const groups = groupDeckBoardsByCategory(boards(), options())
-    expect(groups.some((g) => g.board === 'Maybeboard')).toBe(false)
+    expect(groups.some((g) => g.key.startsWith(`${boardSectionKey('Maybeboard')}/`))).toBe(false)
   })
 
   test('the categories grouping repeats a card inside its own board only', () => {
@@ -142,11 +142,6 @@ describe('groupDeckBoardsByCategory', () => {
     const uncategorized = groups.find((g) => heading(g) === 'Main › Uncategorized')!
     // bun's `toEqual` ignores `undefined`-valued keys, so assert presence.
     expect('category' in uncategorized).toBe(false)
-  })
-
-  test('board rides on every group of that board', () => {
-    const groups = groupDeckBoardsByCategory(boards(), options())
-    expect(groups.map((g) => g.board)).toEqual(['Commander', 'Main', 'Main', 'Main', 'Sideboard'])
   })
 
   test('reverseGroups reverses within each board, leaving the board order alone', () => {

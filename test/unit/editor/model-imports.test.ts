@@ -4,7 +4,7 @@ import path from 'node:path'
 
 /**
  * The editor model is plain TypeScript: none of its modules, nor anything
- * they reach by runtime imports, may load Solid or the latest-signal helper.
+ * they reach by runtime imports, may load Solid.
  * Type-only imports are erased and do not count.
  */
 
@@ -22,7 +22,7 @@ const MODEL_MODULES = [
 ]
 
 /** Package and module specifiers the model may not reach. */
-const FORBIDDEN = [/^solid-js(\/|$)/, /^@solidjs\/web(\/|$)/, /(^|\/)ui\/latest-signal(\.ts)?$/]
+const FORBIDDEN = [/^solid-js(\/|$)/, /^@solidjs\/web(\/|$)/]
 
 /** One scanner per loader: `.ts` generics such as `<T>(` do not parse as TSX. */
 const SCANNERS = {
@@ -66,7 +66,7 @@ function forbiddenReaches(entries: readonly string[]): string[] {
 }
 
 describe('the editor model’s import graph', () => {
-  test('reaches no Solid module and no latest signal', () => {
+  test('reaches no Solid module', () => {
     expect(forbiddenReaches(MODEL_MODULES)).toEqual([])
   })
 

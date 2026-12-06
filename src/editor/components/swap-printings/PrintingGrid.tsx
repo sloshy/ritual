@@ -50,7 +50,7 @@ type PrintingsFailed = {
 
 /**
  * The printings fetched for one card. A lookup that fails is a value, not a
- * thrown load: the quote effect reads the printings, and an effect's read of
+ * thrown load: the quote demand reads the printings, and a computation's read of
  * a failed source throws.
  */
 type PrintingsLoad = PrintingsLoaded | PrintingsFailed
@@ -122,7 +122,7 @@ type GridBodyProps = {
 
 /**
  * The grid, or the failed lookup with Try again. It is constructed inside the
- * grid's boundary, so the quote effect's read of a lookup still out waits on
+ * grid's boundary, so the quote demand's read of a lookup still out waits on
  * that boundary.
  */
 const GridBody: Component<GridBodyProps> = (props) => {

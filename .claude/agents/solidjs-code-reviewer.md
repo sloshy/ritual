@@ -35,7 +35,7 @@ Two Solid apps, compiled by `@solidjs/compiler` through the Bun plugin `src/site
 - **Admin app**, `src/admin/site/`: list management, the editors with full save, sync, import, history and settings pages.
 - **Shared layers**: `src/list-view/` (card views, selection, pricing, prompts), `src/editor/` (the editor model, its `useEditor` adapter, the controllers and dialogs), `src/ui/` (dialogs, menus, i18n, small hooks).
 
-Under `bun test`, `solid-js` resolves to its server build: effects never run and memos do not recompute. Reactive behaviour is covered by Playwright against the development build, where the shared fixture (`test/e2e/helpers/test.ts`) fails any test whose page printed a Solid dev diagnostic or threw an uncaught error. Never ask for a Solid reactivity unit test; ask for a Playwright state-transition test, or a unit test of the plain module underneath.
+Under `bun test`, `solid-js` resolves to its server build: effects never run and memos do not recompute. Reactive behaviour is covered by Playwright against the development build, where the shared fixture (`test/e2e/helpers/test.ts`) fails any test whose page printed a structural Solid dev diagnostic or threw an uncaught error. There is no project allowlist and no lint suppressions file: a finding is fixed at its cause, and only a test that provokes a code on purpose names it in its own `allowDiagnostics`. Never ask for a Solid reactivity unit test; ask for a Playwright state-transition test, or a unit test of the plain module underneath.
 
 ## Scope
 
@@ -63,7 +63,7 @@ Walk the checklist in `src/ui/README.md` ("Derive before you sync") for every `c
 - No `try`/`catch` around a reactive read (`CAUGHT_REACTIVE_READ`).
 - `<Loading>` sits low, the memo high; the same async value is not read inside and outside its boundary (`LOADING_ON_OUTSIDE_HOLD`); `on` takes a value, not an accessor (`LOADING_ON_ACCESSOR`).
 - Each fetch has an explicit answer to "what does the user see while an update is in flight": the default hold with `isPending` on the content, `latest()` on the control that was touched, `<Loading on={key()}>` for a new subject, or `createDeferred` for a panel allowed to lag. A hold nobody acknowledges is `SILENT_HOLD`. `latest()` on data, or `isPending` used for a first load or a "saving" state, is wrong.
-- Reload is `refresh(source)` (with `affects(source)` when it should read as pending), called from a handler, an action or an effect apply.
+- Reload is `refresh(source)` (with `affects(source)` when it should read as pending), called from a handler or an effect apply; inside an action, `yield reloaded(source)`.
 - Re-fetched lists keep row identity: a keyed projection or `reconcile`, or `<For keyed={(row) => row.id}>` (`UNSTABLE_LIST_IDENTITY`).
 
 ### 3. Changing data
@@ -72,14 +72,14 @@ Walk the checklist in `src/ui/README.md` ("Derive before you sync") for every `c
 - Promises are `yield`ed. A write after a plain `await` inside an action is outside the transaction.
 - Tentative state is `createOptimistic`/`createOptimisticStore`; flag hand-written set-then-roll-back code, and plain store writes meant to be tentative.
 - "Saving…" is a co-written optimistic flag or a `pending` field, not `isPending` and not a `saving` signal in `try`/`finally`.
-- `refresh` the affected views after the `yield`, in the generator.
+- Reload the affected views as the action's last step with `yield reloaded(...)`; flag `yield refresh(x)`.
 - Failures are caught in the generator or with `.catch()` at the call site and shown to the user; a discarded action promise that can reject is a finding.
 - No `flush()` in an action (`FLUSH_IN_ACTION`), an effect (`FLUSH_IN_EFFECT_CALLBACK`) or `onSettled`.
 - A step after a `yield` that only makes sense for the list or page the action started on is guarded.
 
 ### 4. Writes, props and timing
 
-- Reads lag writes. Flag any code that writes a signal or store and then reads it, directly, through a memo or through a helper, in the same synchronous frame. The repair is to return or pass the new value, or the updater form; never a "latest value" wrapper around a signal, and `flush()` only at an imperative DOM boundary.
+- Reads lag writes. Flag any code that writes a signal or store and then reads it, directly, through a memo or through a helper, in the same synchronous frame. The repair is to return or pass the new value, or the updater form; never a "latest value" wrapper around a signal (`createLatestSignal` was removed from `src/ui` for this reason; flag any reintroduction), and `flush()` only at an imperative DOM boundary.
 - No writes in a component body, memo or effect compute (`REACTIVE_WRITE_IN_OWNED_SCOPE`).
 - Never accept `untrack`, `{ ownedWrite: true }`, `queueMicrotask`/`setTimeout`, or a deferred write as the fix for a diagnostic. `onFlush` is the tool for landing a write outside a held update.
 - No prop or signal read at the top of a component body or of a `<For>`/`<Show>`/`<Match>` callback; no destructured props; no `const x = props.x` alias that outlives setup.
@@ -100,7 +100,7 @@ Walk the checklist in `src/ui/README.md` ("Derive before you sync") for every `c
 - `<For>` (identity-keyed, `keyed={fn}`, or `keyed={false}` for positional lists), `<Repeat>` for a count, `<Show>`/`<Switch>` rather than nested ternaries; `.map()` in JSX loses keyed reconciliation.
 - Class arrays and objects; no template-literal, concatenated or joined class strings.
 - Lowercase attributes; string `'true'`/`'false'` for ARIA and `data-*` states.
-- `dynamic()` rather than `<Dynamic>`; directive factories through `ref`; `onSettled` with a returned cleanup for component teardown, `onCleanup` only inside computations.
+- `dynamic()` rather than `<Dynamic>`; directive factories through `ref`; setup with its teardown in `onSettled(() => { …; return teardown })`; teardown alone is `onCleanup` in the body; never `onSettled(() => () => teardown)`.
 - Any Solid 1 name is a defect: `batch`, `on`, `onMount`, `createResource`, `createComputed`, `createSelector`, `Index`, `Suspense`, `ErrorBoundary`, `mergeProps`, `splitProps`, `produce`, `unwrap`, `classList`, `use:`, `solid-js/store`, `solid-js/web`, `startTransition`.
 
 ### 7. Efficiency

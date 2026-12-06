@@ -1,12 +1,12 @@
 /**
- * Solid dev diagnostics in the Playwright suite: what counts as one, the
- * shrink-only allowlist, and the report file a `report`-mode run writes.
+ * Solid dev diagnostics in the Playwright suite: what counts as one, which
+ * fail a test, and the report file a `report`-mode run writes.
  *
  * The e2e servers bundle both SPAs from source with Solid's development build,
  * which prints each finding to the browser console as `[CODE] message`, then
  * an `in <App> › …` owner line and an `at src/…:line:col` source line. The
  * fixture in `./test.ts` collects them per test; `scripts/e2e-diagnostics.ts`
- * aggregates a report run and maintains the allowlist.
+ * aggregates a report run.
  *
  * Shared by the fixture (run by Playwright) and the script (run by Bun), so it
  * stays free of Playwright imports.
@@ -17,9 +17,6 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 const HELPERS_DIR = path.dirname(fileURLToPath(import.meta.url))
-
-/** The checked-in allowlist: project → code → the count the baseline run saw. */
-export const ALLOWLIST_FILE = path.resolve(HELPERS_DIR, '../solid-diagnostics-allowlist.json')
 
 /** Where a `report`-mode run's workers append what they saw (gitignored). */
 export const REPORT_FILE = path.resolve(HELPERS_DIR, '../.solid-diagnostics-report.ndjson')
@@ -68,11 +65,11 @@ export function isKnownCode(code: string): boolean {
 }
 
 /**
- * The attribution engine's codes that never fail a test and are never
- * allowlisted. Each is a verdict over a time threshold (a hold, a flight, a
- * fallback, a re-run window, a compute budget) or over a graph size the
- * suite's own data and pacing decide — so with 600 tests sharing a machine
- * they appear and vanish with load, and enforcing them would flake. A report
+ * The attribution engine's codes that never fail a test. Each is a verdict
+ * over a time threshold (a hold, a flight, a fallback, a re-run window, a
+ * compute budget) or over a graph size the suite's own data and pacing decide
+ * — so with the whole suite sharing a machine they appear and vanish with
+ * load, and enforcing them would flake. A report
  * run still collects them, and `scripts/e2e-diagnostics.ts` lists them in a
  * section of their own: they are the worklist for the data-loading and
  * mutation work, not a regression gate. Every other code is structural (it
@@ -255,7 +252,7 @@ export type ReportRecord = {
   structured: CodeFindings[]
   /** Forwarded structured-channel events the fixture could not read (counted, not dropped). */
   malformedStructured: number
-  /** Codes the test allowed for itself with `allowDiagnostics`; excluded from the allowlist. */
+  /** Codes the test allowed for itself with `allowDiagnostics`. */
   allowed: readonly string[]
 }
 
@@ -295,85 +292,29 @@ export class FindingCollector {
   }
 }
 
-/** Project → code → the count the baseline run saw. Only the keys are enforced. */
-export type Allowlist = Record<string, Record<string, number>>
-
-/** The allowlist as parsed, or the reason it is malformed. */
-export function parseAllowlist(raw: string): Allowlist | string {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (error) {
-    return `not JSON (${error instanceof Error ? error.message : String(error)})`
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return 'expected an object keyed by Playwright project'
-  }
-  const allowlist: Allowlist = {}
-  for (const [project, codes] of Object.entries(parsed as Record<string, unknown>)) {
-    if (project.startsWith('$')) continue
-    if (typeof codes !== 'object' || codes === null || Array.isArray(codes)) {
-      return `project ${JSON.stringify(project)}: expected an object keyed by code`
+/**
+ * Why a test's `allowDiagnostics` cannot stand, or undefined when it can: a
+ * code the fixture can never report, or an advisory one, which never fails a
+ * test and so needs no allowance.
+ */
+export function checkAllowDiagnostics(allowDiagnostics: readonly string[]): string | undefined {
+  for (const code of allowDiagnostics) {
+    if (!isKnownCode(code)) return `allowDiagnostics: unknown code ${code}`
+    if (isAdvisory(code)) {
+      return `allowDiagnostics: ${code} is advisory and never fails a test; drop it`
     }
-    const entry: Record<string, number> = {}
-    for (const [code, count] of Object.entries(codes as Record<string, unknown>)) {
-      if (!isKnownCode(code)) return `project ${JSON.stringify(project)}: unknown code ${code}`
-      if (isAdvisory(code)) {
-        return `project ${JSON.stringify(project)}: ${code} is advisory and is never allowlisted`
-      }
-      if (code === PAGE_ERROR) {
-        return `project ${JSON.stringify(project)}: ${PAGE_ERROR} is never allowlisted`
-      }
-      if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
-        return `project ${JSON.stringify(project)}, code ${code}: expected a count`
-      }
-      entry[code] = count
-    }
-    allowlist[project] = entry
   }
-  return allowlist
+  return undefined
 }
 
 /**
  * The findings that fail a test: every one that is not advisory (a timing
- * verdict, never enforced), not on the project's allowlist entry, and not
- * allowed by the test itself. `PAGE_ERROR` is never on an allowlist entry
- * (`parseAllowlist` refuses it), so only the test can allow it.
+ * verdict, never enforced) and not allowed by the test itself.
  */
 export function unexpectedFindings(
   findings: readonly CodeFindings[],
-  allowlistEntry: Readonly<Record<string, number>> | undefined,
   allowDiagnostics: readonly string[],
 ): CodeFindings[] {
   const allowed = new Set(allowDiagnostics)
-  return findings.filter(
-    (finding) =>
-      !isAdvisory(finding.code) &&
-      !allowed.has(finding.code) &&
-      (finding.code === PAGE_ERROR || allowlistEntry?.[finding.code] === undefined),
-  )
-}
-
-/** Read the checked-in allowlist; a missing file is an empty one, a malformed one throws. */
-export function readAllowlist(file: string = ALLOWLIST_FILE): Allowlist {
-  if (!fs.existsSync(file)) return {}
-  const parsed = parseAllowlist(fs.readFileSync(file, 'utf8'))
-  if (typeof parsed === 'string') throw new Error(`${file} is malformed: ${parsed}`)
-  return parsed
-}
-
-/** The note kept at the top of the allowlist file. */
-export const ALLOWLIST_COMMENT =
-  'Solid dev diagnostics the e2e suite tolerates, per Playwright project. Only the keys are enforced (the numbers are what the last baseline run counted). It only shrinks; regenerate with `bun run scripts/e2e-diagnostics.ts --write` after a report run (RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e).'
-
-/** The allowlist file's text: sorted, with the note first. */
-export function serializeAllowlist(allowlist: Allowlist): string {
-  const sorted: Record<string, unknown> = { $comment: ALLOWLIST_COMMENT }
-  for (const project of Object.keys(allowlist).sort()) {
-    const codes = allowlist[project] ?? {}
-    const entry: Record<string, number> = {}
-    for (const code of Object.keys(codes).sort()) entry[code] = codes[code] ?? 0
-    sorted[project] = entry
-  }
-  return `${JSON.stringify(sorted, null, 2)}\n`
+  return findings.filter((finding) => !isAdvisory(finding.code) && !allowed.has(finding.code))
 }

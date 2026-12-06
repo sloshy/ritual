@@ -10,11 +10,6 @@ import { removeTarget, updateTarget } from './entry-targeting.js'
 import type { ApplyChangeOptions } from './apply-batch'
 import { syncMessage, type SyncMessage } from '../sync/message'
 
-type CollectionChangeInput = ChangeInput & {
-  /** When provided, targets the exact entry by fileOrder for precise removal. */
-  fileOrder?: number
-}
-
 /**
  * Collection entries always carry a printing, so a change that introduces or
  * rewrites one (`add`, `move-to`, `set-printing`) must name both a set code and
@@ -60,10 +55,11 @@ export type CollectionEntrySource = {
 
 /**
  * Map parsed/loaded collection entries to the card-entry shape the change
- * engine operates on: lowercase set, defaulted finish/condition, `fileOrder`
- * by position. One mapping shared by every surface that replays changes (the
- * admin save handler, the one-shot CLI path, the bundle-import dry run), so
- * their targeting can never diverge.
+ * engine operates on: lowercase set, defaulted finish/condition/language
+ * (`price` and `fileOrder` only complete the shape: the replay reads neither).
+ * One mapping shared by every surface that replays changes (the admin save
+ * handler, the one-shot CLI path, the bundle-import dry run), so their
+ * targeting can never diverge.
  */
 export function toCollectionCardEntries(
   entries: readonly CollectionEntrySource[],
@@ -113,7 +109,7 @@ function withPrinting(entry: CollectionCardEntry, change: PrintingWrite): Collec
 }
 
 /** An `add` as this reducer receives it. */
-type CollectionAdd = Extract<CollectionChangeInput, { action: 'add' }>
+type CollectionAdd = Extract<ChangeInput, { action: 'add' }>
 
 /** Append the entry an `add` (or a `move-to` landing as one, with its `note`) creates. */
 function appendEntry(
@@ -153,7 +149,7 @@ function appendEntry(
  */
 export function applyChangeToCollection(
   entries: CollectionCardEntry[],
-  change: CollectionChangeInput,
+  change: ChangeInput,
   options?: ApplyChangeOptions,
 ): CollectionCardEntry[] {
   switch (change.action) {
@@ -263,7 +259,6 @@ export function applyChangeToCollection(
           finish: change.finish,
           condition: change.condition,
           language: change.language,
-          fileOrder: change.fileOrder,
         },
         options,
       )

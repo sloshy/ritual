@@ -192,7 +192,7 @@ export interface CollectionCardEntry extends CardCategoriesOverlay {
    * Because of that, this value must not be fed to a serializer —
    * `formatCollectionLine` writes a `[finish]` token for anything but nonfoil,
    * so round-tripping it would stamp a token the source file never had. The
-   * write path (`toCollectionCardEntries` in `editor/collection-changes.ts`)
+   * write path (`toCollectionCardEntries` in `changes/collection-changes.ts`)
    * deliberately keeps the line's own answer instead.
    */
   finish: Finish

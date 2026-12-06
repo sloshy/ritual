@@ -356,18 +356,11 @@ describe('applyChangeToCollection — onMiss reporting', () => {
     ],
     ['remove of a present entry applies', { action: 'remove', cardName: 'Lightning Bolt' }, null],
     [
-      // Documents the deliberate 3-tier fallback: a stale cardId with a valid
+      // Documents the deliberate 2-tier fallback: a stale cardId with a valid
       // name resolves at the name tier.
       'remove with a stale cardId and a valid name applies via the name tier',
       { action: 'remove', cardName: 'Lightning Bolt', cardId: 999 },
       null,
-    ],
-    [
-      // fileOrder is tier 2 and terminal: when present and unmatched, the
-      // change misses even though the name would have matched.
-      'remove with a stale fileOrder misses even when the name matches',
-      { action: 'remove', cardName: 'Lightning Bolt', fileOrder: 99 },
-      'no-target',
     ],
     [
       'set-finish on an absent entry misses',

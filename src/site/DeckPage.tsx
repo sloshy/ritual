@@ -42,6 +42,7 @@ import {
   type GroupBy,
   type SortBy,
   type CardData,
+  type CardGroup,
   cardGroupKey,
   groupTotalPrice,
 } from '../list-view/card-sorting'
@@ -54,7 +55,6 @@ import {
   groupDeckBoardsByCategory,
   isCategoryGroupBy,
   type DeckBoardCards,
-  type DeckBoardGroup,
 } from './deck-category-groups'
 import { MAIN_BOARD } from '../list/deck'
 import { CardModal } from '../list-view/CardModal'
@@ -743,7 +743,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
   // The two category groupings nest inside
   // every board — `Sideboard › Draw` — while every other grouping keeps grouping
   // the mainboard alone. Empty (and unrendered) for those other groupings.
-  const nestedCategoryGroups = createMemo((): DeckBoardGroup<DeckCardData>[] => {
+  const nestedCategoryGroups = createMemo((): CardGroup<DeckCardData>[] => {
     const groupBy = page.toolbar.groupBy()
     if (!isCategoryGroupBy(groupBy)) return []
     const boards: DeckBoardCards<DeckCardData>[] = []

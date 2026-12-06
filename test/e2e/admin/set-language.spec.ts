@@ -1,6 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { type Locator, type Page, type Response } from '@playwright/test'
 import type { ScryfallCard } from '../../../src/scryfall/types'
+import { collectionLoadBody } from '../helpers/admin-dialogs'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { openAdminPage, openListEditor, selectList } from '../helpers/editor-nav'
 import { fulfillJson, fulfillJsonRoute } from '../helpers/fulfill'
@@ -69,31 +70,11 @@ async function mockLanguageBinder(page: Page): Promise<void> {
     { collections: [{ slug: 'lang-binder', name: 'Lang Binder' }] },
     { method: 'GET' },
   )
-  await fulfillJson(page, '**/api/collection/lang-binder', {
-    success: true,
-    slug: 'lang-binder',
-    view: 'full',
-    contentHash: 'hash-1',
-    entries: [
-      {
-        name: 'Sol Ring',
-        set: 'c21',
-        collectorNumber: '263',
-        finish: 'nonfoil',
-        condition: 'NM',
-        price: 2,
-        fileOrder: 0,
-        section: 'Main',
-        cardId: 1,
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'c21:263': RING },
-    printings: { 'Sol Ring': [RING] },
-    symbolMap: {},
-    totalCount: 1,
-    warnings: [],
-  })
+  await fulfillJson(
+    page,
+    '**/api/collection/lang-binder',
+    collectionLoadBody('lang-binder', 'hash-1', RING),
+  )
 }
 
 /** Open the mocked Lang Binder in the collection editor from the sidebar, and wait for its tiles. */

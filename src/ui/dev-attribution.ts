@@ -12,8 +12,9 @@
  *   from-source builds define as `"development"`), and
  * - the page set `globalThis.__ritualSolidAttribution__` before the bundle ran
  *   — the Playwright fixture (`test/e2e/helpers/test.ts`) does that with an init
- *   script. A developer running `serve --build` or `admin` by hand gets it by
- *   setting the flag in the console and reloading.
+ *   script. To see its findings, collect a report run of the suite
+ *   (`RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e`, then
+ *   `bun run scripts/e2e-diagnostics.ts --top 20`).
  *
  * Production bundles resolve `solid-js/attribution` to Solid's inert twin (the
  * same export conditions that pick the production runtime), so the static

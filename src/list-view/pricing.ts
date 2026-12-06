@@ -207,7 +207,7 @@ export type QuoteBook = {
    * `NO_QUOTE_REQUESTS` while nothing is wanted.
    */
   demand: (requests: Accessor<readonly BuylistQuoteRequest[]>) => QuoteDemand
-  /** Drop every quote and start the next feed generation; every mounted demand asks again. */
+  /** Drop every quote and start the next feed epoch; every mounted demand asks again. */
   invalidate: () => void
 }
 

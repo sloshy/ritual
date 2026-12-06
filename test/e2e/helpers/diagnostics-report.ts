@@ -1,13 +1,12 @@
 /**
  * The pure half of `scripts/e2e-diagnostics.ts`: reading a report run's lines,
- * folding them into per-project tables, and deriving or checking the
- * allowlist from them. The script does the I/O and the printing; this module
+ * folding them into per-project tables, and checking that a run saw no
+ * structural code and no page error. The script does the I/O and the printing; this module
  * is what the unit tests pin.
  */
 import {
   PAGE_ERROR,
   isAdvisory,
-  type Allowlist,
   type CodeFindings,
   type LocationCount,
   type ReportRecord,
@@ -24,9 +23,9 @@ export type CodeTable = Map<string, CodeSummary>
 
 export type ProjectSummary = {
   tests: number
-  /** Structural console findings: what the allowlist holds and an enforcing run fails on. */
+  /** Structural console findings: an enforcing run fails on each. */
   codes: CodeTable
-  /** Uncaught page errors: never allowlisted, so any one fails `--check`. */
+  /** Uncaught page errors: any one fails `--check`. */
   pageErrors: CodeTable
   /** Advisory console findings (`ADVISORY_CODES`): timing verdicts, never enforced. */
   advisory: CodeTable
@@ -36,16 +35,30 @@ export type ProjectSummary = {
   malformedStructured: number
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A location as `--top` prints it: its key, its count and its example text. */
+function isLocation(value: unknown): value is LocationCount {
+  return (
+    isRecord(value) &&
+    typeof value.key === 'string' &&
+    typeof value.count === 'number' &&
+    typeof value.example === 'string'
+  )
+}
+
 function isFindingList(value: unknown): value is CodeFindings[] {
   return (
     Array.isArray(value) &&
     value.every(
       (finding) =>
-        typeof finding === 'object' &&
-        finding !== null &&
-        typeof (finding as Record<string, unknown>).code === 'string' &&
-        typeof (finding as Record<string, unknown>).count === 'number' &&
-        Array.isArray((finding as Record<string, unknown>).locations),
+        isRecord(finding) &&
+        typeof finding.code === 'string' &&
+        typeof finding.count === 'number' &&
+        Array.isArray(finding.locations) &&
+        finding.locations.every(isLocation),
     )
   )
 }
@@ -58,10 +71,8 @@ export function parseReportLine(line: string): ReportRecord | string {
   } catch (error) {
     return `not JSON (${error instanceof Error ? error.message : String(error)})`
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return 'not an object'
-  }
-  const record = parsed as Record<string, unknown>
+  if (!isRecord(parsed)) return 'not an object'
+  const record = parsed
   for (const field of ['project', 'file', 'title'] as const) {
     if (typeof record[field] !== 'string') return `no ${field}`
   }
@@ -108,7 +119,7 @@ function addFinding(table: CodeTable, finding: CodeFindings): void {
 /**
  * Fold the records per project. Codes a test allowed for itself are left out
  * everywhere; page errors, advisory codes and structured-channel findings each
- * get their own table, apart from the structural codes the allowlist holds.
+ * get their own table, apart from the structural codes.
  */
 export function summarize(records: readonly ReportRecord[]): Map<string, ProjectSummary> {
   const projects = new Map<string, ProjectSummary>()
@@ -143,71 +154,43 @@ export function summarize(records: readonly ReportRecord[]): Map<string, Project
   return projects
 }
 
-/**
- * The allowlist a report implies: each project's structural codes with their
- * counts. A project the report has no records for (a `--project` run) keeps
- * its `previous` entry, so a partial run never drops another project's list.
- * Page errors and advisory codes are never written.
- */
-export function observedAllowlist(
-  projects: ReadonlyMap<string, ProjectSummary>,
-  previous: Allowlist,
-): Allowlist {
-  const allowlist: Allowlist = {}
-  for (const [name, codes] of Object.entries(previous)) {
-    if (!projects.has(name)) allowlist[name] = { ...codes }
-  }
-  for (const [name, project] of projects) {
-    if (project.codes.size === 0) continue
-    allowlist[name] = Object.fromEntries(
-      [...project.codes].map(([code, summary]) => [code, summary.count]),
-    )
-  }
-  return allowlist
-}
-
-/** What `--check` found wrong; every list empty means the allowlist matches the run. */
-export type AllowlistCheck = {
-  /** `project code` entries the run did not see: the fix landed. */
-  stale: string[]
-  /** `project code` the run saw that the allowlist lacks: an enforcing run fails on them. */
-  missing: string[]
-  /** Projects with allowlist entries but no records: the run did not cover them. */
-  unrun: string[]
-  /** `project ×count` of uncaught page errors, which no allowlist can hold. */
+/** What `--check` found; both lists empty means the run saw nothing that fails a test. */
+export type ReportCheck = {
+  /** `project code ×count` of structural codes, sorted: an enforcing run fails on each. */
+  structural: string[]
+  /** `project ×count` of uncaught page errors no test allowed for itself, sorted. */
   pageErrors: string[]
+  /** Tests the report covers, across every project. */
+  tests: number
+  /** Projects the report covers. */
+  projects: number
 }
 
-export function checkAllowlist(
-  projects: ReadonlyMap<string, ProjectSummary>,
-  allowlist: Allowlist,
-): AllowlistCheck {
-  const result: AllowlistCheck = { stale: [], missing: [], unrun: [], pageErrors: [] }
-  for (const [project, codes] of Object.entries(allowlist)) {
-    const summary = projects.get(project)
-    if (summary === undefined) {
-      result.unrun.push(project)
-      continue
-    }
-    for (const code of Object.keys(codes)) {
-      if (!summary.codes.has(code)) result.stale.push(`${project} ${code}`)
-    }
-  }
+export function checkReport(projects: ReadonlyMap<string, ProjectSummary>): ReportCheck {
+  const structural: string[] = []
+  const pageErrors: string[] = []
+  let tests = 0
   for (const [project, summary] of projects) {
-    for (const code of summary.codes.keys()) {
-      if (allowlist[project]?.[code] === undefined) result.missing.push(`${project} ${code}`)
+    tests += summary.tests
+    for (const [code, codeSummary] of summary.codes) {
+      structural.push(`${project} ${code} ×${codeSummary.count}`)
     }
-    const pageErrors = summary.pageErrors.get(PAGE_ERROR)
-    if (pageErrors !== undefined) result.pageErrors.push(`${project} ×${pageErrors.count}`)
+    const errors = summary.pageErrors.get(PAGE_ERROR)
+    if (errors !== undefined) pageErrors.push(`${project} ×${errors.count}`)
   }
-  return result
+  return {
+    structural: structural.sort(compareText),
+    pageErrors: pageErrors.sort(compareText),
+    tests,
+    projects: projects.size,
+  }
 }
 
-export function checkPassed(check: AllowlistCheck): boolean {
-  return (
-    check.stale.length === 0 &&
-    check.missing.length === 0 &&
-    check.unrun.length === 0 &&
-    check.pageErrors.length === 0
-  )
+/** Code-point order, so the lists read the same on every machine. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function checkPassed(check: ReportCheck): boolean {
+  return check.structural.length === 0 && check.pageErrors.length === 0
 }

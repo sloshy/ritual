@@ -701,10 +701,9 @@ describe('lint-rule vocabulary', () => {
   })
 
   /**
-   * The `eslint-plugin-solid` violations that predate the preset live in
-   * `eslint-suppressions.json`, which only shrinks. An inline `eslint-disable`
-   * naming a `solid/` rule in the web sources would be a second, unbounded
-   * escape from it.
+   * Lint runs `eslint-plugin-solid` over the web sources with no suppressions
+   * file. An inline `eslint-disable` naming a `solid/` rule would be an
+   * unbounded escape from it.
    */
   test('no inline directive in the web sources names a solid/ rule', async () => {
     const webSources = ['src/site/', 'src/list-view/', 'src/editor/', 'src/ui/', 'src/admin/site/']
@@ -717,6 +716,12 @@ describe('lint-rule vocabulary', () => {
       }
     }
     expect(violations).toEqual([])
+  })
+
+  // ESLint honours a suppressions file at the repository root by default, so
+  // one appearing would silently exempt whatever it lists.
+  test('no eslint suppressions file exists at the repository root', async () => {
+    expect(await Bun.file(path.join(ROOT, 'eslint-suppressions.json')).exists()).toBe(false)
   })
 
   test.each([

@@ -51,11 +51,14 @@ import {
 import type { BuildSiteResponse } from '../../../src/admin/api/build-site'
 import type {
   CollectionFullLoadResult,
+  CollectionLoadEntry,
   DeckFullLoadResult,
   DeckLoadSection,
   WantedFullLoadResult,
 } from '../../../src/admin/api/load-results'
 import type { ListInfo } from '../../../src/list/list-identity'
+import type { CollectionCardEntry } from '../../../src/list/site-data'
+import { effectiveLabels } from '../../../src/card/card-labels'
 import type { RitualConfig } from '../../../src/config/ritual-config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import type { SiteConfig } from '../../../src/config/ritual-config'
@@ -74,7 +77,7 @@ import { DEFAULT_SEARCH_DEBOUNCE_MS } from '../../../src/config/search-debounce'
 import { fulfillJson, fulfillJsonRoute } from './fulfill'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
-import { MOCK_COLLECTION_DETAIL, MOCK_WANTED_LIST_DETAIL, makeMockScryfallCard } from './mock-cards'
+import { MOCK_COLLECTION_DETAIL, makeMockScryfallCard } from './mock-cards'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { EXAMPLE_SOURCE_OFFER } from '../../helpers/source-offer'
 
@@ -106,8 +109,6 @@ export const MOCK_DECKS: MockDeck[] = [
 export const MOCK_COLLECTIONS: MockCollection[] = [
   { slug: 'test-collection', name: 'Test Collection' },
 ]
-
-export const MOCK_WANTED_LISTS = [{ slug: 'test-wanted-list', name: 'Test Wanted List' }]
 
 export const MOCK_AUDIT_ENTRIES: AuditEntry[] = [
   {
@@ -1299,48 +1300,108 @@ export async function mockCollectionSyncApi(
 }
 
 /**
- * Mock the wanted lists list API endpoint
+ * A collection line as the load route reads it from the file: an entry of the
+ * load body before its labels in force are resolved against the list default
+ * ({@link collectionBody} resolves them).
  */
-export async function mockWantedListsApi(page: Page): Promise<void> {
-  await fulfillJson(page, '**/api/wanted', { wantedLists: MOCK_WANTED_LISTS }, { method: 'GET' })
+export type CollectionLine = Omit<CollectionLoadEntry, 'effectiveLabels'>
+
+/**
+ * A line holding one copy of `card`'s printing in section Main, with no
+ * tokens: the route sends no `finish`, `condition` or `language` for a bare
+ * line. `overrides` set the `&N` id, the tokens and anything else the line says.
+ */
+export function collectionLine(
+  card: ScryfallCard,
+  overrides: Partial<CollectionLine> = {},
+): CollectionLine {
+  return {
+    name: card.name,
+    set: card.set,
+    collectorNumber: card.collector_number,
+    section: 'Main',
+    ...overrides,
+  }
 }
 
 /**
- * Mock a wanted list load API endpoint
+ * A baked collection entry as the admin load route reads its line: the line's
+ * own fields and its categories. The baked entry's position and price are the
+ * site build's, never the route's, and a resolved default (`nonfoil`, `NM`,
+ * `en`) is a token the line does not carry, so the route does not send it.
  */
-export async function mockWantedListLoadApi(page: Page): Promise<void> {
-  const body: WantedFullLoadResult = {
+export function collectionLoadEntry(entry: CollectionCardEntry): CollectionLine {
+  return {
+    name: entry.name,
+    set: entry.set,
+    collectorNumber: entry.collectorNumber,
+    finish: entry.finish === 'nonfoil' ? undefined : entry.finish,
+    condition: entry.condition === 'NM' ? undefined : entry.condition,
+    language: entry.language === 'en' ? undefined : entry.language,
+    labels: entry.labels,
+    tags: entry.tags,
+    note: entry.note,
+    cardId: entry.cardId,
+    section: entry.section,
+    categories: entry.categories,
+  }
+}
+
+/** What a collection load body says beyond its lines and its cards: front matter, the hash, the section order. */
+export type CollectionBodyExtra = Partial<
+  Omit<CollectionFullLoadResult, 'success' | 'view' | 'slug' | 'entries' | 'totalCount'>
+>
+
+/**
+ * A collection's full load body (`GET /api/collection/:slug`) holding `lines`.
+ * Every entry's labels in force are resolved against the list default
+ * (`extra.labels`), as the route resolves them; `cards` are keyed by printing
+ * and by name, with each name's printings, as the route keys them. The
+ * section order defaults to the lines' sections in first-seen order and the
+ * content hash to `hash-1`.
+ */
+export function collectionBody(
+  slug: string,
+  lines: readonly CollectionLine[],
+  cards: readonly ScryfallCard[],
+  extra: CollectionBodyExtra = {},
+): CollectionFullLoadResult {
+  const cardsByKey: Record<string, ScryfallCard> = {}
+  const printings: Record<string, ScryfallCard[]> = {}
+  for (const card of new Set(cards)) {
+    cardsByKey[`${card.set}:${card.collector_number}`] = card
+    cardsByKey[card.name] ??= card
+    ;(printings[card.name] ??= []).push(card)
+  }
+  return {
     success: true,
     view: 'full',
-    entries: MOCK_WANTED_LIST_DETAIL.entries,
-    description: MOCK_WANTED_LIST_DETAIL.description,
-    cards: MOCK_WANTED_LIST_DETAIL.cards,
-    printings: MOCK_WANTED_LIST_DETAIL.printings,
+    slug,
+    contentHash: 'hash-1',
+    sectionOrder: [...new Set(lines.map((line) => line.section ?? 'Main'))],
+    cards: cardsByKey,
+    printings,
     symbolMap: {},
-    slug: 'test-wanted-list',
-    totalCount: MOCK_WANTED_LIST_DETAIL.entries.length,
     warnings: [],
+    ...extra,
+    entries: lines.map((line) => ({
+      ...line,
+      effectiveLabels: effectiveLabels(line.labels, extra.labels),
+    })),
+    totalCount: lines.length,
   }
-  await fulfillJson(page, '**/api/wanted/test-wanted-list', body, { method: 'GET' })
 }
 
 /**
  * Mock the admin API endpoint for loading a single collection with priced and unpriced cards.
  */
 export async function mockAdminCollectionLoadApi(page: Page): Promise<void> {
-  const body: CollectionFullLoadResult = {
-    success: true,
-    view: 'full',
-    entries: MOCK_COLLECTION_DETAIL.entries.map((entry) => ({ ...entry, effectiveLabels: [] })),
-    description: MOCK_COLLECTION_DETAIL.description,
-    cards: MOCK_COLLECTION_DETAIL.cards,
-    printings: MOCK_COLLECTION_DETAIL.printings,
-    symbolMap: {},
-    slug: 'test-collection',
-    contentHash: 'abc123',
-    totalCount: MOCK_COLLECTION_DETAIL.entries.length,
-    warnings: [],
-  }
+  const body = collectionBody(
+    'test-collection',
+    MOCK_COLLECTION_DETAIL.entries.map(collectionLoadEntry),
+    Object.values(MOCK_COLLECTION_DETAIL.cards),
+    { description: MOCK_COLLECTION_DETAIL.description, contentHash: 'abc123' },
+  )
   await fulfillJson(page, '**/api/collection/test-collection', body, { method: 'GET' })
 }
 
@@ -1552,28 +1613,12 @@ export async function mockMoveCardsApi(
     await fulfillJsonRoute(route, response)
   })
 
-  const binder: CollectionFullLoadResult = {
-    success: true,
-    view: 'full',
-    entries: [
-      {
-        name: 'Lightning Bolt',
-        set: 'lea',
-        collectorNumber: '161',
-        section: 'Main',
-        cardId: 1,
-        effectiveLabels: [],
-      },
-    ],
-    sectionOrder: ['Main'],
-    cards: { 'lea:161': MOVE_BOLT_CARD, 'Lightning Bolt': MOVE_BOLT_CARD },
-    printings: { 'Lightning Bolt': [MOVE_BOLT_CARD] },
-    symbolMap: {},
-    slug: 'move-binder',
-    contentHash: 'move-binder-hash',
-    totalCount: 1,
-    warnings: [],
-  }
+  const binder = collectionBody(
+    'move-binder',
+    [collectionLine(MOVE_BOLT_CARD, { cardId: 1 })],
+    [MOVE_BOLT_CARD],
+    { contentHash: 'move-binder-hash' },
+  )
   await fulfillJson(page, '**/api/collection/move-binder', (): CollectionFullLoadResult =>
     boltInDeck ? { ...binder, entries: [], totalCount: 0 } : binder,
   )
@@ -1583,10 +1628,13 @@ export async function mockMoveCardsApi(
       slug: SECOND_BINDER_INFO.slug,
       contentHash: 'move-trade-hash',
     }
-    await fulfillJson(page, `**/api/collection/${SECOND_BINDER_INFO.slug}`, () =>
-      tradeCardRemoved
-        ? { ...trade, entries: [], totalCount: 0, contentHash: 'move-trade-hash-2' }
-        : trade,
+    await fulfillJson(
+      page,
+      `**/api/collection/${SECOND_BINDER_INFO.slug}`,
+      (): CollectionFullLoadResult =>
+        tradeCardRemoved
+          ? { ...trade, entries: [], totalCount: 0, contentHash: 'move-trade-hash-2' }
+          : trade,
     )
   }
   if (options.removals) {

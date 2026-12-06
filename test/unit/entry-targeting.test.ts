@@ -12,10 +12,10 @@ function change(overrides: Partial<TargetingChange> & { cardName: string }): Tar
 
 describe('findTargetEntryIndex', () => {
   const entries: TargetableEntry[] = [
-    entry({ name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', fileOrder: 0, cardId: 10 }),
-    entry({ name: 'Dark Ritual', set: 'lea', collectorNumber: '98', fileOrder: 1, cardId: 20 }),
-    entry({ name: 'Counterspell', set: 'lea', collectorNumber: '54', fileOrder: 2 }),
-    entry({ name: 'Lightning Bolt', set: '2xm', collectorNumber: '117', fileOrder: 3, cardId: 30 }),
+    entry({ name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 10 }),
+    entry({ name: 'Dark Ritual', set: 'lea', collectorNumber: '98', cardId: 20 }),
+    entry({ name: 'Counterspell', set: 'lea', collectorNumber: '54' }),
+    entry({ name: 'Lightning Bolt', set: '2xm', collectorNumber: '117', cardId: 30 }),
   ]
 
   describe('Tier 1: cardId match', () => {
@@ -24,13 +24,12 @@ describe('findTargetEntryIndex', () => {
       expect(idx).toBe(1)
     })
 
-    test('cardId takes priority over fileOrder and attribute match', () => {
+    test('cardId takes priority over an attribute match', () => {
       const idx = findTargetEntryIndex(
         entries,
         change({
           cardName: 'Lightning Bolt',
           cardId: 30,
-          fileOrder: 0,
           set: 'lea',
           collectorNumber: '161',
         }),
@@ -38,7 +37,7 @@ describe('findTargetEntryIndex', () => {
       expect(idx).toBe(3)
     })
 
-    test('cardId mismatch falls through to other tiers', () => {
+    test('cardId mismatch falls through to the attribute tier', () => {
       const idx = findTargetEntryIndex(
         entries,
         change({
@@ -48,44 +47,12 @@ describe('findTargetEntryIndex', () => {
           collectorNumber: '54',
         }),
       )
-      // cardId 999 not found → no fileOrder → attribute fallback matches index 2
+      // cardId 999 not found → attribute fallback matches index 2
       expect(idx).toBe(2)
-    })
-
-    test('cardId mismatch falls through to fileOrder', () => {
-      const idx = findTargetEntryIndex(
-        entries,
-        change({
-          cardName: 'Whatever',
-          cardId: 999,
-          fileOrder: 1,
-        }),
-      )
-      // cardId 999 not found → fileOrder 1 matches index 1
-      expect(idx).toBe(1)
     })
   })
 
-  describe('Tier 2: fileOrder fallback', () => {
-    test('finds entry by fileOrder when no cardId', () => {
-      const idx = findTargetEntryIndex(entries, change({ cardName: 'Anything', fileOrder: 2 }))
-      expect(idx).toBe(2)
-    })
-
-    test('fileOrder is terminal — returns -1 without falling through to attributes', () => {
-      const idx = findTargetEntryIndex(
-        entries,
-        change({
-          cardName: 'Lightning Bolt',
-          fileOrder: 99,
-        }),
-      )
-      // fileOrder 99 not found → does NOT fall through to attribute match
-      expect(idx).toBe(-1)
-    })
-  })
-
-  describe('Tier 3: attribute fallback', () => {
+  describe('Tier 2: attribute fallback', () => {
     test('matches by name only', () => {
       const idx = findTargetEntryIndex(entries, change({ cardName: 'Counterspell' }))
       expect(idx).toBe(2)
@@ -162,7 +129,7 @@ describe('findTargetEntryIndex', () => {
     })
 
     test('language is deliberately not part of targeting', () => {
-      // A set-language change targets like set-finish: by cardId/fileOrder/
+      // A set-language change targets like set-finish: by cardId, then
       // name+printing. An entry's language is an attribute the change edits,
       // never a filter — a [ja] entry is found by a plain name match, and two
       // same-printing entries differing only by language are disambiguated by
