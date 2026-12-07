@@ -569,6 +569,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
               <TradePrintingPicker
                 cardName={picker().cardName}
                 printings={picker().printings}
+                preferredFinish={picker().wantedEntry.finish}
                 loading={false}
                 useScryfallImgUrls={props.useScryfallImgUrls}
                 currency={props.currency}

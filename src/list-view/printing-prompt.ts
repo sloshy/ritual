@@ -16,6 +16,11 @@ import { promptKey, type PromptHost } from '../ui/prompt-host'
 export interface SelectionPrintingPrompt {
   cardName: string
   printings: ScryfallCard[]
+  /**
+   * The finish the card already carries. The picker starts a printing on it
+   * where that printing offers it (`startingFinishFor`).
+   */
+  preferredFinish?: Finish
   /** Apply the user's chosen printing/finish and advance the queue. */
   onSelect: (printing: ScryfallCard, finish: Finish) => void
   /** Skip this card (closing the picker) and advance the queue. */
@@ -30,12 +35,14 @@ export type PickedPrinting = { printing: ScryfallCard; finish: Finish }
 /**
  * Open the shared printing picker for one card and resolve with the chosen
  * printing/finish, or null if the user skipped/closed it. Awaiting this serializes
- * prompts so several name-only cards are resolved one at a time.
+ * prompts so several name-only cards are resolved one at a time. `preferredFinish`
+ * is the finish the card already carries, which the picker starts on.
  */
 export function promptForPrinting(
   prompts: PromptHost,
   cardName: string,
   printings: ScryfallCard[],
+  preferredFinish?: Finish,
 ): Promise<PickedPrinting | null> {
   return new Promise((resolve) => {
     prompts.open(
@@ -43,6 +50,7 @@ export function promptForPrinting(
       {
         cardName,
         printings,
+        preferredFinish,
         onSelect: (printing, finish) => {
           prompts.close(PRINTING_PROMPT)
           resolve({ printing, finish })
@@ -78,7 +86,7 @@ export type MovePrinting = { kind: 'own' } | { kind: 'picked'; tuple: PrintingTu
  * Decide the printing to record when moving a card into `dest`, from
  * `current`, the printing of the line as the list holds it when the move is
  * made. Moving into a collection requires a concrete printing, so a name-only
- * line opens the picker (above); every other move takes the line's own
+ * line opens the picker (above), started on the line's own finish; every other move takes the line's own
  * printing (`own`) — language included, so a `[ja]` line stays `[ja]` across
  * the move. Returns null when the user skips a required prompt — the caller
  * should abort that card's move.
@@ -97,7 +105,7 @@ export async function printingForMove(
 ): Promise<MovePrinting | null> {
   const hasPrinting = Boolean(current.set && current.collectorNumber)
   if (dest.type !== 'collection' || hasPrinting) return { kind: 'own' }
-  const picked = await promptForPrinting(prompts, cardName, printings)
+  const picked = await promptForPrinting(prompts, cardName, printings, current.finish)
   if (!picked) return null
   return {
     kind: 'picked',

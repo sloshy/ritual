@@ -2,10 +2,10 @@ import type { Component } from 'solid-js'
 import { createSignal, createMemo, For, Show, useContext } from 'solid-js'
 import { Modal } from '../ui/Modal'
 import type { ScryfallCard } from '../scryfall/types'
-import { type Finish, isFinish } from '../card/finish-condition'
+import type { Finish } from '../card/finish-condition'
 import type { PriceCurrency } from '../pricing/price-currency'
 import { isCardSideways, resolveCardImageSources } from '../card/image-sources'
-import { defaultFinishForCard } from './trade-finish'
+import { offeredFinishes, startingFinishFor } from './trade-finish'
 import { printingKey } from '../card/printing-key'
 import { resolvePrintingLanguage } from '../card/printing-language'
 import { formatLanguageList, type CardLanguage } from '../card/card-language'
@@ -42,6 +42,11 @@ export interface TradePrintingPickerProps {
   failure?: PrintingsFailure | null
   useScryfallImgUrls?: boolean
   currency: PriceCurrency
+  /**
+   * The finish the card already carries: a picked printing starts on it where
+   * the printing offers it, and on its default otherwise.
+   */
+  preferredFinish?: Finish
   onSelect: (printing: ScryfallCard, finish: Finish) => void
   onClose: () => void
 }
@@ -69,10 +74,7 @@ const PickerItem: Component<PickerItemProps> = (props) => {
   const frontImage = createMemo(
     () => resolveCardImageSources(props.printing, Boolean(props.useScryfallImgUrls)).frontImage,
   )
-  const finishes = createMemo((): Finish[] => {
-    const offered: Finish[] = props.printing.finishes.filter(isFinish)
-    return offered.length > 0 ? offered : ['nonfoil']
-  })
+  const finishes = createMemo((): Finish[] => offeredFinishes(props.printing))
   const handleEnter = () => {
     const src = frontImage()
     if (src) props.onTooltipEnter(src, isCardSideways(props.printing))
@@ -147,13 +149,14 @@ export const TradePrintingPicker: Component<TradePrintingPickerProps> = (props) 
   const [selection, setSelection] = createSignal<PickerSelection | null>(null)
   const selectedPrinting = createMemo(() => selection()?.printing ?? null)
   const selectedFinish = (): Finish => selection()?.finish ?? 'nonfoil'
-  // Picking a different printing starts at that printing's default finish;
-  // picking the selected one again keeps the finish already chosen.
+  // Picking a different printing starts on the card's own finish where that
+  // printing offers it, else on its default; picking the selected one again
+  // keeps the finish already chosen.
   const selectPrinting = (printing: ScryfallCard): void => {
     setSelection((current) =>
       current?.printing === printing
         ? current
-        : { printing, finish: defaultFinishForCard(printing) },
+        : { printing, finish: startingFinishFor(printing, props.preferredFinish) },
     )
   }
   const selectFinish = (printing: ScryfallCard, finish: Finish): void => {

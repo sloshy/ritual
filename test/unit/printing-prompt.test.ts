@@ -8,6 +8,10 @@ import {
   type MovePrinting,
 } from '../../src/list-view/printing-prompt'
 import { printingOf } from '../../src/list-view/printing-of'
+import { startingFinishFor } from '../../src/site/trade-finish'
+import { addSelectionToTrade } from '../../src/site/useSelectionTrade'
+import { createTradeBoard } from '../../src/site/trade-store'
+import type { ScryfallCard } from '../../src/scryfall/types'
 import type { ListRef, PrintingTuple } from '../../src/changes/change-event'
 import { makeScryfallCard, makeSelectedCard } from '../test-utils'
 import { fakePromptHost, settlePrompts, type FakePromptHost } from '../helpers/fake-prompt-host'
@@ -71,6 +75,41 @@ describe('printingForMove', () => {
         language: undefined,
       },
     })
+  })
+
+  test('hands the picker the line’s own finish to start on (#49)', () => {
+    // Left pending on purpose: only the prompt's payload is observed.
+    void printingForMove(prompts, 'Sol Ring', BINDER, { finish: 'foil' }, [])
+    expect(prompts.pending(PRINTING_PROMPT)?.preferredFinish).toBe('foil')
+  })
+})
+
+describe('addSelectionToTrade', () => {
+  test('hands the picker a name-only card’s own finish to start on (#49)', async () => {
+    const card = makeSelectedCard({ name: 'Sol Ring', finish: 'foil' })
+    // Left pending on purpose: only the prompt's payload is observed.
+    void addSelectionToTrade(createTradeBoard(prompts), prompts, [card], {
+      useScryfallImgUrls: false,
+    })
+    await settlePrompts()
+    expect(prompts.pending(PRINTING_PROMPT)?.preferredFinish).toBe('foil')
+  })
+})
+
+describe('startingFinishFor', () => {
+  const printing = (finishes: string[]): ScryfallCard =>
+    makeScryfallCard({ name: 'Sol Ring', set: 'lea', collector_number: '161', finishes })
+
+  test('starts on the line’s finish where the printing offers it', () => {
+    expect(startingFinishFor(printing(['nonfoil', 'foil']), 'foil')).toBe('foil')
+    expect(startingFinishFor(printing(['foil', 'etched']), 'etched')).toBe('etched')
+  })
+
+  test('falls back to the printing’s default where it does not, or with no finish to keep', () => {
+    expect(startingFinishFor(printing(['nonfoil']), 'foil')).toBe('nonfoil')
+    expect(startingFinishFor(printing(['foil', 'etched']), 'nonfoil')).toBe('foil')
+    expect(startingFinishFor(printing(['nonfoil', 'foil']), undefined)).toBe('nonfoil')
+    expect(startingFinishFor(printing([]), 'foil')).toBe('nonfoil')
   })
 })
 

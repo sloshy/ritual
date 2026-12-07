@@ -231,6 +231,13 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Site editors (public and admin): moving a `[foil]` (or etched) line that names no printing into a
+  collection keeps its finish. The printing picker now starts each printing on the line's finish
+  wherever that printing offers it, and on the printing's default otherwise. Before, it always
+  started on the default, so a printing picked without touching the finish buttons landed nonfoil.
+  On the public site, adding such a card to a trade (from a selection, a card's Add to Trade, or
+  the Trade page's search) starts on its finish the same way, and changing the printing of a trade
+  row starts on the row's finish.
 - `ritual edit`, on decks, collections and wanted lists: after a line is removed and a new
   line of the same card takes its `&N` in the same session, edits to the new line are recorded in
   `.changes.md` again. Before, an edit that set a field (printing, finish, condition, language,

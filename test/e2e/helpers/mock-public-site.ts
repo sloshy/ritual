@@ -3983,14 +3983,29 @@ export async function mockPublicSiteForSwap(
 // A deck of two printing-less cards and a collection to move them into. A
 // collection needs a concrete printing, so a bulk move asks for one card at a
 // time; each card has two printings, so a filter or a pick is visible state.
+// The Sol Ring line is `[foil]`: its CCC printing offers foil and its DDD
+// printing offers nonfoil and etched but no foil, so the finish the picker
+// starts on (the line's own, else the printing's default) is visible too.
 const bulkMoveCrypt = (set: string): ScryfallCard =>
   makeMockScryfallCard({ id: `crypt-${set}`, name: 'Mana Crypt', set, collector_number: '1' })
-const bulkMoveRing = (set: string): ScryfallCard =>
-  makeMockScryfallCard({ id: `ring-${set}`, name: 'Sol Ring', set, collector_number: '2' })
+const bulkMoveRing = (set: string, finishes: string[]): ScryfallCard =>
+  makeMockScryfallCard({
+    id: `ring-${set}`,
+    name: 'Sol Ring',
+    set,
+    collector_number: '2',
+    finishes,
+  })
 const BULK_MOVE_CRYPTS = [bulkMoveCrypt('aaa'), bulkMoveCrypt('bbb')]
-const BULK_MOVE_RINGS = [bulkMoveRing('ccc'), bulkMoveRing('ddd')]
+const BULK_MOVE_RINGS = [
+  bulkMoveRing('ccc', ['nonfoil', 'foil']),
+  bulkMoveRing('ddd', ['nonfoil', 'etched']),
+]
 
-/** Serve `bm-deck` (Mana Crypt and Sol Ring, both name-only) and the empty `bm-binder`. */
+/**
+ * Serve `bm-deck` (Mana Crypt and a `[foil]` Sol Ring, both name-only) and the
+ * empty `bm-binder`.
+ */
 export async function mockPublicSiteBulkMoveToCollection(page: Page): Promise<void> {
   await fulfillJson(
     page,
@@ -4011,7 +4026,7 @@ export async function mockPublicSiteBulkMoveToCollection(page: Page): Promise<vo
             name: 'Main',
             cards: [
               { quantity: 1, name: 'Mana Crypt', cardId: 1 },
-              { quantity: 1, name: 'Sol Ring', cardId: 2 },
+              { quantity: 1, name: 'Sol Ring', finish: 'foil', cardId: 2 },
             ],
           },
         ],

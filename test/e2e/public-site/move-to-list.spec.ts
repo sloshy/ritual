@@ -126,6 +126,38 @@ test.describe('Bulk move of printing-less cards into a collection (public editor
     await expect(items).toHaveCount(2)
     await expect(items.filter({ hasText: 'Mana Crypt' })).toContainText('BBB')
     await expect(items.filter({ hasText: 'Sol Ring' })).toContainText('DDD')
+    // The `[foil]` line landed on a printing with no foil: no foil is recorded.
+    await expect(items.filter({ hasText: 'Sol Ring' })).not.toContainText('[foil]')
+  })
+
+  test('a foil line moved into a collection keeps its foil on a printing that offers it (#49)', async ({
+    page,
+  }) => {
+    await selectCard(page, 1)
+    await page.locator('.toolbar .selection-menu-btn').click()
+    await page
+      .locator('.selection-menu-panel .selection-menu-item', { hasText: 'Move to list…' })
+      .click()
+    await page.locator('.move-picker-modal .move-picker-item', { hasText: 'BM Binder' }).click()
+
+    // The picker starts each printing on the line's finish where it offers it,
+    // and on its default where it does not (DDD offers nonfoil and etched).
+    const picker = page.locator('.trade-picker-modal')
+    const activeFinish = picker.locator(
+      '.trade-picker-item-selected .trade-picker-finish-btn.active',
+    )
+    await picker.locator('.trade-picker-item', { hasText: 'DDD' }).click()
+    await expect(activeFinish).toHaveText('nonfoil')
+    await picker.locator('.trade-picker-item', { hasText: 'CCC' }).click()
+    await expect(activeFinish).toHaveText('foil')
+    await picker.locator('.trade-picker-actions .btn-success').click()
+    await expect(picker).toHaveCount(0)
+
+    await page.locator('.btn-changes').click()
+    const item = page.locator('.changes-modal .change-item')
+    await expect(item).toHaveCount(1)
+    await expect(item).toContainText('(CCC:2)')
+    await expect(item).toContainText('[foil]')
   })
 
   test('a navbar move keeps a card selected when its printing prompt is skipped', async ({

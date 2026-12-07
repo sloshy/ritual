@@ -178,6 +178,7 @@ function App() {
                         <TradePrintingPicker
                           cardName={prompt.cardName}
                           printings={prompt.printings}
+                          preferredFinish={prompt.preferredFinish}
                           loading={false}
                           currency="usd"
                           onSelect={(printing, finish) => prompt.onSelect(printing, finish)}

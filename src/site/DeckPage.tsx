@@ -995,6 +995,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
               <TradePrintingPicker
                 cardName={picker().cardName}
                 printings={picker().printings}
+                preferredFinish={picker().deckEntry.finish}
                 loading={false}
                 useScryfallImgUrls={props.useScryfallImgUrls}
                 currency={props.currency}

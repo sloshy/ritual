@@ -785,6 +785,7 @@ function App() {
           <TradePrintingPicker
             cardName={prompt.cardName}
             printings={prompt.printings}
+            preferredFinish={prompt.preferredFinish}
             loading={false}
             useScryfallImgUrls={site.useScryfallImgUrls()}
             currency={pricing.view.currency()}

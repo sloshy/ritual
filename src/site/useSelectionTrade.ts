@@ -200,7 +200,7 @@ export async function addSelectionToTrade(
       noteAdd(addCopies(board, tradeEntryFor(card), card.quantity), card.scryfallCard)
       continue
     }
-    const picked = await promptForPrinting(prompts, card.name, card.printings ?? [])
+    const picked = await promptForPrinting(prompts, card.name, card.printings ?? [], card.finish)
     if (!picked) continue
     const entry: TradeSearchEntry = {
       ...tradeEntryFor(card),

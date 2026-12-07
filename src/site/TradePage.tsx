@@ -127,6 +127,8 @@ interface PickerState {
   entry?: TradeSearchEntry
   /** Original-array index of the row being edited; absent when adding a new row. */
   editIndex?: number
+  /** The edited row's finish, which the picker starts on (an added entry's is on `entry`). */
+  finish?: Finish
   /** `set:collectorNumber` keys a wanted list asks for, marked in the picker. */
   desiredPrintings?: string[]
 }
@@ -436,6 +438,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
       source: card.source,
       sourceName: card.sourceName,
       editIndex,
+      finish: card.finish,
       // Re-editing a wanted row marks the same printings the add path did.
       desiredPrintings:
         card.source === 'wanted' ? desiredPrintingsFor(normalizeCardName(card.name)) : undefined,
@@ -786,6 +789,7 @@ export const TradePage: Component<TradePageProps> = (props) => {
             cardName={p().cardName}
             printings={cardSearch.printings()}
             desiredPrintings={p().desiredPrintings}
+            preferredFinish={p().entry?.finish ?? p().finish}
             loading={cardSearch.printingsBusy()}
             failure={cardSearch.printingsFailure()}
             useScryfallImgUrls={props.useScryfallImgUrls}
