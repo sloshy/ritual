@@ -65,13 +65,16 @@ type Harness = {
   server: McpHttpServer
   store: OAuthStore
   time: ManualClock
+  /**
+   * The credential fingerprint reader the server was given, kept across a
+   * restart; `undefined` leaves the server its own.
+   */
+  fingerprint: FingerprintSource | undefined
 }
 
 type StartOptions = {
   token?: string
   publicUrl?: McpPublicUrl
-  /** Delay every read of the admin credential fingerprint by this long. */
-  slowFingerprintMs?: number
   /** Shrink the consent-page table, so filling it takes a handful of requests. */
   maxPending?: number
   maxPendingPerAddress?: number
@@ -82,17 +85,88 @@ type StartOptions = {
   sharedTotpBudget?: boolean
 }
 
-/** The default fingerprint reader, slowed down to widen an await for a race test. */
-function slowFingerprint(ms: number): FingerprintSource {
+/** One held read of the admin credential fingerprint. */
+type HeldFingerprintRead = {
+  /** Resolves once the server has begun the read, and is waiting in it. */
+  arrived: Promise<void>
+  /** Let the read answer. Safe to call again, and before the read has begun. */
+  release: () => void
+}
+
+/**
+ * The default fingerprint reader behind a gate a test can close for one read.
+ * An exchange marks its code spent and then first reads the fingerprint, so
+ * holding that read stops the exchange in flight at a known point: a test
+ * sends its second request once `arrived` has resolved, instead of sending two
+ * at once and counting on the server to interleave them.
+ *
+ * The hold takes the next read by any caller: an exchange (only one whose
+ * client, redirect URI and verifier match gets as far as the read), a refresh,
+ * an access-token check, a store update, a server start. Arm it only when the
+ * request to hold is the next thing sent.
+ */
+type FingerprintGate = {
+  source: FingerprintSource
+  /** Hold the next read until it is released. */
+  holdNext: () => HeldFingerprintRead
+}
+
+/** What a held read waits on, and how it reports that it has begun. */
+type PendingHold = {
+  arrive: () => void
+  released: Promise<void>
+}
+
+function fingerprintGate(): FingerprintGate {
   const read = createFingerprintReader()
-  return async () => {
-    await Bun.sleep(ms)
-    return read()
+  let pending: PendingHold | undefined
+  return {
+    source: async () => {
+      const held = pending
+      pending = undefined
+      if (held !== undefined) {
+        held.arrive()
+        await held.released
+      }
+      return read()
+    },
+    holdNext: () => {
+      if (pending !== undefined) throw new Error('a fingerprint read is already held')
+      const arrived = Promise.withResolvers<void>()
+      const released = Promise.withResolvers<void>()
+      pending = { arrive: arrived.resolve, released: released.promise }
+      return { arrived: arrived.promise, release: released.resolve }
+    },
+  }
+}
+
+/**
+ * Send a request, hold it in its credential check, send it again and take that
+ * answer, then let the first finish: `[the first's answer, the replay's]`. A
+ * first request that answers without reaching the check was never held, which
+ * fails here by name instead of by timeout. However this ends, the hold is
+ * released and the first request has settled, so a caller's cleanup runs after
+ * the server is done with it.
+ */
+async function replayWhileHeld<T>(gate: FingerprintGate, send: () => Promise<T>): Promise<[T, T]> {
+  const held = gate.holdNext()
+  const inFlight = send()
+  try {
+    const wasHeld = await Promise.race([held.arrived.then(() => true), inFlight.then(() => false)])
+    if (!wasHeld) {
+      throw new Error('the first request answered without reaching its credential check')
+    }
+    const replay = await send()
+    held.release()
+    return [await inFlight, replay]
+  } finally {
+    held.release()
+    await inFlight.catch(() => undefined)
   }
 }
 
 async function startServer(
-  harness: Pick<Harness, 'time'>,
+  harness: Pick<Harness, 'time' | 'fingerprint'>,
   options: StartOptions = {},
 ): Promise<[McpHttpServer, OAuthStore]> {
   const store = await openStore()
@@ -112,16 +186,17 @@ async function startServer(
         ? {}
         : { maxPendingPerAddress: options.maxPendingPerAddress }),
       ...(options.token === undefined ? {} : { token: options.token }),
-      ...(options.slowFingerprintMs === undefined
-        ? {}
-        : { fingerprint: slowFingerprint(options.slowFingerprintMs) }),
+      ...(harness.fingerprint === undefined ? {} : { fingerprint: harness.fingerprint }),
     },
     publicUrl: options.publicUrl ?? PUBLIC_URL,
   })
   return [server, store]
 }
 
-async function startHarness(options: StartOptions = {}): Promise<Harness> {
+async function startHarness(
+  options: StartOptions = {},
+  fingerprint?: FingerprintSource,
+): Promise<Harness> {
   const ws = await bindWorkspace({ dirs: ['decks'], config: { admin: ADMIN_CONFIG }, init: true })
   await writeDeckFile(ws.dir, 'starter', {
     name: 'Starter',
@@ -130,8 +205,8 @@ async function startHarness(options: StartOptions = {}): Promise<Harness> {
   await createAdminUser(ADMIN_USERNAME, ADMIN_PASSWORD)
   resetTotpReplayState()
   const time = manualClock()
-  const [server, store] = await startServer({ time }, options)
-  return { ws, server, store, time }
+  const [server, store] = await startServer({ time, fingerprint }, options)
+  return { ws, server, store, time, fingerprint }
 }
 
 async function restart(harness: Harness, options: StartOptions = {}): Promise<void> {
@@ -841,10 +916,13 @@ describe('MCP OAuth — browser-based clients (CORS)', () => {
 
 describe('MCP OAuth — the token endpoint', () => {
   let harness: Harness
+  /** Holds an exchange in flight for the tests that send a replay into it. */
+  let gate: FingerprintGate
   let clientId: string
   const pkce = pkcePair()
   beforeEach(async () => {
-    harness = await startHarness()
+    gate = fingerprintGate()
+    harness = await startHarness({}, gate.source)
     clientId = await register(harness.server)
   })
   afterEach(async () => stopHarness(harness))
@@ -859,15 +937,13 @@ describe('MCP OAuth — the token endpoint', () => {
   })
 
   test('a code replayed while the first exchange is still in flight: neither gets tokens', async () => {
-    // A slow credential check widens every await of the first exchange, so the
-    // replay is sure to land inside it.
-    await restart(harness, { slowFingerprintMs: 30 })
     const code = await authorize(harness.server, clientId, pkce)
-    const [a, b] = await Promise.all([
+    // The first exchange has spent the code and waits in its credential check
+    // when the replay arrives; it writes its grant only after the replay.
+    const [first, replay] = await replayWhileHeld(gate, () =>
       exchange(harness.server, clientId, code, pkce),
-      exchange(harness.server, clientId, code, pkce),
-    ])
-    expect([a.status, a.body.error, b.status, b.body.error]).toEqual([
+    )
+    expect([first.status, first.body.error, replay.status, replay.body.error]).toEqual([
       400,
       'invalid_grant',
       400,
@@ -961,14 +1037,16 @@ describe('MCP OAuth — the token endpoint', () => {
     const failed = await exchange(harness.server, clientId, code, pkce).finally(allowWrites)
     expect([failed.status, failed.body.error]).toEqual([500, 'server_error'])
     expect((await exchange(harness.server, clientId, code, pkce)).status).toBe(200)
-    // With a replay racing the failing write: the code is gone for good.
+    // With a replay arriving before the failing write: the code is gone for
+    // good. The first exchange is held after it spent the code, the replay is
+    // answered, and only then does the first go on to its write.
     const raced = await authorize(harness.server, clientId, pkce)
     await blockWrites()
-    const [first, second] = await Promise.all([
+    const [first, replay] = await replayWhileHeld(gate, () =>
       exchange(harness.server, clientId, raced, pkce),
-      exchange(harness.server, clientId, raced, pkce),
-    ]).finally(allowWrites)
-    expect([first.status, second.status].sort()).toEqual([400, 500])
+    ).finally(allowWrites)
+    expect([replay.status, replay.body.error]).toEqual([400, 'invalid_grant'])
+    expect([first.status, first.body.error]).toEqual([500, 'server_error'])
     expect((await exchange(harness.server, clientId, raced, pkce)).body.error).toBe('invalid_grant')
   })
 
