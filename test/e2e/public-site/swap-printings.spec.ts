@@ -70,6 +70,7 @@ async function openSolRingPicker(page: Page): Promise<Locator> {
     .locator('.card-context-menu .card-context-menu-item', { hasText: 'Swap printing…' })
     .click()
   const wizard = wizardOf(page)
+  await expect(wizard).toBeVisible()
   await expect(currentStep(wizard)).toHaveText('Pick')
   return wizard
 }

@@ -226,6 +226,8 @@ release changes a file format or a generated file, it ships the change as a
   the save has answered.
 - Share filters: when several of the selected lists are still loading, the view filters once all
   of them have loaded.
+- Site: a page opened in an interface language other than English appears once that language's
+  dictionary has loaded, already translated. It used to appear in English and switch.
 
 ### Fixed
 

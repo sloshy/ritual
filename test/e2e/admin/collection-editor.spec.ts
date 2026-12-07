@@ -26,17 +26,18 @@ import {
   type CollectionLine,
 } from '../helpers/mock-admin'
 
-/**
- * Add `section` in Manage Sections, then move `cardName`'s tile into it from
- * its `⋯` menu: two pending changes.
- */
-async function addSectionAndMove(page: Page, section: string, cardName: string): Promise<void> {
+/** Add `section` in the Manage Sections dialog, then close the dialog. */
+async function addSection(page: Page, section: string): Promise<void> {
   await page.locator('.btn-sections').click()
   await page.locator('.section-manager-input').fill(section)
   await page.locator('.section-manager-add-btn').click()
   await expect(page.locator('.section-manager-name', { hasText: section })).toBeVisible()
   // Close the dialog before reaching for the card grid behind it.
   await page.keyboard.press('Escape')
+}
+
+/** Move `cardName` into `section` from its tile's ⋯ menu. */
+async function moveToSection(page: Page, cardName: string, section: string): Promise<void> {
   const menu = await openCardMenu(
     page,
     page.locator('.card-item').filter({ hasText: cardName }).first(),
@@ -123,8 +124,12 @@ test.describe('Collection Editor sections', () => {
     // The heading names the list by its display name, not its slug.
     await expect(page.locator('.page-title')).toHaveText('Test Sections')
 
-    // Add a section, then move Sol Ring into it via its context menu.
-    await addSectionAndMove(page, 'Foils', 'Sol Ring')
+    // Adding the section is a pending change of its own.
+    await addSection(page, 'Foils')
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+
+    // Moving Sol Ring into it via its context menu is the second.
+    await moveToSection(page, 'Sol Ring', 'Foils')
     await expect(page.locator('.changes-badge')).toHaveText('2')
 
     // Save and assert the request carried exactly the add-section and set-section
@@ -385,7 +390,8 @@ test.describe('Collection Editor — the page default', () => {
     await expect(group).toHaveValue('none')
     await expect(group.locator('option[value="section"]')).toHaveCount(0)
 
-    await addSectionAndMove(page, 'Foils', 'Sol Ring')
+    await addSection(page, 'Foils')
+    await moveToSection(page, 'Sol Ring', 'Foils')
     // Both changes are in (the badge reads 2): Section is offered from the
     // moment the empty section is added, and the grouping the page opened
     // with stays.
