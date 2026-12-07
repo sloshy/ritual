@@ -6,8 +6,8 @@ import {
 } from '../helpers/line-targeting-walk'
 
 /**
- * Undo across a save over a deck at four gestures. The collection's walk at
- * four is in `editor-line-targeting.test.ts`; the unit suite walks two
+ * Undo across a save over a deck at four gestures. The collection's walk, at
+ * three, is in `editor-line-targeting.test.ts`; the unit suite walks two
  * (`test/unit/editor/save-undo-sequences.test.ts`).
  */
 const LENGTH = 4

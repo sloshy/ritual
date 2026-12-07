@@ -675,8 +675,13 @@ function walk<TData extends FlatData | DeckData, TCardEntry>(
 /** The id-less universe's walk is a short one: its own gestures never make a state. */
 export const IDLESS_LENGTH = 4
 
-/** A collection's walk of five gestures visits some 870,000 states: well past the default timeout. */
-export const WALK_TIMEOUT_MS = 120_000
+/**
+ * A collection's walk of five gestures visits some 870,000 states: well past
+ * the default timeout. It takes about fifteen seconds on a developer machine
+ * and has taken a CI runner 88, beside the rest of the suite, so the limit
+ * leaves room for a slower one.
+ */
+export const WALK_TIMEOUT_MS = 300_000
 
 /** Walk `universe` and fail with the first (shortest) failing sequence. */
 export function expectEveryLineTargeted<TData extends FlatData | DeckData, TCardEntry>(

@@ -33,12 +33,13 @@ describe('an edit lands only on the line its id names (full walk)', () => {
 })
 
 /**
- * Undo across a save at four gestures over a collection. The unit suite walks
- * two (`test/unit/editor/save-undo-sequences.test.ts`); the deck's walk at four
- * is `editor-save-undo-deck.test.ts`, a file of its own so the parallel runner
- * spreads the two.
+ * Undo across a save at three gestures over a collection. The unit suite walks
+ * two (`test/unit/editor/save-undo-sequences.test.ts`). At four the collection's
+ * walk is some 1.5 million runs, which took a CI runner 147 seconds beside the
+ * rest of the suite; the deck's walk at four is `editor-save-undo-deck.test.ts`,
+ * a file of its own so the parallel runner spreads the two.
  */
-const UNDO_LENGTH = 4
+const UNDO_LENGTH = 3
 
 describe('an edit made while a save is out can be undone once it has landed (full walk)', () => {
   test(
