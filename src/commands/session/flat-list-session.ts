@@ -53,6 +53,7 @@ import {
 import { foldCategoryCardName } from '../../card/card-categories'
 import type { CardSessionContext, SessionAddItem } from './strategy'
 import type { EditUndoEntry } from './edit-undo'
+import { remapOriginals } from './edit-model'
 import type { ApplyChange, ApplyChangeOptions } from '../../changes/apply-batch'
 import { listDefaultLabels, type CardLabel } from '../../card/card-labels'
 import type { ListType } from '../../list/list-type'
@@ -341,7 +342,9 @@ export type FlatListStrategyContext<E extends FlatListEntry> = {
    * Used so an entry edited back to its original state drops out of the
    * changelog entirely (the consolidate* "latest wins" comparisons).
    */
-  originals: Map<number, E>
+  readonly originals: Map<number, E>
+  /** Removed entries' snapshots, held by the undo entry that restores them. Never reassigned. */
+  readonly departedOriginals: WeakMap<EditUndoEntry, E>
 }
 
 /**
@@ -544,6 +547,8 @@ export function discardFlatListAdd<E extends NamedFlatListEntry>(
   }
   list.sessionAdds = survivorIds.map((id) => remap.get(id) ?? id)
   releaseId(session.pool, releasedId)
+  // So do the edit snapshots: an add that takes a freed id must not inherit one.
+  remapOriginals(list.originals, remap, targetId)
   // Pending custom art is keyed by the same ids, so it follows the re-pack —
   // otherwise art staged for a card added this session would land on whichever
   // card inherited its number.

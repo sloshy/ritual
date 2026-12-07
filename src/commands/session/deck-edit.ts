@@ -87,7 +87,10 @@ import {
   listEditableEntries,
   listSessionChanges,
   logUpdatedLine,
+  noteOriginalDeparted,
+  noteOriginalReturned,
   printingTupleOf,
+  remapOriginals,
   resetStaleLastAdded,
   restoreUndoSidecars,
   type EditModel,
@@ -131,7 +134,9 @@ export type DeckSessionState = {
   /** Linear undo stack for edit-mode operations, oldest first. */
   editUndo: EditUndoEntry[]
   /** Session-start snapshots of cards touched in edit mode, keyed by card id. */
-  originals: Map<number, DeckCardSnapshot>
+  readonly originals: Map<number, DeckCardSnapshot>
+  /** Removed lines' snapshots, held by the undo entry that restores them. Never reassigned. */
+  readonly departedOriginals: WeakMap<EditUndoEntry, DeckCardSnapshot>
   /** Whether the in-memory deck differs from what was last written to disk. */
   dirty: boolean
   /**
@@ -182,10 +187,6 @@ export function renderDeckCardLine(card: Card, sectionName: string): string {
 type DeckEditModel = EditModel<DeckCardLocation, DeckCardSnapshot>
 
 /**
- * The shared edit-mode view of a deck session. Built per operation so the
- * fields the session reassigns (`deck`, `editUndo`) are always read live.
- */
-/**
  * The `goneCardName` half of a {@link FoldOptions}, set only when the deck holds
  * no other line of `name` once the removal or move has been applied to the
  * model. See {@link FoldOptions.goneCardName}: a `set-categories` event is
@@ -196,11 +197,16 @@ function deckSurvivingName(state: DeckSessionState, name: string): GoneCardName 
   return deckCardNameSet(state.deck).has(key) ? {} : { goneCardName: name }
 }
 
+/**
+ * The shared edit-mode view of a deck session. Built per operation so the
+ * fields the session reassigns (`deck`, `editUndo`) are always read live.
+ */
 function deckModel(state: DeckSessionState): DeckEditModel {
   return {
     filePath: state.filePath,
     editUndo: () => state.editUndo,
     originals: state.originals,
+    departedOriginals: state.departedOriginals,
     art: state.art,
     categories: state.categories,
     apply: (change) => applyDeckChange(state, change),
@@ -306,7 +312,11 @@ export function discardDeckSessionAdd(
   // goes with it, and the survivors' art follows the re-pack rather than
   // staying on a number another line now carries. A discard that only took a
   // copy off a line leaves both alone — the line, its id, and its art remain.
-  if (outcome.lineRemoved) noteArtRepack(state.art, outcome.remap, outcome.discarded.cardId)
+  if (outcome.lineRemoved) {
+    noteArtRepack(state.art, outcome.remap, outcome.discarded.cardId)
+    // The edit snapshots follow the same ids: a line that takes a freed id must not inherit one.
+    remapOriginals(state.originals, outcome.remap, outcome.discarded.cardId)
+  }
 
   // The re-pack may have renumbered ids that pending edit-undo entries reference,
   // so the edit history can no longer be replayed safely. Dropping it is the
@@ -653,7 +663,7 @@ export function performDeckCopyRemoval(
   // line — freeing its id, and with it the claim on its custom art.
   const survived = findCardById(state.deck, cardId) !== null
   if (!survived) noteArtLineRemoved(state.art, cardId)
-  state.editUndo.push({
+  const undo: EditUndoEntry = {
     cardId,
     cardName: card.name,
     kind: 'removal',
@@ -664,8 +674,10 @@ export function performDeckCopyRemoval(
     addedToChangelog: [removeEvent],
     removedFromChangelog: [],
     ...(survived ? {} : { reclaimId: cardId }),
-  })
+  }
+  state.editUndo.push(undo)
   const model = deckModel(state)
+  if (!survived) noteOriginalDeparted(model, undo, cardId)
   resetStaleLastAdded(model, ctx, cardId)
   logUpdatedLine(model, cardId, card.name)
 }
@@ -721,7 +733,7 @@ export function performDeckLineRemoval(
   })
   ctx.sessionChanges = [...kept, ...removeEvents]
 
-  state.editUndo.push({
+  const undo: EditUndoEntry = {
     cardId,
     cardName: snapshot.name,
     kind: 'removal',
@@ -730,8 +742,11 @@ export function performDeckLineRemoval(
     addedToChangelog: removeEvents,
     removedFromChangelog: displaced,
     reclaimId: cardId,
-  })
-  resetStaleLastAdded(deckModel(state), ctx, cardId)
+  }
+  state.editUndo.push(undo)
+  const model = deckModel(state)
+  noteOriginalDeparted(model, undo, cardId)
+  resetStaleLastAdded(model, ctx, cardId)
   console.log(
     t('cli.deck.removedFromSection', {
       name: snapshot.name,
@@ -790,23 +805,28 @@ export function undoDeckEditAt(
     if (findCardById(state.deck, undo.reclaimId) !== null) {
       // The id was reused, so the restored line takes a fresh one — and the
       // custom art stays dropped, because its old id is another card's now.
-      const pool = createIdPool(collectDeckCardIds(state.deck))
+      // Ids a pending move reserves are taken too: the move's events still name them.
+      const pool = createIdPool([...collectDeckCardIds(state.deck), ...state.pendingMoveIds])
       retargetUndoCardId([undo, ...state.editUndo], undo.reclaimId, allocateId(pool))
     } else {
       // The line comes back under its own id, so its custom art comes with it.
       noteArtLineRestored(state.art, undo.reclaimId)
     }
   }
+  const model = deckModel(state)
 
   // An art or category edit's only effect is on a sidecar, so its undo is a re-stage.
-  restoreUndoSidecars(deckModel(state), undo)
+  restoreUndoSidecars(model, undo)
 
   for (const change of undo.inverse) {
     applyDeckChange(state, change)
   }
+  // `undo.cardId` is the id the line returns under, after any retarget above.
+  // Settled only now: a restoring add can merge onto an identical line instead.
+  noteOriginalReturned(model, undo, undo.cardId)
 
   swapUndoChangelog(ctx, undo)
-  resetStaleLastAdded(deckModel(state), ctx, undo.cardId)
+  resetStaleLastAdded(model, ctx, undo.cardId)
   console.log(t('cli.edit.undid', { label: undo.label }))
 }
 

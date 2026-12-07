@@ -70,9 +70,19 @@ export type EditModel<Located, Snapshot extends EditSnapshot> = {
   editUndo: () => EditUndoEntry[]
   /**
    * Session-start snapshots of cards touched in edit mode, keyed by card id.
-   * Sessions reset this map in place (`clear()`), never by reassignment.
+   * Only the line that holds an id now has a snapshot under it: a line that
+   * leaves takes its snapshot along ({@link noteOriginalDeparted}), so a line
+   * that later takes the freed id starts from its own state. Sessions reset
+   * this map in place (`clear()`), never by reassignment.
    */
-  originals: Map<number, Snapshot>
+  readonly originals: Map<number, Snapshot>
+  /**
+   * The snapshots of removed lines, held by the undo entry that can restore
+   * the line ({@link noteOriginalReturned}). Keyed by entry rather than id,
+   * because the id may meanwhile belong to another line. Never reassigned;
+   * entries go when their undo entry does.
+   */
+  readonly departedOriginals: WeakMap<EditUndoEntry, Snapshot>
   /** Pending custom-art edits, applied by the same save that writes the list. Never reassigned. */
   art: SessionArtChanges
   /**
@@ -130,27 +140,90 @@ export function listEditableEntries<L, S extends EditSnapshot>(
 }
 
 /**
- * The session-start snapshot of a line, captured on first touch. A snapshot
- * whose name no longer matches the live line is stale (its id was freed and
- * reused by a different card), so it is replaced rather than trusted.
+ * The session-start snapshot of a line, captured on first touch. It is trusted
+ * as found: every path that frees an id moves the snapshot off it
+ * ({@link noteOriginalDeparted}, {@link remapOriginals}), so a snapshot under
+ * an id always belongs to the line that holds it now.
  */
 function originalSnapshot<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
   located: L,
   cardId: number,
 ): S {
-  const current = model.snapshot(located)
   const existing = model.originals.get(cardId)
-  if (existing && existing.name === current.name) return existing
+  if (existing) return existing
+  const current = model.snapshot(located)
   model.originals.set(cardId, current)
   return current
 }
 
 /**
- * Editing or removing the "last added" card invalidates the add-mode shortcuts
- * (Add Exact Copy would resurrect the pre-edit line), so they reset until the
- * next add.
+ * A removal took the line holding `cardId` out of the list and freed the id.
+ * Its snapshot moves onto `undo`, the entry that can bring the line back, so
+ * the next line to take the id is judged against its own state and not the
+ * departed one (#47).
  */
+export function noteOriginalDeparted<L, S extends EditSnapshot>(
+  model: EditModel<L, S>,
+  undo: EditUndoEntry,
+  cardId: number,
+): void {
+  const snapshot = model.originals.get(cardId)
+  if (snapshot === undefined) return
+  model.originals.delete(cardId)
+  model.departedOriginals.set(undo, snapshot)
+}
+
+/**
+ * Settle `cardId`'s snapshot once `undo`'s inverse has been applied. Call it
+ * after the inverse, because only then is it known whether a line holds the id.
+ *
+ * - A removed line restored under `cardId` (its own id, or a fresh one when
+ *   another line took the old id meanwhile) gets its snapshot back. It has to:
+ *   the undo also restores the line's pending edit events, and a snapshot
+ *   re-taken from the edited line would read an edit back to the session-start
+ *   value as a no-op and drop it from the changelog.
+ * - When no line holds `cardId` afterwards (a deck's restoring add merged onto
+ *   an identical line), nothing may keep a snapshot under the id, or the next
+ *   line to take it would inherit one.
+ */
+export function noteOriginalReturned<L, S extends EditSnapshot>(
+  model: EditModel<L, S>,
+  undo: EditUndoEntry,
+  cardId: number,
+): void {
+  const snapshot = model.departedOriginals.get(undo)
+  model.departedOriginals.delete(undo)
+  if (model.find(cardId) === null) {
+    model.originals.delete(cardId)
+    return
+  }
+  if (snapshot !== undefined) model.originals.set(cardId, snapshot)
+}
+
+/**
+ * Follow a session-add discard's id re-pack, as `noteArtRepack` does for
+ * custom art: the discarded line's snapshot is dropped, and the survivors'
+ * snapshots move to the ids they were renumbered to.
+ */
+export function remapOriginals<S>(
+  originals: Map<number, S>,
+  remap: ReadonlyMap<number, number>,
+  discardedId: number,
+): void {
+  originals.delete(discardedId)
+  // Lift every moved snapshot out before setting any, since a survivor can move
+  // onto an id another survivor is leaving.
+  const moved: Array<[number, S]> = []
+  for (const [from, to] of remap) {
+    const snapshot = originals.get(from)
+    if (snapshot === undefined) continue
+    originals.delete(from)
+    moved.push([to, snapshot])
+  }
+  for (const [to, snapshot] of moved) originals.set(to, snapshot)
+}
+
 /**
  * Re-stage the sidecar edits an undone operation had made. Both are sidecar-only
  * effects the model's `apply`/`inverse` cannot carry — the apply engines ignore
@@ -170,6 +243,11 @@ export function restoreUndoSidecars<L, S extends EditSnapshot>(
   if (undo.restoreCategories) noteCategoryChange(model.categories, undo.restoreCategories.change)
 }
 
+/**
+ * Editing or removing the "last added" card invalidates the add-mode shortcuts
+ * (Add Exact Copy would resurrect the pre-edit line), so they reset until the
+ * next add.
+ */
 export function resetStaleLastAdded<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
   ctx: CardSessionContext,

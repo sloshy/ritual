@@ -54,6 +54,7 @@ function stateOf(deck: DeckData): DeckSessionState {
     pendingMoveIds: [],
     editUndo: [],
     originals: new Map(),
+    departedOriginals: new WeakMap(),
     dirty: false,
     listLabels: () => undefined,
     art: createSessionArtChanges(),
@@ -97,6 +98,27 @@ function printingEdit(
   })
 }
 
+/**
+ * A session add of a new line, tracked the way the deck strategy's add flow
+ * does. Returns the id the deck assigned it.
+ */
+function trackDeckAdd(
+  state: DeckSessionState,
+  ctx: CardSessionContext,
+  name: string,
+  printing: PrintingTuple,
+  section = 'Main',
+): number {
+  applyDeckChange(state, createAddChange(name, { ...printing, section }))
+  const cardId = state.deck.sections
+    .flatMap((s) => s.cards)
+    .find((c) => c.name === name && c.set === printing.set && c.quantity === 1)!.cardId!
+  ctx.sessionChanges.push(createAddChange(name, { ...printing, section, cardId }))
+  state.sessionAdds.push({ cardId, name, printing, section })
+  state.sessionLineIds.push(cardId)
+  return cardId
+}
+
 describe('deck edit-mode field edits', () => {
   test('set-printing applies, consolidates, and undoes', () => {
     const state = stateOf(
@@ -122,6 +144,127 @@ describe('deck edit-mode field edits', () => {
     expect(findCardById(state.deck, 1)!.card.set).toBe('c19')
     expect(ctx.sessionChanges).toHaveLength(0)
     expect(lastDeckEditLabel(state)).toBeNull()
+  })
+})
+
+describe('a reused card id starts from its new line, not the freed one (#47)', () => {
+  const C19: PrintingTuple = { set: 'c19', collectorNumber: '221' }
+  const M10: PrintingTuple = { set: 'm10', collectorNumber: '146' }
+
+  /** The fields edit consolidation judges, per line, in card-id order. */
+  function lines(deck: DeckData): Partial<Card & { section: string }>[] {
+    return deck.sections
+      .flatMap((section) =>
+        section.cards.map(({ name, cardId, quantity, set, collectorNumber, finish, note }) => ({
+          name,
+          cardId,
+          quantity,
+          set,
+          collectorNumber,
+          finish,
+          note,
+          section: section.name,
+        })),
+      )
+      .sort((a, b) => (a.cardId ?? 0) - (b.cardId ?? 0))
+  }
+
+  /** The session's changelog, replayed over the deck on disk, rebuilds the deck it holds. */
+  function expectSessionIsReplay(
+    onDisk: () => DeckData,
+    state: DeckSessionState,
+    ctx: CardSessionContext,
+  ): void {
+    const replayed = stateOf(onDisk())
+    for (const change of ctx.sessionChanges) applyDeckChange(replayed, change)
+    expect(lines(replayed.deck)).toEqual(lines(state.deck))
+  }
+
+  test('a removed line’s snapshot does not judge the line that takes its id', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(1)
+    printingEdit(state, ctx, 1, C19)
+
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  // Undoing a removal also restores the line's pending edits, so the line has
+  // to get its session-start snapshot back.
+  test('an undone removal keeps judging the line against its session-start state', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckLineRemoval(state, ctx, 1)
+    undoDeckEdit(state, ctx)
+    printingEdit(state, ctx, 1, C19)
+    printingEdit(state, ctx, 1, LTC)
+
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('a re-pack moves the survivors’ snapshots and frees the old ids of theirs', () => {
+    const state = stateOf(deckOf([]))
+    const ctx = contextOf()
+    trackDeckAdd(state, ctx, 'Brainstorm', M10)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
+    printingEdit(state, ctx, 2, C19)
+    // Discarding the first add re-packs Sol Ring from &2 to &1 and frees &2.
+    expect(discardDeckSessionAdd(state, ctx, 0)).toBe(true)
+    expect(findCardById(state.deck, 1)!.card.name).toBe('Sol Ring')
+    // The survivor is still judged against its own start (LTC) under &1…
+    printingEdit(state, ctx, 1, M10)
+    printingEdit(state, ctx, 1, C19)
+    // …and the line that takes &2 against its own state, not the survivor's.
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
+    printingEdit(state, ctx, 2, M10)
+
+    expectSessionIsReplay(() => deckOf([]), state, ctx)
+  })
+
+  // A deck's restoring add merges onto an identical line when no line holds its
+  // id, so the id the undo meant to return under ends up held by nothing.
+  test('a restore that merges onto an identical line leaves no snapshot behind', () => {
+    const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(1)
+    undoDeckEdit(state, ctx)
+    expect(findCardById(state.deck, 1)!.card.quantity).toBe(2)
+    expect(findCardById(state.deck, 2)).toBeNull()
+
+    // The next new line takes &2, and is judged against its own printing.
+    expect(trackDeckAdd(state, ctx, 'Lightning Bolt', M10)).toBe(2)
+    printingEdit(state, ctx, 2, C19)
+    const boltEdits = ctx.sessionChanges.filter(
+      (c) => c.action === 'set-printing' && c.cardName === 'Lightning Bolt',
+    )
+    expect(boltEdits).toMatchObject([{ cardId: 2, ...C19 }])
+  })
+
+  test('a removal undone under a fresh id skips ids a pending move reserves', () => {
+    const state = stateOf(
+      deckOf([
+        { quantity: 1, name: 'Brainstorm', cardId: 1 },
+        { quantity: 1, name: 'Sol Ring', cardId: 2 },
+        { quantity: 1, name: 'Counterspell', cardId: 3 },
+      ]),
+    )
+    const ctx = contextOf()
+    performDeckLineMove(state, ctx, 3, {
+      target: { type: 'collection', name: 'Binder', file: '/collections/binder.md' },
+      printing: null,
+    })
+    performDeckLineRemoval(state, ctx, 2)
+    expect(trackDeckAdd(state, ctx, 'Lightning Bolt', M10)).toBe(2)
+
+    undoDeckEdit(state, ctx)
+    expect(state.deck.sections[0]!.cards.find((c) => c.name === 'Sol Ring')!.cardId).toBe(4)
   })
 })
 

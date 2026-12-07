@@ -81,6 +81,7 @@ export function createWantedStrategy(
     sessionAdds: [],
     editUndo: [],
     originals: new Map(),
+    departedOriginals: new WeakMap(),
     // A wanted list carries no labels, so it has no default to inherit.
     listLabels: () => undefined,
   }

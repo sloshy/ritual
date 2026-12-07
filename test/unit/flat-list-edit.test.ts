@@ -37,7 +37,6 @@ import {
   createAddChange,
   createSetNoteChange,
   createSetPrintingChange,
-  type ChangeEvent,
   type PrintingTuple,
 } from '../../src/changes/change-event'
 
@@ -95,6 +94,7 @@ function harness(entries: CollectionCardEntry[]): Harness {
     sessionAdds: [],
     editUndo: [],
     originals: new Map(),
+    departedOriginals: new WeakMap(),
     listLabels: () => undefined,
   }
   const ctx: CardSessionContext = {
@@ -128,12 +128,24 @@ function editPrinting(h: Harness, cardId: number, to: PrintingTuple): void {
   applyFlatListFieldEdit(h.list, h.ctx, target, cardId, printingEdit(target, cardId, to))
 }
 
+/** Apply a set-note edit to card `cardId`, the way the edit flow does it. */
+function editNoteTo(h: Harness, cardId: number, note: string): void {
+  const target = findFlatListEntry(h.list, cardId)!
+  applyFlatListFieldEdit(h.list, h.ctx, target, cardId, {
+    label: `note on ${target.name}`,
+    change: createSetNoteChange(target.name, { note, cardId }),
+    inverse: createSetNoteChange(target.name, { note: target.note ?? '', cardId }),
+    consolidate: (changes, original) =>
+      consolidateSetNote(changes, target.name, note, original.note ?? '', cardId),
+  })
+}
+
 /** Simulate a session add of `name`, mirroring what applyFlatListCardEntry tracks. */
-function simulateAdd(h: Harness, name: string): number {
+function simulateAdd(h: Harness, name: string, printing: PrintingTuple = { set: 'lea' }): number {
   const cardId = allocateId(h.session.pool)
-  h.session.entries = [...h.session.entries, entry(name, cardId)]
+  h.session.entries = [...h.session.entries, entry(name, cardId, printing)]
   h.list.sessionAdds.push(cardId)
-  h.ctx.sessionChanges.push(createAddChange(name, { set: 'lea', cardId }))
+  h.ctx.sessionChanges.push(createAddChange(name, { ...printing, cardId }))
   return cardId
 }
 
@@ -234,25 +246,16 @@ describe('applyFlatListFieldEdit', () => {
   })
 
   test('a note edit consolidates and drops out when cleared back to the original', () => {
-    const { list, ctx } = harness([entry('Sol Ring', 1)])
-    const noteEdit = (target: CollectionCardEntry, note: string, before: string) => ({
-      label: `note on ${target.name}`,
-      change: createSetNoteChange(target.name, { note, cardId: 1 }),
-      inverse: createSetNoteChange(target.name, { note: before, cardId: 1 }),
-      consolidate: (changes: ChangeEvent[], original: CollectionCardEntry) =>
-        consolidateSetNote(changes, target.name, note, original.note ?? '', 1),
-    })
+    const h = harness([entry('Sol Ring', 1)])
 
-    const target = findFlatListEntry(list, 1)!
-    applyFlatListFieldEdit(list, ctx, target, 1, noteEdit(target, 'signed', ''))
-    expect(findFlatListEntry(list, 1)!.note).toBe('signed')
-    expect(ctx.sessionChanges).toMatchObject([{ action: 'set-note', note: 'signed' }])
+    editNoteTo(h, 1, 'signed')
+    expect(findFlatListEntry(h.list, 1)!.note).toBe('signed')
+    expect(h.ctx.sessionChanges).toMatchObject([{ action: 'set-note', note: 'signed' }])
 
     // Clearing the note back to the session-start (no note) state drops the event.
-    const updated = findFlatListEntry(list, 1)!
-    applyFlatListFieldEdit(list, ctx, updated, 1, noteEdit(updated, '', 'signed'))
-    expect(findFlatListEntry(list, 1)!.note).toBeUndefined()
-    expect(ctx.sessionChanges).toHaveLength(0)
+    editNoteTo(h, 1, '')
+    expect(findFlatListEntry(h.list, 1)!.note).toBeUndefined()
+    expect(h.ctx.sessionChanges).toHaveLength(0)
   })
 
   test('undo restores the entry and the displaced changelog event', () => {
@@ -448,6 +451,110 @@ describe('performFlatListRemoval', () => {
     expect(restored.cardId).toBe(3)
     // Both the reusing card and the restored card coexist with distinct ids.
     expect(session.entries.map((e) => e.cardId).sort()).toEqual([1, 2, 3])
+  })
+})
+
+describe('a reused card id starts from its new line, not the freed one (#47)', () => {
+  const NONFOIL: PrintingTuple = printingTupleOf(entry('Sol Ring', 1))
+  const FOIL: PrintingTuple = { ...NONFOIL, finish: 'foil' }
+
+  /** The fields edit consolidation judges, per line, in card-id order. */
+  function lines(entries: readonly CollectionCardEntry[]): Partial<CollectionCardEntry>[] {
+    return entries
+      .map(({ name, cardId, set, collectorNumber, finish, note, language, tags }) => ({
+        name,
+        cardId,
+        set,
+        collectorNumber,
+        finish,
+        note,
+        language,
+        tags,
+      }))
+      .sort((a, b) => (a.cardId ?? 0) - (b.cardId ?? 0))
+  }
+
+  /** The session's changelog, replayed over the list on disk, rebuilds the list it holds. */
+  function expectSessionIsReplay(onDisk: readonly CollectionCardEntry[], h: Harness): void {
+    const replayed = h.ctx.sessionChanges.reduce<CollectionCardEntry[]>(
+      (entries, change) => applyChangeToCollection(entries, change),
+      onDisk.map((e) => ({ ...e })),
+    )
+    expect(lines(replayed)).toEqual(lines(h.session.entries))
+  }
+
+  test('a removed line’s snapshot does not judge the line that takes its id', () => {
+    const onDisk = [entry('Sol Ring', 1)]
+    const h = harness(onDisk.map((e) => ({ ...e })))
+    editNoteTo(h, 1, 'signed')
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    expect(simulateAdd(h, 'Sol Ring', FOIL)).toBe(1)
+    editPrinting(h, 1, NONFOIL)
+
+    expectSessionIsReplay(onDisk, h)
+  })
+
+  test('a discarded add’s snapshot does not judge the add that takes its id', () => {
+    const h = harness([])
+    simulateAdd(h, 'Sol Ring', FOIL)
+    editNoteTo(h, 1, 'signed')
+    // Removing a session add discards it, which frees its id.
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    expect(simulateAdd(h, 'Sol Ring', NONFOIL)).toBe(1)
+    editPrinting(h, 1, FOIL)
+
+    expectSessionIsReplay([], h)
+  })
+
+  test('a re-pack moves the survivors’ snapshots and frees the old ids of theirs', () => {
+    const h = harness([])
+    simulateAdd(h, 'Brainstorm', NONFOIL)
+    simulateAdd(h, 'Sol Ring', FOIL)
+    editNoteTo(h, 2, 'signed')
+    // Discarding the first add re-packs Sol Ring from &2 to &1 and frees &2.
+    discardFlatListAdd(h.list, h.ctx, 0)
+    expect(findFlatListEntry(h.list, 1)!.name).toBe('Sol Ring')
+    // The survivor is still judged against its own start (no note) under &1…
+    editNoteTo(h, 1, 'x')
+    editNoteTo(h, 1, 'signed')
+    // …and the add that takes &2 against its own state, not the survivor's.
+    expect(simulateAdd(h, 'Sol Ring', NONFOIL)).toBe(2)
+    editPrinting(h, 2, FOIL)
+
+    expectSessionIsReplay([], h)
+  })
+
+  // Undoing a removal also restores the line's pending edits, so the line has
+  // to get its session-start snapshot back. One re-taken from the edited line
+  // would read a later edit back to that edited state as a no-op.
+  test('an undone removal keeps judging the line against its session-start state', () => {
+    const onDisk = [entry('Sol Ring', 1)]
+    const h = harness(onDisk.map((e) => ({ ...e })))
+    editPrinting(h, 1, FOIL)
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    undoFlatListEdit(h.list, h.ctx)
+    editPrinting(h, 1, NONFOIL)
+    editPrinting(h, 1, FOIL)
+
+    expectSessionIsReplay(onDisk, h)
+  })
+
+  test('a removal undone under a fresh id brings its snapshot to that id', () => {
+    const h = harness([entry('Sol Ring', 1)])
+    editPrinting(h, 1, FOIL)
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    expect(simulateAdd(h, 'Brainstorm', NONFOIL)).toBe(1)
+    undoFlatListEdit(h.list, h.ctx)
+    const restored = h.session.entries.find((e) => e.name === 'Sol Ring')!
+    expect(restored.cardId).toBe(2)
+    editPrinting(h, 2, NONFOIL)
+    editPrinting(h, 2, FOIL)
+
+    // Not a replay: the restored line is &1 on disk but &2 in the session, while
+    // Brainstorm's add claims &1. The changelog must still carry the foil edit.
+    expect(h.ctx.sessionChanges.filter((c) => c.action === 'set-printing')).toMatchObject([
+      { cardId: 2, finish: 'foil' },
+    ])
   })
 })
 

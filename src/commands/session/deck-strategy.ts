@@ -114,6 +114,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     pendingMoveIds: [],
     editUndo: [],
     originals: new Map(),
+    departedOriginals: new WeakMap(),
     dirty: args.initiallyDirty ?? false,
     listLabels: () => frontMatter.labels,
     art: createSessionArtChanges(),

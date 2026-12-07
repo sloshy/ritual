@@ -93,6 +93,7 @@ export function createCollectionStrategy(
     sessionAdds: [],
     editUndo: [],
     originals: new Map(),
+    departedOriginals: new WeakMap(),
     listLabels: () => flatListDefaultLabels(session, 'collection'),
   }
 

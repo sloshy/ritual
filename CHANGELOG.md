@@ -231,6 +231,14 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- `ritual edit`, on decks, collections and wanted lists: after a line is removed and a new
+  line of the same card takes its `&N` in the same session, edits to the new line are recorded in
+  `.changes.md` again. Before, an edit that set a field (printing, finish, condition, language,
+  labels, note, a deck line's section) to the removed line's value was dropped from the changelog,
+  though the saved list was right, so replaying the history gave the wrong card. The same held after
+  discarding an add and after undoing a removal whose id another line had taken.
+- `ritual edit` on a deck: undoing a removal whose `&N` another line had taken, while a move to
+  another list was pending, could give the restored line the moving line's `&N`.
 - Importing a change file, restoring edits saved in the browser, and resuming edits over a list that
   changed: a change whose card ID no longer names the same line (gone, reused by another card, or
   now on another printing of the card) is applied only to the one line it can mean (a removal goes

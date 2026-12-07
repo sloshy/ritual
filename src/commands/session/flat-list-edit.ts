@@ -27,6 +27,7 @@ import {
   retargetUndoCardId,
   swapUndoChangelog,
   targetedUndoBlocker,
+  type EditUndoEntry,
 } from './edit-undo'
 import {
   applyFieldEdit,
@@ -42,6 +43,8 @@ import {
   listEditableEntries,
   listSessionChanges,
   logUpdatedLine,
+  noteOriginalDeparted,
+  noteOriginalReturned,
   resetStaleLastAdded,
   restoreUndoSidecars,
   type EditModel,
@@ -117,6 +120,7 @@ export function flatListModel<E extends EditableFlatListEntry>(
     filePath: session.filePath,
     editUndo: () => list.editUndo,
     originals: list.originals,
+    departedOriginals: list.departedOriginals,
     art: session.art,
     categories: session.categories,
     apply: (change) => applyFlatListChange(session, change),
@@ -187,7 +191,7 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
   })
   ctx.sessionChanges = [...kept, removeEvent]
 
-  list.editUndo.push({
+  const undo: EditUndoEntry = {
     cardId,
     cardName: removed.name,
     kind: 'removal',
@@ -196,8 +200,11 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
     addedToChangelog: [removeEvent],
     removedFromChangelog: displaced,
     reclaimId: cardId,
-  })
-  resetStaleLastAdded(flatListModel(list), ctx, cardId)
+  }
+  list.editUndo.push(undo)
+  const model = flatListModel(list)
+  noteOriginalDeparted(model, undo, cardId)
+  resetStaleLastAdded(model, ctx, cardId)
   console.log(t('cli.edit.removedLine', { line: list.renderEntry(removed) }))
 }
 
@@ -398,17 +405,20 @@ export function undoFlatListEditAt<E extends EditableFlatListEntry>(
       noteArtLineRestored(list.session.art, undo.reclaimId)
     }
   }
+  const model = flatListModel(list)
 
   // An art or category edit's only effect is on a sidecar, so its undo is a
   // re-stage; a category edit's inverse is a whole-list `set-categories`.
-  restoreUndoSidecars(flatListModel(list), undo)
+  restoreUndoSidecars(model, undo)
 
   for (const change of undo.inverse) {
     applyFlatListChange(list.session, change)
   }
+  // `undo.cardId` is the id the entry returns under, after any retarget above.
+  noteOriginalReturned(model, undo, undo.cardId)
 
   swapUndoChangelog(ctx, undo)
-  resetStaleLastAdded(flatListModel(list), ctx, undo.cardId)
+  resetStaleLastAdded(model, ctx, undo.cardId)
   console.log(t('cli.edit.undid', { label: undo.label }))
 }
 

@@ -287,6 +287,7 @@ describe('session custom art', () => {
       sessionAdds: [],
       editUndo: [],
       originals: new Map(),
+      departedOriginals: new WeakMap(),
       listLabels: () => undefined,
     }
   }
@@ -446,6 +447,7 @@ describe('session language edits', () => {
       sessionAdds: [1, 2],
       editUndo: [],
       originals: new Map(),
+      departedOriginals: new WeakMap(),
       listLabels: () => undefined,
     }
     const detailsFor: number[] = []
@@ -529,6 +531,7 @@ describe('session categories', () => {
       sessionAdds: [],
       editUndo: [],
       originals: new Map(),
+      departedOriginals: new WeakMap(),
       listLabels: () => undefined,
     }
   }
