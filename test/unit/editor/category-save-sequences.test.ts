@@ -18,6 +18,7 @@ import {
   serverLanding,
   type FlatData,
 } from '../../helpers/editor-model'
+import { WALK_TIMEOUT_MS } from '../../helpers/line-targeting-walk'
 
 /**
  * Every short sequence of category and line gestures on one card, with a save
@@ -242,15 +243,21 @@ function explore(
 const MAX_LENGTH = 4
 
 describe('a settle never changes what an on-screen card holds, and a save writes what it showed', () => {
-  test(`every sequence of up to ${MAX_LENGTH} gestures, with a save begun and settled anywhere`, () => {
-    const failures: Failure[] = []
-    const runs = explore(freshWorld(), { kind: 'before' }, [], 0, MAX_LENGTH, failures)
-    const [shortest] = failures.toSorted((a, b) => a.steps.length - b.steps.length)
-    if (shortest !== undefined) {
-      throw new Error(
-        `${failures.length} failing runs; the shortest: [${shortest.steps.join(' → ')}]: ${String(shortest.error)}`,
-      )
-    }
-    expect(runs).toBeGreaterThan(0)
-  })
+  // An exhaustive walk: about a second here, over eight on a CI runner with the
+  // rest of the unit suite beside it, so it carries the walks' own timeout.
+  test(
+    `every sequence of up to ${MAX_LENGTH} gestures, with a save begun and settled anywhere`,
+    () => {
+      const failures: Failure[] = []
+      const runs = explore(freshWorld(), { kind: 'before' }, [], 0, MAX_LENGTH, failures)
+      const [shortest] = failures.toSorted((a, b) => a.steps.length - b.steps.length)
+      if (shortest !== undefined) {
+        throw new Error(
+          `${failures.length} failing runs; the shortest: [${shortest.steps.join(' → ')}]: ${String(shortest.error)}`,
+        )
+      }
+      expect(runs).toBeGreaterThan(0)
+    },
+    WALK_TIMEOUT_MS,
+  )
 })
