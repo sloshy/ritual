@@ -38,7 +38,7 @@ import { foldCategoryCardName } from '../../card/card-categories'
 import { deckCardNameSet } from '../../list/card-names'
 import { displayLanguage } from '../../card/card-language'
 import { t } from '../../i18n/t'
-import { sectionDisplayName } from '../../list/deck-format'
+import { normalizeBoard, sectionDisplayName } from '../../list/deck-format'
 import {
   allocateId,
   assignMissingDeckCardIds,
@@ -46,7 +46,6 @@ import {
   createIdPool,
 } from '../../card/card-id'
 import { applyChangeToDeck, type DeckApplyOptions } from '../../changes/deck-changes'
-import { normalizeBoard } from '../../deck-sync/diff'
 import { findCardById, type DeckCardLocation } from '../../list/deck-io'
 import { discardDeckCopy, renderDeckCopyRecord, type DeckCopyRecord } from './deck-discard'
 import { promptMoveSection } from './deck-prompts'

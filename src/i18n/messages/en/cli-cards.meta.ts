@@ -1103,6 +1103,14 @@ export const cliCardsMeta = {
     description:
       "One reported action: card lines spelled with a repeated face (Scryfall's name for a reversible printing, e.g. 'Steam Vents // Steam Vents') were renamed to the card's own name ('Steam Vents'). {count} is how many distinct spellings, {names} the comma-joined original spellings (never translated).",
   },
+  'cli.cleanup.linesCombined': {
+    description:
+      'One reported action: deck lines identical to an earlier line of their section (same card, printing, labels and tags) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the comma-joined card names (never translated).',
+  },
+  'cli.cleanup.linesNotCombined': {
+    description:
+      "A per-deck notice: identical deck lines were left apart because the deck's custom-art sidecar could not be read, so cleanup could not tell whether their art differs. {reason} is the sidecar problem, a full sentence.",
+  },
   'cli.cleanup.categoriesPruned': {
     description:
       'One reported action: category assignments were dropped because the list no longer holds a card of that name. {count} is how many, {names} the comma-joined card names (never translated).',

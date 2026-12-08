@@ -304,7 +304,7 @@ The site badges a card's own token: in the list view `no-proxy` shows as **Not a
 
 `set-card --label` is also how you **repair** a line whose token the parser refuses. It replaces the token outright, so it is the one edit the refusal does not block. Every other edit to that line refuses rather than drop the token silently, including a [`remove-card`](/commands/remove-card/) that would decrement the line's quantity.
 
-Labels are part of a deck line's **identity** for merging. Copies added by [`add-card`](/commands/add-card/), the editors, or [`ritual move`](/commands/move/) join an existing line only when its effective labels match theirs. A proxy never merges into the line holding the real copies, and a real card never inherits `[proxy]` from a line it lands beside.
+Labels are part of a deck line's **identity** for merging. Copies added by [`add-card`](/commands/add-card/), the editors, or [`ritual move`](/commands/move/) join an existing line only when its effective labels match theirs. A proxy never merges into the line holding the real copies, and a real card never inherits `[proxy]` from a line it lands beside. [`cleanup`](/commands/cleanup/) combines two existing lines by the same rule.
 
 ### Proxies carry no price
 
@@ -472,7 +472,8 @@ Beside each list, Ritual keeps `<name>.md.sha256`: a hash of the list file as Ri
 - flat-list quantities expanded to one line per copy;
 - `&N` on every line;
 - a card spelled with a repeated face (`Steam Vents // Steam Vents`, Scryfall's name for a reversible printing) renamed to the card's own name, with its category assignments moved along;
+- identical deck lines (same card, printing, labels and tags in one section) combined into the first, which keeps its `&N`;
 - each file renamed after its title;
 - stale names pruned from the list's `.categories.json`, which is re-serialized canonically.
 
-`--dry-run` previews all of it without writing. `cleanup` never touches a `.changes.md`. It is idempotent: a second run writes nothing.
+`--dry-run` previews all of it without writing. `cleanup` writes to a `.changes.md` only to record combined deck lines, and only in a file Ritual wrote last: a hand-edited file's combine is left for [`detect-changes`](/commands/detect-changes/) to record. It is idempotent: a second run writes nothing.

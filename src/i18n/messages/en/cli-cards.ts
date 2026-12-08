@@ -621,6 +621,12 @@ export const cliCardsMessages = {
     one: 'folded {count} repeated-face card name onto the card it prints: {names}',
     other: 'folded {count} repeated-face card names onto the cards they print: {names}',
   },
+  'cli.cleanup.linesCombined': {
+    $plural: 'count',
+    one: 'combined {count} identical deck line into the line above it: {names}',
+    other: 'combined {count} identical deck lines into the lines above them: {names}',
+  },
+  'cli.cleanup.linesNotCombined': 'identical deck lines not combined: {reason}',
   'cli.cleanup.categoriesPruned': {
     $plural: 'count',
     one: 'pruned {count} category assignment for a card no longer in the list: {names}',

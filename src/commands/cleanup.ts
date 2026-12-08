@@ -2,7 +2,13 @@ import { Command, Option } from 'commander'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getBaseDir } from '../config/base-dir'
-import { isRitualClean, sameFileContent, writeListFile } from '../changes/content-hash'
+import {
+  computeHash,
+  isRitualClean,
+  sameFileContent,
+  saveHash,
+  writeListFile,
+} from '../changes/content-hash'
 import { listSlug, titleNamesFile, titleSlug } from '../list/list-file-name'
 import { listLocations, type ListLocation } from '../list/resolve-list'
 import type { ListType } from '../list/list-type'
@@ -43,6 +49,16 @@ import {
   pruneCardCategories,
 } from '../list/card-categories-sidecar'
 import type { ChangeEvent } from '../changes/change-event'
+import { appendChangelog } from '../changes/changelog-writer'
+import {
+  combineIdenticalDeckLines,
+  deckCombineEvents,
+  deckCombineRenumbers,
+  type DeckLineCombine,
+} from '../changes/deck-combine'
+import { assignMissingDeckCardIds } from '../card/card-id'
+import { loadCardArt, type CardArtParseResult } from '../list/card-art'
+import { reconcileListRefs } from '../list/list-refs'
 import { foldRepeatedFaceNames } from '../scryfall/card-utils'
 import { loadDefaultCategories } from '../config/ritual-config'
 import { listCardNameSet } from '../list/card-names'
@@ -66,6 +82,7 @@ import { compareData } from '../i18n/collate'
 import {
   errorMessage,
   errorParam,
+  nestSync,
   renderSyncMessage,
   syncList,
   syncMessage,
@@ -95,11 +112,14 @@ import { COMMAND, FLAG, commandLine } from '../util/cli-tokens'
  * 4. every card line spelled with a repeated face (`Steam Vents // Steam Vents`,
  *    Scryfall's name for a reversible printing) is renamed to the card's folded
  *    name, the one the card cache files that printing under — and its category
- *    assignments move with it.
+ *    assignments move with it;
+ * 5. identical deck lines (one `add` would have merged) are combined into the
+ *    first, their custom art and cover following (`combineIdenticalDeckLines`).
  *
- * Cleanup never touches a `.changes.md` changelog — a cleaned-up file has the
- * same cards it had before, and a rename carries the sidecar along unchanged —
- * and never stamps a `.sha256` sidecar that did not already match the file (see
+ * Cleanup writes a `.changes.md` entry only for combined lines, and only in a
+ * file Ritual last wrote (see `writeCombinedDeck`); otherwise a cleaned-up file
+ * has the same cards it had before, and a rename carries the changelog along
+ * unchanged. It never stamps a `.sha256` sidecar that did not already match the file (see
  * `cleanupList`).
  */
 
@@ -187,6 +207,13 @@ export type CleanupResult = {
    */
   cardNamesFolded?: string[]
   /**
+   * Deck lines that were (or would be) folded into an earlier identical line of
+   * their section: same card, printing, labels and tags. Absent when none were,
+   * and when the rewrite is blocked or declined — lines only combine in a
+   * rewrite that happens.
+   */
+  linesCombined?: CleanupLineCombine[]
+  /**
    * Card names whose category assignments were dropped, because the list no
    * longer holds a line of that name. Absent when nothing was pruned.
    */
@@ -202,6 +229,18 @@ export type CleanupResult = {
    * renders them in its language; `--output json` carries them as they are.
    */
   warnings: SyncMessage[]
+}
+
+/** One deck line {@link CleanupResult.linesCombined} folded into another. */
+export type CleanupLineCombine = {
+  cardName: string
+  section: string
+  /** The `&N` of the line that stayed. */
+  survivorId: number
+  /** The `&N` of the line folded into it, now released. */
+  foldedId: number
+  /** How many copies moved onto the survivor. */
+  quantity: number
 }
 
 /** True when the result carries something worth reporting. */
@@ -243,6 +282,22 @@ type ListDocument = {
   missingFormat?: boolean
   /** The distinct card names `canonical` folds (see {@link CleanupResult.cardNamesFolded}). */
   foldedNames: string[]
+  /**
+   * The deck lines `canonical` combines, with the deck's title for the
+   * changelog. Absent for flat lists and for a deck `canonical` does not rewrite.
+   */
+  combined?: DeckCombineRecord
+}
+
+/** A deck's combined lines, with the title its changelog entry goes under. */
+type DeckCombineRecord = { listName: string; combines: DeckLineCombine[] }
+
+/** What {@link writeCombinedDeck} writes and records. */
+type CombinedDeckWrite = {
+  canonical: string
+  combined: DeckCombineRecord
+  /** Whether Ritual last wrote the file, which decides whether the combine is logged. */
+  wasRitualClean: boolean
 }
 
 /** A parsed card line, reduced to the one field the name fold rewrites. */
@@ -280,6 +335,8 @@ type ParsedDeckDocument = {
   parseWarnings: SyncMessage[]
   advisories: SyncMessage[]
   foldedNames: string[]
+  /** The deck's custom art, or the reason it could not be read. */
+  art: CardArtParseResult
 }
 
 async function readDeckDocument(location: ListLocation): Promise<ParsedDeckDocument> {
@@ -296,7 +353,16 @@ async function readDeckDocument(location: ListLocation): Promise<ParsedDeckDocum
   // parsed front matter object is shared between byte-identical files.
   const frontMatter = { ...(await parseDeckFrontMatter(location.filePath)) }
   const foldedNames = foldCardLineNames(deck.sections.flatMap((section) => section.cards))
-  return { original, deck, frontMatter, parseWarnings: warnings, advisories, foldedNames }
+  const art = await loadCardArt(location.filePath)
+  return {
+    original,
+    deck,
+    frontMatter,
+    parseWarnings: warnings,
+    advisories,
+    foldedNames,
+    art,
+  }
 }
 
 /**
@@ -337,13 +403,40 @@ async function resolveDeckDocument(
       }
     }
   }
+  // Identical lines combine only when the art is known: two lines with
+  // different art must stay apart, and an unreadable sidecar cannot say.
+  const advisories = [...parsed.advisories]
+  let written = deck
+  let combines: DeckLineCombine[] = []
+  // Ids first, exactly as the serializer would assign them: a combine is
+  // recorded under both lines' `&N`.
+  // The CLI's id backfill has already stamped every line on disk, so this
+  // assigns nothing there. Only a library caller skipping the backfill (or a
+  // dry run) gets fresh ids here, and a repeated `&N` exists only in a
+  // hand-edited file, whose combine is never logged (see `writeCombinedDeck`).
+  const ided = assignMissingDeckCardIds(deck)
+  const listLabels = frontMatter.labels
+  if (parsed.art.ok) {
+    const combined = combineIdenticalDeckLines(ided, { listLabels, art: parsed.art.art })
+    written = combined.deck
+    combines = combined.combines
+  } else if (
+    // Said only when it is the reason: a rewrite the parse blocks combines nothing anyway.
+    warnings.length === 0 &&
+    combineIdenticalDeckLines(ided, { listLabels, art: undefined }).combines.length > 0
+  ) {
+    advisories.push(
+      syncMessage('cli.cleanup.linesNotCombined', { reason: nestSync(parsed.art.message) }),
+    )
+  }
   return {
     original,
-    canonical: serializeDeckToMarkdown(deck, frontMatter),
+    canonical: serializeDeckToMarkdown(written, frontMatter),
     parseWarnings: warnings,
-    advisories: parsed.advisories,
+    advisories,
     formatSet,
     foldedNames: parsed.foldedNames,
+    ...(combines.length > 0 ? { combined: { listName: deck.name, combines } } : {}),
   }
 }
 
@@ -542,6 +635,15 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
   } else {
     result.rewritten = !sameFileContent(document.canonical, document.original)
     if (document.foldedNames.length > 0) result.cardNamesFolded = document.foldedNames
+    if (document.combined !== undefined) {
+      result.linesCombined = document.combined.combines.map((combine) => ({
+        cardName: combine.folded.name,
+        section: combine.section,
+        survivorId: combine.survivorId,
+        foldedId: combine.foldedId,
+        quantity: combine.folded.quantity,
+      }))
+    }
   }
 
   // The categories sidecar's preview. Computed above the dry-run return —
@@ -644,7 +746,15 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
     // skip it and drop the edits' changelog entries — cleanup canonicalizes
     // formatting, it does not get to declare someone else's edits recorded.
     const wasRitualClean = await isRitualClean(location.filePath, document.original)
-    await writeListFile(location.filePath, document.canonical, wasRitualClean)
+    if (document.combined === undefined) {
+      await writeListFile(location.filePath, document.canonical, wasRitualClean)
+    } else {
+      await writeCombinedDeck(result, location.filePath, {
+        canonical: document.canonical,
+        combined: document.combined,
+        wasRitualClean,
+      })
+    }
   }
 
   // The categories write, in place: a rename below carries the sidecar along.
@@ -669,6 +779,41 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
   // only when it matches — the same rename `ritual rename` makes.
   if (intent !== undefined) await attemptRename(result, location, intent, renameOptions)
   return { result, location, intent, renameOptions }
+}
+
+/**
+ * Write a rewrite that combined deck lines, and record the combine: its
+ * changelog events, and the custom art and cover filed under a folded line's
+ * `&N`, which move to the survivor.
+ *
+ * The events are logged only for a file Ritual last wrote. A file holding an
+ * unrecorded hand edit keeps its stale `.sha256`, so `detect-changes` records
+ * the whole difference — the combine included — and logging it here too would
+ * record it twice. For the same reason the hash is refreshed only once the
+ * events are in: should the append fail, the file is left unstamped and
+ * `detect-changes` records the combine instead. A failure is this file's
+ * warning, never a throw that ends the pass.
+ */
+async function writeCombinedDeck(
+  result: CleanupResult,
+  filePath: string,
+  write: CombinedDeckWrite,
+): Promise<void> {
+  const { canonical, combined, wasRitualClean } = write
+  await writeListFile(filePath, canonical, false)
+  try {
+    if (wasRitualClean) {
+      await appendChangelog(filePath, combined.listName, deckCombineEvents(combined.combines))
+      await saveHash(filePath, computeHash(canonical))
+    }
+    const refs = await reconcileListRefs(filePath, {
+      renumbered: deckCombineRenumbers(combined.combines),
+    })
+    if (!refs.art.ok) result.warnings.push(refs.art.message)
+    if (!refs.image.ok) result.warnings.push(refs.image.message)
+  } catch (error) {
+    result.warnings.push(errorMessage(error))
+  }
 }
 
 /** Run cleanup across every deck, collection, and wanted list. */
@@ -853,6 +998,14 @@ function describeActions(result: CleanupResult, dryRun: boolean, skipFormats: bo
       t('cli.cleanup.cardNamesFolded', {
         count: result.cardNamesFolded.length,
         names: result.cardNamesFolded.join(', '),
+      }),
+    )
+  }
+  if (result.linesCombined !== undefined) {
+    actions.push(
+      t('cli.cleanup.linesCombined', {
+        count: result.linesCombined.length,
+        names: [...new Set(result.linesCombined.map((line) => line.cardName))].join(', '),
       }),
     )
   }

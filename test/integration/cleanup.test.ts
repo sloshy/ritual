@@ -16,6 +16,8 @@ import { CASE_INSENSITIVE_FS } from '../helpers/fs-case'
 import { fileExistsExactly } from '../../src/util/fs'
 import { pseudoString } from '../helpers/sync-text'
 import { readCategoriesSidecar, writeCategoriesSidecar } from '../helpers/card-categories'
+import { artSidecarPath, loadCardArt, serializeCardArtSidecar } from '../../src/list/card-art'
+import { parseChangelog } from '../../src/changes/changelog-parser'
 import {
   bindWorkspace,
   snapshotTree,
@@ -119,6 +121,151 @@ describe('cleanup (Integration)', () => {
       'Dropped empty section: Maybeboard',
     )
     expect(await fs.readFile(filePath, 'utf-8')).not.toContain('Maybeboard')
+  })
+
+  describe('identical deck lines', () => {
+    const LTC = { set: 'ltc', collectorNumber: '284', finish: 'foil' as const }
+    const ART = { url: 'https://example.com/sol-ring.png' }
+
+    /** A deck holding Sol Ring twice in Main (the second with a note and art). */
+    async function writeDoubledDeck(stamped: boolean): Promise<string> {
+      const filePath = await writeDeckFile(dir(), 'Burn', {
+        frontMatter: { format: 'commander' },
+        cards: [
+          { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
+          { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
+          { quantity: 2, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 3 },
+        ],
+      })
+      if (stamped) await writeFileWithHash(filePath, await fs.readFile(filePath, 'utf-8'))
+      await fs.writeFile(artSidecarPath(filePath), serializeCardArtSidecar(new Map([[3, ART]])))
+      return filePath
+    }
+
+    async function loggedEvents(filePath: string): Promise<[string, number | undefined][]> {
+      const changelog = Bun.file(filePath.replace(/\.md$/, '.changes.md'))
+      if (!(await changelog.exists())) return []
+      return parseChangelog(await changelog.text()).pages.flatMap((page) =>
+        page.changes.map((c): [string, number | undefined] => [
+          c.action,
+          'cardId' in c ? c.cardId : undefined,
+        ]),
+      )
+    }
+
+    test('combines them into the first, logging the events and moving note and art', async () => {
+      const filePath = await writeDoubledDeck(true)
+
+      const result = resultFor(await cleanupAllLists(), 'Burn.md')
+
+      expect(result.linesCombined).toEqual([
+        { cardName: 'Sol Ring', section: 'Main', survivorId: 1, foldedId: 3, quantity: 2 },
+      ])
+      expect(await fs.readFile(filePath, 'utf-8')).toContain(
+        '## Main\n- 3 Sol Ring (LTC:284) [foil] {signed} &1\n- 1 Lightning Bolt &2\n',
+      )
+      expect(await loggedEvents(filePath)).toEqual([
+        ['remove', 3],
+        ['remove', 3],
+        ['add', 1],
+        ['add', 1],
+        ['set-note', 1],
+      ])
+      const art = await loadCardArt(filePath)
+      expect(art.ok && [...art.art]).toEqual([[1, ART]])
+      // Logged here, so the refreshed hash keeps detect-changes from logging it again.
+      const content = await fs.readFile(filePath, 'utf-8')
+      expect(await Bun.file(hashPath(filePath)).text()).toBe(computeHash(content) + '\n')
+    })
+
+    test('a hand-edited deck is combined but leaves the logging to detect-changes', async () => {
+      const filePath = await writeDoubledDeck(false)
+
+      const result = resultFor(await cleanupAllLists(), 'Burn.md')
+
+      expect(result.linesCombined).toHaveLength(1)
+      expect(await fs.readFile(filePath, 'utf-8')).toContain(
+        '- 3 Sol Ring (LTC:284) [foil] {signed} &1',
+      )
+      expect(await loggedEvents(filePath)).toEqual([])
+      // No hash either, so detect-changes still sees, and records, the combine.
+      expect(await Bun.file(hashPath(filePath)).exists()).toBeFalse()
+      const art = await loadCardArt(filePath)
+      expect(art.ok && [...art.art]).toEqual([[1, ART]])
+    })
+
+    test("hand-written lines without ids, compared against the deck's default labels", async () => {
+      const filePath = path.join(dir(), 'decks', 'Burn.md')
+      await fs.writeFile(
+        filePath,
+        '---\nformat: commander\nlabels: [proxy]\n---\n\n# Burn\n\n## Main\n' +
+          '- 1 Sol Ring (LTC:284) [foil] [proxy]\n- 1 Sol Ring (LTC:284) [foil]\n',
+      )
+
+      const result = resultFor(await cleanupAllLists(), 'Burn.md')
+
+      expect(result.linesCombined).toEqual([
+        { cardName: 'Sol Ring', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 },
+      ])
+      const content = await fs.readFile(filePath, 'utf-8')
+      expect(content).toContain('## Main\n- 2 Sol Ring (LTC:284) [foil]')
+      expect(content).not.toContain('&2')
+    })
+
+    test('the CLI reports each combine, as a line and in --output json', async () => {
+      await writeDoubledDeck(true)
+
+      const text = await runCli(['cleanup', '--dry-run'], dir())
+      expect(text.stdout).toContain(
+        'combined 1 identical deck line into the line above it: Sol Ring',
+      )
+
+      const json = await runCli(['cleanup', '--dry-run', '--output', 'json'], dir())
+      const report = JSON.parse(json.stdout) as { files: CleanupResult[] }
+      expect(report.files[0]!.linesCombined).toEqual([
+        { cardName: 'Sol Ring', section: 'Main', survivorId: 1, foldedId: 3, quantity: 2 },
+      ])
+    })
+
+    test('a cover filed under the folded line follows it, and a second run is clean', async () => {
+      const filePath = await writeDeckFile(dir(), 'Burn', {
+        frontMatter: { format: 'commander', image: { card: 3 } },
+        cards: [
+          { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
+          { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 3 },
+        ],
+      })
+
+      await cleanupAllLists()
+
+      expect((await parseDeckFrontMatter(filePath)).image).toEqual({ card: 1 })
+      expect(resultFor(await cleanupAllLists({ dryRun: true }), 'Burn.md').rewritten).toBeFalse()
+    })
+
+    test('--dry-run reports the combine and writes nothing', async () => {
+      const filePath = await writeDoubledDeck(true)
+      const before = await snapshotTree(dir())
+
+      const result = resultFor(await cleanupAllLists({ dryRun: true }), 'Burn.md')
+
+      expect(result.linesCombined).toHaveLength(1)
+      expect(await snapshotTree(dir())).toEqual(before)
+      expect(await loggedEvents(filePath)).toEqual([])
+    })
+
+    test('an unreadable art sidecar leaves the lines apart and says why', async () => {
+      const filePath = await writeDoubledDeck(true)
+      await fs.writeFile(artSidecarPath(filePath), '{ not json')
+
+      const result = resultFor(await cleanupAllLists(), 'Burn.md')
+
+      expect(result.linesCombined).toBeUndefined()
+      expect(result.warnings.map((warning) => warning.messageKey)).toContain(
+        'cli.cleanup.linesNotCombined',
+      )
+      expect(result.rewritten).toBeFalse()
+      expect(await fs.readFile(artSidecarPath(filePath), 'utf-8')).toBe('{ not json')
+    })
   })
 
   test('renames a deck file to its `# Title` H1, moving sidecars', async () => {

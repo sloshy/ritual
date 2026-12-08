@@ -28,6 +28,7 @@ import { droppedMoveNote, type DeckLandingOptions } from '../../changes/deck-cha
 import { t } from '../../i18n/t'
 import {
   getDeckFormatLabel,
+  normalizeBoard,
   resolveDeckFormat,
   sectionDisplayName,
   type DeckFormatKey,
@@ -55,7 +56,6 @@ import type {
   SessionAddItem,
   SessionChangeEditAction,
 } from './strategy'
-import { normalizeBoard } from '../../deck-sync/diff'
 import { assignMissingDeckCardIds, collectDeckCardIds } from '../../card/card-id'
 import type { CardArtRef } from '../../list/card-art'
 import {

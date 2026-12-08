@@ -26,13 +26,13 @@ import type {
 import {
   appliedPrinting,
   diffPhases,
-  normalizeBoard,
   type BoardMove,
   type CardSummary,
   type DeckDiff,
   type PrintingUpdate,
   type QuantityChange,
 } from './diff'
+import { normalizeBoard } from '../list/deck-format'
 import { distributeQuantity, holdingsAt, samePrintingRef, type DeckPrintingRef } from './reconcile'
 import { printingSuffix } from '../card/card-line'
 import { hasSpecificPrinting } from '../card/card-printing'

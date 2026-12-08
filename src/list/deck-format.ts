@@ -435,6 +435,18 @@ export function isExtraSection(name: string): boolean {
 }
 
 /**
+ * Normalize a deck section header to its canonical board, by the section
+ * classifiers above, so every surface agrees on which board a section is. Extra sections (maybeboard, tokens) fold into `Maybeboard`; anything
+ * unrecognized is treated as the main board.
+ */
+export function normalizeBoard(sectionName: string): Board {
+  if (isCommanderSection(sectionName)) return 'Commander'
+  if (isSideboardSection(sectionName)) return 'Sideboard'
+  if (isExtraSection(sectionName)) return 'Maybeboard'
+  return 'Main'
+}
+
+/**
  * True for a section a whole-file rewrite drops instead of writing as a bare
  * `## Header`: an extras section (maybeboard, tokens) with no cards left in it.
  *

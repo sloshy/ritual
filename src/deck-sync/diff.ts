@@ -14,10 +14,9 @@ import { BOARDS, type Board, type DeckData, type DeckSection } from '../list/dec
 import type { Card } from '../card/card'
 import { findDeckMergeLine, type DeckLandingOptions } from '../changes/deck-changes'
 import {
-  isCommanderSection,
   isMainBoardSection,
   isSideboardSection,
-  isExtraSection,
+  normalizeBoard,
   resolveDeckFormat,
   type DeckFormatKey,
 } from '../list/deck-format'
@@ -153,19 +152,6 @@ export type DiffOptions = {
    * disagree are reported in {@link DeckDiff.unaligned} rather than changed.
    */
   withPrintings?: boolean
-}
-
-/**
- * Normalize a deck section header to its canonical board, reusing the section
- * classifiers in `deck-format.ts` so this stays consistent with the rest of the
- * codebase. Extra sections (maybeboard, tokens) fold into `Maybeboard`; anything
- * unrecognized is treated as the main board.
- */
-export function normalizeBoard(sectionName: string): Board {
-  if (isCommanderSection(sectionName)) return 'Commander'
-  if (isSideboardSection(sectionName)) return 'Sideboard'
-  if (isExtraSection(sectionName)) return 'Maybeboard'
-  return 'Main'
 }
 
 /** Map key for a card in a board. */

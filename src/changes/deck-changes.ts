@@ -89,7 +89,7 @@ type CommanderTarget = { cardId?: number; name: string }
  * holding the real card, which would otherwise either lose its label or hand it
  * to copies that are not proxies.
  */
-function mergesOntoCard(
+export function mergesOntoCard(
   card: Card,
   cardName: string,
   copy: DeckAdd,

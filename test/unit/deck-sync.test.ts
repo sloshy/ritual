@@ -6,13 +6,13 @@ import {
   buildCardIdResolver,
   applyDownloadDiff,
   filterDeckDiff,
-  normalizeBoard,
   syncDeckFormat,
   type DeckDiff,
   type CardIdResolver,
   type CardSummary,
   type QuantityChange,
 } from '../../src/deck-sync/diff'
+import { normalizeBoard } from '../../src/list/deck-format'
 import { assignMissingDeckCardIds } from '../../src/card/card-id'
 import { serializeDeckToMarkdown } from '../../src/list/deck-file'
 import type { AddChange, RemoveChange } from '../../src/changes/change-event'

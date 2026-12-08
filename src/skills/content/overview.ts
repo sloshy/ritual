@@ -165,7 +165,11 @@ another list already goes by, or two lists sharing a title, is reported (\`renam
 \`--check\` and a real run (exit 1), as does a title no file can be named after. \`ritual doctor\` warns about all of these. Cleanup also renames
 card lines spelled with a repeated face (\`Steam Vents // Steam Vents\`, Scryfall's name for a
 reversible printing, which the card cache files under \`Steam Vents\`) to the card's own name,
-moving their category assignments along.
+moving their category assignments along, and combines identical deck lines (same card, printing,
+labels and tags in one section) into the first, which keeps its \`&N\` and takes over a note or
+custom art only the later line had; lines whose notes or art differ stay apart. Each combine is
+listed in \`linesCombined\` and logged to \`.changes.md\` (left to \`detect-changes\` for a
+hand-edited file).
 
 ## File format
 
@@ -465,7 +469,7 @@ The three modes fail differently, on purpose:
 \`&N\` IDs and \`.changes.md\` changelog stay correct. Reading files directly for
 inspection is fine. To normalize a whole workspace, meaning canonical formatting (bullets,
 token order, expanded flat-list quantities, repeated-face card names like \`Steam Vents // Steam Vents\` folded onto the card with
-their categories following), file names that match list names, and a \`format:\` on every deck, run
+their categories following, identical deck lines combined), file names that match list names, and a \`format:\` on every deck, run
 \`ritual cleanup\`
 (\`-n\`/\`--dry-run\` to preview; \`--check\` to also exit 1 when any file would
 change, for hooks and CI; \`--skip-formats\` to never prompt for deck formats,
