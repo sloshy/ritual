@@ -127,12 +127,12 @@ describe('cleanup (Integration)', () => {
     const LTC = { set: 'ltc', collectorNumber: '284', finish: 'foil' as const }
     const ART = { url: 'https://example.com/sol-ring.png' }
 
-    /** A deck holding Sol Ring twice in Main, both with the same art (the second with a note). */
+    /** A deck holding Sol Ring twice in Main, both with the same note and art. */
     async function writeDoubledDeck(stamped: boolean): Promise<string> {
       const filePath = await writeDeckFile(dir(), 'Burn', {
         frontMatter: { format: 'commander' },
         cards: [
-          { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
+          { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 1 },
           { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
           { quantity: 2, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 3 },
         ],
@@ -161,7 +161,7 @@ describe('cleanup (Integration)', () => {
       )
     }
 
-    test('combines them into the first, logging the events, moving the note, retiring the art', async () => {
+    test('combines them into the first, logging the events and retiring the folded art', async () => {
       const filePath = await writeDoubledDeck(true)
 
       const result = resultFor(await cleanupAllLists(), 'Burn.md')
@@ -177,7 +177,6 @@ describe('cleanup (Integration)', () => {
         ['remove', 3],
         ['add', 1],
         ['add', 1],
-        ['set-note', 1],
       ])
       const art = await loadCardArt(filePath)
       expect(art.ok && [...art.art]).toEqual([[1, ART]])

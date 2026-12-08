@@ -166,8 +166,8 @@ another list already goes by, or two lists sharing a title, is reported (\`renam
 card lines spelled with a repeated face (\`Steam Vents // Steam Vents\`, Scryfall's name for a
 reversible printing, which the card cache files under \`Steam Vents\`) to the card's own name,
 moving their category assignments along, and combines identical deck lines (same card, printing,
-labels, tags and custom art, or no art on both, in one section) into the first, which keeps its
-\`&N\` and takes over a note only the later line had; lines whose notes differ stay apart. Each combine is
+labels, tags, note and custom art, a missing note or art matching only another missing one, in
+one section) into the first, which keeps its \`&N\`. Each combine is
 listed in \`linesCombined\` and logged to \`.changes.md\` (left to \`detect-changes\` for a
 hand-edited file).
 

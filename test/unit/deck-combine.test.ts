@@ -89,34 +89,28 @@ describe('combineIdenticalDeckLines', () => {
     expect(combine(deck).combines).toEqual([])
   })
 
-  test('a note only the later line carries moves to the survivor', () => {
+  test('only lines with the same note, or none on both, combine', () => {
     const input = deckOf([
       { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
+      // A note on one line and none on the other: different cards.
       { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 2 },
+      { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 3 },
+      { quantity: 1, name: 'Sol Ring', ...LTC, note: 'altered', cardId: 4 },
+      { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 5 },
     ])
-    const moved = combine(input)
-    expect(moved.deck.sections[0]!.cards).toMatchObject([
-      { cardId: 1, quantity: 2, note: 'signed' },
-    ])
-    expect(moved.combines[0]!.movedNote).toBe('signed')
-    expect(input.sections[0]!.cards[0]!.note).toBeUndefined()
-  })
-
-  test('lines whose notes differ stay apart', () => {
-    const kept = combine(
-      deckOf([
-        { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 1 },
-        { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 2 },
-        { quantity: 1, name: 'Sol Ring', ...LTC, note: 'altered', cardId: 3 },
-      ]),
-    )
-    expect(shape(kept.deck)).toEqual([
+    const { deck: combined, combines } = combine(input)
+    expect(shape(combined)).toEqual([
       [
         [1, 2],
-        [3, 1],
+        [2, 2],
+        [4, 1],
       ],
     ])
-    expect(kept.combines[0]!.movedNote).toBeUndefined()
+    expect(combined.sections[0]!.cards.map((c) => c.note)).toEqual([undefined, 'signed', 'altered'])
+    expect(combines.map((c) => [c.foldedId, c.survivorId])).toEqual([
+      [3, 2],
+      [5, 1],
+    ])
   })
 
   test('only lines with the same art, or none on both, combine', () => {
@@ -178,7 +172,7 @@ describe('deckCombineEvents', () => {
       [{ quantity: 1, name: 'Lightning Bolt', cardId: 5 }],
       [
         { quantity: 1, name: 'Sol Ring', ...LTC, tags: ['ramp'], cardId: 1 },
-        { quantity: 2, name: 'Sol Ring', ...LTC, tags: ['ramp'], note: 'signed', cardId: 2 },
+        { quantity: 2, name: 'Sol Ring', ...LTC, tags: ['ramp'], cardId: 2 },
       ],
     )
     const { deck: combined, combines } = combine(deck)
@@ -188,7 +182,6 @@ describe('deckCombineEvents', () => {
       ['remove', 2],
       ['add', 1],
       ['add', 1],
-      ['set-note', 1],
     ])
     expect(events[2]).toMatchObject({ board: 'Sideboard', section: 'Sideboard', tags: ['ramp'] })
 

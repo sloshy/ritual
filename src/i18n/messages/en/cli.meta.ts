@@ -555,7 +555,7 @@ export const cliMeta = {
   },
   'cli.session.linesCombined': {
     description:
-      'Notice during a deck save in the interactive editor: lines identical to an earlier line of their section (same card, printing, labels, tags and custom art) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the card names joined as a list (never translated).',
+      'Notice during a deck save in the interactive editor: lines identical to an earlier line of their section (same card, printing, labels, tags, note and custom art) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the card names joined as a list (never translated).',
   },
   'cli.session.linesNotCombined': {
     description:

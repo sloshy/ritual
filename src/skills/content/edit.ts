@@ -445,10 +445,11 @@ autocompletes over every in-scope list's entries at once (each labelled with its
 cards can be edited or removed across lists without switching. Save writes each list to its
 own file and changelog; there is no "save current list" item in these modes.
 
-A deck save combines identical lines (same card, printing, labels, tags and custom art, or
-no art on both, in one section, e.g. left side by side by a printing change or an undone
-removal) into the first, which keeps its \`&N\` and takes over a note only the later line
-had; lines whose notes differ stay apart, as do a line with art and one without. The combine is logged to the changelog, as \`cleanup\` does.
+A deck save combines identical lines (same card, printing, labels, tags, note and custom art,
+a missing note or art matching only another missing one, in one section, e.g. left side by
+side by a printing change or an undone removal) into the first, which keeps its \`&N\`. A line
+with a note or art and one without hold different cards and stay apart. The combine is logged
+to the changelog, as \`cleanup\` does.
 
 Creating a list (from the selection menu or from All Lists mode) only creates it **in
 memory**: the file appears when you save the editor, and never if you exit without
