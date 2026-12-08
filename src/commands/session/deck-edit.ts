@@ -30,6 +30,7 @@ import {
   noteArtLineRemoved,
   noteArtLineRestored,
   noteArtRepack,
+  pendingSessionArt,
   type SessionArtChanges,
 } from './art'
 import type { SessionCategoryChanges } from './categories'
@@ -46,6 +47,15 @@ import {
   createIdPool,
 } from '../../card/card-id'
 import { applyChangeToDeck, type DeckApplyOptions } from '../../changes/deck-changes'
+import {
+  combineIdenticalDeckLines,
+  deckCombineEvents,
+  deckCombineRenumbers,
+} from '../../changes/deck-combine'
+import { loadCardArt, reconcileCardArtMap } from '../../list/card-art'
+import { renderSyncMessage } from '../../sync/message'
+import { formatUnitList } from '../../i18n/format'
+import { currentLocale } from '../../i18n/runtime'
 import { findCardById, type DeckCardLocation } from '../../list/deck-io'
 import { discardDeckCopy, renderDeckCopyRecord, type DeckCopyRecord } from './deck-discard'
 import { promptMoveSection } from './deck-prompts'
@@ -750,6 +760,88 @@ export function performDeckLineRemoval(
     t('cli.deck.removedFromSection', {
       name: snapshot.name,
       section: sectionDisplayName(sectionName),
+    }),
+  )
+}
+
+/** A save's combine of the deck's identical lines, worked out before the write. */
+export type DeckSessionCombine = {
+  /** The deck with its identical lines combined: what the save writes. */
+  deck: DeckData
+  /** The session's changelog with the combine recorded in it. */
+  sessionChanges: ChangeEvent[]
+  /** Folded id → survivor id, re-filing the art and cover after the session's own art. */
+  renumbered: ReadonlyMap<number, number>
+  /** The folded lines' card names, for the save's notice. */
+  names: string[]
+}
+
+/**
+ * Work out how a save combines the deck's identical lines (same card, printing,
+ * labels and tags in one section) into the first, without changing the session:
+ * the save writes {@link DeckSessionCombine.deck} and adopts the plan only once
+ * the write went through ({@link adoptDeckSessionCombine}), so a failed save
+ * leaves the session exactly as it was, ready for a retry. `null` when nothing
+ * combines.
+ *
+ * Judged against the art the save is about to leave: the sidecar with the
+ * session's pending art applied. When the sidecar cannot be read, nothing
+ * combines (two lines whose art differs must stay apart, and it cannot say),
+ * and the save says so.
+ *
+ * A folded line the session created is recorded by pointing its own events at
+ * the survivor rather than by a remove/add pair: its add names an id the file
+ * never had, so replayed over the file it would already land on the survivor by
+ * the merge rule, and a remove of that id would then miss.
+ */
+export async function planDeckSessionCombine(
+  state: DeckSessionState,
+  sessionChanges: readonly ChangeEvent[],
+): Promise<DeckSessionCombine | null> {
+  const listLabels = state.listLabels()
+  const loaded = await loadCardArt(state.filePath)
+  if (!loaded.ok) {
+    const probe = combineIdenticalDeckLines(state.deck, { listLabels, art: undefined })
+    if (probe.combines.length > 0) {
+      console.warn(t('cli.session.linesNotCombined', { reason: renderSyncMessage(loaded.message) }))
+    }
+    return null
+  }
+  const art = reconcileCardArtMap(loaded.art, pendingSessionArt(state.art)).art
+  const { deck, combines } = combineIdenticalDeckLines(state.deck, { listLabels, art })
+  if (combines.length === 0) return null
+
+  const sessionLines = new Set(state.sessionLineIds)
+  const retargets = new Map<number, number>()
+  const recorded = combines.filter((combine) => {
+    if (!sessionLines.has(combine.foldedId)) return true
+    retargets.set(combine.foldedId, combine.survivorId)
+    return false
+  })
+  const retargeted = sessionChanges.map((change) => {
+    const target = 'cardId' in change ? retargets.get(change.cardId ?? -1) : undefined
+    return target === undefined ? change : { ...change, cardId: target }
+  })
+  return {
+    deck,
+    sessionChanges: [...retargeted, ...deckCombineEvents(recorded)],
+    renumbered: deckCombineRenumbers(combines),
+    names: [...new Set(combines.map((combine) => combine.folded.name))],
+  }
+}
+
+/** Adopt a combine the save has written: the session's deck and changelog follow the file. */
+export function adoptDeckSessionCombine(
+  state: DeckSessionState,
+  ctx: CardSessionContext,
+  plan: DeckSessionCombine,
+): void {
+  state.deck = plan.deck
+  ctx.sessionChanges = plan.sessionChanges
+  console.log(
+    t('cli.session.linesCombined', {
+      count: plan.renumbered.size,
+      names: formatUnitList(currentLocale(), plan.names),
     }),
   )
 }

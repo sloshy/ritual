@@ -142,7 +142,7 @@ export async function saveCardSession(
     throw new Error(t('cli.session.multiListSave'))
   }
   if (strategy.hasUnsavedChanges()) {
-    await strategy.persist()
+    await strategy.persist(ctx)
     console.log(t('cli.session.changesSaved'))
   }
   if (ctx.sessionChanges.length > 0) {

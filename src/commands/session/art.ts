@@ -30,14 +30,14 @@ export type CardArtEdit = { ref: CardArtRef | null }
  * them.
  *
  * There is deliberately no `renumbered` channel, unlike the admin save tail
- * (which derives one from its `SaveEffect`s). A session never renumbers an
+ * (which derives one from its `SaveEffect`s). Session edits never renumber an
  * existing line: ids come from a pool seeded at load (flat lists) or from the
  * ids the deck already carries, an arriving move is stripped of the source's id
  * before it is applied, and a discard's re-pack only touches ids the session
- * itself created. If a session ever gains a path that can renumber a
- * *pre-existing* line, this type needs a `renumbered` channel too and the
- * serializers' assignment reports have to be threaded through
- * {@link commitSessionArt}.
+ * itself created. The one exception is the deck save's combine of identical
+ * lines, which folds a line onto another's id at save time; its folded →
+ * survivor map is re-filed by the deck strategy's `persist` in a second
+ * reconcile, after {@link commitSessionArt}, so this type still carries none.
  */
 export type SessionArtChanges = {
   /** Ids whose line the session removed or moved out. */

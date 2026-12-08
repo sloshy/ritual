@@ -186,8 +186,12 @@ export type CardSessionStrategy = {
    * gathers every destination's and reports each distinct note once.
    */
   receiveMove: (change: MoveToChange, art?: CardArtRef) => DroppedNote | undefined
-  /** Write the in-memory list model to the list file. */
-  persist: () => Promise<void>
+  /**
+   * Write the in-memory list model to the list file. Changelog events the write
+   * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,
+   * which the caller appends after.
+   */
+  persist: (ctx: CardSessionContext) => Promise<void>
   /** Whether the in-memory model differs from what was last written to disk. */
   hasUnsavedChanges: () => boolean
   /** Reset session-scoped tracking (session adds, undo stacks) after a mid-session save. */

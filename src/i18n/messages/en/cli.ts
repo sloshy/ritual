@@ -156,6 +156,13 @@ export const cliMessages = {
   'cli.session.changelogSaved': 'Changelog saved.',
   'cli.session.artSidecarUnreadable':
     "⚠️  A list's custom art was left as it is — it could not be read: {reason}",
+  'cli.session.linesCombined': {
+    $plural: 'count',
+    one: 'Combined {count} identical line into the line above it: {names}',
+    other: 'Combined {count} identical lines into the lines above them: {names}',
+  },
+  'cli.session.linesNotCombined':
+    "⚠️  Identical lines were left apart — the list's custom art could not be read: {reason}",
   'cli.session.discardedAll': 'Discarded all unsaved changes.',
   'cli.session.exitingEditor': 'Exiting editor.',
   'cli.session.exitingManager': 'Exiting {manager}.',

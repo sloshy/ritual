@@ -589,7 +589,7 @@ describe('scoped session saving', () => {
         return true
       },
     })
-    await session.strategy.persist()
+    await session.strategy.persist(createCardSessionContext())
     expect(savedAll).toBe(1)
   })
 

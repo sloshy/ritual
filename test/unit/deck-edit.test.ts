@@ -17,6 +17,7 @@ import {
   renderDeckCardLine,
   undoDeckEdit,
   undoDeckEditAt,
+  planDeckSessionCombine,
   type DeckEditDeps,
   type DeckSessionState,
 } from '../../src/commands/session/deck-edit'
@@ -300,6 +301,57 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
 
     undoDeckEdit(state, ctx)
     expect(state.deck.sections[0]!.cards.find((c) => c.name === 'Sol Ring')!.cardId).toBe(4)
+  })
+})
+
+describe('planDeckSessionCombine (#61)', () => {
+  const C19: PrintingTuple = { set: 'c19', collectorNumber: '221' }
+  const onDisk = (): DeckData => deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }])
+
+  /** The session's changelog replayed over the file as it was: what a history rebuild sees. */
+  function replay(changes: readonly ChangeEvent[]): DeckData {
+    const replayed = stateOf(onDisk())
+    for (const change of changes) applyDeckChange(replayed, change)
+    return replayed.deck
+  }
+
+  test('a session line folded onto a line on disk moves its own events onto it', async () => {
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    // Added in another printing, then edited into the one already on disk.
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
+    printingEdit(state, ctx, 2, C19)
+
+    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+
+    expect(plan.deck.sections[0]!.cards).toMatchObject([{ cardId: 1, quantity: 2 }])
+    // No remove of an id the file never had: the session's events now name &1.
+    expect(plan.sessionChanges.map((c) => [c.action, 'cardId' in c ? c.cardId : null])).toEqual(
+      ctx.sessionChanges.map((c) => [c.action, 1]),
+    )
+    expect(replay(plan.sessionChanges)).toEqual(plan.deck)
+    expect(plan.renumbered).toEqual(new Map([[2, 1]]))
+    // Planning changes nothing: the session adopts the plan only after the write.
+    expect(state.deck.sections[0]!.cards).toHaveLength(2)
+  })
+
+  test('a line from disk folded onto another is recorded as a remove/add pair', async () => {
+    const state = stateOf(
+      deckOf([
+        { quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 },
+        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 2 },
+      ]),
+    )
+    const ctx = contextOf()
+    printingEdit(state, ctx, 2, C19)
+
+    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+
+    expect(plan.sessionChanges.map((c) => [c.action, 'cardId' in c ? c.cardId : null])).toEqual([
+      ['set-printing', 2],
+      ['remove', 2],
+      ['add', 1],
+    ])
   })
 })
 

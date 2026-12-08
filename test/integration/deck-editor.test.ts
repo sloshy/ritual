@@ -206,8 +206,9 @@ describe('deck session categories', () => {
     })
 
     prompts.inject(['categories', 'Ramp, Artifacts'])
-    await strategy.editEntry(createCardSessionContext(), 2)
-    await strategy.persist()
+    const ctx = createCardSessionContext()
+    await strategy.editEntry(ctx, 2)
+    await strategy.persist(ctx)
 
     const saved = await loadCardCategories(filePath)
     expect(saved.ok && categoriesOf(saved.categories)).toEqual({

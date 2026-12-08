@@ -36,6 +36,8 @@ import {
 import type { DeckFrontMatter } from '../../list/deck-file'
 import {
   applyDeckChange,
+  adoptDeckSessionCombine,
+  planDeckSessionCombine,
   discardDeckSessionAdd,
   discardDeckSessionChange,
   editDeckCard,
@@ -72,6 +74,7 @@ import {
   warnUnreconciledCategories,
 } from './categories'
 import { deckCardNameSet } from '../../list/card-names'
+import { reconcileListRefs } from '../../list/list-refs'
 import {
   createAddChange,
   createSetPrintingChange,
@@ -325,10 +328,20 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       if (landed !== undefined) noteArtArrival(state.art, landed, art)
       return dropped
     },
-    persist: async (): Promise<void> => {
-      await writeDeck(deckFile, state.deck, frontMatter)
+    persist: async (ctx: CardSessionContext): Promise<void> => {
+      // Planned before the write and adopted only after it, so a failed write
+      // leaves the session as it was.
+      const combine = await planDeckSessionCombine(state, ctx.sessionChanges)
+      await writeDeck(deckFile, combine?.deck ?? state.deck, frontMatter)
+      if (combine) adoptDeckSessionCombine(state, ctx, combine)
       state.dirty = false
       warnUnreconciledArt(await commitSessionArt(deckFile, state.art))
+      // After the session's own art, which is filed under the ids it staged it
+      // by: a folded line's art and cover then follow it onto its survivor.
+      if (combine) {
+        const { renumbered } = combine
+        warnUnreconciledArt((await reconcileListRefs(deckFile, { renumbered })).art)
+      }
       // Categories are keyed by card name, so the deck's own card names are the
       // surviving-name set: a name the session removed loses its entry here.
       warnUnreconciledCategories(

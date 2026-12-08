@@ -213,11 +213,13 @@ release changes a file format or a generated file, it ships the change as a
   `.logins/mcp-oauth.json` with the server stopped also forgets every registered client.
 - **A `--pending-opacity` theme variable** (Misc group in the theme editor, default `0.6`) sets
   how far content dims while it stays on screen and newer data for it loads.
-- `ritual cleanup` combines identical deck lines: two lines in one section with the same card,
-  printing, labels and tags become one, which keeps the first line's `&N`. A note or custom art
+- `ritual cleanup` and a deck save in `ritual edit` combine identical deck lines: two lines in
+  one section with the same card, printing, labels and tags become one, which keeps the first
+  line's `&N`. A note or custom art
   only the later line had moves with its copies; lines whose notes or art differ stay apart. The
-  run reports each combine (`linesCombined` in `--output json`) and logs it to `.changes.md`,
-  except in a hand-edited file, where `detect-changes` records it with the rest of the edit.
+  cleanup run reports each combine (`linesCombined` in `--output json`) and logs it to
+  `.changes.md`, except in a hand-edited file, where `detect-changes` records it with the rest
+  of the edit. An editor save logs it with the session's other changes.
 
 ### Changed
 

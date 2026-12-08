@@ -472,7 +472,7 @@ describe('session language edits', () => {
     expect(await readList(filePath)).not.toContain('[ja]')
     expect(delegates.hasUnsavedChanges()).toBe(true)
 
-    await delegates.persist()
+    await delegates.persist(ctx)
     expect(await readList(filePath)).toContain('- Sol Ring (C21:263) [ja] &1')
   })
 
@@ -481,7 +481,7 @@ describe('session language edits', () => {
     prompts.inject(['ja'])
     // Row 1 is the Mox Ruby add; row 0 is Sol Ring's and must be left alone.
     await delegates.editSessionChange(ctx, 1, 'language')
-    await delegates.persist()
+    await delegates.persist(ctx)
 
     const written = await readList(filePath)
     expect(written).toContain('- Mox Ruby (LEA:265) [ja] &2')
