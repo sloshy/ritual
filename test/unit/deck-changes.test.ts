@@ -901,6 +901,52 @@ describe('applyChangeToDeck — change-printing support', () => {
 })
 
 describe('applyChangeToDeck — additional action coverage', () => {
+  test('ownLine lands an id-carrying add on its own line, never merged onto an identical one', () => {
+    const deck: DeckData = {
+      name: 'Test Deck',
+      sections: [
+        { name: 'Main', cards: [{ quantity: 1, name: 'Sol Ring', set: 'c19', cardId: 1 }] },
+      ],
+    }
+    const add: ChangeInput = { action: 'add', cardName: 'Sol Ring', set: 'c19', cardId: 2 }
+    const ids = (d: DeckData): [number | undefined, number][] =>
+      d.sections[0]!.cards.map((c) => [c.cardId, c.quantity])
+
+    expect(ids(applyChangeToDeck(deck, add, { listLabels: undefined }))).toEqual([[1, 2]])
+    const restored = applyChangeToDeck(deck, add, { listLabels: undefined, ownLine: true })
+    expect(ids(restored)).toEqual([
+      [1, 1],
+      [2, 1],
+    ])
+    // The next copy finds the line it started by id.
+    expect(ids(applyChangeToDeck(restored, add, { listLabels: undefined, ownLine: true }))).toEqual(
+      [
+        [1, 1],
+        [2, 2],
+      ],
+    )
+    // An add carrying no id has no line of its own, so the merge rule applies.
+    const { cardId: _, ...noId } = add
+    expect(ids(applyChangeToDeck(deck, noId, { listLabels: undefined, ownLine: true }))).toEqual([
+      [1, 2],
+    ])
+  })
+
+  test('ownLine refuses an id another card holds, as a miss', () => {
+    const deck: DeckData = {
+      name: 'Test Deck',
+      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }] }],
+    }
+    const misses: MissReason[] = []
+    const result = applyChangeToDeck(
+      deck,
+      { action: 'add', cardName: 'Sol Ring', cardId: 1 },
+      { listLabels: undefined, ownLine: true, onMiss: (reason) => misses.push(reason) },
+    )
+    expect(result.sections[0]!.cards).toEqual(deck.sections[0]!.cards)
+    expect(misses).toEqual(['no-target'])
+  })
+
   test('set-commander moves the card into a new Commander section (created if absent)', () => {
     const deck = makeDeck()
     const result = applyChangeToDeck(

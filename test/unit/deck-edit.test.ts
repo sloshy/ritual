@@ -16,6 +16,7 @@ import {
   performDeckLineRemoval,
   renderDeckCardLine,
   undoDeckEdit,
+  undoDeckEditAt,
   type DeckEditDeps,
   type DeckSessionState,
 } from '../../src/commands/session/deck-edit'
@@ -28,6 +29,7 @@ import {
   consolidateSetPrinting,
   createAddChange,
   createSetPrintingChange,
+  type ChangeEvent,
   type PrintingTuple,
 } from '../../src/changes/change-event'
 import { createSessionArtChanges, pendingSessionArt } from '../../src/commands/session/art'
@@ -226,25 +228,58 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expectSessionIsReplay(() => deckOf([]), state, ctx)
   })
 
-  // A deck's restoring add merges onto an identical line when no line holds its
-  // id, so the id the undo meant to return under ends up held by nothing.
-  test('a restore that merges onto an identical line leaves no snapshot behind', () => {
-    const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
+  // #59: a restore lands under its own id as its own line, never merged onto an
+  // identical one, so the events, note and snapshot it brings back stay with it.
+  test('a removal undone after its id was reused restores its own line, not a merge', () => {
+    const state = stateOf(
+      deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, note: 'signed', cardId: 1 }]),
+    )
     const ctx = contextOf()
     printingEdit(state, ctx, 1, LTC)
     performDeckLineRemoval(state, ctx, 1)
     expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(1)
     undoDeckEdit(state, ctx)
-    expect(findCardById(state.deck, 1)!.card.quantity).toBe(2)
-    expect(findCardById(state.deck, 2)).toBeNull()
 
-    // The next new line takes &2, and is judged against its own printing.
-    expect(trackDeckAdd(state, ctx, 'Lightning Bolt', M10)).toBe(2)
+    expect(findCardById(state.deck, 1)!.card).toMatchObject({ quantity: 1, note: undefined })
+    expect(findCardById(state.deck, 2)!.card).toMatchObject({
+      quantity: 1,
+      note: 'signed',
+      set: 'ltc',
+    })
+    // The old id is another card's now, so its custom art stays dropped.
+    expect([...state.art.removed]).toEqual([1])
+    const printingEdits = (): ChangeEvent[] =>
+      ctx.sessionChanges.filter((c) => c.action === 'set-printing')
+    expect(printingEdits()).toMatchObject([{ cardName: 'Sol Ring', cardId: 2, ...LTC }])
+
+    // The restored line is still judged against its session-start printing
+    // (#47), under the id it came back to: editing back to it is no change.
     printingEdit(state, ctx, 2, C19)
-    const boltEdits = ctx.sessionChanges.filter(
-      (c) => c.action === 'set-printing' && c.cardName === 'Lightning Bolt',
+    expect(printingEdits()).toEqual([])
+  })
+
+  test('a removal undone onto a free id restores its own line, note and art', () => {
+    const state = stateOf(
+      deckOf([
+        { quantity: 1, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 1 },
+        { quantity: 1, name: 'Sol Ring', ...C19, cardId: 2 },
+      ]),
     )
-    expect(boltEdits).toMatchObject([{ cardId: 2, ...C19 }])
+    const ctx = contextOf()
+    performDeckLineRemoval(state, ctx, 1)
+    expect([...state.art.removed]).toEqual([1])
+    // The other line becomes identical to the one that left.
+    printingEdit(state, ctx, 2, LTC)
+    undoDeckEditAt(state, ctx, 0)
+
+    expect(findCardById(state.deck, 1)!.card).toMatchObject({
+      quantity: 1,
+      note: 'signed',
+      set: 'ltc',
+    })
+    expect(findCardById(state.deck, 2)!.card).toMatchObject({ quantity: 1, set: 'ltc' })
+    expect(findCardById(state.deck, 2)!.card.note).toBeUndefined()
+    expect([...state.art.removed]).toEqual([])
   })
 
   test('a removal undone under a fresh id skips ids a pending move reserves', () => {

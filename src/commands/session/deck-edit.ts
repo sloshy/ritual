@@ -45,7 +45,7 @@ import {
   collectDeckCardIds,
   createIdPool,
 } from '../../card/card-id'
-import { applyChangeToDeck } from '../../changes/deck-changes'
+import { applyChangeToDeck, type DeckApplyOptions } from '../../changes/deck-changes'
 import { normalizeBoard } from '../../deck-sync/diff'
 import { findCardById, type DeckCardLocation } from '../../list/deck-io'
 import { discardDeckCopy, renderDeckCopyRecord, type DeckCopyRecord } from './deck-discard'
@@ -166,7 +166,7 @@ export type DeckSessionState = {
 export function applyDeckChange(
   state: DeckSessionState,
   change: ChangeEvent,
-  options?: ApplyChangeOptions,
+  options?: ApplyChangeOptions & Pick<DeckApplyOptions, 'ownLine'>,
 ): void {
   // Always against the deck's live default: an `add` merges by effective labels
   // and a `move-to` lands against them, so applying with no default would merge
@@ -818,11 +818,12 @@ export function undoDeckEditAt(
   // An art or category edit's only effect is on a sidecar, so its undo is a re-stage.
   restoreUndoSidecars(model, undo)
 
+  // A restoring add lands on its own line, never merged onto an identical one,
+  // so the line returns under exactly `undo.cardId` (after any retarget above)
+  // and the events, note and art that name that id follow it.
   for (const change of undo.inverse) {
-    applyDeckChange(state, change)
+    applyDeckChange(state, change, { ownLine: true })
   }
-  // `undo.cardId` is the id the line returns under, after any retarget above.
-  // Settled only now: a restoring add can merge onto an identical line instead.
   noteOriginalReturned(model, undo, undo.cardId)
 
   swapUndoChangelog(ctx, undo)

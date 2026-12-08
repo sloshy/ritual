@@ -50,7 +50,21 @@ export type DeckLandingOptions = { listLabels: readonly CardLabel[] | undefined 
  * labels and a `move-to` lands against them, so a caller that forgot the
  * default must not compile.
  */
-export type DeckApplyOptions = ApplyChangeOptions & DeckLandingOptions
+export type DeckApplyOptions = ApplyChangeOptions &
+  DeckLandingOptions & {
+    /**
+     * Land an id-carrying copy only on the line holding its id, starting that
+     * line when none does, instead of merging it onto an identical line. An
+     * edit session's undo restores a removed or moved line this way, so the
+     * line comes back under the id its returned events, note and custom art
+     * name rather than folding onto another card's line. A line holding the id
+     * under another card's name is a miss (`no-target`), never a landing. Only
+     * the reducer's `add` / `move-to` landing reads it — not a pinning
+     * `move-to` (`replacesCardId`), and not the merge probes, which no caller
+     * pairs with it.
+     */
+    ownLine?: boolean
+  }
 
 /**
  * Where a merge search looks: every section, or — for a `move-to` or an `add`
@@ -226,14 +240,23 @@ export function applyChangeToDeck(
 
   // For adds, an existing entry is matched by cardId first, then by the
   // merge rule ({@link mergesOntoCard}) — name AND identical printing AND the
-  // same label override and tags.
+  // same label override and tags. Under `ownLine`, an id-carrying copy skips
+  // the merge rule and lands only on its own line.
+  const ownLineId = options.ownLine ? changeCardId : undefined
   const findCardForAdd = (add: DeckAdd, scope: DeckMergeScope): DeckLineAt | null =>
-    findLandingLine(sections, changeCardId, changeCardName, add, scope)
+    ownLineId !== undefined
+      ? findLineById(sections, ownLineId)
+      : findLandingLine(sections, changeCardId, changeCardName, add, scope)
 
   // Land one copy: onto the line it merges with in `scope` (that line keeps its
   // own note — one line, one note slot), else on a fresh line carrying `note`.
   const addCopy = (add: DeckAdd, note: string | undefined, scope: DeckMergeScope): DeckData => {
     const found = findCardForAdd(add, scope)
+    if (found && ownLineId !== undefined && found.card.name !== changeCardName) {
+      // The id is another card's: landing would hand this copy to it.
+      options.onMiss?.('no-target')
+      return { ...deck, sections }
+    }
     if (found) {
       found.card.quantity += 1
       return { ...deck, sections }

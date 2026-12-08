@@ -260,6 +260,11 @@ release changes a file format or a generated file, it ships the change as a
   discarding an add and after undoing a removal whose id another line had taken.
 - `ritual edit` on a deck: undoing a removal whose `&N` another line had taken, while a move to
   another list was pending, could give the restored line the moving line's `&N`.
+- `ritual edit` on a deck: undoing a removal (or a move to another list) brings the line back as
+  its own line. Before, when an identical line (same card, printing, labels and tags) was in the
+  deck by then, the restored copies merged onto it. The line's pending changelog events were then
+  recorded under an `&N` no line held, which a card added later could take, its note moved to the
+  other line, and its custom art was kept under the old `&N` instead of following the line.
 - Importing a change file, restoring edits saved in the browser, and resuming edits over a list that
   changed: a change whose card ID no longer names the same line (gone, reused by another card, or
   now on another printing of the card) is applied only to the one line it can mean (a removal goes

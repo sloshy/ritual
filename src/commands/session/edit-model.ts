@@ -183,9 +183,10 @@ export function noteOriginalDeparted<L, S extends EditSnapshot>(
  *   the undo also restores the line's pending edit events, and a snapshot
  *   re-taken from the edited line would read an edit back to the session-start
  *   value as a no-op and drop it from the changelog.
- * - When no line holds `cardId` afterwards (a deck's restoring add merged onto
- *   an identical line), nothing may keep a snapshot under the id, or the next
- *   line to take it would inherit one.
+ * - When no line holds `cardId` afterwards, nothing may keep a snapshot under
+ *   the id, or the next line to take it would inherit one. Both editors restore
+ *   a line under its exact id (a deck's restoring adds land with `ownLine`), so
+ *   this is a guard on that invariant rather than an expected path.
  */
 export function noteOriginalReturned<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
