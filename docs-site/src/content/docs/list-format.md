@@ -472,7 +472,7 @@ Beside each list, Ritual keeps `<name>.md.sha256`: a hash of the list file as Ri
 - flat-list quantities expanded to one line per copy;
 - `&N` on every line;
 - a card spelled with a repeated face (`Steam Vents // Steam Vents`, Scryfall's name for a reversible printing) renamed to the card's own name, with its category assignments moved along;
-- identical deck lines (same card, printing, labels and tags in one section) combined into the first, which keeps its `&N`;
+- identical deck lines (same card, printing, labels, tags and custom art in one section) combined into the first, which keeps its `&N`;
 - each file renamed after its title;
 - stale names pruned from the list's `.categories.json`, which is re-serialized canonically.
 

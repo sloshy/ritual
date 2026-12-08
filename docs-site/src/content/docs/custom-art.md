@@ -92,7 +92,7 @@ The sidecar is keyed by `&N`, and removing a line **releases that id** for the n
   - A copy landing on a new or emptied `&N` adopts the arriving art.
   - An incoming copy whose art has no destination line is reported as unfiled rather than dropped silently.
   - A copy that replaces a **name-only** line in place (the Swap Printings wizard) lands on a standing line: that line keeps its own art and the arriving reference stays where it was.
-- **Combining identical deck lines** ([`cleanup`](/commands/cleanup/), a deck save in [`edit`](/commands/edit/)) moves art only the folded line had onto the line it joined. Lines whose art differs are never combined.
+- **Combining identical deck lines** ([`cleanup`](/commands/cleanup/), a deck save in [`edit`](/commands/edit/)) retires the folded line's entry: art counts toward identical, so only lines with the same image (or none on both) combine, and a line with art never combines with one without.
 - **A save that renumbers a line** (an incoming card claiming an `&N` already taken) re-files the entry under the new id.
 - **A sync that pulls removals in** ([`deck-sync pull`](/commands/deck-sync/) and [`collection-sync`](/commands/collection-sync/)) drops the entries of the cards it removed. A `deck-sync push` writes the deck back unchanged apart from its sync stamp, so it never touches the sidecar.
 

@@ -119,44 +119,38 @@ describe('combineIdenticalDeckLines', () => {
     expect(kept.combines[0]!.movedNote).toBeUndefined()
   })
 
-  test('differing art keeps lines apart; art only one line carries does not', () => {
-    const art: CardArtMap = new Map([
-      [2, { url: 'https://example.com/a.png' }],
-      [3, { url: 'https://example.com/b.png' }],
-    ])
+  test('only lines with the same art, or none on both, combine', () => {
+    const A = { url: 'https://example.com/a.png' }
+    const B = { url: 'https://example.com/b.png' }
     const { deck: combined, combines } = combine(
       deckOf([
         { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
+        // Art on one line and none on the other: different lines.
         { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 2 },
-        // Judged against the art &1 took over from &2, so it stays apart.
+        // The same image as &2 (an equal reference, not the same object).
         { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 3 },
+        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 4 },
+        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 5 },
       ]),
-      art,
+      new Map([
+        [2, A],
+        [3, { ...A }],
+        [4, B],
+      ]),
     )
     expect(shape(combined)).toEqual([
       [
         [1, 2],
-        [3, 1],
+        [2, 2],
+        [4, 1],
       ],
     ])
-    expect(deckCombineRenumbers(combines)).toEqual(new Map([[2, 1]]))
-  })
-
-  test('art the survivor alone carries, or both carry alike, does not keep lines apart', () => {
-    const ref = { url: 'https://example.com/a.png' }
-    const { deck: combined, combines } = combine(
-      deckOf([
-        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 1 },
-        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 2 },
-        { quantity: 1, name: 'Sol Ring', ...LTC, cardId: 3 },
-      ]),
+    expect(deckCombineRenumbers(combines)).toEqual(
       new Map([
-        [1, ref],
-        [3, { ...ref }],
+        [3, 2],
+        [5, 1],
       ]),
     )
-    expect(shape(combined)).toEqual([[[1, 3]]])
-    expect(combines).toHaveLength(2)
   })
 
   test("lines are compared by effective labels against the deck's default", () => {

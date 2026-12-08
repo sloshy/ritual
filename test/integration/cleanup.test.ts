@@ -127,7 +127,7 @@ describe('cleanup (Integration)', () => {
     const LTC = { set: 'ltc', collectorNumber: '284', finish: 'foil' as const }
     const ART = { url: 'https://example.com/sol-ring.png' }
 
-    /** A deck holding Sol Ring twice in Main (the second with a note and art). */
+    /** A deck holding Sol Ring twice in Main, both with the same art (the second with a note). */
     async function writeDoubledDeck(stamped: boolean): Promise<string> {
       const filePath = await writeDeckFile(dir(), 'Burn', {
         frontMatter: { format: 'commander' },
@@ -138,7 +138,15 @@ describe('cleanup (Integration)', () => {
         ],
       })
       if (stamped) await writeFileWithHash(filePath, await fs.readFile(filePath, 'utf-8'))
-      await fs.writeFile(artSidecarPath(filePath), serializeCardArtSidecar(new Map([[3, ART]])))
+      await fs.writeFile(
+        artSidecarPath(filePath),
+        serializeCardArtSidecar(
+          new Map([
+            [1, ART],
+            [3, ART],
+          ]),
+        ),
+      )
       return filePath
     }
 
@@ -153,7 +161,7 @@ describe('cleanup (Integration)', () => {
       )
     }
 
-    test('combines them into the first, logging the events and moving note and art', async () => {
+    test('combines them into the first, logging the events, moving the note, retiring the art', async () => {
       const filePath = await writeDoubledDeck(true)
 
       const result = resultFor(await cleanupAllLists(), 'Burn.md')

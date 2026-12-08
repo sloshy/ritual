@@ -1105,7 +1105,7 @@ export const cliCardsMeta = {
   },
   'cli.cleanup.linesCombined': {
     description:
-      'One reported action: deck lines identical to an earlier line of their section (same card, printing, labels and tags) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the comma-joined card names (never translated).',
+      'One reported action: deck lines identical to an earlier line of their section (same card, printing, labels, tags and custom art) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the comma-joined card names (never translated).',
   },
   'cli.cleanup.linesNotCombined': {
     description:

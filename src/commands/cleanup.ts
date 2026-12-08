@@ -208,7 +208,7 @@ export type CleanupResult = {
   cardNamesFolded?: string[]
   /**
    * Deck lines that were (or would be) folded into an earlier identical line of
-   * their section: same card, printing, labels and tags. Absent when none were,
+   * their section: same card, printing, labels, tags and custom art. Absent when none were,
    * and when the rewrite is blocked or declined — lines only combine in a
    * rewrite that happens.
    */

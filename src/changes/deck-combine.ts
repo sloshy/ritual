@@ -1,7 +1,8 @@
 /**
  * Combining identical deck lines: the rule that a deck never holds two lines
  * one `add` would have merged (same name, printing, effective labels and tags,
- * in the same section — {@link mergesOntoCard}).
+ * in the same section — {@link mergesOntoCard}) and that carry the same custom
+ * art, or none.
  *
  * Every path that writes a deck runs its result through
  * {@link combineIdenticalDeckLines} and records what it combined: the changelog
@@ -49,13 +50,13 @@ export type DeckCombineResult = {
 /** What {@link combineIdenticalDeckLines} needs beyond the deck. */
 export type DeckCombineOptions = DeckLandingOptions & {
   /**
-   * The list's custom art by `&N`. Two lines whose art differs stay separate,
-   * and a folded line's art moves to a survivor that had none.
+   * The list's custom art by `&N`. Custom art is part of what makes two lines
+   * identical: they combine only when both carry none or both carry the same
+   * image. A line with art and one without are different lines.
    *
    * Required-but-nullable, like the deck's default labels: a writer that forgot
-   * the art would combine lines whose art differs, and the folded line's art
-   * would overwrite the survivor's. `undefined` only for a list known to have
-   * no art sidecar.
+   * the art would combine lines whose art differs. `undefined` only for a list
+   * known to have no art sidecar.
    */
   art: ReadonlyMap<number, CardArtRef> | undefined
 }
@@ -67,8 +68,18 @@ function hasId(card: Card): card is IdentifiedCard {
   return card.cardId !== undefined
 }
 
-/** Whether a line's note and art let it fold into `survivor` without losing either. */
-function keepsNoteAndArt(
+/** Whether two optional art references name the same image, both being absent included. */
+function sameArt(a: CardArtRef | undefined, b: CardArtRef | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return isSameCardArtRef(a, b)
+}
+
+/**
+ * Whether a line can fold into `survivor` beyond the merge rule: the same
+ * custom art (or none on both), and no note lost — a note only one of them
+ * carries ends up on the survivor, but two different notes keep them apart.
+ */
+function foldsInto(
   survivor: Card,
   line: Card,
   artOf: (card: Card) => CardArtRef | undefined,
@@ -78,18 +89,15 @@ function keepsNoteAndArt(
   if (survivorNote !== undefined && lineNote !== undefined && survivorNote !== lineNote) {
     return false
   }
-  const survivorArt = artOf(survivor)
-  const lineArt = artOf(line)
-  return (
-    survivorArt === undefined || lineArt === undefined || isSameCardArtRef(survivorArt, lineArt)
-  )
+  return sameArt(artOf(survivor), artOf(line))
 }
 
 /**
  * Fold every deck line into the first earlier line of its section it is
  * identical to (the merge rule an `add` lands by), summing their quantities.
- * Lines whose notes or custom art differ stay separate, so no text or image is
- * lost; a note or art only one of them carries ends up on the survivor.
+ * Custom art counts toward identical: lines combine only when they carry the
+ * same art or none. Lines whose notes differ stay separate, so no text is lost;
+ * a note only one of them carries ends up on the survivor.
  *
  * Only lines carrying an `&N` combine: a combine is recorded under both ids, so
  * callers assign missing ids first. Returns the input deck itself when nothing
@@ -100,13 +108,8 @@ export function combineIdenticalDeckLines(
   options: DeckCombineOptions,
 ): DeckCombineResult {
   const combines: DeckLineCombine[] = []
-  // Art a survivor took over from a folded line, so a third identical line is
-  // judged against the art the survivor now carries.
-  const adoptedArt = new Map<number, CardArtRef>()
   const artOf = (card: Card): CardArtRef | undefined =>
-    card.cardId === undefined
-      ? undefined
-      : (adoptedArt.get(card.cardId) ?? options.art?.get(card.cardId))
+    card.cardId === undefined ? undefined : options.art?.get(card.cardId)
 
   const sections: DeckSection[] = deck.sections.map((section) => {
     const kept: Card[] = []
@@ -116,7 +119,7 @@ export function combineIdenticalDeckLines(
             (candidate) =>
               hasId(candidate) &&
               mergesOntoCard(candidate, line.name, line, options.listLabels) &&
-              keepsNoteAndArt(candidate, line, artOf),
+              foldsInto(candidate, line, artOf),
           )
         : -1
       const survivor = kept[index]
@@ -129,10 +132,6 @@ export function combineIdenticalDeckLines(
       const lineNote = noteOrUndefined(line.note)
       const movedNote = noteOrUndefined(survivor.note) === undefined ? lineNote : undefined
       if (movedNote !== undefined) merged.note = movedNote
-      const lineArt = artOf(line)
-      if (lineArt !== undefined && artOf(survivor) === undefined) {
-        adoptedArt.set(survivor.cardId, lineArt)
-      }
       kept[index] = merged
       combines.push({
         section: section.name,
@@ -177,9 +176,9 @@ export function deckCombineEvents(combines: readonly DeckLineCombine[]): ChangeE
 
 /**
  * Folded id → survivor id, for re-filing what a list keys by `&N`
- * (`reconcileListRefs`): a folded line's custom art and the list's cover follow
- * it onto the survivor. Two lines with different art never combine, so the move
- * never overwrites art the survivor kept.
+ * (`reconcileListRefs`): the list's cover follows a folded line onto the
+ * survivor, and the folded line's art entry (the survivor's own art, since only
+ * lines with the same art combine) is retired rather than left on a freed id.
  */
 export function deckCombineRenumbers(
   combines: readonly DeckLineCombine[],
