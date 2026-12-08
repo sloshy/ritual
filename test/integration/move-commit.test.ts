@@ -48,6 +48,7 @@ function makeCard(
   return {
     key: `${listEntry.filePath}:${cardId}:0`,
     name,
+    section: 'Main',
     set: 'lea',
     collectorNumber: '1',
     cardId,

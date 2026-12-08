@@ -153,6 +153,17 @@ export const helpCardsMessages = {
   'help.diff.listB': 'Second list; an optional deck:/collection:/wanted: prefix pins the type',
   'help.diff.by': "Identity to compare by: 'name' or 'printing'",
 
+  // ── where ─────────────────────────────────────────────────────────────
+  'help.where.description': 'Show every list that holds a card, and where in it',
+  'help.where.card':
+    'Card name, matched exactly (or the front face of a double-faced card) unless {flag} is given',
+  'help.where.fuzzy':
+    'Match every card whose name contains the terms, in any order, instead of the exact name',
+  'help.where.deck': 'Only look in decks',
+  'help.where.collection': 'Only look in collections',
+  'help.where.wanted': 'Only look in wanted lists',
+  'help.where.set': 'Only copies of this set code',
+
   // ── List lifecycle: new / rename / delete ─────────────────────────────
   'help.new.description': 'Create a new deck, collection, or wanted list',
   'help.new.type':

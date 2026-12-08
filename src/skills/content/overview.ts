@@ -4,7 +4,7 @@ import { asBullet, NO_INPUT_GUARANTEE, REFRESH_COMMANDS } from './shared'
 export const overviewSkill: RitualSkill = {
   name: 'ritual',
   description:
-    'Entry point for working with Ritual, a Magic: The Gathering toolkit that manages decks, collections, and wanted lists as Markdown files. Use when a workspace has decks/, collections/, or wanted/ folders or a ritual.config.json, or when the user mentions Ritual, MTG decks, collections, or wanted lists, asks how many cards or how much value their lists hold across several of them (ritual lists --summary), or asks to update Ritual itself (ritual self-update) or to diagnose or report a Ritual problem (ritual doctor).',
+    'Entry point for working with Ritual, a Magic: The Gathering toolkit that manages decks, collections, and wanted lists as Markdown files. Use when a workspace has decks/, collections/, or wanted/ folders or a ritual.config.json, or when the user mentions Ritual, MTG decks, collections, or wanted lists, asks how many cards or how much value their lists hold across several of them (ritual lists --summary), asks which lists hold a card or where a card is (ritual where), or asks to update Ritual itself (ritual self-update) or to diagnose or report a Ritual problem (ritual doctor).',
   body: `# Ritual — Magic: The Gathering decks, collections & wanted lists
 
 Ritual is a CLI that manages Magic: The Gathering **decks**, **collections**, and
@@ -102,12 +102,33 @@ Commander --section Main\` (deck boards that count, exact heading), \`--label\`,
 name|quantity|value\` with \`--ascending\`/\`--descending\` and \`--limit\` (the totals
 still cover every selected list). \`--sort value\` needs \`--source\`. Every one of
 these options needs \`--summary\`. Under \`--output json\` each row is
-\`{listType, slug, name, counts, value?, …}\` (note \`listType\`, where plain \`lists\`
-says \`type\`), with \`totals\` and, across types, \`typeTotals\`; \`warnings\` are
+\`{listType, slug, name, counts, value?, …}\` (the same \`listType\` + \`slug\` + \`name\`
+plain \`lists\` returns), with \`totals\` and, across types, \`typeTotals\`; \`warnings\` are
 message objects naming their list as \`list: {listType, slug}\` (an unreadable list, a
 skipped line, missing prices), so a short total is never silent. Prices that cannot be
 had (empty cache, no Card Kingdom feed) leave the counts with a warning; only
 \`--sort value\` then fails (exit 1), since that order cannot be had.
+
+**Finding a card across lists:** \`ritual where "<card>"\` answers "which of my lists
+holds this card, and where in it?" from your own list files (read-only, offline: no card
+cache, no network). The name matches **exactly** by default (case, accents and
+punctuation folded; a double-faced card's front face counts), so \`ritual where "Ajani
+Goldmane"\` never also lists \`Ajani, Nacatl Pariah\`; add \`--fuzzy\` to match every card
+whose name contains all the words, in any order (several cards, closest name first).
+Narrow with \`--deck\`/\`--collection\`/\`--wanted\` (one at most) and \`--set <code>\`. Each
+text row is one card in one section of one list with its copy count: quantity, card, list
+type, list name, section, and the printing as a card line writes it (\`LEA:161 [foil]\`,
+the labels in force, tags, note; \`no printing\` for a name-only line). Under \`--output
+json\` the payload is \`{cards, warnings}\`, one object per **physical copy** (a deck line
+of 3 is three objects): \`key\`, \`listType\`, \`listSlug\`, \`listName\`, \`section\`, \`name\`,
+the printing fields (\`set\` lowercase), \`labels\` (the line's own override),
+\`effectiveLabels\` (absent on wanted lists), \`tags\`, \`note\`, \`cardId\` (absent on a line
+with no \`&N\`) and \`copyIndex\`; \`--output ndjson\` streams the copies. These are exactly
+the rows the MCP find_cards tool returns. Feed \`cardId\` to \`set-card\`, \`move\` or
+\`remove-card --card-id\`. When nothing matches it exits 3 with messageKey
+\`cli.where.notFound\`; after an exact miss the error lists the held names a term search
+finds (in \`--output json\`, the error's \`details.suggestions\`) so you can retry with the
+right name or \`--fuzzy\`. Use it instead of grepping list files.
 
 **List lifecycle:** \`ritual new <deck|collection|wanted> "<name>"\` creates a list
 (plurals such as \`decks\` or \`"wanted lists"\` are accepted too, as by
@@ -235,7 +256,7 @@ format: commander
   the site build, and the admin/MCP servers) backfill missing IDs on startup and persist
   them to the files. \`set-list-image\` backfills **conditionally**: only when the run names a
   card (\`--card\`, or the wizard's card picker), since \`--file\`/\`--url\`/\`--default\` never
-  read an \`&N\`. Read-only commands (\`lists\`, \`diff\`, \`price\`, \`sell\`, \`export\`,
+  read an \`&N\`. Read-only commands (\`lists\`, \`where\`, \`diff\`, \`price\`, \`sell\`, \`export\`,
   \`list-all-cards\`, \`history --show\`, ...), the front-matter-only \`metadata\` command, the
   sidecar-only \`categories\` command (it writes a sidecar and a changelog, never card lines)
   and the \`new\`/\`rename\`/\`delete\` lifecycle never touch card lines, and \`-n\`/\`--dry-run\` writes nothing, including that backfill.
@@ -541,7 +562,7 @@ error, no network) prints just its message.
   surrounding noise. Errors and data-loss warnings (an unparseable card line, a
   change skipped as a conflict, a truncated result set) always reach stderr
   regardless. A command with no chatter does not register the flag
-  (\`card\`, \`diff\`, \`scry\`, \`cache status\`, \`dep-license\`, \`history\`,
+  (\`card\`, \`diff\`, \`where\`, \`scry\`, \`cache status\`, \`dep-license\`, \`history\`,
   \`login status\`, \`deck-sync status\`, \`skills list\`).
 - Piping structured output into an early-closing reader (\`… --output ndjson |
   head\`) is a clean exit 0, not a crash.

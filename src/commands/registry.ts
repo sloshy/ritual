@@ -28,6 +28,7 @@ import { registerImportAccountCommand } from './import-account'
 import { registerImportChangesCommand } from './import-changes'
 import { registerScryCommand } from './scry'
 import { registerSellCommand } from './sell'
+import { registerWhereCommand } from './where'
 import { registerCardCommand } from './card'
 import { registerGetPrimerCommand } from './get-primer'
 import { registerInitSiteCommand } from './init-site'
@@ -115,7 +116,7 @@ export const COMMAND_GROUPS = [
   {
     titleKey: 'help.group.lookupPricing',
     tier: 'more',
-    commands: [registerSellCommand],
+    commands: [registerWhereCommand, registerSellCommand],
   },
   {
     titleKey: 'help.group.site',

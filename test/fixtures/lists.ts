@@ -7,6 +7,7 @@
 import type { CollectionCardEntry } from '../../src/list/site-data'
 import type { PhysicalCard } from '../../src/list/move-staging'
 import type { ListEntry } from '../../src/list/list-info'
+import { moveCardKey, type MovePhysicalCard } from '../../src/card/card-index-types'
 
 /**
  * A collection line with neutral defaults; spread overrides on top. One copy,
@@ -47,10 +48,31 @@ export function makePhysicalCard(
   return {
     key: `${listEntry.filePath}:${name}:0`,
     name,
+    section: 'Main',
     set: 'lea',
     collectorNumber: '1',
     cardId: 1,
     listEntry,
+    ...overrides,
+  }
+}
+
+/**
+ * One card-index row (`GET /api/card-index`, MCP `find_cards`, `ritual where`)
+ * in a deck's `Main` by default, its `key` built the way the server builds it
+ * and its list named after its slug unless the overrides say otherwise.
+ */
+export function makeMovePhysicalCard(
+  overrides: Partial<MovePhysicalCard> & Pick<MovePhysicalCard, 'name'>,
+): MovePhysicalCard {
+  const listType = overrides.listType ?? 'deck'
+  const listSlug = overrides.listSlug ?? 'my-deck'
+  return {
+    key: moveCardKey(listType, listSlug, overrides.cardId, overrides.name, overrides.copyIndex),
+    listType,
+    listSlug,
+    listName: listSlug,
+    section: 'Main',
     ...overrides,
   }
 }

@@ -241,19 +241,20 @@ Every error response keeps the success shape (`success: false`, the requested `p
 ## Card Index
 
 ```
-GET /api/card-index?name=&listType=&slug=&set=
+GET /api/card-index?name=&match=&listType=&slug=&set=
 ```
 
-Returns every list (deck, collection, wanted) and every physical card across them. Used by the [Move Cards](/admin/move-cards/) page and by any client that needs to find which list physically holds a card. The lightweight `cards` payload carries no Scryfall data; each card's `key` is a path-free session identifier echoed back on commit. Deck entries with quantity > 1 expand to one card per copy (`copyIndex`).
+Returns every list (deck, collection, wanted) and every physical card across them. Used by the [Move Cards](/admin/move-cards/) page, the MCP `find_cards` tool, and by any client that needs to find which list physically holds a card; [`ritual where`](/commands/where/) runs the same query and prints the same rows. The lightweight `cards` payload carries no Scryfall data; each card's `key` is a path-free session identifier echoed back on commit. Deck entries with quantity > 1 expand to one card per copy (`copyIndex`).
 
 **Query Parameters:** every filter is optional, and they intersect. A blank value is treated as absent, not as "match nothing".
 
-| Parameter  | Description                                                                                                                                                                               |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`     | Whitespace-separated name terms, matched as [autocomplete](#card-autocomplete) matches them: case-, accent-, and punctuation-insensitive, in any order (`in tre` finds "In the Trenches") |
-| `listType` | `deck`, `collection`, or `wanted`; anything else is a `400`                                                                                                                               |
-| `slug`     | Exact list slug (the file basename); a value with a path separator is a `400`                                                                                                             |
-| `set`      | Set code, matched lowercase (`LEA` and `lea` both match a card stored as `lea`). A malformed code (anything but letters and digits) is a `400`                                            |
+| Parameter  | Description                                                                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`     | Whitespace-separated name terms, matched as [autocomplete](#card-autocomplete) matches them: case-, accent-, and punctuation-insensitive, in any order (`in tre` finds "In the Trenches")                                                                |
+| `match`    | How `name` matches: `terms` (the default, as above) or `exact`, the whole name or a double-faced card's front face under the same folding (`ajani` then matches no `Ajani Goldmane`). Case-insensitive; anything else is a `400`. Ignored without `name` |
+| `listType` | `deck`, `collection`, or `wanted`; anything else is a `400`                                                                                                                                                                                              |
+| `slug`     | Exact list slug (the file basename); a value with a path separator is a `400`                                                                                                                                                                            |
+| `set`      | Set code, matched lowercase (`LEA` and `lea` both match a card stored as `lea`). A malformed code (anything but letters and digits) is a `400`                                                                                                           |
 
 Only `cards` is filtered. `lists` is always the full roster, because clients render move destinations from it.
 
@@ -270,11 +271,16 @@ Only `cards` is filtered. `lists` is always the full roster, because clients ren
       "key": "collection:binder:1:0",
       "listType": "collection",
       "listSlug": "binder",
+      "listName": "Binder",
+      "section": "Main",
       "name": "Lightning Bolt",
       "set": "lea",
       "collectorNumber": "161",
       "finish": "nonfoil",
       "condition": "NM",
+      "labels": ["sale"],
+      "effectiveLabels": ["sale"],
+      "tags": ["Burn"],
       "note": "signed",
       "cardId": 1,
       "copyIndex": 0
@@ -284,7 +290,7 @@ Only `cards` is filtered. `lists` is always the full roster, because clients ren
 }
 ```
 
-`set`, `collectorNumber`, `finish`, `condition`, `language`, and `note` are each present only when the card line carries them.
+`listName` (the list's display name) and `section` (the deck board or flat-list heading the line sits in; `Main` when there is none) are always present. `set`, `collectorNumber`, `finish`, `condition`, `language`, `labels` (the line's own signed label override), `tags`, and `note` are each present only when the card line carries them. `effectiveLabels`, the labels in force (the list default adjusted by the line's override), is present on deck and collection copies, possibly empty, and absent on wanted-list entries.
 
 ## Commit Moves
 

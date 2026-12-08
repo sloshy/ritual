@@ -169,14 +169,17 @@ export function fail<K extends MessageKey>(
  * `messageKey`/`messageParams` when the caller has one; omit it for prose
  * with no key. A bare key is accepted only for a params-free message — a
  * parameterised key must travel with its params, as a {@link MessageRef}.
+ * `details` is the envelope's structured `details` (a list of candidates, say),
+ * for a script to read rather than parse out of the prose.
  */
 export function failWith(
   scripting: ScriptingOptions,
   code: ErrorCode,
   message: string,
   messageRef?: ParameterlessKey | MessageRef,
+  details?: unknown,
 ): void {
-  emitError(code, message, scripting, undefined, messageRef)
+  emitError(code, message, scripting, details, messageRef)
   process.exitCode = exitCodeFor(code)
 }
 

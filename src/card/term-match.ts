@@ -94,6 +94,33 @@ export function normalizeCardName(name: string): string {
     .trim()
 }
 
+/** Which part of a card name a query spells out: the whole name, or a double-faced card's front face. */
+export type SpelledName = 'full' | 'front-face'
+
+/**
+ * How a {@link normalizeCardName}d query spells out a card name, if it does:
+ * `'full'` when it is the whole name, `'front-face'` when it is the front face
+ * of a double-faced `A // B` name, `undefined` when neither. The one exact-name
+ * rule — the leading tiers of {@link rankNameMatches} and
+ * {@link promoteFullNameMatches}, and the card index's `match: 'exact'`.
+ */
+export function spellsOutName(name: string, normalizedQuery: string): SpelledName | undefined {
+  return spellsOutNormalizedName(name, normalizeCardName(name), normalizedQuery)
+}
+
+/** {@link spellsOutName} for a caller that already holds the name normalized. */
+function spellsOutNormalizedName(
+  name: string,
+  normalizedName: string,
+  normalizedQuery: string,
+): SpelledName | undefined {
+  if (!normalizedQuery) return undefined
+  if (normalizedName === normalizedQuery) return 'full'
+  const frontFace = getFrontFaceName(name)
+  if (frontFace !== name && normalizeCardName(frontFace) === normalizedQuery) return 'front-face'
+  return undefined
+}
+
 /**
  * Two-tier name matching shared by the one-shot card commands and scripted
  * moves: items whose {@link normalizeCardName}d name equals the normalized
@@ -146,17 +173,10 @@ export function promoteFullNameMatches<T>(
   const rest: T[] = []
 
   for (const item of items) {
-    const name = nameOf(item)
-    if (normalizeCardName(name) === normalizedQuery) {
-      fullMatches.push(item)
-      continue
-    }
-    const frontFace = getFrontFaceName(name)
-    if (frontFace !== name && normalizeCardName(frontFace) === normalizedQuery) {
-      frontFaceMatches.push(item)
-      continue
-    }
-    rest.push(item)
+    const spelled = spellsOutName(nameOf(item), normalizedQuery)
+    if (spelled === 'full') fullMatches.push(item)
+    else if (spelled === 'front-face') frontFaceMatches.push(item)
+    else rest.push(item)
   }
 
   if (fullMatches.length === 0 && frontFaceMatches.length === 0) return items
@@ -190,11 +210,9 @@ type NameMatchRankValue = (typeof NameMatchRank)[keyof typeof NameMatchRank]
 
 function nameMatchRank(name: string, normalizedQuery: string, terms: string[]): NameMatchRankValue {
   const normalized = normalizeCardName(name)
-  if (normalized === normalizedQuery) return NameMatchRank.FullName
-  const frontFace = getFrontFaceName(name)
-  if (frontFace !== name && normalizeCardName(frontFace) === normalizedQuery) {
-    return NameMatchRank.FrontFace
-  }
+  const spelled = spellsOutNormalizedName(name, normalized, normalizedQuery)
+  if (spelled === 'full') return NameMatchRank.FullName
+  if (spelled === 'front-face') return NameMatchRank.FrontFace
   if (normalized.startsWith(normalizedQuery)) return NameMatchRank.Prefix
   if (matchesNameWordPrefixesInOrder(normalized, terms)) return NameMatchRank.WordPrefixesInOrder
   if (matchesNameWordPrefixes(normalized, terms)) return NameMatchRank.WordPrefixes

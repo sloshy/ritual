@@ -15,6 +15,8 @@ import {
   mirrorMoveTo,
   printingOptionsFrom,
   type MoveFromChange,
+  type MovedCopyFields,
+  type PrintingTuple,
 } from '../changes/change-event'
 import { loadDeckFile } from '../importers/text-file'
 import { parseDeckFrontMatter } from './deck-file'
@@ -92,6 +94,31 @@ export interface PhysicalCardLoad {
 }
 
 /**
+ * One flat-list (collection or wanted) line as {@link loadPhysicalCards} reads
+ * it: the fields both parsers' entries share, with the collection-only ones
+ * (condition, labels) optional so a wanted entry fits as it is.
+ */
+type FlatPhysicalEntry = PrintingTuple &
+  MovedCopyFields & {
+    name: string
+    section: string
+    cardId?: number
+  }
+
+/** A parsed flat-list file: its entries, its default labels, its parse warnings. */
+type FlatPhysicalParse = {
+  entries: readonly FlatPhysicalEntry[]
+  labels?: CardLabel[]
+  warnings: readonly string[]
+}
+
+/** How each flat list type is parsed; the only thing that differs between them. */
+const FLAT_PARSERS: Record<'collection' | 'wanted', (content: string) => FlatPhysicalParse> = {
+  collection: parseCollectionFile,
+  wanted: parseWantedListFile,
+}
+
+/**
  * Build the cross-list physical-card index: one entry per copy, with deck
  * quantities expanded. A list that cannot be read is skipped rather than failing
  * the whole index (one bad file must not hide every other list), but never
@@ -105,17 +132,29 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
     `${path.basename(path.dirname(filePath))}/${path.basename(filePath)}`
 
   for (const listEntry of lists) {
-    if (listEntry.ref.type === 'deck') {
+    const type = listEntry.ref.type
+    if (type === 'deck') {
       const loaded = await loadDeckFile(listEntry.filePath).catch(() => null)
-      // The deck's own default labels, which a line without an override
-      // inherits — and which a move therefore carries for it.
-      const listLabels = await parseDeckFrontMatter(listEntry.filePath)
-        .then((frontMatter) => frontMatter.labels)
-        .catch(() => undefined)
       if (!loaded) {
         warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
         continue
       }
+      // The deck's own default labels, which a line without an override
+      // inherits — and which a move therefore carries for it. Unreadable front
+      // matter loses them, which changes every line's effective labels, so it
+      // is reported rather than read as "no default".
+      const listLabels = await parseDeckFrontMatter(listEntry.filePath).then(
+        (frontMatter) => frontMatter.labels,
+        (error: unknown) => {
+          warnings.push(
+            t('cli.move.frontMatterUnreadable', {
+              file: label(listEntry.filePath),
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          )
+          return undefined
+        },
+      )
       // Reported like a flat list's: a line kept without its labels (a
       // conflicting token) would otherwise move silently as "no labels".
       for (const warning of loaded.warnings) {
@@ -129,6 +168,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
             cards.push({
               key,
               name: card.name,
+              section: section.name,
               set: card.set,
               collectorNumber: card.collectorNumber,
               finish: card.finish,
@@ -145,59 +185,35 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
           }
         }
       }
-    } else if (listEntry.ref.type === 'collection') {
-      const content = await fs.readFile(listEntry.filePath, 'utf-8').catch(() => null)
-      if (content === null) {
-        warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
-        continue
-      }
-      const parsed = parseCollectionFile(content)
-      for (const warning of parsed.warnings) {
-        warnings.push(t('cli.move.listWarning', { file: label(listEntry.filePath), warning }))
-      }
-      for (const entry of parsed.entries) {
-        const key = `${listEntry.filePath}:${entry.cardId ?? entry.name}:0`
-        cards.push({
-          key,
-          name: entry.name,
-          set: entry.set,
-          collectorNumber: entry.collectorNumber,
-          finish: entry.finish,
-          condition: entry.condition,
-          language: entry.language,
-          labels: entry.labels,
-          listLabels: parsed.labels,
-          tags: entry.tags,
-          note: entry.note,
-          cardId: entry.cardId,
-          listEntry,
-        })
-      }
-    } else {
-      const content = await fs.readFile(listEntry.filePath, 'utf-8').catch(() => null)
-      if (content === null) {
-        warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
-        continue
-      }
-      const parsed = parseWantedListFile(content)
-      for (const warning of parsed.warnings) {
-        warnings.push(t('cli.move.listWarning', { file: label(listEntry.filePath), warning }))
-      }
-      for (const entry of parsed.entries) {
-        const key = `${listEntry.filePath}:${entry.cardId ?? entry.name}:0`
-        cards.push({
-          key,
-          name: entry.name,
-          set: entry.set,
-          collectorNumber: entry.collectorNumber,
-          finish: entry.finish,
-          language: entry.language,
-          tags: entry.tags,
-          note: entry.note,
-          cardId: entry.cardId,
-          listEntry,
-        })
-      }
+      continue
+    }
+
+    const content = await fs.readFile(listEntry.filePath, 'utf-8').catch(() => null)
+    if (content === null) {
+      warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
+      continue
+    }
+    const parsed = FLAT_PARSERS[type](content)
+    for (const warning of parsed.warnings) {
+      warnings.push(t('cli.move.listWarning', { file: label(listEntry.filePath), warning }))
+    }
+    for (const entry of parsed.entries) {
+      cards.push({
+        key: `${listEntry.filePath}:${entry.cardId ?? entry.name}:0`,
+        name: entry.name,
+        section: entry.section,
+        set: entry.set,
+        collectorNumber: entry.collectorNumber,
+        finish: entry.finish,
+        condition: entry.condition,
+        language: entry.language,
+        labels: entry.labels,
+        listLabels: parsed.labels,
+        tags: entry.tags,
+        note: entry.note,
+        cardId: entry.cardId,
+        listEntry,
+      })
     }
   }
 

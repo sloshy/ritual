@@ -1,4 +1,5 @@
 import { Command } from 'commander'
+import { cappedCandidateLines } from '../util/capped-list'
 import type { Choice } from 'prompts'
 import { promptExitMenu, ask, suggestCardsWithMenu } from '../cli/prompts'
 import { listRefDisplay, listRefMessage } from '../changes/change-message'
@@ -597,17 +598,14 @@ function selectCopies(
   }
   if (combos.size > 1) {
     const distinct = [...combos.values()]
-    const lines = distinct
-      .slice(0, 10)
-      .map((c) => t('cli.cardOps.matchLine', { entry: describeEntry(c) }))
-      .join('\n')
-    const suffix =
-      distinct.length > 10 ? `\n${t('cli.cardOps.andMore', { count: distinct.length - 10 })}` : ''
+    const lines = cappedCandidateLines(distinct, (c) =>
+      t('cli.cardOps.matchLine', { entry: describeEntry(c) }),
+    ).join('\n')
     throw new CardCommandError(
       'usage_error',
       t('cli.move.multiplePrintings', {
         list: label,
-        matches: `${lines}${suffix}`,
+        matches: lines,
         setFlag: FLAG.set,
         collectorNumberFlag: FLAG.collectorNumber,
         finishFlag: FLAG.finish,
@@ -763,22 +761,17 @@ async function resolvePrintingForCollection(
     const p = printings[0]!
     return { set: p.set.toLowerCase(), collectorNumber: p.collector_number }
   }
-  const lines = printings
-    .slice(0, 10)
-    .map((p) =>
-      t('cli.move.printingLine', {
-        setName: p.set_name,
-        printing: printingLabel(p.set, p.collector_number),
-      }),
-    )
-    .join('\n')
-  const suffix =
-    printings.length > 10 ? `\n${t('cli.cardOps.andMore', { count: printings.length - 10 })}` : ''
+  const lines = cappedCandidateLines(printings, (p) =>
+    t('cli.move.printingLine', {
+      setName: p.set_name,
+      printing: printingLabel(p.set, p.collector_number),
+    }),
+  ).join('\n')
   throw new CardCommandError(
     'usage_error',
     t('cli.move.multipleCardPrintings', {
       name: cardName,
-      printings: `${lines}${suffix}`,
+      printings: lines,
       setFlag: FLAG.set,
       collectorNumberFlag: FLAG.collectorNumber,
     }),

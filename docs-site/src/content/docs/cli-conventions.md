@@ -163,7 +163,7 @@ Errors always go to **stderr**, structured to match the output mode. Under `json
 - the **structured payload**. `--output json`/`ndjson` stdout is always emitted, so `--quiet --output json` is a JSON document with nothing around it. For total silence, redirect stdout.
 - **errors**, and **warnings that mean content was lost**: a card line the parser could not read, a change skipped as a conflict, a result set truncated by the page cap. These always print to stderr.
 
-A command with no non-essential output does not register the flag at all. `card`, `diff`, `scry`, `cache status`, `dep-license`, `doctor`, `history`, `login status`, `deck-sync status`, and `skills list` accept `--output` but no `--quiet`: everything they print is either the payload or a warning that is always printed.
+A command with no non-essential output does not register the flag at all. `card`, `diff`, `where`, `scry`, `cache status`, `dep-license`, `doctor`, `history`, `login status`, `deck-sync status`, and `skills list` accept `--output` but no `--quiet`: everything they print is either the payload or a warning that is always printed.
 
 ### Exit codes
 
@@ -189,7 +189,7 @@ Every card line in a list file ends in a stable internal ID, the `&N` suffix (`-
 
 No other command triggers the backfill, so no other command rewrites the card lines in your list files:
 
-- the read-only commands (`lists`, `diff`, `price`, `sell`, `export`, `get-primer`, `history --show`, `list-all-cards`, `scry`, `card`, ...);
+- the read-only commands (`lists`, `where`, `diff`, `price`, `sell`, `export`, `get-primer`, `history --show`, `list-all-cards`, `scry`, `card`, ...);
 - the lifecycle commands `new`, `rename`, and `delete`, which create, move, or trash list files but never touch card lines;
 - the front-matter-only [`metadata`](/commands/metadata/) command and the front-matter-only modes of `set-list-image`;
 - the [`categories`](/commands/categories/) command, which writes only the categories file;

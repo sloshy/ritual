@@ -118,6 +118,14 @@ describe('skill catalog invariants', () => {
     ['ritual-site', 'every grant is tied to the credentials it was approved with'],
     ['ritual-site', 'also requires `admin.trustProxy`'],
     ['ritual-site', '.logins/mcp-oauth.json'],
+    // `where`: exact by default, and the two halves of the JSON an agent acts on —
+    // one object per physical copy, the same rows as the MCP tool.
+    ['ritual', '`ritual where "<card>"`'],
+    ['ritual', 'add `--fuzzy` to match every card'],
+    ['ritual', 'one object per **physical copy**'],
+    ['ritual', 'MCP find_cards tool'],
+    ['ritual', '`details.suggestions`'],
+    ['ritual-cards', '`ritual where "<card>"`'],
   ])('the %s skill documents %p', (skillName, phrase) => {
     const skill = SKILLS.find((s) => s.name === skillName)
     expect(skill).toBeDefined()

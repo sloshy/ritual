@@ -37,13 +37,19 @@ import {
   TOOL_OUTPUT_SCHEMAS,
 } from '../../../src/mcp/schema-json'
 import { defsFor } from '../../../src/mcp/schema-defs'
+import type { MovePhysicalCard } from '../../../src/card/card-index-types'
 import { apiErrorToMcp } from '../../../src/mcp/errors'
 import { toToolErrorPayload } from '../../../src/mcp/result'
 import { MCP_TOOL_NAMES } from '../../../src/mcp/tools/names'
 import { exportWarning } from '../../../src/export/text'
 import { syncMessage, syncRef } from '../../../src/sync/message'
 import { exportWarningMessage } from '../../../src/export-wording/message'
-import type { DiffResult, ExportResult, SellCartResult } from '../../../src/mcp/tools/read-tools'
+import type {
+  DiffResult,
+  ExportResult,
+  FindCardsResult,
+  SellCartResult,
+} from '../../../src/mcp/tools/read-tools'
 import { cartWarningMessage } from '../../../src/buylist/cart-message'
 import type { ListInfo } from '../../../src/list/list-identity'
 import { VALID_FINISHES } from '../../../src/card/finish-condition'
@@ -569,9 +575,9 @@ describe('MCP output schemas, as authored', () => {
     // Categories ride on every entry shape on every list type, as an optional
     // array of plain strings in the owner's own casing, primary first.
     expectEntryOnlyStringArray('categories')
-    // A physical card out of the move index and a save effect never report
-    // categories, so neither may advertise the field — the same contrast the
-    // tags test draws.
+    // A physical card out of the card index and a save effect never report
+    // categories (name-keyed deck data, not a copy's), so neither may advertise
+    // the field.
     const physical = defsFor('PhysicalCard').PhysicalCard as unknown as SchemaNode
     expect(physical.properties?.categories).toBeUndefined()
     const effect = defsFor('SaveEffect').SaveEffect as unknown as SchemaNode
@@ -586,10 +592,52 @@ describe('MCP output schemas, as authored', () => {
     // The contrast the comment draws: a wanted entry has tags but no labels.
     const wanted = defsFor('WantedEntry').WantedEntry as unknown as SchemaNode
     expect(wanted.properties?.labels).toBeUndefined()
-    // A physical card out of the move index carries no tags, so find_cards must
-    // not promise a field its handler never sends.
+    // A physical card out of the card index carries its line's tags too, in the
+    // same shape as an entry's.
     const physical = defsFor('PhysicalCard').PhysicalCard as unknown as SchemaNode
-    expect(physical.properties?.tags).toBeUndefined()
+    expect(physical.properties?.tags).toEqual(
+      (defsFor('DeckCard').DeckCard as unknown as SchemaNode).properties?.tags,
+    )
+  })
+
+  test('find_cards accepts a fully populated physical card, and refuses a mistyped one', async () => {
+    const card: MovePhysicalCard = {
+      key: 'collection:binder:7:0',
+      listType: 'collection',
+      listSlug: 'binder',
+      listName: 'Binder',
+      section: 'Red',
+      name: 'Lightning Bolt',
+      set: 'lea',
+      collectorNumber: '161',
+      finish: 'foil',
+      condition: 'LP',
+      language: 'ja',
+      labels: ['sale', 'no-trade'],
+      effectiveLabels: ['sale'],
+      tags: ['Burn'],
+      note: 'signed',
+      cardId: 7,
+      copyIndex: 0,
+    }
+    const sample: FindCardsResult = { cards: [card], warnings: [] }
+    expect(await validates(FIND_CARDS_OUTPUT, sample)).toBe(true)
+    expect(
+      await validates(FIND_CARDS_OUTPUT, {
+        cards: [{ ...card, effectiveLabels: 'sale' }],
+        warnings: [],
+      }),
+    ).toBe(false)
+  })
+
+  test('a physical card names its list and section, and advertises its labels', () => {
+    const physical = defsFor('PhysicalCard').PhysicalCard as unknown as SchemaNode
+    expect(physical.required).toContain('listName')
+    expect(physical.required).toContain('section')
+    expect(physical.properties?.labels).toBeDefined()
+    expect(physical.properties?.effectiveLabels).toBeDefined()
+    // effectiveLabels is absent on wanted entries, so it cannot be required.
+    expect(physical.required).not.toContain('effectiveLabels')
   })
 
   test('defsFor closes transitively over $refs', () => {

@@ -1,9 +1,14 @@
 import { isListType, LIST_TYPES, type ListType } from '../../list/list-type'
 import { listInfoOf, loadAllLists } from '../../list/list-info'
 import { loadPhysicalCards } from '../../list/move-commit'
-import { listSlug } from '../../list/list-file-name'
-import type { ListInfo } from '../../list/list-identity'
-import { matchesNameTerms, normalizeCardName, splitNameTerms } from '../../card/term-match'
+import { entryLabelOf, type ListInfo } from '../../list/list-identity'
+import {
+  matchesNameTerms,
+  normalizeCardName,
+  spellsOutName,
+  splitNameTerms,
+} from '../../card/term-match'
+import { effectiveLabels, supportsAnyLabels } from '../../card/card-labels'
 import { moveCardKey, type MovePhysicalCard } from '../../card/card-index-types'
 import { isValidListSlug } from './target'
 import { errorResponse, nestedRefusal } from '../../api/http'
@@ -28,10 +33,33 @@ export type CardIndexResponse = {
   warnings: string[]
 }
 
+/**
+ * The index's rows and its read warnings without the list roster: what
+ * `ritual where --output json` prints, and the core of MCP `find_cards`.
+ */
+export type CardIndexRows = Pick<CardIndexResponse, 'cards' | 'warnings'>
+
+/**
+ * How the index matches a card name against the `name` query:
+ * - `terms` (the default): every whitespace-separated term appears somewhere in
+ *   the name, case-, diacritic- and punctuation-insensitively, as autocomplete
+ *   matches;
+ * - `exact`: the query spells out the whole name, or the front face of a
+ *   double-faced `A // B` name, under the same normalization (`spellsOutName`).
+ */
+export const CARD_NAME_MATCHES = ['terms', 'exact'] as const
+export type CardNameMatch = (typeof CARD_NAME_MATCHES)[number]
+
+function isCardNameMatch(value: string): value is CardNameMatch {
+  return (CARD_NAME_MATCHES as readonly string[]).includes(value)
+}
+
 /** Validated `GET /api/card-index` query filters; every field is optional. */
 export type CardIndexFilters = {
   /** Whitespace-separated name terms, matched case/diacritic/punctuation-insensitively. */
   nameTerms?: string[]
+  /** How {@link nameTerms} match a name; `terms` when absent. Inert without them. */
+  match?: CardNameMatch
   listType?: ListType
   slug?: string
   /** Lowercase set code. */
@@ -50,6 +78,19 @@ export function parseCardIndexFilters(params: URLSearchParams): CardIndexFilters
   if (name) {
     const terms = splitNameTerms(name)
     if (terms.length > 0) filters.nameTerms = terms
+  }
+
+  const match = params.get('match')?.trim()
+  if (match) {
+    // Case-insensitive like `listType`; accepted (and inert) without `name`.
+    const normalized = match.toLowerCase()
+    if (!isCardNameMatch(normalized)) {
+      return apiMessage('admin.api.cardIndex.matchInvalid', {
+        value: match,
+        choices: CARD_NAME_MATCHES.join(', '),
+      })
+    }
+    filters.match = normalized
   }
 
   const listType = params.get('listType')?.trim()
@@ -97,17 +138,23 @@ async function loadCardIndex(): Promise<CardIndexResponse> {
   const listInfos = lists.map(listInfoOf)
 
   const cards: MovePhysicalCard[] = physical.map((pc) => {
-    const slug = listSlug(pc.listEntry.filePath)
+    const list = entryLabelOf(listInfoOf(pc.listEntry))
+    const type = list.listType
     return {
-      key: moveCardKey(pc.listEntry.ref.type, slug, pc.cardId, pc.name, pc.copyIndex),
-      listType: pc.listEntry.ref.type,
-      listSlug: slug,
+      key: moveCardKey(type, list.listSlug, pc.cardId, pc.name, pc.copyIndex),
+      ...list,
+      section: pc.section,
       name: pc.name,
       set: pc.set,
       collectorNumber: pc.collectorNumber,
       finish: pc.finish,
       condition: pc.condition,
       language: pc.language,
+      labels: pc.labels,
+      effectiveLabels: supportsAnyLabels(type)
+        ? effectiveLabels(pc.labels, pc.listLabels)
+        : undefined,
+      tags: pc.tags,
       note: pc.note,
       cardId: pc.cardId,
       copyIndex: pc.copyIndex,
@@ -119,12 +166,20 @@ async function loadCardIndex(): Promise<CardIndexResponse> {
 
 /** Apply filters to an already-built index. Every filter given must match (they intersect). */
 export function filterCardIndex(
-  cards: MovePhysicalCard[],
+  cards: readonly MovePhysicalCard[],
   filters: CardIndexFilters,
 ): MovePhysicalCard[] {
-  const { nameTerms, listType, slug, set } = filters
+  const { match, listType, slug, set } = filters
+  // No terms is no name filter, in either mode — never "match nothing".
+  const nameTerms = filters.nameTerms?.length ? filters.nameTerms : undefined
+  // The terms are already normalized words, so joining them is the normalized query.
+  const exactQuery = match === 'exact' && nameTerms ? nameTerms.join(' ') : undefined
   return cards.filter((card) => {
-    if (nameTerms && !matchesNameTerms(normalizeCardName(card.name), nameTerms)) return false
+    if (exactQuery !== undefined) {
+      if (spellsOutName(card.name, exactQuery) === undefined) return false
+    } else if (nameTerms && !matchesNameTerms(normalizeCardName(card.name), nameTerms)) {
+      return false
+    }
     if (listType && card.listType !== listType) return false
     if (slug && card.listSlug !== slug) return false
     if (set && card.set?.toLowerCase() !== set) return false
@@ -133,21 +188,30 @@ export function filterCardIndex(
 }
 
 /**
+ * The cross-list physical-card index, filtered: every list, and every physical
+ * card that passes {@link filterCardIndex}. The one query behind
+ * `GET /api/card-index` (and so MCP `find_cards`) and `ritual where`, so the
+ * CLI's JSON rows are the route's rows.
+ */
+export async function queryCardIndex(filters: CardIndexFilters): Promise<CardIndexResponse> {
+  const index = await loadCardIndex()
+  return { ...index, cards: filterCardIndex(index.cards, filters) }
+}
+
+/**
  * `GET /api/card-index` — the cross-list physical-card index, optionally
- * filtered by `name` (term matching, as autocomplete matches), `listType`,
- * `slug`, and `set` (matched lowercase). Backs the admin Move Cards page and
- * any client that needs to find where a card physically lives.
+ * filtered by `name` (term matching, as autocomplete matches; with
+ * `match=exact`, the whole name or a double-faced card's front face),
+ * `listType`, `slug`, and `set` (matched lowercase). Backs the admin Move Cards
+ * page, MCP `find_cards`, and any client that needs to find where a card
+ * physically lives; `ritual where` runs the same {@link queryCardIndex}.
  */
 export async function handleCardIndex(req: Request): Promise<Response> {
   try {
     const filters = parseCardIndexFilters(new URL(req.url).searchParams)
     if (isSyncMessage(filters)) return nestedRefusal(filters)
 
-    const index = await loadCardIndex()
-    const body: CardIndexResponse = {
-      ...index,
-      cards: filterCardIndex(index.cards, filters),
-    }
+    const body: CardIndexResponse = await queryCardIndex(filters)
     return Response.json(body)
   } catch (error) {
     return errorResponse(error)

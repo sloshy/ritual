@@ -111,6 +111,7 @@ describe('buildProgram', () => {
       'import-account',
       'import-changes',
       'export',
+      'where',
       'sell',
       'init-site',
       'login',

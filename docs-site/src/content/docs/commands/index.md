@@ -20,7 +20,7 @@ Every Ritual command, grouped the way `ritual help --all` groups them. Each page
 - **Lists**: [rename](/commands/rename/), [delete](/commands/delete/), [metadata](/commands/metadata/), [categories](/commands/categories/), [set-list-image](/commands/set-list-image/), [history](/commands/history/), [diff](/commands/diff/), [get-primer](/commands/get-primer/)
 - **Cards**: [remove-card](/commands/remove-card/), [set-card](/commands/set-card/), [note](/commands/note/), [move](/commands/move/)
 - **Import & Export**: [import-account](/commands/import-account/), [import-changes](/commands/import-changes/), [export](/commands/export/)
-- **Lookup & Pricing**: [sell](/commands/sell/)
+- **Lookup & Pricing**: [where](/commands/where/), [sell](/commands/sell/)
 - **Site**: [init-site](/commands/init-site/)
 - **Integrations**: [login](/commands/login/), [deck-sync](/commands/deck-sync/), [collection-sync](/commands/collection-sync/), [mcp](/commands/mcp/), [skills](/commands/skills/)
 - **Cache**: [cache](/commands/cache/)

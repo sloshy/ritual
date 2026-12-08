@@ -297,6 +297,20 @@ export const cliCardsMessages = {
   'cli.scry.countTooLarge': 'Count must be at most {max}.',
 
   // ── diff ──────────────────────────────────────────────────────────────
+  // ── where ─────────────────────────────────────────────────────────────
+  'cli.where.nameEmpty': "Card name '{name}' has no letters or digits to match.",
+  'cli.where.notFound': "No list holds a card named '{name}'.",
+  'cli.where.suggestionsHeading': 'Cards in your lists whose names contain those words:',
+  'cli.where.suggestionLine': '  - {name}',
+  'cli.where.fuzzyHint': 'Re-run with {flag} to list every one of them.',
+  'cli.where.columnQuantity': 'Qty',
+  'cli.where.columnCard': 'Card',
+  'cli.where.columnType': 'Type',
+  'cli.where.columnList': 'List',
+  'cli.where.columnSection': 'Section',
+  'cli.where.columnPrinting': 'Printing',
+  'cli.where.noPrinting': 'no printing',
+
   'cli.diff.invalidMode': "Invalid mode '{value}'. Use 'name' or 'printing'.",
   'cli.diff.identical': 'Lists are identical by {by}.',
   'cli.diff.noPrinting': 'no printing',
@@ -439,6 +453,8 @@ export const cliCardsMessages = {
   'cli.move.listUnreadable':
     '{file}: could not be read or parsed; its cards are missing from the index.',
   'cli.move.listWarning': '{file}: {warning}',
+  'cli.move.frontMatterUnreadable':
+    '{file}: its front matter could not be read, so its default labels are left out ({error}).',
   // ── List lifecycle: new / rename / delete ─────────────────────────────
   'cli.new.formatDecksOnly': '{flag} only applies to decks.',
   'cli.new.created': {

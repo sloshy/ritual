@@ -287,6 +287,10 @@ export const adminApiMeta = {
     description:
       'Refusal of a card-index query whose listType is not a list type. {value} is the value sent; {choices} is the comma-separated list of accepted values (deck, collection, wanted), which stay verbatim.',
   },
+  'admin.api.cardIndex.matchInvalid': {
+    description:
+      'Refusal of a card-index query whose match (how the card name is matched) is not a known mode. {value} is the value sent; {choices} is the comma-separated list of accepted values (terms, exact), which stay verbatim.',
+  },
   'admin.api.cardIndex.slugInvalid': {
     description:
       'Refusal of a card-index query whose slug (a list file name) contains a path separator. {slug} is the value sent.',

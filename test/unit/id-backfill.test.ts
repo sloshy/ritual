@@ -34,6 +34,7 @@ describe('shouldBackfillCardIds', () => {
   const exempt = [
     'lists',
     'diff',
+    'where',
     'price',
     'export',
     'get-primer',

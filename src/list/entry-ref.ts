@@ -15,6 +15,7 @@ import type { CardTag } from '../card/card-tags'
 import type { CardLanguage } from '../card/card-language'
 import type { Condition, Finish } from '../card/finish-condition'
 import { FLAG, flagValue } from '../util/cli-tokens'
+import { cappedCandidateLines } from '../util/capped-list'
 
 /** Unified summary for a card entry across all list types. */
 export type EntryRef = {
@@ -163,13 +164,10 @@ function ambiguityParams(
   search: string,
   matches: EntryRef[],
 ): MessageParams<'cli.cardOps.ambiguousCard'> {
-  const lines = matches
-    .slice(0, 10)
-    .map((m) => t('cli.cardOps.matchLine', { entry: describeEntry(m) }))
-    .join('\n')
-  const suffix =
-    matches.length > 10 ? `\n${t('cli.cardOps.andMore', { count: matches.length - 10 })}` : ''
-  return { name: search, matches: `${lines}${suffix}`, flag: flagValue(FLAG.cardId, '<id>') }
+  const lines = cappedCandidateLines(matches, (m) =>
+    t('cli.cardOps.matchLine', { entry: describeEntry(m) }),
+  )
+  return { name: search, matches: lines.join('\n'), flag: flagValue(FLAG.cardId, '<id>') }
 }
 
 /** One-line human description of an entry: name, printing annotation, `&id`. */

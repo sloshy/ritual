@@ -21,7 +21,8 @@ import {
   type TileTarget,
   type IndexCopies,
 } from '../../src/admin/site/move-overlay'
-import type { MovePhysicalCard } from '../../src/admin/api/move'
+import type { MovePhysicalCard } from '../../src/card/card-index-types'
+import { makeMovePhysicalCard } from '../fixtures/lists'
 import { listIdentityKey, type ListInfo } from '../../src/list/list-identity'
 import type { DeckData } from '../../src/list/deck'
 import type { CollectionCardEntry, WantedListCardEntry } from '../../src/list/site-data'
@@ -30,17 +31,6 @@ import { makeCollectionEntry } from '../test-utils'
 const deckList: ListInfo = { listType: 'deck', slug: 'my-deck', name: 'My Deck' }
 const collList: ListInfo = { listType: 'collection', slug: 'binder', name: 'Binder' }
 const wantedList: ListInfo = { listType: 'wanted', slug: 'wishlist', name: 'Wishlist' }
-
-function physical(
-  over: Partial<MovePhysicalCard> & Pick<MovePhysicalCard, 'name'>,
-): MovePhysicalCard {
-  return {
-    key: `${over.listType ?? 'deck'}:${over.listSlug ?? 'my-deck'}:${over.cardId ?? over.name}:${over.copyIndex ?? 0}`,
-    listType: over.listType ?? 'deck',
-    listSlug: over.listSlug ?? 'my-deck',
-    ...over,
-  }
-}
 
 /** An index of `cards` alone, naming no list. */
 function cardIndex(cards: readonly MovePhysicalCard[]): IndexCopies {
@@ -204,7 +194,13 @@ describe('overlayWanted', () => {
 describe('groupCards', () => {
   test('collapses identical deck copies into one group with shared id', () => {
     const cards = [0, 1, 2].map((i) =>
-      physical({ name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 5, copyIndex: i }),
+      makeMovePhysicalCard({
+        name: 'Sol Ring',
+        set: 'c19',
+        collectorNumber: '221',
+        cardId: 5,
+        copyIndex: i,
+      }),
     )
     const groups = groupCards(cards)
     expect(groups).toHaveLength(1)
@@ -214,7 +210,7 @@ describe('groupCards', () => {
 
   test('keeps distinct card ids for grouped collection lines', () => {
     const cards = [
-      physical({
+      makeMovePhysicalCard({
         name: 'Sol Ring',
         listType: 'collection',
         listSlug: 'binder',
@@ -222,7 +218,7 @@ describe('groupCards', () => {
         collectorNumber: '221',
         cardId: 1,
       }),
-      physical({
+      makeMovePhysicalCard({
         name: 'Sol Ring',
         listType: 'collection',
         listSlug: 'binder',
@@ -238,9 +234,15 @@ describe('groupCards', () => {
 
   test('separates different printings and notes', () => {
     const cards = [
-      physical({ name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 }),
-      physical({ name: 'Sol Ring', set: 'lea', collectorNumber: '1', cardId: 2 }),
-      physical({ name: 'Sol Ring', set: 'c19', collectorNumber: '221', note: 'signed', cardId: 3 }),
+      makeMovePhysicalCard({ name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 }),
+      makeMovePhysicalCard({ name: 'Sol Ring', set: 'lea', collectorNumber: '1', cardId: 2 }),
+      makeMovePhysicalCard({
+        name: 'Sol Ring',
+        set: 'c19',
+        collectorNumber: '221',
+        note: 'signed',
+        cardId: 3,
+      }),
     ]
     expect(groupCards(cards)).toHaveLength(3)
   })
@@ -295,7 +297,7 @@ describe('reconcilePendingMoves', () => {
   const newId = () => `id-${idCounter++}`
 
   const binderCard = () =>
-    physical({
+    makeMovePhysicalCard({
       name: 'Sol Ring',
       listType: 'collection',
       listSlug: 'binder',
@@ -404,7 +406,7 @@ describe('reconcilePendingMoves', () => {
 
   test('queues only `count` of the available copies', () => {
     const cards = [0, 1, 2].map((i) =>
-      physical({
+      makeMovePhysicalCard({
         name: 'Sol Ring',
         listType: 'deck',
         listSlug: 'my-deck',
@@ -456,7 +458,7 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
     ['a foil line', { finish: 'foil' as const }],
     ['a line with a condition', { condition: 'LP' as const }],
   ])('a fresh move sends the copy’s own printing for %s', (_label, tokens) => {
-    const card = physical({
+    const card = makeMovePhysicalCard({
       name: 'Sol Ring',
       listType: 'collection',
       listSlug: 'binder',
@@ -475,7 +477,7 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
   })
 
   test('an override wins for a fresh move', () => {
-    const card = physical({
+    const card = makeMovePhysicalCard({
       name: 'Sol Ring',
       listType: 'collection',
       listSlug: 'binder',
@@ -487,7 +489,7 @@ describe('reconcilePendingMoves: what a move sends as its destination printing',
 
   /** A → B (a collection) → C, the onward move picked from B's overlaid tile. */
   const chainThroughCollection = (override?: MoveDestPrinting): PendingMove => {
-    const card = physical({
+    const card = makeMovePhysicalCard({
       name: 'Sol Ring',
       listType: 'wanted',
       listSlug: 'wishlist',
@@ -554,7 +556,7 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
   const B: ListInfo = { listType: 'collection', slug: 'b', name: 'B' }
   const C: ListInfo = { listType: 'collection', slug: 'c', name: 'C' }
   const bolt = (list: ListInfo, cardId: number | undefined, over: Partial<MovePhysicalCard> = {}) =>
-    physical({
+    makeMovePhysicalCard({
       name: 'Lightning Bolt',
       listType: list.listType,
       listSlug: list.slug,
@@ -638,7 +640,7 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
     const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
     const cards = [
       bolt(A, 1),
-      physical({
+      makeMovePhysicalCard({
         name: 'Lightning Bolt',
         listSlug: 'd',
         set: 'lea',
@@ -693,7 +695,7 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
   test('a fresh move records its line’s copy count', () => {
     const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
     const deckCards = [0, 1, 2].map((copyIndex) =>
-      physical({ name: 'Sol Ring', listSlug: 'd', cardId: 5, copyIndex }),
+      makeMovePhysicalCard({ name: 'Sol Ring', listSlug: 'd', cardId: 5, copyIndex }),
     )
     const fromDeck = reconcilePendingMoves({
       pending: [],
@@ -748,7 +750,8 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
     // Lines of 1 and 2 copies with no id: their keys are `:0`, then `:0` and
     // `:1`. Only `:0` is shared, but `:1` names a copy of a line that is.
     const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
-    const sol = (copyIndex: number) => physical({ name: 'Sol Ring', listSlug: 'd', copyIndex })
+    const sol = (copyIndex: number) =>
+      makeMovePhysicalCard({ name: 'Sol Ring', listSlug: 'd', copyIndex })
     const cards = [sol(0), sol(0), sol(1)]
     const tile: TileTarget = { cardName: 'Sol Ring', cardIds: [], quantity: 3, queued: true }
     const copies = tileCopies({
@@ -776,17 +779,17 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
 
 describe('moveLineKey / ambiguousKeys', () => {
   test('a line is its list and id, or its name without one', () => {
-    expect(moveLineKey(physical({ name: 'Sol Ring', cardId: 5, copyIndex: 2 }))).toBe(
+    expect(moveLineKey(makeMovePhysicalCard({ name: 'Sol Ring', cardId: 5, copyIndex: 2 }))).toBe(
       'deck:my-deck:&5',
     )
-    expect(moveLineKey(physical({ name: 'Sol Ring' }))).toBe('deck:my-deck:Sol Ring')
+    expect(moveLineKey(makeMovePhysicalCard({ name: 'Sol Ring' }))).toBe('deck:my-deck:Sol Ring')
   })
 
   test('only a key more than one copy carries is ambiguous', () => {
     const cards = [
-      physical({ name: 'Sol Ring' }),
-      physical({ name: 'Sol Ring', finish: 'foil' }),
-      physical({ name: 'Brainstorm', cardId: 1 }),
+      makeMovePhysicalCard({ name: 'Sol Ring' }),
+      makeMovePhysicalCard({ name: 'Sol Ring', finish: 'foil' }),
+      makeMovePhysicalCard({ name: 'Brainstorm', cardId: 1 }),
     ]
     expect([...ambiguousKeys(cards)]).toEqual(['deck:my-deck:Sol Ring:0'])
   })
@@ -797,7 +800,7 @@ describe('backedMoves', () => {
   const dst: ListInfo = { listType: 'deck', slug: 'dst', name: 'Dst' }
   const lists = [src, dst]
   const growth = (copyIndex: number, over: Partial<MovePhysicalCard> = {}) =>
-    physical({ name: 'Giant Growth', listSlug: 'src', cardId: 5, copyIndex, ...over })
+    makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src', cardId: 5, copyIndex, ...over })
   const queued = (copyIndex: number): PendingMove =>
     move({
       id: `q${copyIndex}`,
@@ -862,8 +865,8 @@ describe('backedMoves', () => {
   test('a shared key is dropped', () => {
     // One printing, so only the shared key can drop the move.
     const twins = [
-      physical({ name: 'Giant Growth', listSlug: 'src' }),
-      physical({ name: 'Giant Growth', listSlug: 'src' }),
+      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src' }),
+      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src' }),
     ]
     const shared = move({
       cardKey: twins[0]!.key,
@@ -877,7 +880,7 @@ describe('backedMoves', () => {
   test('an unshared key on a line that holds a shared one is dropped', () => {
     // Id-less lines of 1 and 2 copies: `:1` is carried once, but its line is ambiguous.
     const cards = [0, 0, 1].map((copyIndex) =>
-      physical({ name: 'Giant Growth', listSlug: 'src', copyIndex }),
+      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src', copyIndex }),
     )
     const second = move({
       cardKey: cards[2]!.key,

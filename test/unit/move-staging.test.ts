@@ -32,6 +32,7 @@ function physicalCard(name: string, extra?: Partial<PhysicalCard>): PhysicalCard
   return {
     key: name,
     name,
+    section: 'Main',
     listEntry: { ref: { type: 'deck', name: 'Test' }, filePath: 'Test.md' },
     ...extra,
   }

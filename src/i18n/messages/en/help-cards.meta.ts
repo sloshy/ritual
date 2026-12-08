@@ -246,6 +246,24 @@ export const helpCardsMeta = {
     description: "Help for diff --by. 'name' and 'printing' are machine values.",
   },
 
+  'help.where.description': { description: 'One-line summary of the `where` command.' },
+  'help.where.card': {
+    description:
+      "Help for where's card-name argument. {flag} is the `--fuzzy` flag; it is typed exactly by the user, so never translate it.",
+  },
+  'help.where.fuzzy': {
+    description:
+      'Help for where --fuzzy: match every card whose name contains each typed word (in any order) rather than only the exact name.',
+  },
+  'help.where.deck': { description: 'Help for where --deck (search decks only).' },
+  'help.where.collection': {
+    description: 'Help for where --collection (search collections only).',
+  },
+  'help.where.wanted': { description: 'Help for where --wanted (search wanted lists only).' },
+  'help.where.set': {
+    description: 'Help for where --set. A set code is a short code such as MKM.',
+  },
+
   'help.new.description': { description: 'One-line summary of the `new` command.' },
   'help.new.type': {
     description: "Help for new's type argument. The three type slugs are machine values.",

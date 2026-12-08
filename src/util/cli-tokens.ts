@@ -232,6 +232,7 @@ export const COMMAND = {
   setListImage: ['set-list-image'],
   skills: ['skills'],
   skillsInstall: ['skills', 'install'],
+  where: ['where'],
 } as const satisfies Record<string, CommandPath>
 
 /** Environment variables the messages name, by camelCase name. */

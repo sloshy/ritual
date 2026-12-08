@@ -56,7 +56,7 @@ import {
 import { isSyncMessage, syncMessage, type SyncMessage } from '../sync/message'
 import { parsePositiveInteger } from '../util/parse-number'
 import { FLAG, type FlagToken } from '../util/cli-tokens'
-import { displayWidth, padEndDisplay, padStartDisplay } from '../i18n/width'
+import { padTable, type TextTable } from '../cli/table'
 import { formatNumber } from '../ui/format'
 import { t } from '../i18n/t'
 
@@ -286,26 +286,6 @@ async function runSummary(
 }
 
 /**
- * Pad a table into lines, in terminal columns rather than code units (a list
- * name, or a translated heading, need not be ASCII). The columns in
- * `rightAligned` (the counts) pad on the left; the last column is never padded.
- */
-function padTable(table: readonly string[][], rightAligned: ReadonlySet<number>): string[] {
-  const widths = table[0]!.map((_, column) =>
-    Math.max(...table.map((cells) => displayWidth(cells[column] ?? ''))),
-  )
-  return table.map((cells) =>
-    cells
-      .map((cell, column) => {
-        const width = widths[column] ?? 0
-        if (rightAligned.has(column)) return padStartDisplay(cell, width)
-        return column === cells.length - 1 ? cell : padEndDisplay(cell, width)
-      })
-      .join('  '),
-  )
-}
-
-/**
  * The text table: a heading row, then one row per list — type, display name,
  * and the file name only when some list's file name differs from its name
  * (otherwise the column would repeat the name). The type reads in the UI
@@ -351,7 +331,7 @@ export function formatListsSummaryLines(summary: ListsSummaryPayload, now: numbe
       ...(currency === undefined ? [] : [t('cli.lists.columnValue')]),
     ]
     const firstCount = showFile ? 3 : 2
-    const table = [
+    const table: TextTable = [
       heading,
       ...summary.lists.map((row) => [
         listTypeNoun(row.listType),

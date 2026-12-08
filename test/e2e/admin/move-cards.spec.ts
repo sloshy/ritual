@@ -35,6 +35,8 @@ function moveCard(
     key: moveCardKey(listType, listSlug, cardId, name, 0),
     listType,
     listSlug,
+    listName: listSlug,
+    section: 'Main',
     name,
     cardId,
     copyIndex: 0,

@@ -16,6 +16,10 @@ when no \`--output\` is given (\`--fields\` with an explicit \`--output text\` i
 usage error). Neither command registers \`--quiet\`: everything they print is
 payload, an error, or a content-loss warning.
 
+To find which of **your own** lists hold a card (rather than what Scryfall knows
+about it), use \`ritual where "<card>"\` (see the **ritual** skill): it reads your
+list files offline and lists each copy's list, section and printing.
+
 ## Look up one card
 
 \`\`\`bash

@@ -142,7 +142,7 @@ export default defineConfig({
             },
             {
               label: 'Lookup & Pricing',
-              items: ['commands/sell'],
+              items: ['commands/where', 'commands/sell'],
             },
             {
               label: 'Site',

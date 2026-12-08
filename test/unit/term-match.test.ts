@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  spellsOutName,
   matchByNormalizedName,
   matchesAllNameTerms,
   matchesAllTerms,
@@ -269,5 +270,33 @@ describe('rankNameMatches', () => {
       { title: 'In the Trenches', id: 2 },
     ]
     expect(rankNameMatches(entries, 'in tre', (e) => e.title).map((e) => e.id)).toEqual([2, 1])
+  })
+})
+
+describe('spellsOutName', () => {
+  test('a query spelling the whole name is a full match, case, accents and punctuation folded', () => {
+    expect(spellsOutName('Jötun Grunt', 'jotun grunt')).toBe('full')
+    expect(spellsOutName("Jace's Archivist", 'jaces archivist')).toBe('full')
+  })
+
+  test('a query spelling the front face of a double-faced name is a front-face match', () => {
+    expect(spellsOutName('Delver of Secrets // Insectile Aberration', 'delver of secrets')).toBe(
+      'front-face',
+    )
+  })
+
+  test('a shared prefix is not a match', () => {
+    expect(spellsOutName('Ajani Goldmane', 'ajani')).toBeUndefined()
+    expect(spellsOutName('Ajani, Nacatl Pariah', 'ajani goldmane')).toBeUndefined()
+  })
+
+  test('the back face alone is not a match', () => {
+    expect(
+      spellsOutName('Delver of Secrets // Insectile Aberration', 'insectile aberration'),
+    ).toBeUndefined()
+  })
+
+  test('an empty query spells out nothing', () => {
+    expect(spellsOutName('Sol Ring', '')).toBeUndefined()
   })
 })

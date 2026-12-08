@@ -143,6 +143,20 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Added
 
+- **[`ritual where <card>`](https://ritual.rpeters.dev/commands/where/)** finds a card across
+  every deck, collection and wanted list: a table of the list, section, printing and copy count
+  of each place you hold it. The name matches exactly by default (case, accents and punctuation
+  folded; a double-faced card also by its front face); `--fuzzy` matches every card whose name
+  holds the words, in any order. An exact miss names the cards in your lists that a `--fuzzy`
+  search would find. Narrow it with `--deck`/`--collection`/`--wanted` and `--set`;
+  `--output json` returns one row per physical copy, the same rows as the card index below. It
+  reads your list files only: no card cache, no network, no writes.
+- The cross-list card index
+  ([`GET /api/card-index`](https://ritual.rpeters.dev/admin/api/cards/#card-index) and the MCP
+  `find_cards` tool) takes `match=exact` to match the whole card name (or a double-faced card's
+  front face) instead of every term; term matching stays the default. Each row now also carries
+  `listName`, `section`, `labels` (the line's own override), `effectiveLabels` (the labels in
+  force; absent on wanted-list entries) and `tags`.
 - **A list's title and its file name are one name**, unique per list type, and Ritual now says
   so wherever it can drift. [`ritual doctor`](https://ritual.rpeters.dev/commands/doctor/#what-it-checks)
   (and `GET /api/doctor`, MCP `get_diagnostics`) has a **list names** check that warns about a

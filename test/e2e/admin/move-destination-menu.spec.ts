@@ -32,6 +32,8 @@ test('tall move-destination menu stays within the viewport', async ({ page }) =>
         key: 'collection:move-binder:1:0',
         listType: 'collection',
         listSlug: 'move-binder',
+        listName: 'Move Binder',
+        section: 'Main',
         name: 'Lightning Bolt',
         set: 'lea',
         collectorNumber: '161',

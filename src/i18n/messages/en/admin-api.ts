@@ -233,6 +233,7 @@ export const adminApiMessages = {
   // ── Loading a list ────────────────────────────────────────────────────
   'admin.api.cardIndex.listTypeInvalid': "Invalid list type '{value}'. Use one of: {choices}.",
   'admin.api.cardIndex.slugInvalid': "Invalid list slug '{slug}'.",
+  'admin.api.cardIndex.matchInvalid': "Invalid name match '{value}'. Use one of: {choices}.",
 
   // ── Saving a list ─────────────────────────────────────────────────────
   'admin.api.save.conflict': {

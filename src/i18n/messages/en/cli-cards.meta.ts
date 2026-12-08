@@ -515,6 +515,53 @@ export const cliCardsMeta = {
   },
 
   // ── diff ──────────────────────────────────────────────────────────────
+  'cli.where.nameEmpty': {
+    description:
+      'Usage error from `ritual where` when the card name typed is only punctuation or spaces. {name} is what the user typed.',
+  },
+  'cli.where.notFound': {
+    description:
+      'No deck, collection or wanted list holds a card by that name. {name} is the name the user typed.',
+  },
+  'cli.where.suggestionsHeading': {
+    description:
+      'Printed under cli.where.notFound when the exact name matched nothing but some cards in the lists contain every word typed; the names follow, one per line.',
+  },
+  'cli.where.suggestionLine': {
+    description:
+      'One suggested card name under cli.where.suggestionsHeading. {name} is a card name exactly as the list file spells it (never translated). The two leading spaces are the indent; keep them.',
+  },
+  'cli.where.fuzzyHint': {
+    description:
+      'Closes the suggestion list after an exact miss. {flag} is the `--fuzzy` flag; it is typed exactly by the user, so never translate it.',
+  },
+  'cli.where.columnQuantity': {
+    description:
+      "Column heading of `ritual where`'s table: how many copies the row stands for. Keep it short.",
+  },
+  'cli.where.columnCard': {
+    description: "Column heading of `ritual where`'s table: the card name.",
+  },
+  'cli.where.columnType': {
+    description:
+      "Column heading of `ritual where`'s table: the list's type (deck, collection, wanted list).",
+  },
+  'cli.where.columnList': {
+    description: "Column heading of `ritual where`'s table: the list's display name.",
+  },
+  'cli.where.columnSection': {
+    description:
+      "Column heading of `ritual where`'s table: the section of the list the card sits in (a deck board such as Sideboard, or a heading of a collection).",
+  },
+  'cli.where.columnPrinting': {
+    description:
+      "Column heading of `ritual where`'s table: the card's printing (set code and collector number) and its line tokens.",
+  },
+  'cli.where.noPrinting': {
+    description:
+      "Stands in for the printing in `ritual where`'s table when the card line pins none. Lowercase, like a table cell.",
+  },
+
   'cli.diff.invalidMode': {
     description: "--by rejected a value. 'name' and 'printing' are machine values.",
   },
@@ -806,6 +853,10 @@ export const cliCardsMeta = {
   },
   'cli.move.listUnreadable': {
     description: 'A list could not be parsed, so its cards are missing from the move index.',
+  },
+  'cli.move.frontMatterUnreadable': {
+    description:
+      "A card-index read warning: the deck's YAML front matter could not be parsed, so its default card labels are not applied to its cards (their effective labels may be incomplete). {file} is the list's folder and file name; {error} is the YAML parser's message.",
   },
   'cli.move.listWarning': {
     description: 'Prefixes a parser warning with the list file it came from.',

@@ -63,6 +63,12 @@ export type PhysicalCard = PrintingTuple &
     /** Stable unique key within the session (used to look up VirtualCard). */
     key: string
     name: string
+    /**
+     * The section the source line sits in: a deck's board, a flat list's
+     * heading (`Main` when the file has none). Where the copy is now — unlike
+     * `VirtualCard.destSection`, where a staged move would put it.
+     */
+    section: string
     /** The source list's front-matter default labels, which a line without an override inherits. */
     listLabels?: CardLabel[]
     /**

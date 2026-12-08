@@ -22,9 +22,19 @@ beforeEach(async () => {
   ws = await bindWorkspace({ config: false })
   await writeCollectionFile(ws.dir, 'binder', {
     title: 'Binder',
+    labels: ['trade'],
     entries: [
       { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 2 },
+      {
+        name: 'Sol Ring',
+        set: 'c21',
+        collectorNumber: '240',
+        condition: 'LP',
+        language: 'ja',
+        tags: ['Ramp'],
+        note: 'signed',
+        cardId: 2,
+      },
     ],
   })
   await writeWantedFile(ws.dir, 'wishlist', {
@@ -84,9 +94,42 @@ describe('handleCardIndex', () => {
     ['an invalid list type', 'listType=binder'],
     ['a slug carrying a path separator', 'slug=..%2Fsecret'],
     ['a malformed set code', 'set=..%2Fetc'],
+    ['an unknown name match mode', 'name=sol&match=fuzzy'],
   ])('%s is a 400', async (_label, query) => {
     const resp = await handleCardIndex(new Request(`http://localhost/api/card-index?${query}`))
     expect(resp.status).toBe(400)
+  })
+
+  test('each copy names its list and section, and carries its line tokens, labels and tags', async () => {
+    const data = await index('listType=deck')
+    expect(data.cards[0]).toMatchObject({
+      listName: 'My Deck',
+      section: 'Main',
+      effectiveLabels: [],
+    })
+    // A collection line reports every token it carries, its labels in force
+    // coming from the list default.
+    const solRing = (await index('name=sol%20ring')).cards[0]
+    expect(solRing).toMatchObject({
+      listName: 'Binder',
+      condition: 'LP',
+      language: 'ja',
+      tags: ['Ramp'],
+      note: 'signed',
+      effectiveLabels: ['trade'],
+    })
+    const wanted = await index('listType=wanted')
+    expect(wanted.cards[0]).toMatchObject({ listName: 'Wishlist', section: 'Main' })
+    // A wanted list takes no labels, so it reports none in force either.
+    expect(wanted.cards[0]).not.toHaveProperty('effectiveLabels')
+  })
+
+  test('match=exact reaches the matcher: a name prefix alone matches nothing', async () => {
+    expect((await index('name=sol')).cards.map((c) => c.name)).toEqual(['Sol Ring'])
+    expect((await index('name=sol&match=exact')).cards).toEqual([])
+    expect((await index('name=sol%20ring&match=exact')).cards.map((c) => c.name)).toEqual([
+      'Sol Ring',
+    ])
   })
 
   test('warnings is always present, and empty when every list read cleanly', async () => {

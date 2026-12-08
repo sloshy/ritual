@@ -1,4 +1,6 @@
 import { describe, test, expect } from 'bun:test'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import {
   applyVirtualMove,
   buildVirtualState,
@@ -7,6 +9,7 @@ import {
   type VirtualCard,
 } from '../../src/list/move-commit'
 import { makeListEntry, makePhysicalCard } from '../fixtures/lists'
+import { withWorkspace } from '../helpers/workspace'
 
 // ── loadPhysicalCards ─────────────────────────────────────────────────────────
 
@@ -31,6 +34,41 @@ describe('loadPhysicalCards', () => {
       expect(warnings[0]).toContain('could not be read')
     },
   )
+
+  test("each copy carries its source line's section", async () => {
+    await withWorkspace(async (dir) => {
+      const deckPath = path.join(dir, 'decks', 'Burn.md')
+      await fs.writeFile(
+        deckPath,
+        '# Burn\n\n## Main\n- 2 Lightning Bolt &1\n\n## Sideboard\n- 1 Smash to Smithereens &2\n',
+      )
+      const wantedPath = path.join(dir, 'wanted', 'Needs.md')
+      await fs.writeFile(wantedPath, '# Needs\n\n- Sol Ring &1\n\n## Upgrades\n- Mana Crypt &2\n')
+
+      const collectionPath = path.join(dir, 'collections', 'Binder.md')
+      await fs.writeFile(
+        collectionPath,
+        '# Binder\n\n- Lightning Bolt (LEA:161) &1\n\n## Red\n- Fireblast (VIS:78) &2\n',
+      )
+
+      const { cards, warnings } = await loadPhysicalCards([
+        makeListEntry('deck', 'Burn', deckPath),
+        makeListEntry('collection', 'Binder', collectionPath),
+        makeListEntry('wanted', 'Needs', wantedPath),
+      ])
+
+      expect(warnings).toEqual([])
+      expect(cards.map((card) => [card.name, card.section])).toEqual([
+        ['Lightning Bolt', 'Main'],
+        ['Lightning Bolt', 'Main'],
+        ['Smash to Smithereens', 'Sideboard'],
+        ['Lightning Bolt', 'Main'],
+        ['Fireblast', 'Red'],
+        ['Sol Ring', 'Main'],
+        ['Mana Crypt', 'Upgrades'],
+      ])
+    })
+  })
 })
 
 // ── applyVirtualMove ──────────────────────────────────────────────────────────

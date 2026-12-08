@@ -2,24 +2,37 @@
  * The cross-list physical-card index's own vocabulary.
  *
  * These live here rather than in the move endpoints because the index is the
- * general shape — `GET /api/card-index`, the MCP `find_cards` tool, and the
- * admin Move Cards page all speak it — and the move flow is one consumer of it.
+ * general shape — `GET /api/card-index`, the MCP `find_cards` tool, `ritual
+ * where`, and the admin Move Cards page all speak it — and the move flow is one
+ * consumer of it.
  * `card-index.ts` importing them from `move.ts` inverted that dependency.
  */
 
-import type { ListEntryOrigin } from '../list/list-identity'
+import type { ListEntryLabel } from '../list/list-identity'
+import type { CardLabel, LabelOverride } from './card-labels'
+import type { CardTag } from './card-tags'
 import type { Condition, Finish } from './finish-condition'
 import type { CardLanguage } from './card-language'
 import type { ListType } from '../list/list-type'
 
 /**
- * One movable physical card. Mirrors the move engine's `PhysicalCard` but uses a
- * slug-based, path-free `key` so the browser can echo it back on commit without
- * ever seeing absolute server paths. Deck entries with quantity > 1 expand to one
- * card per copy (distinguished by `copyIndex`).
+ * One physical card in the cross-list index: the row `GET /api/card-index`, the
+ * MCP `find_cards` tool and `ritual where --output json` all return, and the
+ * unit the admin Move Cards page moves. Mirrors the move engine's
+ * `PhysicalCard` but uses a slug-based, path-free `key` so the browser can echo
+ * it back on commit without ever seeing absolute server paths. Deck entries
+ * with quantity > 1 expand to one card per copy (distinguished by `copyIndex`).
+ *
+ * Every field a line carries is here — its list (identity and display name),
+ * its section, printing, the line's own signed label override beside the
+ * labels it ends up with, its tags and note — so a client finding where a card
+ * lives never has to re-read the list. `categories` (a deck's name-keyed
+ * sidecar) stays out: it belongs to a card name in a deck, not to a copy.
  */
-export type MovePhysicalCard = ListEntryOrigin & {
+export type MovePhysicalCard = ListEntryLabel & {
   key: string
+  /** The section the source line sits in (a deck board, a flat list's heading; `Main` by default). */
+  section: string
   name: string
   set?: string
   collectorNumber?: string
@@ -27,6 +40,15 @@ export type MovePhysicalCard = ListEntryOrigin & {
   condition?: Condition
   /** The line's language token, when present. Absent means `en`. */
   language?: CardLanguage
+  /** The line's own signed label override, when it states one. */
+  labels?: LabelOverride
+  /**
+   * The labels the copy ends up with: its override applied to the list's
+   * default. Present (possibly empty) on deck and collection copies; absent on
+   * wanted-list entries, which take no labels.
+   */
+  effectiveLabels?: CardLabel[]
+  tags?: CardTag[]
   note?: string
   cardId?: number
   copyIndex?: number

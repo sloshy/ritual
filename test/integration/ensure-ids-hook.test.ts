@@ -41,6 +41,8 @@ describe('card-ID backfill preAction hook (Integration)', () => {
   const exemptInvocations: ExemptInvocation[] = [
     { args: ['lists'], exitCode: 0 },
     { args: ['list-all-cards'], exitCode: 0 },
+    // Read-only: it reports the index as it stands, ids or not.
+    { args: ['where', 'Sol Ring'], exitCode: 0 },
     // Every detect-changes mode is exempt: it must see the tree as committed.
     { args: ['detect-changes', '--hash-only', '--quiet'], exitCode: 0 },
     // --verify exits 1 on drift; the id-less deck has no sidecar at all.

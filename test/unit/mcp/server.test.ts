@@ -216,6 +216,10 @@ describe('Ritual MCP server (in-memory transport)', () => {
     // neither can drift from the live catalogue without a failure here.
     expect(tools.map((t) => t.name)).toEqual([...MCP_TOOL_NAMES])
 
+    // find_cards advertises its name match mode, terms or exact.
+    const findCards = tools.find((t) => t.name === 'find_cards')
+    expect(findCards?.inputSchema.properties?.match).toMatchObject({ enum: ['terms', 'exact'] })
+
     const loadList = tools.find((t) => t.name === 'get_list')
     expect(loadList?.inputSchema.type).toBe('object')
     expect(loadList?.inputSchema.required).toContain('listType')
@@ -511,14 +515,29 @@ describe('Ritual MCP server (in-memory transport)', () => {
 
   test('find_cards reports where a card physically lives', async () => {
     const data = toolData<{
-      cards: { listType: string; listSlug: string; name: string }[]
+      cards: {
+        listType: string
+        listSlug: string
+        listName: string
+        section: string
+        name: string
+      }[]
       lists?: unknown[]
       warnings: string[]
     }>(await callTool(client, 'find_cards', { name: 'sol ring' }))
     expect(data.cards.map((c) => `${c.listType}:${c.listSlug}:${c.name}`)).toEqual([
       'deck:test-deck:Sol Ring',
     ])
+    // The widened row arrives through the output schema's validation.
+    expect(data.cards[0]?.listName).toBe('Test Deck')
+    expect(data.cards[0]?.section).toBe('Commander')
     expect(data.warnings).toEqual([])
+
+    // `match` is wired to the route: a prefix is no exact name.
+    const exact = toolData<{ cards: unknown[] }>(
+      await callTool(client, 'find_cards', { name: 'sol', match: 'exact' }),
+    )
+    expect(exact.cards).toEqual([])
     // The roster is opt-in, so a plain lookup does not pay for it.
     expect(data.lists).toBeUndefined()
 

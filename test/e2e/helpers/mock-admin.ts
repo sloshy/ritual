@@ -1571,9 +1571,12 @@ const MOVE_DATA = {
       key: 'collection:move-binder:1:0',
       listType: 'collection',
       listSlug: 'move-binder',
+      listName: 'Move Binder',
+      section: 'Main',
       name: 'Lightning Bolt',
       set: 'lea',
       collectorNumber: '161',
+      effectiveLabels: [],
       cardId: 1,
       copyIndex: 0,
     },
@@ -1582,7 +1585,10 @@ const MOVE_DATA = {
       key: `deck:move-deck:5:${copyIndex}`,
       listType: 'deck' as const,
       listSlug: 'move-deck',
+      listName: 'Move Deck',
+      section: 'Main',
       name: 'Giant Growth',
+      effectiveLabels: [],
       cardId: 5,
       copyIndex,
     })),
@@ -1692,12 +1698,18 @@ export async function mockMoveCardsApi(
             key: `deck:move-deck:${MOVED_BOLT_ID}:0`,
             listType: 'deck',
             listSlug: 'move-deck',
+            listName: 'Move Deck',
             cardId: MOVED_BOLT_ID,
           },
         ]
       : [...MOVE_DATA.cards]
     if (options.secondBinder && !tradeCardRemoved) {
-      cards.push({ ...binderCard, key: SECOND_BINDER_CARD_KEY, listSlug: SECOND_BINDER_INFO.slug })
+      cards.push({
+        ...binderCard,
+        key: SECOND_BINDER_CARD_KEY,
+        listSlug: SECOND_BINDER_INFO.slug,
+        listName: SECOND_BINDER_INFO.name,
+      })
     }
     return { ...MOVE_DATA, lists, cards }
   })

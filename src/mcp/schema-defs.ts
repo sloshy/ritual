@@ -22,6 +22,7 @@ import { DECK_FORMAT_KEYS } from '../list/deck-format'
 import type { ListIdentity, ListInfo } from '../list/list-identity'
 import type { ListsSummaryRow, ListsSummaryTotals, ListsSummaryTypeTotals } from '../summary/lists'
 import type { ListImportResult } from '../admin/api/import-changes'
+import type { MovePhysicalCard } from '../card/card-index-types'
 import type { CsvRowFailure as CsvRowFailureType } from '../importers/csv'
 
 // ── Builders ──────────────────────────────────────────────────────────
@@ -403,9 +404,9 @@ const LINE_META_PROPS = {
 
 /**
  * {@link LINE_META_PROPS} plus `categories` and `tags`: what a *list entry*
- * carries beyond its name and printing. A physical card out of the move index
- * carries the line metadata only — it reports neither, so it must not advertise
- * them.
+ * carries beyond its name and printing. A physical card out of the card index
+ * carries the tags but not the categories (name-keyed deck data, not a copy's),
+ * so it takes `tags` alone from here.
  */
 const ENTRY_META_PROPS = {
   categories: arr(
@@ -532,12 +533,27 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
       key: str('Opaque handle for this copy within a move session.'),
       listType: LIST_TYPE,
       listSlug: str(),
+      listName: str('The list’s display name.'),
+      section: str(
+        'The section the line sits in: a deck board (Main, Sideboard, …) or a flat list’s ' +
+          'heading; "Main" when the list has none.',
+      ),
       name: str(),
       ...ENTRY_PRINTING_PROPS,
+      labels: arr(
+        SIGNED_CARD_LABEL,
+        'The line’s own label override, adjusting the list default; absent when it states none.',
+      ),
+      effectiveLabels: arr(
+        CARD_LABEL,
+        'The labels in force for this copy: the list default adjusted by its own labels. ' +
+          'Present (possibly empty) on deck and collection copies; absent on wanted-list entries.',
+      ),
+      tags: ENTRY_META_PROPS.tags,
       ...LINE_META_PROPS,
       copyIndex: int('Which copy of a multi-quantity deck line this is (0-based).'),
-    },
-    ['key', 'listType', 'listSlug', 'name'],
+    } satisfies Record<keyof MovePhysicalCard, JsonSchemaType>,
+    ['key', 'listType', 'listSlug', 'listName', 'section', 'name'],
   ),
 
   // The event vocabulary is `ChangeEvent`'s in `src/changes/change-event.ts`

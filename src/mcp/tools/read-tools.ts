@@ -28,7 +28,11 @@ import type { CardSearchSuccess } from '../../api/card-search'
 import type { CacheStatusResponse } from '../../admin/api/cache'
 import type { DoctorResponse } from '../../admin/api/doctor'
 import type { DoctorReport } from '../../doctor/report'
-import type { CardIndexResponse } from '../../admin/api/card-index'
+import {
+  CARD_NAME_MATCHES,
+  type CardIndexResponse,
+  type CardIndexRows,
+} from '../../admin/api/card-index'
 import type { ConfigResponse } from '../../admin/api/config'
 import type { DiffResponseBody } from '../../admin/api/diff'
 import type { HistoryLoadResponse } from '../../admin/api/history'
@@ -47,7 +51,6 @@ import type {
 import type { DeckSyncStatusResponse } from '../../admin/api/deck-sync'
 import type { ExportRequestBody, ExportResponseBody } from '../../admin/api/export'
 import type { ArchidektLoginStatus } from '../../auth/interfaces'
-import type { MovePhysicalCard } from '../../card/card-index-types'
 import type { SyncableDeck } from '../../deck-sync/engine'
 import { EXPORT_FORMATS } from '../../export/presets'
 import { EXPORT_DIALECTS, EXPORT_PROPERTIES } from '../../export/render'
@@ -133,12 +136,9 @@ export interface SyncStatusResult {
 }
 
 /** `find_cards` result: the matching physical cards, plus the list roster when asked for. */
-export interface FindCardsResult {
-  cards: MovePhysicalCard[]
+export type FindCardsResult = CardIndexRows & {
   /** Every list, unfiltered — only present when `includeLists` was set. */
   lists?: ListInfo[]
-  /** Read/parse problems hit while building the index; empty when every list read cleanly. */
-  warnings: string[]
 }
 
 /**
@@ -568,12 +568,23 @@ export function registerReadTools(server: McpServer): void {
         'Find where the physical copies of a card are across every deck, collection, and wanted list (the ' +
         'local cross-list index, no network). Each result is one physical copy (a deck line with ' +
         'quantity 3 yields three), carrying exactly the fields move_selected_cards and ' +
-        'remove_selected_cards address entries by. Filters intersect: name matches every ' +
-        'whitespace-separated term in any order (as autocomplete_card matches), listType/slug/set ' +
-        'match exactly. warnings names any list file that could not be fully read, so an empty ' +
-        'result is never silently wrong.',
+        'remove_selected_cards address entries by, plus the list’s display name, the section ' +
+        'the line sits in, its labels (own override and effective) and tags. Filters intersect: ' +
+        'by default name matches every whitespace-separated term in any order (as ' +
+        'autocomplete_card matches); with match "exact" it must spell out the whole name or the ' +
+        'front face of a double-faced card. listType/slug/set match exactly. warnings names any ' +
+        'list file that could not be fully read, so an empty result is never silently wrong. ' +
+        'The CLI equivalent is `ritual where`, whose JSON rows are these cards.',
       inputSchema: z.object({
         name: z.string().min(1).optional().describe('Whitespace-separated name terms.'),
+        match: z
+          .enum(CARD_NAME_MATCHES)
+          .optional()
+          .describe(
+            'How name matches: "terms" (the default) — every term appears in the name, in any ' +
+              'order; "exact" — the whole normalized name (case, accents and punctuation folded), ' +
+              'or a double-faced card’s front face. Ignored without name.',
+          ),
         listType: listTypeSchema.optional().describe('Only cards in lists of this type.'),
         slug: slugField.optional().describe('Only cards in this list.'),
         set: setField.describe('Only cards of this set code.'),
@@ -588,10 +599,11 @@ export function registerReadTools(server: McpServer): void {
       outputSchema: outputSchemaFor<FindCardsResult>('find_cards'),
       annotations: { readOnlyHint: true },
     },
-    async ({ name, listType, slug, set, includeLists }) =>
+    async ({ name, match, listType, slug, set, includeLists }) =>
       runTool(async (): Promise<FindCardsResult> => {
         const params = new URLSearchParams()
         if (name !== undefined) params.set('name', name)
+        if (match !== undefined) params.set('match', match)
         if (listType !== undefined) params.set('listType', listType)
         if (slug !== undefined) params.set('slug', slug)
         if (set !== undefined) params.set('set', set)
