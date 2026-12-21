@@ -1,3 +1,5 @@
+import { noteOrUndefined } from '../card/note-helpers'
+import { printingTupleOf } from '../changes/change-event'
 import {
   createAddChange,
   createRemoveChange,
@@ -948,6 +950,10 @@ export type DownloadApplied = {
   sections: DeckSection[]
   /** Every line a board move re-homed, in move order, for the changelog. */
   moves: AppliedBoardMove[]
+  /** What each line gave up to a removal or a decrease, in the order applied, for the changelog. */
+  removals: AppliedRemoval[]
+  /** The line each quantity increase went to, in diff order, for the changelog. */
+  growths: AppliedGrowth[]
   /**
    * Moves the local lines could not fully satisfy. The diff is built from the
    * same sections, so this is a should-not-happen the engine still reports.
@@ -971,15 +977,103 @@ function boardSection(result: DeckSection[], board: Board): DeckSection {
   return created
 }
 
-/** Set every line an entry covers to its share of the entry's new total. */
-function applyQuantityChange(result: DeckSection[], entry: QuantityChange): void {
+/**
+ * Copies a pull adds to a card the board already holds, when every line of it
+ * carries a note or custom art. The new copies are the plain card, so by default
+ * they start a line of their own; the user may say they are more of a line's.
+ */
+export type CopyGrowth = {
+  name: string
+  board: Board
+  /** Copies the pull adds. */
+  copies: number
+  /** The card's lines there, in file order, as they stand before the copies land. */
+  lines: readonly GrowthLine[]
+}
+
+/** One line a {@link CopyGrowth} could go to. */
+export type GrowthLine = { card: Card; wearsArt: boolean }
+
+/** Where a {@link CopyGrowth} goes: a line of {@link CopyGrowth.lines} by index, or a new one. */
+export type GrowthTarget = number | 'new-line'
+
+/** The copies one quantity increase added to one line, for the changelog. */
+export type AppliedGrowth = {
+  name: string
+  board: Board
+  copies: number
+  /** Where the line sits in {@link DownloadApplied.sections}. */
+  position: CardPosition | undefined
+}
+
+/** A quantity increase applied, before its line's final position is known. */
+type PendingGrowth = Omit<AppliedGrowth, 'position'> & { line: Card }
+
+/** Decides a growth while a diff is applied; the default is a new line. */
+export type ChooseGrowth = (growth: CopyGrowth) => GrowthTarget
+
+const GROW_NEW_LINE: ChooseGrowth = () => 'new-line'
+
+/**
+ * Add an entry's surplus: onto the card's first line with neither note nor art,
+ * else where `choose` says. A new line ends the section of the card's last one, where
+ * a replay of its `add` puts it, and carries everything the first does except its id, note and art, like the line a partial
+ * board move splits off.
+ */
+function applyQuantityGrowth(
+  result: DeckSection[],
+  entry: QuantityChange,
+  landing: DeckLandingOptions,
+  choose: ChooseGrowth,
+): PendingGrowth | undefined {
+  const lines = selectLines(result, entry.board, entry.name, entry.printing)
+  const first = lines[0]
+  const copies = entry.newQty - lines.reduce((sum, line) => sum + line.quantity, 0)
+  if (first === undefined || copies <= 0) return undefined
+  // Art nothing can read is no reason to split every card the pull raises: only
+  // a line known to wear some is set apart.
+  const wearsArt = (line: Card): boolean => {
+    const art = line.cardId === undefined ? undefined : landing.art.onLine(line.cardId)
+    return art !== undefined && art !== 'unknown'
+  }
+  const base = { name: entry.name, board: entry.board, copies }
+  let grown = lines.find((line) => noteOrUndefined(line.note) === undefined && !wearsArt(line))
+  if (grown === undefined) {
+    const target = choose({
+      ...base,
+      lines: lines.map((card) => ({ card: { ...card }, wearsArt: wearsArt(card) })),
+    })
+    if (target !== 'new-line') grown = lines[target]
+  }
+  if (grown !== undefined) {
+    grown.quantity += copies
+    return { ...base, line: grown }
+  }
+  const { cardId: _cardId, note: _note, ...plain } = first
+  const line: Card = { ...plain, quantity: copies }
+  const last = lines.at(-1)!
+  result.find((section) => section.cards.includes(last))?.cards.push(line)
+  return { ...base, line }
+}
+
+/** Copies a pull took off one line, for the changelog: the line as it was, `&N` included. */
+export type AppliedRemoval = { line: Card; board: Board; copies: number }
+
+/**
+ * Drain every line an entry covers to its share of the entry's new total, the
+ * card's last line first, returning what each gave up.
+ */
+function applyQuantityDecrease(result: DeckSection[], entry: QuantityChange): AppliedRemoval[] {
   const lines = selectLines(result, entry.board, entry.name, entry.printing)
   const quantities = distributeQuantity(
     lines.map((line) => line.quantity),
     entry.newQty,
   )
-  lines.forEach((line, index) => {
+  return lines.flatMap((line, index) => {
+    const before = { ...line }
     line.quantity = quantities[index]!
+    const copies = before.quantity - line.quantity
+    return copies > 0 ? [{ line: before, board: entry.board, copies }] : []
   })
 }
 
@@ -1115,6 +1209,7 @@ export function applyDownloadDiff(
   sections: DeckSection[],
   diff: DeckDiff,
   landing: DeckLandingOptions,
+  choose: ChooseGrowth = GROW_NEW_LINE,
 ): DownloadApplied {
   let result = cloneSections(sections)
   const populated = new Set(result.filter((section) => section.cards.length > 0))
@@ -1123,16 +1218,23 @@ export function applyDownloadDiff(
   // Remove cards from the board they were removed from. In a printing-keyed
   // diff only the lines holding that printing go; the card's other printings
   // are separate entries and survive.
+  const removals: AppliedRemoval[] = []
   for (const card of phases.shrinking.removed) {
     for (const section of result) {
       if (normalizeBoard(section.name) !== card.board) continue
-      section.cards = section.cards.filter((c) => !lineMatches(c, card.name, card.printing))
+      const gone = section.cards.filter((c) => lineMatches(c, card.name, card.printing))
+      removals.push(
+        ...gone.map((line) => ({ line: { ...line }, board: card.board, copies: line.quantity })),
+      )
+      section.cards = section.cards.filter((c) => !gone.includes(c))
     }
   }
   // Set quantities to match the source's total for the entry. The diff measures
   // quantity per board (a board can span several sections, e.g. custom Main
   // headers), so the total is spread over every line the entry covers.
-  for (const entry of phases.shrinking.quantityChanged) applyQuantityChange(result, entry)
+  for (const entry of phases.shrinking.quantityChanged) {
+    removals.push(...applyQuantityDecrease(result, entry))
+  }
 
   const pending: PendingMove[] = []
   const shortfalls: MoveShortfall[] = []
@@ -1144,7 +1246,11 @@ export function applyDownloadDiff(
     }
   }
 
-  for (const entry of phases.growing.quantityChanged) applyQuantityChange(result, entry)
+  const growing: PendingGrowth[] = []
+  for (const entry of phases.growing.quantityChanged) {
+    const growth = applyQuantityGrowth(result, entry, landing, choose)
+    if (growth) growing.push(growth)
+  }
   // Add new cards to their board's section, creating it at its canonical position
   // if necessary so a newly created board (e.g. Commander) is not appended after
   // lower-ranked boards.
@@ -1172,9 +1278,15 @@ export function applyDownloadDiff(
     if (source) applied.sourcePosition = positionOf(result, source)
     return applied
   })
+  const growths = growing.map(({ line, ...growth }): AppliedGrowth => ({
+    ...growth,
+    position: positionOf(result, line),
+  }))
   return {
     sections: result,
     moves,
+    removals,
+    growths,
     shortfalls,
     prunedSections: pruned.map((section) => section.name),
   }
@@ -1245,8 +1357,10 @@ export function buildCardIdsResolver(sections: DeckSection[]): CardIdsResolver {
  * Printing updates as `set-printing` changelog events, stamped with card IDs
  * the same way {@link diffToChangeEvents} stamps adds and removals — one event
  * per rewritten line, since a changelog replay applies each event to exactly
- * one card. The resolver is asked for the printing the lines hold *after* the
- * update, so it can be built from the saved deck; a finish-only update records
+ * one card. The resolver is asked for the printing the lines held *before* the
+ * update, so it is built from the deck before the pull: a repin keeps a line's
+ * `&N`, and in the saved deck a line the same pull started can hold the new
+ * printing too. A finish-only update records
  * the line's own set/collector-number so the event reads as the full printing
  * the line now names.
  */
@@ -1256,7 +1370,7 @@ export function printingUpdatesToChangeEvents(
 ): CardChange[] {
   return updates.flatMap((update) => {
     const applied = appliedPrinting(update.from, update.to)
-    const ids = resolveCardIds?.(update.board, update.name, applied) ?? []
+    const ids = resolveCardIds?.(update.board, update.name, update.from) ?? []
     const lines = ids.length > 0 ? ids : [undefined]
     return lines.map((cardId) =>
       createSetPrintingChange(update.name, {
@@ -1328,6 +1442,49 @@ export function boardMovesToChangeEvents(
   })
 }
 
+/**
+ * A pull's removals and decreases as changelog events: one `remove` per copy,
+ * naming the line that gave it up.
+ */
+export function removalsToChangeEvents(removals: readonly AppliedRemoval[]): CardChange[] {
+  return removals.flatMap(({ line, board, copies }): CardChange[] => {
+    const copy: AddRemoveOptions = {
+      ...printingTupleOf(line),
+      labels: line.labels,
+      tags: line.tags,
+      board,
+      cardId: line.cardId,
+    }
+    return Array.from({ length: copies }, () => createRemoveChange(line.name, copy))
+  })
+}
+
+/**
+ * A pull's quantity increases as changelog events: one `add` per copy, naming the
+ * line that took it and carrying what that line holds, so a replay lands the
+ * copies there or starts the same line.
+ */
+export function growthsToChangeEvents(
+  growths: readonly AppliedGrowth[],
+  sections: readonly DeckSection[],
+): CardChange[] {
+  return growths.flatMap(({ name, board, copies, position }): CardChange[] => {
+    const section = position && sections[position.sectionIndex]
+    const line = position && section?.cards[position.cardIndex]
+    const copy: AddRemoveOptions = {
+      ...printingTupleOf(line),
+      labels: line?.labels,
+      tags: line?.tags,
+      board,
+      section: section?.name,
+      cardId: line?.cardId,
+    }
+    // The line's own spelling of the name: names match case-insensitively here,
+    // and a replay's do not.
+    return Array.from({ length: copies }, () => createAddChange(line?.name ?? name, copy))
+  })
+}
+
 /** What {@link pullChangeEvents} records a pull from. */
 export type PullChangeEventsInput = {
   diff: DeckDiff
@@ -1342,9 +1499,9 @@ export type PullChangeEventsInput = {
  * Every changelog event a pull records for its card lines, in the order the
  * pull applied them — printing updates, then the {@link diffPhases} — so a
  * replay of the changelog over the pre-pull deck walks the same steps the file
- * did. Adds and quantity changes resolve their `&N` against the saved deck,
- * removals fall back to the pre-pull deck, printing updates name every line
- * they rewrote, and board moves name the lines they re-homed. A new card's
+ * did. New cards resolve their `&N` against the saved deck, removals and quantity
+ * changes name the lines that gave or took the copies, printing updates name every
+ * line they rewrote, and board moves name the lines they re-homed. A new card's
  * `add` names the section it landed in, and every section the pull emptied
  * and dropped closes the list as a `remove-section`.
  *
@@ -1366,10 +1523,11 @@ export function pullChangeEvents(input: PullChangeEventsInput): ChangeEvent[] {
     cardId === undefined ? undefined : sections.get(cardId)
   const phases = diffPhases(diff)
   return [
-    ...printingUpdatesToChangeEvents(diff.printingUpdates, buildCardIdsResolver(saved)),
-    ...copyChangeEvents(phases.shrinking, resolveCardId),
+    ...printingUpdatesToChangeEvents(diff.printingUpdates, buildCardIdsResolver(before)),
+    ...removalsToChangeEvents(applied.removals),
     ...boardMovesToChangeEvents(applied.moves, saved),
-    ...copyChangeEvents(phases.growing, resolveCardId, sectionOf),
+    ...growthsToChangeEvents(applied.growths, saved),
+    ...copyChangeEvents({ ...phases.growing, quantityChanged: [] }, resolveCardId, sectionOf),
     ...applied.prunedSections.map((name) => createRemoveSectionChange(name)),
   ]
 }

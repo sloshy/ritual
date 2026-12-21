@@ -1,3 +1,5 @@
+import prompts from 'prompts'
+import { stubTty } from '../test-utils'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -25,7 +27,7 @@ import type { ArchidektCardModifier } from '../../src/importers/archidekt-types'
 import { loadCardArt, saveCardArt, type CardArtRef } from '../../src/list/card-art'
 import { parseChangelog } from '../../src/changes/changelog-parser'
 import type { ChangeEvent } from '../../src/changes/change-event'
-import type { DeckSyncReport } from '../../src/deck-sync/engine'
+import { runDeckSync as runEngine, type DeckSyncReport } from '../../src/deck-sync/engine'
 import type { SyncMessage } from '../../src/sync/message'
 
 /**
@@ -58,6 +60,9 @@ function stubFetch(routes: Record<string, StubRoute>): void {
   // re-stub in the same test captured this stub, not the original.
   restoreFetch ??= stubbed.restore
 }
+
+// A pull may ask where new copies of a noted card go, which needs a terminal.
+stubTty({ stdin: true, stdout: true })
 
 /** Run the command in-process and return the exit code it set. */
 async function runDeckSync(args: string[]): Promise<number> {
@@ -540,6 +545,94 @@ describe('deck-sync push divergence (Integration)', () => {
     const after = await readDeck()
     // Front matter gained the new baseline; everything below it is untouched.
     expect(after.slice(after.indexOf('\n## '))).toBe(before.slice(before.indexOf('\n## ')))
+  })
+
+  test.each([
+    ['by default a new plain line', undefined, ['- 1 Sol Ring {signed} &1', '- 2 Sol Ring &2'], 2],
+    ['the noted line when chosen', 0, ['- 3 Sol Ring {signed} &1'], 1],
+  ])(
+    'new copies of a noted card land on %s, and the changelog says so',
+    async (_, answer, expected, id) => {
+      await writeLinkedDeck([{ quantity: 1, name: 'Sol Ring', note: 'signed', cardId: 1 }])
+      stubFetch(
+        pushRoutes('2026-08-02T00:00:00.000Z', {}, [
+          remoteEntry(12, 'Sol Ring', 2, SOL_RING_PRINTING),
+        ]),
+      )
+      const asked: string[] = []
+
+      const { report } = await runEngine({
+        direction: 'pull',
+        token: 'token',
+        ...(answer === undefined
+          ? {}
+          : {
+              decideGrowth: (growth, deckName) => {
+                asked.push(`${deckName}: ${growth.copies} ${growth.name}`)
+                return Promise.resolve(answer)
+              },
+            }),
+      })
+
+      expect(report.failedCount).toBe(0)
+      expect((await readDeck()).split('\n').filter((line) => line.startsWith('- '))).toEqual(
+        expected,
+      )
+      if (answer !== undefined) expect(asked).toEqual(['Winota Stax: 2 Sol Ring'])
+      const log = await fs.readFile(path.join(dir, 'decks', 'winota-stax.changes.md'), 'utf-8')
+      expect(parseChangelog(log).pages[0]?.changes).toMatchObject([
+        { action: 'add', cardId: id },
+        { action: 'add', cardId: id },
+      ])
+    },
+  )
+
+  test.each([
+    ['asks in a terminal', [], ['- 3 Sol Ring {signed} &1']],
+    ['takes the new line under --yes', ['--yes'], ['- 1 Sol Ring {signed} &1', '- 2 Sol Ring &2']],
+  ])('the command %s', async (_, flags, expected) => {
+    await writeLinkedDeck([{ quantity: 1, name: 'Sol Ring', note: 'signed', cardId: 1 }])
+    stubFetch(
+      pushRoutes('2026-08-02T00:00:00.000Z', {}, [
+        remoteEntry(12, 'Sol Ring', 2, SOL_RING_PRINTING),
+      ]),
+    )
+    // Unanswered, a prompt under `--yes` would hang the test.
+    if (flags.length === 0) prompts.inject([0])
+    expect(await runDeckSync(['pull', ...flags])).toBe(0)
+    expect((await readDeck()).split('\n').filter((line) => line.startsWith('- '))).toEqual(expected)
+  })
+
+  test('each noted card is asked about on its own, and a dry run asks nothing', async () => {
+    const noted = { quantity: 1, note: 'signed' }
+    await writeLinkedDeck([
+      { ...noted, name: 'Sol Ring', cardId: 1 },
+      { ...noted, name: 'Opt', cardId: 2 },
+    ])
+    stubFetch(
+      pushRoutes('2026-08-02T00:00:00.000Z', {}, [
+        remoteEntry(12, 'Sol Ring', 2, SOL_RING_PRINTING),
+        remoteEntry(13, 'Opt', 2, { set: 'dom', collectorNumber: '60', cardId: 700 }),
+      ]),
+    )
+    const before = await readDeck()
+    const pull = { direction: 'pull', token: 'token' } as const
+    await runEngine({
+      ...pull,
+      dryRun: true,
+      decideGrowth: () => Promise.reject(new Error('a dry run asks nothing')),
+    })
+    expect(await readDeck()).toBe(before)
+
+    await runEngine({
+      ...pull,
+      decideGrowth: ({ name }) => Promise.resolve(name === 'Opt' ? 0 : 'new-line'),
+    })
+    expect((await readDeck()).split('\n').filter((line) => line.startsWith('- '))).toEqual([
+      '- 1 Sol Ring {signed} &1',
+      '- 2 Opt {signed} &2',
+      '- 2 Sol Ring &3',
+    ])
   })
 
   test('a pull that rewrites the deck combines its identical lines, and says so', async () => {

@@ -1,3 +1,4 @@
+import type { CopyGrowth } from '../../src/deck-sync/diff'
 import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import type { DeckLandingOptions } from '../../src/changes/deck-changes'
 import { describe, test, expect } from 'bun:test'
@@ -495,6 +496,71 @@ describe('applyDownloadDiff', () => {
     const diff = qtyDiff([{ name: 'Island', oldQty: 2, newQty: 4, board: 'Main' }])
     const result = applyDownloadDiff(sections, diff, NO_LABELS).sections
     expect(result[0]!.cards[0]!.quantity).toBe(4)
+  })
+
+  describe('new copies of a card with a note or custom art', () => {
+    const NOTED: Card = { quantity: 1, name: 'Bolt', note: 'signed', tags: ['Burn'], cardId: 1 }
+    const grow = qtyDiff([{ name: 'Bolt', oldQty: 1, newQty: 4, board: 'Main' }])
+    const main = (...cards: Card[]): DeckSection[] => [{ name: 'Main', cards }]
+    const lines = (sections: readonly DeckSection[]): [number | undefined, number, string?][] =>
+      sections[0]!.cards.map((c) =>
+        c.note ? [c.cardId, c.quantity, c.note] : [c.cardId, c.quantity],
+      )
+
+    test('start a line of their own after it, with its tags but not its note', () => {
+      const { sections, growths } = applyDownloadDiff(main(NOTED), grow, NO_LABELS)
+      expect(lines(sections)).toEqual([
+        [1, 1, 'signed'],
+        [undefined, 3],
+      ])
+      expect(sections[0]!.cards[1]!.tags).toEqual(['Burn'])
+      expect(growths).toMatchObject([{ copies: 3, position: { sectionIndex: 0, cardIndex: 1 } }])
+    })
+
+    test('start one beside a line wearing custom art too', () => {
+      const worn: DeckLandingOptions = {
+        ...NO_LABELS,
+        art: { ...NO_LABELS.art, onLine: () => ({ file: 'bolt.png' }) },
+      }
+      const plain: Card = { quantity: 1, name: 'Bolt', cardId: 1 }
+      expect(lines(applyDownloadDiff(main(plain), grow, worn).sections)).toEqual([
+        [1, 1],
+        [undefined, 3],
+      ])
+    })
+
+    test('are not set apart by art nothing could read', () => {
+      const unreadable: DeckLandingOptions = {
+        ...NO_LABELS,
+        art: { ...NO_LABELS.art, onLine: () => 'unknown' },
+      }
+      const plain: Card = { quantity: 1, name: 'Bolt', cardId: 1 }
+      expect(lines(applyDownloadDiff(main(plain), grow, unreadable).sections)).toEqual([[1, 4]])
+    })
+
+    test('go to the card’s plain line when it has one, without asking', () => {
+      const plain: Card = { quantity: 1, name: 'Bolt', cardId: 2 }
+      const two = qtyDiff([{ name: 'Bolt', oldQty: 2, newQty: 4, board: 'Main' }])
+      const { sections } = applyDownloadDiff(main(NOTED, plain), two, NO_LABELS, () => {
+        throw new Error('nothing to ask')
+      })
+      expect(lines(sections)).toEqual([
+        [1, 1, 'signed'],
+        [2, 3],
+      ])
+    })
+
+    test('go to the line chosen', () => {
+      const asked: CopyGrowth[] = []
+      const { sections } = applyDownloadDiff(main(NOTED), grow, NO_LABELS, (growth) => {
+        asked.push(growth)
+        return 0
+      })
+      expect(lines(sections)).toEqual([[1, 4, 'signed']])
+      expect(asked).toMatchObject([
+        { name: 'Bolt', board: 'Main', copies: 3, lines: [{ card: NOTED, wearsArt: false }] },
+      ])
+    })
   })
 
   test('adds new cards to Main section', () => {

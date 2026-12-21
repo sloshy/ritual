@@ -302,6 +302,15 @@ export const cliSyncMessages = {
   'cli.sync.costRemoveFromArchidekt': 'removing those cards from your Archidekt collection',
 
   // ── `deck-sync` ───────────────────────────────────────────────────────
+  'cli.deckSync.growthPrompt': {
+    $plural: 'count',
+    one: 'Archidekt has {count} more copy of {name} in {deck} ({board}), where every line of it has a note or custom art. Where does it go?',
+    other:
+      'Archidekt has {count} more copies of {name} in {deck} ({board}), where every line of it has a note or custom art. Where do they go?',
+  },
+  'cli.deckSync.growthNewLine': 'On a line of their own, without a note or art',
+  'cli.deckSync.growthOntoLine': 'With {line}',
+  'cli.deckSync.growthLineWithArt': '{line} (custom art)',
   'cli.deckSync.syncedDecks': {
     $select: 'mode',
     dryRun: '[dry-run] Would sync {decks} ({changed} with changes)',

@@ -434,6 +434,89 @@ function pullAndReplay(
 }
 
 describe('pullChangeEvents replays to the file the pull wrote', () => {
+  test.each<[string, DeckSection[], DeckSection[], boolean]>([
+    [
+      'copies added beside a noted line, in a deck whose Main board has two sections',
+      [
+        section('Main', [
+          card(1, 'Bolt', { cardId: 1, note: 'signed', tags: ['Burn'] }),
+          card(1, 'Opt', { cardId: 2 }),
+        ]),
+        section('Removal', [
+          card(1, 'Bolt', { cardId: 3, note: 'foil soon' }),
+          card(1, 'Duress', { cardId: 4 }),
+        ]),
+      ],
+      [section('Main', [card(5, 'Bolt'), card(1, 'Opt'), card(1, 'Duress')])],
+      false,
+    ],
+    [
+      'copies taken from the plain line beside a noted one',
+      [
+        section('Main', [
+          card(1, 'Bolt', { cardId: 1, note: 'signed' }),
+          card(3, 'Bolt', { cardId: 2 }),
+        ]),
+      ],
+      [section('Main', [card(2, 'Bolt')])],
+      false,
+    ],
+    [
+      'a line drained away, its number reused by a new plain line',
+      [
+        section('Main', [
+          card(2, 'Bolt', { cardId: 1 }),
+          card(1, 'Bolt', { cardId: 2, note: 'foo' }),
+          card(1, 'Opt', { cardId: 3, note: 'signed' }),
+        ]),
+      ],
+      [section('Main', [card(2, 'Bolt'), card(2, 'Opt')])],
+      false,
+    ],
+    [
+      'a card held on two lines removed outright',
+      [
+        section('Main', [
+          card(1, 'Bolt', { cardId: 1, note: 'signed' }),
+          card(3, 'Bolt', { cardId: 2 }),
+        ]),
+      ],
+      [section('Main', [card(1, 'Opt')])],
+      false,
+    ],
+    [
+      'a name spelled in another case here',
+      [
+        section('Main', [
+          card(1, 'bolt', { cardId: 1, note: 'signed' }),
+          card(1, 'opt', { cardId: 2 }),
+        ]),
+      ],
+      [section('Main', [card(2, 'Bolt'), card(3, 'Opt')])],
+      false,
+    ],
+    [
+      'a repinned noted line that also gains copies, beside another printing',
+      [
+        section('Main', [
+          card(1, 'Bolt', { cardId: 1, set: 'c21', collectorNumber: '1' }),
+          card(1, 'Bolt', { cardId: 2, set: 'mkm', collectorNumber: '5', note: 'signed' }),
+        ]),
+      ],
+      [
+        section('Main', [
+          card(1, 'Bolt', { set: 'c21', collectorNumber: '1' }),
+          card(2, 'Bolt', { set: 'lea', collectorNumber: '161' }),
+        ]),
+      ],
+      true,
+    ],
+  ])('%s', (_, before, remote, withPrintings) => {
+    const { saved, replayed } = pullAndReplay(before, remote, withPrintings)
+    // An `add` carries no note, and no new line has one; the rest is exact.
+    expect(replayed).toEqual(saved)
+  })
+
   test('a new card added to another board', () => {
     const { saved, replayed } = pullAndReplay(
       [section('Main', [card(1, 'Island', { cardId: 1 })])],

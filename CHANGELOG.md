@@ -230,6 +230,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Changed
 
+- `deck-sync pull` no longer adds new copies of a card to a line with a note or custom art. They go
+  to the card's plain line, or start one; in a terminal the pull asks when there is no plain line.
 - Quick Switch says it is loading cards while the lists download, instead of "No matches".
 - Price reports at Card Kingdom (`source=cardkingdom`) report `lastRefreshedAt` as the age of the
   Card Kingdom feed they were priced from, not the card cache's last refresh: in
@@ -263,6 +265,9 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- `deck-sync pull`: the changelog names the lines that gave up copies. For a card on several lines the
+  file took them from the last line and the changelog named the first, so a rebuilt history kept the
+  wrong line. A repinned card that also gained copies could log a printing change against another line.
 - A CSV append to a deck records one changelog event per copy, and the note a new line starts with.
   It recorded one event per row, so a rebuilt history had too few copies.
 - `ritual edit` on a deck: adding a plain copy of a card that also has a `[proxy]`, tagged or noted

@@ -8,6 +8,9 @@
  * logger, the admin stream forwards them to the browser as they happen.
  */
 
+import type { DeckLandingOptions } from '../changes/deck-changes'
+import type { CopyGrowth, DownloadApplied, GrowthTarget } from './diff'
+import type { DecideGrowth } from './types'
 import { combineDeckFile, type DeckFileCombineOptions } from '../list/deck-combine-file'
 import { loadLandingArt } from '../list/landing-art'
 import {
@@ -143,6 +146,31 @@ function syncedFrontMatter(
   return next
 }
 
+/**
+ * Apply a pull's diff, asking `decide` where new copies go when every line of
+ * their card carries a note or custom art. The diff is applied once to learn the
+ * questions and once more with the answers, which {@link applyDownloadDiff}, being
+ * pure, allows.
+ */
+async function applyPull(
+  sections: DeckSection[],
+  diff: DeckDiff,
+  landing: DeckLandingOptions,
+  deckName: string,
+  decide: DecideGrowth | undefined,
+): Promise<DownloadApplied> {
+  const questions: CopyGrowth[] = []
+  const applied = applyDownloadDiff(sections, diff, landing, (growth) => {
+    questions.push(growth)
+    return 'new-line'
+  })
+  if (decide === undefined || questions.length === 0) return applied
+  const answers: GrowthTarget[] = []
+  for (const question of questions) answers.push(await decide(question, deckName))
+  // Asked in the same order both times.
+  return applyDownloadDiff(sections, diff, landing, () => answers.shift() ?? 'new-line')
+}
+
 /** Combine a synced deck's identical lines ({@link combineDeckFile}), saying so in the log. */
 async function combineSyncedDeck(
   target: DeckTarget,
@@ -232,6 +260,7 @@ export async function runDeckSync(options: DeckSyncOptions): Promise<DeckSyncRun
     only: options.only,
     force: options.force ?? false,
     allowRemoveAll: options.allowRemoveAll ?? false,
+    decideGrowth: options.decideGrowth,
     syncPrintings: options.syncPrintings ?? false,
     syncCategories: options.syncCategories ?? false,
     emit,
@@ -529,13 +558,17 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     // for re-pinned copies is keyed by the printing they end up on, so the lines
     // must already carry it. Pure, so the categories below can be diffed
     // against the deck the pull *will* write even on a dry run.
-    const pulled = applyDownloadDiff(
-      applyPrintingUpdates(target.deck.sections, diff.printingUpdates),
+    const repinned = applyPrintingUpdates(target.deck.sections, diff.printingUpdates)
+    const landing: DeckLandingOptions = {
+      listLabels: target.frontMatter.labels,
+      art: await loadLandingArt(target.filePath, []),
+    }
+    const pulled = await applyPull(
+      repinned,
       diff,
-      {
-        listLabels: target.frontMatter.labels,
-        art: await loadLandingArt(target.filePath, []),
-      },
+      landing,
+      name,
+      dryRun ? undefined : flow.decideGrowth,
     )
     const pulledSections = pulled.sections
     for (const shortfall of pulled.shortfalls) {

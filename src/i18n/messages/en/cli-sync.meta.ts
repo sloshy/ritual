@@ -626,6 +626,22 @@ export const cliSyncMeta = {
   },
 
   // ── `deck-sync` ───────────────────────────────────────────────────────
+  'cli.deckSync.growthPrompt': {
+    description:
+      'Question asked during `ritual deck-sync pull` when Archidekt holds more copies of a card than the local deck and every local line of that card has a note or custom art, so it is unclear whether the new copies share it. {count} is how many copies are new, {name} the card name (never translated), {deck} the deck name, {board} the board, already translated.',
+  },
+  'cli.deckSync.growthNewLine': {
+    description:
+      'First answer to cli.deckSync.growthPrompt: put the new copies on a separate line that has no note and no custom art.',
+  },
+  'cli.deckSync.growthOntoLine': {
+    description:
+      'Another answer to cli.deckSync.growthPrompt: add the new copies to an existing line. {line} is that line as the deck file writes it, possibly marked by cli.deckSync.growthLineWithArt.',
+  },
+  'cli.deckSync.growthLineWithArt': {
+    description:
+      'Marks a deck line shown in a prompt as having custom art. {line} is the line as the deck file writes it (never translated).',
+  },
   'cli.deckSync.syncedDecks': {
     description:
       'Opening clause of the closing tally. {decks} arrives already counted; {changed} counts the subset that actually differed, since a deck already in sync still counts as synced. Branch "dryRun" is the preview, "applied" the wording for a real run.',

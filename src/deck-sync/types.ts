@@ -5,6 +5,7 @@
  * download and upload halves share.
  */
 
+import type { CopyGrowth, GrowthTarget } from './diff'
 import type { ArchidektClient } from '../clients/ArchidektClient'
 import type { DeckFrontMatter } from '../list/deck-file'
 import type { Board, DeckData } from '../list/deck'
@@ -199,6 +200,9 @@ export type DeckSyncEvent = SyncEvent<DeckSyncDeckResult>
 
 export type DeckSyncEventHandler = SyncEventHandler<DeckSyncDeckResult>
 
+/** Answers a {@link CopyGrowth} of the deck named `deckName`. */
+export type DecideGrowth = (growth: CopyGrowth, deckName: string) => Promise<GrowthTarget>
+
 export type DeckSyncOptions = {
   direction: SyncDirection
   /** An Archidekt access token; callers obtain one from `ArchidektAuth.getToken()`. */
@@ -266,6 +270,12 @@ export type DeckSyncOptions = {
    */
   confirmUnreadable?: ConfirmUnreadable
   /**
+   * Decide where a pull puts new copies of a card whose every line there carries
+   * a note or custom art. Omitted, and always under `dryRun`, they start a line
+   * of their own.
+   */
+  decideGrowth?: DecideGrowth
+  /**
    * Injectable for tests. By default, a paced client
    * (`createPacedArchidektClient`) whose rate-limit waits are logged as run
    * warnings.
@@ -328,6 +338,8 @@ export type SyncFlow = {
   force: boolean
   /** See {@link DeckSyncOptions.allowRemoveAll}. */
   allowRemoveAll: boolean
+  /** See {@link DeckSyncOptions.decideGrowth}. */
+  decideGrowth: DecideGrowth | undefined
   /** Also sync each card's exact printing and finish. */
   syncPrintings: boolean
   /** Also sync each card's categories. */

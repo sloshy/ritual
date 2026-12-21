@@ -318,7 +318,8 @@ export function registerDestructiveTools(
       title: 'Sync decks with Archidekt',
       description:
         'Sync Archidekt-linked decks: "pull" applies remote changes to the local deck files ' +
-        '(recording them in each changelog), "push" sends local changes to decks you own on ' +
+        '(recording them in each changelog; new copies of a card whose every line has a note or ' +
+        'custom art start a plain line of their own), "push" sends local changes to decks you own on ' +
         'Archidekt. Both directions diff per board (Commander, Main, Sideboard, Maybeboard) ' +
         'and always move a card that sits on a different board on each side, keeping the ' +
         'local line (and its ID) or the Archidekt entry rather than removing and re-adding ' +

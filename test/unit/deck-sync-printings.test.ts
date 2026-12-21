@@ -579,7 +579,7 @@ describe('printing-aware change events', () => {
       },
     ]
     const [change] = printingUpdatesToChangeEvents(updates, (board, name, printing) =>
-      board === 'Main' && name === 'Sol Ring' && printing.set === 'ltc' ? [7] : [],
+      board === 'Main' && name === 'Sol Ring' && printing.set === 'c21' ? [7] : [],
     )
     expect(change?.action).toBe('set-printing')
     if (change?.action !== 'set-printing') throw new Error('expected a set-printing change')
@@ -601,12 +601,12 @@ describe('printing-aware change events', () => {
         to: { set: 'ltc', collectorNumber: '284', finish: undefined },
       },
     ]
-    // The resolver reads the *saved* deck, where the lines already moved.
-    const saved = main([
-      { quantity: 1, name: 'Sol Ring', set: 'ltc', collectorNumber: '284', cardId: 3 },
-      { quantity: 2, name: 'Sol Ring', set: 'ltc', collectorNumber: '284', cardId: 8 },
+    // The resolver reads the deck as it was, where the lines hold the old printing.
+    const before = main([
+      { quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 3 },
+      { quantity: 2, name: 'Sol Ring', set: 'c21', collectorNumber: '240', cardId: 8 },
     ])
-    const changes = printingUpdatesToChangeEvents(updates, buildCardIdsResolver(saved))
+    const changes = printingUpdatesToChangeEvents(updates, buildCardIdsResolver(before))
     expect(changes.map((change) => change.cardId)).toEqual([3, 8])
     expect(changes.every((change) => change.action === 'set-printing')).toBe(true)
   })

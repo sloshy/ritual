@@ -1,3 +1,4 @@
+import { decideCopyGrowth } from './decide-growth'
 import { Command } from 'commander'
 import type { Logger } from '../util/logger'
 import {
@@ -27,6 +28,7 @@ import { createSyncEventRenderer, printVerboseHint } from './sync-render-event'
 import { runCommandAction } from '../cli/action'
 import { addDryRunOption, addOutputOption, addScriptingOptions } from '../cli/options'
 import {
+  canPromptWithOutput,
   emitError,
   emitOutput,
   installScriptingLogger,
@@ -309,6 +311,10 @@ async function runSync(
     onEvent: renderer.onEvent,
     confirmUnreadable: (unreadable) =>
       confirmUnreadableDecks(unreadable, options.yes === true, scripting, logger),
+    // `--yes` takes the default without asking, like the other prompt here.
+    ...(options.yes !== true && canPromptWithOutput(scripting)
+      ? { decideGrowth: (growth, deckName) => decideCopyGrowth(growth, deckName) }
+      : {}),
   })
 
   if (scripting.output !== 'text') {
