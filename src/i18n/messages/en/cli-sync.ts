@@ -304,11 +304,11 @@ export const cliSyncMessages = {
   // ── `deck-sync` ───────────────────────────────────────────────────────
   'cli.deckSync.growthPrompt': {
     $plural: 'count',
-    one: 'Archidekt has {count} more copy of {name} in {deck} ({board}), where every line of it has a note or custom art. Where does it go?',
+    one: 'Archidekt has {count} more copy of {name} in {deck} ({board}), where no line is just the plain card. Where does it go?',
     other:
-      'Archidekt has {count} more copies of {name} in {deck} ({board}), where every line of it has a note or custom art. Where do they go?',
+      'Archidekt has {count} more copies of {name} in {deck} ({board}), where no line is just the plain card. Where do they go?',
   },
-  'cli.deckSync.growthNewLine': 'On a line of their own, without a note or art',
+  'cli.deckSync.growthNewLine': 'On a line of their own, as Archidekt lists them',
   'cli.deckSync.growthOntoLine': 'With {line}',
   'cli.deckSync.growthLineWithArt': '{line} (custom art)',
   'cli.deckSync.syncedDecks': {

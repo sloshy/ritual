@@ -496,6 +496,12 @@ describe('pullChangeEvents replays to the file the pull wrote', () => {
       false,
     ],
     [
+      'a name spelled in another case here, split across boards and gaining copies',
+      [section('Main', [card(3, 'bolt', { cardId: 1 })])],
+      [section('Main', [card(2, 'Bolt')]), section('Sideboard', [card(3, 'Bolt')])],
+      false,
+    ],
+    [
       'a repinned noted line that also gains copies, beside another printing',
       [
         section('Main', [

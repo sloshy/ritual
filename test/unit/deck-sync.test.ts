@@ -498,7 +498,7 @@ describe('applyDownloadDiff', () => {
     expect(result[0]!.cards[0]!.quantity).toBe(4)
   })
 
-  describe('new copies of a card with a note or custom art', () => {
+  describe('new copies of a card whose lines are not just that card', () => {
     const NOTED: Card = { quantity: 1, name: 'Bolt', note: 'signed', tags: ['Burn'], cardId: 1 }
     const grow = qtyDiff([{ name: 'Bolt', oldQty: 1, newQty: 4, board: 'Main' }])
     const main = (...cards: Card[]): DeckSection[] => [{ name: 'Main', cards }]
@@ -507,14 +507,45 @@ describe('applyDownloadDiff', () => {
         c.note ? [c.cardId, c.quantity, c.note] : [c.cardId, c.quantity],
       )
 
-    test('start a line of their own after it, with its tags but not its note', () => {
+    test('start a line of their own, with nothing the other line says', () => {
       const { sections, growths } = applyDownloadDiff(main(NOTED), grow, NO_LABELS)
       expect(lines(sections)).toEqual([
         [1, 1, 'signed'],
         [undefined, 3],
       ])
-      expect(sections[0]!.cards[1]!.tags).toEqual(['Burn'])
+      expect(sections[0]!.cards[1]).toEqual({ name: 'Bolt', quantity: 3 })
       expect(growths).toMatchObject([{ copies: 3, position: { sectionIndex: 0, cardIndex: 1 } }])
+    })
+
+    test.each<[string, Partial<Card>]>([
+      ['a proxy label', { labels: ['proxy'] }],
+      ['tags', { tags: ['Burn'] }],
+      ['a condition', { condition: 'LP' }],
+      ['a language', { language: 'ja' }],
+      ['a note', { note: 'signed' }],
+    ])('do not join a line with %s', (_, extra) => {
+      const line: Card = { quantity: 1, name: 'Bolt', cardId: 1, ...extra }
+      expect(applyDownloadDiff(main(line), grow, NO_LABELS).sections[0]!.cards).toEqual([
+        line,
+        { name: 'Bolt', quantity: 3 },
+      ])
+    })
+
+    test('join a line whose label only repeats the deck’s default', () => {
+      const line: Card = { quantity: 1, name: 'Bolt', labels: ['proxy'], cardId: 1 }
+      const proxies: DeckLandingOptions = { ...NO_LABELS, listLabels: ['proxy'] }
+      expect(lines(applyDownloadDiff(main(line), grow, proxies).sections)).toEqual([[1, 4]])
+    })
+
+    test('join a line of any printing when printings are not synced', () => {
+      const line: Card = {
+        quantity: 1,
+        name: 'Bolt',
+        set: 'lea',
+        collectorNumber: '161',
+        cardId: 1,
+      }
+      expect(lines(applyDownloadDiff(main(line), grow, NO_LABELS).sections)).toEqual([[1, 4]])
     })
 
     test('start one beside a line wearing custom art too', () => {

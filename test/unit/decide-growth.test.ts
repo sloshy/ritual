@@ -15,6 +15,8 @@ const GROWTH: CopyGrowth = {
         name: 'Lightning Bolt',
         set: 'lea',
         collectorNumber: '161',
+        labels: ['proxy'],
+        tags: ['Burn'],
         note: 'signed',
         cardId: 4,
       },
@@ -39,8 +41,8 @@ describe('decideCopyGrowth', () => {
     expect(await decideCopyGrowth(GROWTH, 'Burn', ask)).toBe(0)
     expect(asked[0]?.message).toContain('3 more copies of Lightning Bolt in Burn (Main)')
     expect(asked[0]?.choices).toEqual([
-      { title: 'On a line of their own, without a note or art', value: 'new-line' },
-      { title: 'With 1 Lightning Bolt (LEA:161) {signed} &4 (custom art)', value: 0 },
+      { title: 'On a line of their own, as Archidekt lists them', value: 'new-line' },
+      { title: 'With 1 Lightning Bolt (LEA:161) [proxy] #Burn {signed} &4 (custom art)', value: 0 },
     ])
   })
 

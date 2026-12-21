@@ -1,20 +1,21 @@
+import { formatTokenTail } from '../card/card-line-tail'
+import { resolvePrinting } from '../card/card-line'
 import type { CopyGrowth, GrowthLine, GrowthTarget } from '../deck-sync/diff'
 import { ask, type AskPrompt } from '../cli/prompts'
-import { formatPrintingAnnotation } from '../changes/change-event'
 import { sectionDisplayName } from '../list/deck-format'
 import { t } from '../i18n/t'
 
-/** A card line as the prompt shows it: `1 Sol Ring (C21:263) {signed} &4`, and whether it wears art. */
+/** A card line as the deck writes it, `1 Sol Ring (C21:263) [proxy] {signed} &4`, and whether it wears art. */
 function lineTitle({ card, wearsArt }: GrowthLine): string {
-  const note = card.note === undefined ? '' : ` {${card.note}}`
-  const id = card.cardId === undefined ? '' : ` &${card.cardId}`
-  const line = `${card.quantity} ${card.name}${formatPrintingAnnotation(card)}${note}${id}`
+  const { set, collectorNumber, ...tokens } = card
+  const tail = formatTokenTail({ ...tokens, printing: resolvePrinting(set, collectorNumber) })
+  const line = `${card.quantity} ${card.name}${tail}`
   return wearsArt ? t('cli.deckSync.growthLineWithArt', { line }) : line
 }
 
 /**
- * Ask where a pull's new copies go when every line of their card carries a note
- * or custom art. A line of their own is the first choice, and what backing out of
+ * Ask where a pull's new copies go when no line of their card is exactly the card
+ * Archidekt states. A line of their own is the first choice, and what backing out of
  * the prompt means.
  */
 export async function decideCopyGrowth(

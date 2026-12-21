@@ -1,4 +1,3 @@
-import { noteOrUndefined } from '../card/note-helpers'
 import { printingTupleOf } from '../changes/change-event'
 import {
   createAddChange,
@@ -14,7 +13,12 @@ import { hasSpecificPrinting } from '../card/card-printing'
 import type { SyncChangeFilter } from '../sync/common'
 import { BOARDS, type Board, type DeckData, type DeckSection } from '../list/deck'
 import type { Card } from '../card/card'
-import { findDeckMergeLine, type DeckLandingOptions } from '../changes/deck-changes'
+import {
+  findDeckMergeLine,
+  mergesOntoCard,
+  type DeckLandingOptions,
+  type WornArt,
+} from '../changes/deck-changes'
 import {
   isMainBoardSection,
   isSideboardSection,
@@ -978,9 +982,10 @@ function boardSection(result: DeckSection[], board: Board): DeckSection {
 }
 
 /**
- * Copies a pull adds to a card the board already holds, when every line of it
- * carries a note or custom art. The new copies are the plain card, so by default
- * they start a line of their own; the user may say they are more of a line's.
+ * Copies a pull adds to a card the board already holds, when no line of it is
+ * exactly the card Archidekt states. Nothing says the new copies share a line's
+ * labels, tags, condition, language, note or custom art, so by default they start
+ * a line of their own; the user may say they are more of a line's.
  */
 export type CopyGrowth = {
   name: string
@@ -1015,10 +1020,14 @@ export type ChooseGrowth = (growth: CopyGrowth) => GrowthTarget
 const GROW_NEW_LINE: ChooseGrowth = () => 'new-line'
 
 /**
- * Add an entry's surplus: onto the card's first line with neither note nor art,
- * else where `choose` says. A new line ends the section of the card's last one, where
- * a replay of its `add` puts it, and carries everything the first does except its id, note and art, like the line a partial
- * board move splits off.
+ * Add an entry's surplus as the copies Archidekt states: the card, and its
+ * printing when the pull syncs printings, with nothing else set. They join the
+ * first line that is exactly that card (`mergesOntoCard`), else go where `choose`
+ * says. A pull that does not sync printings does not compare them either: any
+ * printing's line will do, and a new line names none, like a card the pull adds.
+ *
+ * A new line ends the section of the card's last one, where a replay of its `add`
+ * puts it.
  */
 function applyQuantityGrowth(
   result: DeckSection[],
@@ -1027,21 +1036,32 @@ function applyQuantityGrowth(
   choose: ChooseGrowth,
 ): PendingGrowth | undefined {
   const lines = selectLines(result, entry.board, entry.name, entry.printing)
-  const first = lines[0]
+  const last = lines.at(-1)
   const copies = entry.newQty - lines.reduce((sum, line) => sum + line.quantity, 0)
-  if (first === undefined || copies <= 0) return undefined
+  if (last === undefined || copies <= 0) return undefined
   // Art nothing can read is no reason to split every card the pull raises: only
   // a line known to wear some is set apart.
-  const wearsArt = (line: Card): boolean => {
-    const art = line.cardId === undefined ? undefined : landing.art.onLine(line.cardId)
-    return art !== undefined && art !== 'unknown'
+  const artOf = (cardId: number): WornArt => {
+    const art = landing.art.onLine(cardId)
+    return art === 'unknown' ? undefined : art
   }
+  const known: DeckLandingOptions = { ...landing, art: { ...landing.art, onLine: artOf } }
+  const isTheCard = (line: Card): boolean =>
+    mergesOntoCard(
+      line,
+      line.name,
+      { set: line.set, collectorNumber: line.collectorNumber, finish: line.finish },
+      known,
+    )
   const base = { name: entry.name, board: entry.board, copies }
-  let grown = lines.find((line) => noteOrUndefined(line.note) === undefined && !wearsArt(line))
+  let grown = lines.find(isTheCard)
   if (grown === undefined) {
     const target = choose({
       ...base,
-      lines: lines.map((card) => ({ card: { ...card }, wearsArt: wearsArt(card) })),
+      lines: lines.map((card) => ({
+        card: { ...card },
+        wearsArt: card.cardId !== undefined && artOf(card.cardId) !== undefined,
+      })),
     })
     if (target !== 'new-line') grown = lines[target]
   }
@@ -1049,9 +1069,14 @@ function applyQuantityGrowth(
     grown.quantity += copies
     return { ...base, line: grown }
   }
-  const { cardId: _cardId, note: _note, ...plain } = first
-  const line: Card = { ...plain, quantity: copies }
-  const last = lines.at(-1)!
+  const line: Card = {
+    // Spelled as the deck spells it: it is the same card.
+    name: last.name,
+    quantity: copies,
+    set: entry.printing?.set,
+    collectorNumber: entry.printing?.collectorNumber,
+    finish: entry.printing?.finish,
+  }
   result.find((section) => section.cards.includes(last))?.cards.push(line)
   return { ...base, line }
 }
@@ -1414,11 +1439,13 @@ export function boardMovesToChangeEvents(
 ): CardChange[] {
   return moves.flatMap((move): CardChange[] => {
     const cardId = cardIdAt(sections, move.position)
-    if (!move.split) return [createSetSectionChange(move.name, move.section, cardId)]
     const line =
       move.position === undefined
         ? undefined
         : sections[move.position.sectionIndex]?.cards[move.position.cardIndex]
+    // The deck's own spelling: names match case-insensitively here, not in a replay.
+    const name = line?.name ?? move.name
+    if (!move.split) return [createSetSectionChange(name, move.section, cardId)]
     const copy: AddRemoveOptions = {
       set: move.printing.set,
       collectorNumber: move.printing.collectorNumber,
@@ -1431,11 +1458,11 @@ export function boardMovesToChangeEvents(
     const sourceId = cardIdAt(sections, move.sourcePosition)
     const changes: CardChange[] = []
     for (let i = 0; i < move.quantity; i++) {
-      changes.push(createRemoveChange(move.name, { ...copy, board: move.from, cardId: sourceId }))
+      changes.push(createRemoveChange(name, { ...copy, board: move.from, cardId: sourceId }))
     }
     for (let i = 0; i < move.quantity; i++) {
       changes.push(
-        createAddChange(move.name, { ...copy, board: move.to, section: move.section, cardId }),
+        createAddChange(name, { ...copy, board: move.to, section: move.section, cardId }),
       )
     }
     return changes

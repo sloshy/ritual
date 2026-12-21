@@ -395,8 +395,9 @@ Such decks are listed with their exact lines and confirmed before syncing;
 \`--yes\` answers up front, and without a terminal (\`--no-input\`, a pipe, or
 \`--output json\`) those decks fail instead.
 
-New copies a pull adds go to the card's first line with no note or custom art; when every
-line of it has one, they start a plain line of their own (a terminal run asks first,
+New copies a pull adds count as exactly the card Archidekt lists: they join a line with no
+label beyond the deck default, no tags, condition, language, note or custom art, and
+otherwise start one of their own (a terminal run asks first,
 \`--yes\` and scripted runs do not).
 
 A pull also adopts the deck's Archidekt format (mapped onto Ritual's format

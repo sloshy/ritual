@@ -270,9 +270,9 @@ export type DeckSyncOptions = {
    */
   confirmUnreadable?: ConfirmUnreadable
   /**
-   * Decide where a pull puts new copies of a card whose every line there carries
-   * a note or custom art. Omitted, and always under `dryRun`, they start a line
-   * of their own.
+   * Decide where a pull puts new copies of a card when no line of it is exactly
+   * the card Archidekt states ({@link CopyGrowth}). Omitted, and always under
+   * `dryRun`, they start a line of their own.
    */
   decideGrowth?: DecideGrowth
   /**

@@ -221,7 +221,9 @@ export function pairPrintings<From extends PrintingHolder, To extends PrintingHo
  * A side that states no printing at all agrees with anything: it never chose
  * printings, so there is nothing to disagree with. A bare local file is the
  * common case on either side of a sync (the source of a push, the destination
- * of a pull), and `--sync-printings` is how a user opts into pinning it.
+ * of a pull), and `--sync-printings` is how a user opts into pinning it. The same
+ * goes for one bare line beside pinned ones, which is what an ordinary pull
+ * leaves when it adds copies beside a line that is not just that card.
  */
 export function printingsAlign(
   oldHoldings: readonly PrintingHolder[],
@@ -231,7 +233,7 @@ export function printingsAlign(
     holdings.some((holding) => statesPrinting(holding.printing))
   if (!states(oldHoldings) || !states(newHoldings)) return true
   const pairing = pairPrintings(oldHoldings, newHoldings)
-  return pairing.added.length === 0 && pairing.removed.length === 0
+  return ![...pairing.added, ...pairing.removed].some((holding) => statesPrinting(holding.printing))
 }
 
 /**

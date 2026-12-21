@@ -147,8 +147,8 @@ function syncedFrontMatter(
 }
 
 /**
- * Apply a pull's diff, asking `decide` where new copies go when every line of
- * their card carries a note or custom art. The diff is applied once to learn the
+ * Apply a pull's diff, asking `decide` where new copies go when no line
+ * of their card is exactly the card Archidekt states. The diff is applied once to learn the
  * questions and once more with the answers, which {@link applyDownloadDiff}, being
  * pure, allows.
  */

@@ -145,6 +145,12 @@ describe('pairPrintings', () => {
 })
 
 describe('printingsAlign', () => {
+  test('a bare line beside a pinned one is no mismatch: it names no printing to disagree with', () => {
+    expect(printingsAlign([holding('lea:161', 1), holding('-', 2)], [holding('lea:161', 3)])).toBe(
+      true,
+    )
+  })
+
   test('a source stating no printing agrees with anything', () => {
     expect(printingsAlign([holding('lea:161', 1), holding('2xm:157', 1)], [holding('-', 2)])).toBe(
       true,

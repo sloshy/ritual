@@ -628,11 +628,11 @@ export const cliSyncMeta = {
   // ── `deck-sync` ───────────────────────────────────────────────────────
   'cli.deckSync.growthPrompt': {
     description:
-      'Question asked during `ritual deck-sync pull` when Archidekt holds more copies of a card than the local deck and every local line of that card has a note or custom art, so it is unclear whether the new copies share it. {count} is how many copies are new, {name} the card name (never translated), {deck} the deck name, {board} the board, already translated.',
+      'Question asked during `ritual deck-sync pull` when Archidekt holds more copies of a card than the local deck and every local line of that card has something Archidekt does not state (a label, tags, a condition, a language, a note or custom art), so it is unclear whether the new copies share it. {count} is how many copies are new, {name} the card name (never translated), {deck} the deck name, {board} the board, already translated.',
   },
   'cli.deckSync.growthNewLine': {
     description:
-      'First answer to cli.deckSync.growthPrompt: put the new copies on a separate line that has no note and no custom art.',
+      'First answer to cli.deckSync.growthPrompt: put the new copies on a separate line with only what Archidekt states: no label, tags, condition, language, note or custom art.',
   },
   'cli.deckSync.growthOntoLine': {
     description:

@@ -230,8 +230,10 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Changed
 
-- `deck-sync pull` no longer adds new copies of a card to a line with a note or custom art. They go
-  to the card's plain line, or start one; in a terminal the pull asks when there is no plain line.
+- `deck-sync pull` adds new copies of a card only to a line that is exactly the card Archidekt lists,
+  with no label, tags, condition, language, note or custom art of its own. Otherwise they start a
+  line; in a terminal the pull asks first. Before, they joined the card's first line and took on
+  whatever it said, a `[proxy]` label included.
 - Quick Switch says it is loading cards while the lists download, instead of "No matches".
 - Price reports at Card Kingdom (`source=cardkingdom`) report `lastRefreshedAt` as the age of the
   Card Kingdom feed they were priced from, not the card cache's last refresh: in
