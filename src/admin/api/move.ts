@@ -14,7 +14,6 @@ import {
   commitAllRemovals,
   type VirtualCard,
 } from '../../list/move-commit'
-import type { DroppedNote } from '../../list/move-staging'
 import { listSlug } from '../../list/list-file-name'
 import { indexPhysicalCards, moveCardKey, type MovePhysicalCard } from '../../card/card-index-types'
 import { refuseUnknownCardNames } from './card-name-check'
@@ -130,7 +129,6 @@ export type MoveCommitResponse = ApiMessage & {
   moved: number
   requested: number
   skipped: number
-  droppedNotes: DroppedNote[]
   warnings: string[]
   /**
    * Stored card names whose `<list>.categories.json` entry this commit pruned:
@@ -232,7 +230,7 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
-    const { moved, writtenFiles, droppedNotes, prunedCategories } = await commitAllMoves(state)
+    const { moved, writtenFiles, prunedCategories } = await commitAllMoves(state)
 
     // Auto-commit the written files (markdown, hashes, changelogs) when git is enabled,
     // matching the editor save endpoints. The whole repo lives under the base dir, so a
@@ -255,7 +253,6 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped,
-      droppedNotes,
       warnings,
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
@@ -507,7 +504,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
-    const { moved, writtenFiles, droppedNotes, prunedCategories } = await commitAllMoves(state)
+    const { moved, writtenFiles, prunedCategories } = await commitAllMoves(state)
 
     if (moved > 0) {
       await autoCommitAndPush(
@@ -522,7 +519,6 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped,
-      droppedNotes,
       warnings,
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),

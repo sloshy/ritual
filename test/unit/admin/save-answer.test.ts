@@ -12,7 +12,6 @@ describe('isListSaveAnswer', () => {
       isListSaveAnswer({
         ...landed,
         effects: [effect],
-        droppedNotes: [{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }],
         categoryWarnings: ['Sidecar unreadable.'],
         prunedCategories: ['X'],
       }),
@@ -24,10 +23,6 @@ describe('isListSaveAnswer', () => {
     [
       'an effect with an integer previousCardId',
       { ...landed, effects: [{ ...effect, previousCardId: 2 }] },
-    ],
-    [
-      'a dropped note without a cardId',
-      { ...landed, droppedNotes: [{ cardName: 'X', note: 'n' }] },
     ],
   ])('accepts a landed answer with %s', (_label, raw) => {
     expect(isListSaveAnswer(raw)).toBe(true)
@@ -55,12 +50,6 @@ describe('isListSaveAnswer', () => {
     ['a pruned category that is not a string', { ...landed, prunedCategories: [1] }],
     ['category warnings that are not a list', { ...landed, categoryWarnings: 'bad' }],
     ['a category warning that is not a string', { ...landed, categoryWarnings: [1] }],
-    ['a dropped note without its note', { ...landed, droppedNotes: [{ cardName: 'X' }] }],
-    ['a dropped note without its cardName', { ...landed, droppedNotes: [{ note: 'n' }] }],
-    [
-      'a dropped note with a fractional cardId',
-      { ...landed, droppedNotes: [{ cardName: 'X', note: 'n', cardId: 1.5 }] },
-    ],
   ])('refuses a body the editor could not follow: %s', (_label, raw) => {
     expect(isListSaveAnswer(raw)).toBe(false)
   })

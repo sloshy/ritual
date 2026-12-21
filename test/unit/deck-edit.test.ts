@@ -19,9 +19,11 @@ import {
   undoDeckEditAt,
   planDeckSessionCombine,
   type DeckEditDeps,
+  landDeckCopy,
   type DeckSessionState,
 } from '../../src/commands/session/deck-edit'
 import type { MoveDestination } from '../../src/commands/session/edit-move'
+import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import { findCardById } from '../../src/list/deck-io'
 import type { CardSessionContext } from '../../src/commands/session/strategy'
 import type { Card } from '../../src/card/card'
@@ -121,6 +123,26 @@ function trackDeckAdd(
   state.sessionLineIds.push(cardId)
   return cardId
 }
+
+describe('landDeckCopy', () => {
+  const main = (...cards: Card[]): DeckData => ({ name: 'D', sections: [{ name: 'Main', cards }] })
+  const ring = (over: Partial<Card>): Card => ({ quantity: 1, name: 'Sol Ring', ...LTC, ...over })
+  const plain = createAddChange('Sol Ring', { ...LTC, section: 'Main' })
+
+  test('names the line the copy joined, not an earlier line of the same printing (#64)', () => {
+    const state = stateOf(main(ring({ labels: ['proxy'], cardId: 1 }), ring({ cardId: 2 })))
+    expect(landDeckCopy(state, plain, NO_LANDING_ART)).toBe(2)
+    expect(findCardById(state.deck, 2)?.card.quantity).toBe(2)
+  })
+
+  test('names the line it started beside one with a note or custom art', () => {
+    const noted = stateOf(main(ring({ note: 'signed', cardId: 1 })))
+    expect(landDeckCopy(noted, plain, NO_LANDING_ART)).toBe(2)
+    const art = { file: 'ring.png' }
+    const worn = stateOf(main(ring({ cardId: 1 })))
+    expect(landDeckCopy(worn, plain, { ...NO_LANDING_ART, onLine: () => art })).toBe(2)
+  })
+})
 
 describe('deck edit-mode field edits', () => {
   test('set-printing applies, consolidates, and undoes', () => {

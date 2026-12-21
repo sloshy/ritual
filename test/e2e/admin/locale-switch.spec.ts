@@ -384,7 +384,6 @@ test.describe('admin language switch', () => {
         name: 'My Deck',
         applied: 2,
         conflicts: [],
-        droppedNotes: [],
       },
       {
         listType: 'collection',
@@ -392,7 +391,6 @@ test.describe('admin language switch', () => {
         name: 'Binder',
         applied: 0,
         conflicts: [],
-        droppedNotes: [],
         // What a bundle naming a list that is gone gets back: the list
         // resolver's own refusal, keyed.
         ...prefixedFields(

@@ -999,9 +999,9 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         'destination list; set/collectorNumber/finish/condition/language override the printing ' +
         'on arrival, and toSection picks a destination deck section. Unresolvable moves (a ' +
         'move whose cardId now belongs to a card of another name among them) are skipped and ' +
-        'counted; notes that a destination cannot keep are reported in droppedNotes. ' +
-        "A moved card's tags and note follow it onto the destination line (a copy merging onto " +
-        "a deck line with a different note keeps that line's note; see droppedNotes), and so " +
+        'counted. ' +
+        "A moved card's tags and note follow it onto the destination line (a deck line groups " +
+        'identical copies, so a copy with another note or custom art gets a line of its own), and so ' +
         'do its labels: a proxy stays a proxy and a real card stays real wherever both lists ' +
         'carry "proxy"; a sale/trade/keep state the source list stated (by its default or on ' +
         "the card) is kept, and a label it never stated takes the destination's default, in both cases as far " +

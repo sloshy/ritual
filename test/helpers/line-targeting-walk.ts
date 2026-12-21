@@ -1,3 +1,4 @@
+import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import { expect } from 'bun:test'
 import type { Card } from '../../src/card/card'
 import type { CardLabel, LabelOverride } from '../../src/card/card-labels'
@@ -297,7 +298,11 @@ function deckGestures(): Pick<Universe<DeckData, Card>, 'free' | 'aimed'> {
         // A name-only copy: a new line under a fresh id, or onto the name-only line one made.
         name: '+ name-only',
         run: (tx) => {
-          const merged = tx.ops.mergeLine?.(tx.data, { action: 'add', cardName: X }, tx.listLabels)
+          const merged = tx.ops.mergeLine?.(
+            tx.data,
+            { action: 'add', cardName: X },
+            { listLabels: tx.listLabels, art: NO_LANDING_ART },
+          )
           const added = addCopies(tx, { cardName: X, printing: {}, art: null, copies: 1 })
           const touched = [
             ...(merged?.cardId === undefined ? [] : [merged.cardId]),

@@ -1,3 +1,4 @@
+import type { LandingArt } from '../changes/deck-changes'
 import {
   CATEGORY_ACTIONS,
   isSamePrinting,
@@ -811,6 +812,8 @@ type ListImportParams<TData> = {
   state?: RetargetState
   /** The list's default labels, handed to every apply and merge probe. */
   listLabels?: readonly CardLabel[]
+  /** The custom art a deck's merge probe judges copies by; none when omitted. */
+  art?: LandingArt
 }
 
 /** What {@link importIntoList} produced. */
@@ -852,6 +855,7 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
   const replayed = replayAssigningIds(params.data, retargeted, params.ops, {
     listLabels: params.listLabels,
     isProvisional: isProvisionalId,
+    ...(params.art === undefined ? {} : { art: params.art }),
   })
   settleRetargetState(state, replayed.resolved)
   const missed = new Set(replayed.unmatched.map((item) => item.change))

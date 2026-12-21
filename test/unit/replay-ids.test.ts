@@ -141,15 +141,15 @@ describe('replayAssigningIds', () => {
     expect(result.data.sections[0]?.cards.find((card) => card.cardId === 3)?.quantity).toBe(2)
   })
 
-  test('a client’s free id on a copy that merges is replaced by the line’s id', () => {
+  test('a client’s free id is kept for a line of its own, even beside an identical one', () => {
     const result = replayAssigningIds(
       deck('1 Opt &3\n'),
       [add('Opt', { cardId: 9, section: 'Main' }), add('Ponder', { section: 'Main' })],
       DECK_ID_OPS,
       { listLabels: [] },
     )
-    expect(idsOf(result.changes)).toEqual([3, 1])
-    expect(deckIds(result.data)).toEqual([1, 3])
+    expect(idsOf(result.changes)).toEqual([9, 1])
+    expect(deckIds(result.data)).toEqual([1, 3, 9])
   })
 
   test('a deck copy that merges onto a line takes its id and draws none', () => {

@@ -45,7 +45,6 @@ function landedCommit(answer: api.ListSaveAnswer): LandedCommit {
     // language switch relabels them with the sentence around them. The
     // server's own sidecar warnings arrive as English sentences and stay so.
     notices: {
-      droppedNotes: answer.droppedNotes,
       prunedCategories: answer.prunedCategories,
       categoryWarnings: answer.categoryWarnings,
     },

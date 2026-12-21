@@ -28,10 +28,13 @@ type FullLoadResult = api.FullLoadBodies[ListType]
  * narrowed from the payload, not trusted from the ref.
  */
 function toSwapSourceList(ref: NamedListRef, body: FullLoadResult): SwapSourceList {
+  const { customArt } = body
+  const wearsArt = (cardId: number): boolean =>
+    customArt !== undefined && Object.hasOwn(customArt, String(cardId))
   const entries =
     'deck' in body
-      ? deckSectionsToSwapEntries(body.deck.sections, body.labels)
-      : flatEntriesToSwapEntries(body.entries, body.labels)
+      ? deckSectionsToSwapEntries(body.deck.sections, body.labels, wearsArt)
+      : flatEntriesToSwapEntries(body.entries, body.labels, wearsArt)
   return { ref, entries, cards: body.cards, printings: body.printings }
 }
 

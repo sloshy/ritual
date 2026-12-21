@@ -14,8 +14,10 @@ import {
   createSetSectionChange,
   formatPrintingAnnotation,
   movedCopyFromLine,
+  type AddChange,
   type AddRemoveOptions,
   type ChangeEvent,
+  type MoveToChange,
   type PrintingTuple,
 } from '../../changes/change-event'
 import {
@@ -46,7 +48,12 @@ import {
   collectDeckCardIds,
   createIdPool,
 } from '../../card/card-id'
-import { applyChangeToDeck, type DeckApplyOptions } from '../../changes/deck-changes'
+import {
+  applyChangeToDeck,
+  findDeckAddMergeLine,
+  type DeckApplyOptions,
+  type LandingArt,
+} from '../../changes/deck-changes'
 import {
   combineIdenticalDeckLines,
   deckCombineEvents,
@@ -175,7 +182,7 @@ export type DeckSessionState = {
 export function applyDeckChange(
   state: DeckSessionState,
   change: ChangeEvent,
-  options?: ApplyChangeOptions & Pick<DeckApplyOptions, 'ownLine'>,
+  options?: ApplyChangeOptions & Pick<DeckApplyOptions, 'art'>,
 ): void {
   // Always against the deck's live default: an `add` merges by effective labels
   // and a `move-to` lands against them, so applying with no default would merge
@@ -185,6 +192,23 @@ export function applyDeckChange(
     state.pendingMoveIds,
   )
   state.dirty = true
+}
+
+/**
+ * Land a copy that names no `&N` by the deck's merge rule, and return the id of
+ * the line it is on now: the one it merged onto, else the line it started.
+ */
+export function landDeckCopy(
+  state: DeckSessionState,
+  change: AddChange | MoveToChange,
+  art: LandingArt,
+): number | undefined {
+  // Lines without an id get one first, so a merge can report the line's.
+  state.deck = assignMissingDeckCardIds(state.deck, state.pendingMoveIds)
+  const merge = findDeckAddMergeLine(state.deck, change, { listLabels: state.listLabels(), art })
+  const before = new Set(collectDeckCardIds(state.deck))
+  applyDeckChange(state, change, { art })
+  return merge?.card.cardId ?? collectDeckCardIds(state.deck).find((id) => !before.has(id))
 }
 
 /** Render a deck line for the edit-mode picker, e.g. `2 Sol Ring (C19:221) [foil] — Main &5`. */
@@ -909,11 +933,11 @@ export function undoDeckEditAt(
   // An art or category edit's only effect is on a sidecar, so its undo is a re-stage.
   restoreUndoSidecars(model, undo)
 
-  // A restoring add lands on its own line, never merged onto an identical one,
+  // A restoring add names its line's id, so it never merges onto an identical one,
   // so the line returns under exactly `undo.cardId` (after any retarget above)
   // and the events, note and art that name that id follow it.
   for (const change of undo.inverse) {
-    applyDeckChange(state, change, { ownLine: true })
+    applyDeckChange(state, change)
   }
   noteOriginalReturned(model, undo, undo.cardId)
 

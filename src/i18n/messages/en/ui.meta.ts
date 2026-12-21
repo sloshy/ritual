@@ -78,14 +78,6 @@ export const uiMeta = {
     description:
       'One skipped change in the import dialog: {change} is the rendered change line, {reason} one of the domain.importConflict.* phrases saying why it was skipped.',
   },
-  'ui.editor.droppedNoteItem': {
-    description:
-      "One card in the dropped-note report: {name} is the card name (never translated) and {note} the note that could not be kept, as the owner wrote it. Use your language's quotation marks.",
-  },
-  'ui.editor.droppedNotes': {
-    description:
-      "Reported after a save merged a card into an existing line and its note could not be kept. {items} lists ui.editor.droppedNoteItem entries, already joined the way the reader's language lists items.",
-  },
   'ui.editor.prunedCategories': {
     description:
       "Reported after a save whose card removals left categories sidecar entries behind; the save pruned them. {count} is how many names were pruned (the plural selector) and {items} lists them, already joined the way the reader's language lists items. The CLI states the same fact in its own voice as cli.session.categoriesPruned; the two are deliberately worded per surface.",

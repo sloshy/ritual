@@ -8,6 +8,7 @@
  * logger, the admin stream forwards them to the browser as they happen.
  */
 
+import { loadLandingArt } from '../list/landing-art'
 import {
   ArchidektClient,
   createPacedArchidektClient,
@@ -515,7 +516,10 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     const pulled = applyDownloadDiff(
       applyPrintingUpdates(target.deck.sections, diff.printingUpdates),
       diff,
-      { listLabels: target.frontMatter.labels },
+      {
+        listLabels: target.frontMatter.labels,
+        art: await loadLandingArt(target.filePath, []),
+      },
     )
     const pulledSections = pulled.sections
     for (const shortfall of pulled.shortfalls) {

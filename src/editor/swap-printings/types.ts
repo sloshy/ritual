@@ -46,6 +46,9 @@ export type FinishFilter = 'any' | 'foil' | 'nonfoil'
  */
 export type DisplacedPolicy = { kind: 'swap' } | { kind: 'override'; to: NamedListRef }
 
+/** What a swapped copy carries: a move's payload, and whether its line wears custom art. */
+export type SwapCopyPayload = MovedCopyFields & { wearsArt?: true }
+
 /**
  * One line of a source list as the provider reports it. A deck line carries
  * its quantity; flat lists (collections, wanted lists) are one entry per copy.
@@ -64,7 +67,7 @@ export type SwapSourceEntry = PrintingRef & {
    * as its list states them (`movedCopyFromLine`) — so a swap moves the copy
    * whole, labels included, like every other move path.
    */
-  payload?: MovedCopyFields
+  payload?: SwapCopyPayload
 }
 
 /**
@@ -142,7 +145,7 @@ export type SwapTarget = {
  * repeating the line's id; flat-list copies each carry their own id. `cardId`
  * is absent for a legacy line that never received an `&N` id.
  */
-export type SwapCandidateCopy = { cardId?: number; section?: string; payload?: MovedCopyFields }
+export type SwapCandidateCopy = { cardId?: number; section?: string; payload?: SwapCopyPayload }
 
 /**
  * A group of interchangeable copies in one source list that could replace the
@@ -245,7 +248,7 @@ export type SwapMove = {
    * Each moved copy's payload (tags, note, carried labels), aligned with
    * `sourceCardIds`; absent or short means the copy carries none.
    */
-  payloads?: MovedCopyFields[]
+  payloads?: SwapCopyPayload[]
   /** Destination deck section (set on `in` moves from the target's section). */
   section?: string
   /**

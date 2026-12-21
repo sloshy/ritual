@@ -5,7 +5,6 @@ import {
   prunedCategoriesSentence,
   saveNoticeSentences,
 } from '../../../src/editor/save-notices'
-import { droppedNotesSentence } from '../../../src/list/dropped-notes'
 import { en } from '../../../src/i18n/messages/en'
 import { withSyntheticLocale } from '../../helpers/sync-text'
 
@@ -40,48 +39,17 @@ describe('prunedCategoriesMessage', () => {
   })
 })
 
-describe('droppedNotesSentence', () => {
-  const notes = [
-    { cardName: 'Sol Ring', note: 'from trade' },
-    { cardName: 'Mana Crypt', note: 'signed' },
-    { cardName: 'Island', note: 'alt art' },
-  ]
-
-  test('names each card with its dropped note, singular for one', () => {
-    expect(droppedNotesSentence([])).toBeNull()
-    expect(droppedNotesSentence(notes.slice(0, 1))).toBe(
-      'Note dropped on merge: Sol Ring ("from trade").',
-    )
-  })
-
-  test('lists two and three in the plural', () => {
-    expect(droppedNotesSentence(notes.slice(0, 2))).toBe(
-      'Notes dropped on merge: Sol Ring ("from trade"), Mana Crypt ("signed").',
-    )
-    expect(droppedNotesSentence(notes)).toBe(
-      'Notes dropped on merge: Sol Ring ("from trade"), Mana Crypt ("signed"), Island ("alt art").',
-    )
-  })
-
-  test("lists them the reader's way", () => {
-    const german = withSyntheticLocale('de', {}, () => droppedNotesSentence(notes))
-    expect(german).toContain('Mana Crypt ("signed") und Island ("alt art")')
-  })
-})
-
 describe('saveNoticeSentences', () => {
   test('is empty for a save with nothing to report', () => {
     expect(saveNoticeSentences({})).toEqual([])
   })
 
-  test('orders dropped notes, pruned categories, then server warnings', () => {
+  test('orders pruned categories, then server warnings', () => {
     const sentences = saveNoticeSentences({
-      droppedNotes: [{ cardName: 'Sol Ring', note: 'from trade' }],
       prunedCategories: ['Rhystic Study'],
       categoryWarnings: ['Categories sidecar could not be read: bad JSON'],
     })
     expect(sentences).toEqual([
-      'Note dropped on merge: Sol Ring ("from trade").',
       'Categories dropped for a card the list no longer holds: Rhystic Study.',
       'Categories sidecar could not be read: bad JSON',
     ])

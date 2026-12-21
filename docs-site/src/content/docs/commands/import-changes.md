@@ -82,7 +82,7 @@ The file is a **`ritual-change-bundle`** JSON (format version **1**; any other v
 - The copy's printing fields: `set`, `collectorNumber`, `finish`, `condition`, `language`.
 - Optional `tags`: the card's [tags](/list-format/#card-tags) in canonical form, written to the destination line.
 - Optional `labels`: the card's [labels](/list-format/#card-labels) as its source list states them, signed: its effective labels there, plus a `no-` for each label its source stated (in the list default or on the card's line) that the card lacks, such as `["trade", "no-sale"]`. On arrival a proxy stays a proxy and a real card stays real wherever both lists carry `proxy`, every stated label keeps its state, and an unstated one takes the destination's default. The destination keeps only what its type accepts (`proxy` into a deck, all of them into a collection, none into a wanted list) and writes the smallest token that says so.
-- Optional `note`: the card's note, written to the destination line. A copy that merges onto a deck line with a different note keeps that line's note instead, and the dropped note is reported in the list's `droppedNotes`.
+- Optional `note`: the card's note, written to the destination line. On a deck, a copy with a different note than the line of its printing gets a line of its own.
 - Optional `cardId`: the **source** list's `&N` line id the copy came from. It is a removal hint; the importer falls back to a printing or name match.
 - Optional `toCardId`: the **destination** line id the exporting editor gave the arriving copy. It is re-targeted on import like an `add`'s id, so a later edit of that copy in the same export still finds it.
 - Optional `section`, for deck destinations.
@@ -159,8 +159,7 @@ With `--output json` (or `ndjson`), the preview and glyph lines are replaced by 
           },
           "reason": "target-not-found"
         }
-      ],
-      "droppedNotes": [{ "cardName": "Sol Ring", "cardId": 3, "note": "from trade" }]
+      ]
     }
   ],
   "message": "Applied 2 changes across 1 list",
@@ -175,7 +174,6 @@ With `--output json` (or `ndjson`), the preview and glyph lines are replaced by 
 `message` is English; `messageKey` and `messageParams` carry the same sentence unrendered, its counts nested as messages of their own (see [the message triple](/admin/api/#the-message-triple)).
 
 - `lists` has one entry per list the bundle touched: the bundle's own entries plus any list named only as a move destination (whose `slug` is the file basename it resolved to), named by `listType`, `slug` and `name`. The report spells the type `listType`, as every Ritual result does; the bundle file itself keeps `kind`. Moves count toward `applied` on their destination list.
-- `droppedNotes` lists the notes the list's saves discarded, as `{ cardName, cardId?, note }` (`cardId` is the source line's): a moved card that merged onto a deck line already holding a different note keeps the line's note. Empty when none. Text mode prints each one as a warning, even with `--quiet`.
 - A list that failed to resolve, load, or save carries an `error` string (English) and is counted in `failedCount`; `errorKey` and `errorParams` accompany it when the failure has a catalog entry. Text mode prints that reason in the CLI's language. Its later batches are skipped; anything already applied is still counted.
 - `success` stays `true` even then. It is the envelope flag and means the run was processed; `failedCount` and each list's `error` report the failures. The exit code is `1`, as in text mode.
 

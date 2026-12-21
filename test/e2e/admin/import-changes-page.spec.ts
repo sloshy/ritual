@@ -12,7 +12,6 @@ const DECK_APPLIED: ListImportResult = {
   name: 'My Deck',
   applied: 2,
   conflicts: [],
-  droppedNotes: [],
 }
 
 const BUNDLE = {
@@ -58,7 +57,6 @@ test.describe('Import Changes Page', () => {
           name: 'Binder',
           applied: 1,
           conflicts: [],
-          droppedNotes: [],
         },
       ],
       (body) => (captured = body),
@@ -122,7 +120,6 @@ test.describe('Import Changes Page', () => {
             reason: 'target-not-found',
           },
         ],
-        droppedNotes: [{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }],
       },
       {
         listType: 'collection',
@@ -130,7 +127,6 @@ test.describe('Import Changes Page', () => {
         name: 'Binder',
         applied: 0,
         conflicts: [],
-        droppedNotes: [],
         error: "Collection 'binder' not found",
       },
     ])
@@ -144,9 +140,6 @@ test.describe('Import Changes Page', () => {
     const results = main.locator('.import-changes-result')
     await expect(results.nth(0)).toContainText(
       'Skipped (card not found, or its line is ambiguous): Remove Ghost Card',
-    )
-    await expect(results.nth(0)).toContainText(
-      'Note on Sol Ring was dropped (merged onto an existing line): "from trade"',
     )
     await expect(results.nth(1)).toContainText("Collection 'binder' not found")
     await expect(results.nth(1)).toHaveAttribute('data-error', 'true')

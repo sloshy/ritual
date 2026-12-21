@@ -5,8 +5,6 @@
  * space in English, nothing in Japanese).
  */
 
-import type { DroppedNote } from '../list/move-staging'
-import { droppedNotesSentence } from '../list/dropped-notes'
 import { apiMessage, type ApiMessage } from '../api/result'
 import { formatUnitList } from '../i18n/format'
 import { currentLocale, DEFAULT_LOCALE } from '../i18n/runtime'
@@ -54,20 +52,18 @@ export function prunedCategoriesSentence(names: readonly string[]): string | nul
 
 /** Everything a successful save reported beyond the write itself. */
 export type SaveSuccessNotices = {
-  droppedNotes?: readonly DroppedNote[]
   prunedCategories?: readonly string[]
   /** Sidecar trouble, arriving from the server as finished English sentences. */
   categoryWarnings?: readonly string[]
 }
 
 /**
- * Every notice a save produced, rendered, in a fixed order: dropped notes,
- * pruned categories, then the server's own sidecar warnings. Empty when the
+ * Every notice a save produced, rendered, in a fixed order: pruned
+ * categories, then the server's own sidecar warnings. Empty when the
  * save had nothing to add.
  */
 export function saveNoticeSentences(notices: SaveSuccessNotices): string[] {
   return [
-    droppedNotesSentence(notices.droppedNotes ?? []),
     prunedCategoriesSentence(notices.prunedCategories ?? []),
     ...(notices.categoryWarnings ?? []),
   ].filter((sentence): sentence is string => sentence !== null && sentence.length > 0)

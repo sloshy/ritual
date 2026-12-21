@@ -369,6 +369,14 @@ export async function loadListArtOrWarn(
  * moving it.
  */
 export type CardArtCache = {
+  /**
+   * The art the line `cardId` wears in a list, `'unknown'` when the list's
+   * sidecar cannot be read: for deciding whether two cards are the same.
+   */
+  worn: (
+    listFilePath: string,
+    cardId: number | undefined,
+  ) => Promise<CardArtRef | 'unknown' | undefined>
   /** A list's whole art map. An unreadable sidecar reads as no art. */
   load: (listFilePath: string) => Promise<CardArtMap>
   /** One card's art in that list; `undefined` for an id-less card or no entry. */
@@ -385,16 +393,23 @@ export type CardArtCache = {
  */
 export function createCardArtCache(): CardArtCache {
   const byFile = new Map<string, CardArtMap>()
+  const unreadable = new Set<string>()
   const load = async (listFilePath: string): Promise<CardArtMap> => {
     const cached = byFile.get(listFilePath)
     if (cached !== undefined) return cached
     const loaded = await loadCardArt(listFilePath)
     const art: CardArtMap = loaded.ok ? loaded.art : new Map()
+    if (!loaded.ok) unreadable.add(listFilePath)
     byFile.set(listFilePath, art)
     return art
   }
   return {
     load,
+    worn: async (listFilePath, cardId) => {
+      const art = await load(listFilePath)
+      if (unreadable.has(listFilePath)) return 'unknown'
+      return cardId === undefined ? undefined : art.get(cardId)
+    },
     lookup: async (listFilePath, cardId) =>
       cardId === undefined ? undefined : (await load(listFilePath)).get(cardId),
   }

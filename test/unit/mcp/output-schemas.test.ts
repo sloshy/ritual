@@ -987,7 +987,6 @@ describe('MCP output schemas, as authored', () => {
             name: 'Binder',
             applied: 0,
             conflicts: [],
-            droppedNotes: [],
             error: "No collection named 'Binder' found.",
             errorKey: 'errors.resolveList.notFoundOfType',
             errorParams: { type: 'collection', query: 'Binder' },

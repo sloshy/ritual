@@ -13,7 +13,7 @@ import { formatUnitList } from '../../i18n/format'
 import { currentLocale } from '../../i18n/runtime'
 import { languageToken, type CardLanguage } from '../../card/card-language'
 import type { SessionConfig } from './config'
-import { findCardById, findDeckCard, writeDeck } from '../../list/deck-io'
+import { findCardById, writeDeck } from '../../list/deck-io'
 import {
   promptDeckConfigUpdate,
   promptDeckFormat,
@@ -22,9 +22,7 @@ import {
   targetSectionDisplay,
 } from './deck-prompts'
 import type { MoveTargetsProvider } from './edit-move'
-import type { DroppedNote } from '../../list/move-staging'
 import type { MoveToChange } from '../../changes/change-event'
-import { droppedMoveNote, type DeckLandingOptions } from '../../changes/deck-changes'
 import { t } from '../../i18n/t'
 import {
   getDeckFormatLabel,
@@ -36,6 +34,7 @@ import {
 import type { DeckFrontMatter } from '../../list/deck-file'
 import {
   applyDeckChange,
+  landDeckCopy,
   adoptDeckSessionCombine,
   planDeckSessionCombine,
   discardDeckSessionAdd,
@@ -58,12 +57,13 @@ import type {
   SessionAddItem,
   SessionChangeEditAction,
 } from './strategy'
-import { assignMissingDeckCardIds, collectDeckCardIds } from '../../card/card-id'
+import { collectDeckCardIds } from '../../card/card-id'
 import type { CardArtRef } from '../../list/card-art'
 import {
   commitSessionArt,
   createSessionArtChanges,
   noteArtArrival,
+  sessionLandingArt,
   warnUnreconciledArt,
 } from './art'
 import {
@@ -217,35 +217,25 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     printing: PrintingTuple,
     section: string,
   ): Promise<void> => {
-    applyDeckChange(
-      state,
-      createAddChange(cardName, { ...printing, section, board: normalizeBoard(section) }),
-    )
+    const add = createAddChange(cardName, {
+      ...printing,
+      section,
+      board: normalizeBoard(section),
+    })
+    const cardId = landDeckCopy(state, add, await sessionLandingArt(deckFile, state.art))
+    const located = cardId === undefined ? null : findCardById(state.deck, cardId)
+    ctx.lastChangeIndex = trackAdd(ctx.sessionChanges, { ...add, cardId })
 
-    // Recover the assigned card ID for the changelog and "last added" tracking.
-    const located = findDeckCard(state.deck, cardName, printing, section)
-    ctx.lastChangeIndex = trackAdd(
-      ctx.sessionChanges,
-      createAddChange(cardName, {
-        ...printing,
-        section,
-        board: normalizeBoard(section),
-        cardId: located?.cardId,
-      }),
-    )
-
-    if (located?.cardId !== undefined) {
-      state.sessionAdds.push({ cardId: located.cardId, name: cardName, printing, section })
+    if (cardId !== undefined) {
+      state.sessionAdds.push({ cardId, name: cardName, printing, section })
       // A quantity of 1 after the add means this add created the line, so its id was
       // allocated this session and participates in re-pack when fully discarded.
-      if (findCardById(state.deck, located.cardId)?.card.quantity === 1) {
-        state.sessionLineIds.push(located.cardId)
-      }
+      if (located?.card.quantity === 1) state.sessionLineIds.push(cardId)
     }
 
-    ctx.lastAdded = { name: cardName, hasNote: false, cardId: located?.cardId }
+    ctx.lastAdded = { name: cardName, hasNote: false, cardId }
     ctx.lastAddedCount = 1
-    lastSection = located?.section ?? section
+    lastSection = located?.section.name ?? section
     lastPrinting = printing
     const printingInfo = printing.set
       ? ` (${printing.set.toUpperCase()}:${printing.collectorNumber})`
@@ -297,36 +287,20 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     updateConfig: (excludeDigital: boolean) =>
       promptDeckConfigUpdate(state.deck, sessionConfig, excludeDigital),
     applyChange: (change: ChangeEvent) => applyDeckChange(state, change),
-    receiveMove: (change, art?: CardArtRef): DroppedNote | undefined => {
+    receiveMove: async (change, art?: CardArtRef): Promise<void> => {
       // The event carries no destination id (`sourceCardId` names the source
-      // line); the arriving line gets a deck id of its own via
-      // assignMissingDeckCardIds. It is measured against the deck's own default
-      // labels, so it writes the minimal override.
+      // line), so the copy lands by the merge rule: on the line holding the same
+      // card, note and art included, else on a line of its own.
       const arriving: MoveToChange = { ...change, cardId: undefined }
-      const options: DeckLandingOptions = { listLabels: frontMatter.labels }
-      // A copy merging onto a line with a different note leaves the line's
-      // note in place; reported like `ritual move` reports it.
-      const note = droppedMoveNote(state.deck, arriving, options)
-      const dropped: DroppedNote | undefined =
-        note === undefined
-          ? undefined
-          : { cardName: change.cardName, cardId: change.sourceCardId, note }
-      if (art === undefined) {
-        applyDeckChange(state, arriving, options)
-        return dropped
+      const standing = new Set(collectDeckCardIds(state.deck))
+      const landed = landDeckCopy(
+        state,
+        arriving,
+        await sessionLandingArt(deckFile, state.art, art),
+      )
+      if (art !== undefined && landed !== undefined && !standing.has(landed)) {
+        noteArtArrival(state.art, landed, art)
       }
-      // A deck has no explicit id pool, so the arriving line's `&N` is read off
-      // the deck as the one the apply introduced. Heal any line still missing
-      // an id first (the apply would do it anyway, idempotently), so that
-      // difference names the moved card's line and nothing else.
-      state.deck = assignMissingDeckCardIds(state.deck, state.pendingMoveIds)
-      const before = new Set(collectDeckCardIds(state.deck))
-      applyDeckChange(state, arriving, options)
-      const landed = collectDeckCardIds(state.deck).find((id) => !before.has(id))
-      // No new id means the copy merged onto a line the deck already had, which
-      // stands for the card in its own right and may carry art of its own.
-      if (landed !== undefined) noteArtArrival(state.art, landed, art)
-      return dropped
     },
     persist: async (ctx: CardSessionContext): Promise<void> => {
       // Planned before the write and adopted only after it, so a failed write

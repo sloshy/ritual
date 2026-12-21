@@ -371,7 +371,6 @@ export async function captureDeckSaves<TChange>(
       success: true,
       ...apiMessage('admin.api.save.saved', { count: changes.length, name: slug }),
       contentHash: 'hash-2',
-      droppedNotes: [],
       effects: [],
     }
   })
@@ -403,7 +402,6 @@ export async function captureListSaves<TChange>(
       success: true,
       ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: slug }),
       contentHash: `hash-${saves.length + 1}`,
-      droppedNotes: [],
       effects: [],
     }
   })
@@ -1730,7 +1728,6 @@ export async function mockMoveCardsApi(
       moved: moves.length,
       requested: moves.length,
       skipped: 0,
-      droppedNotes: [],
       warnings: [],
       ...apiMessage('admin.api.move.moved', { count: moves.length }),
     }

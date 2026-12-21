@@ -27,12 +27,19 @@ import { fetchCardPrintings } from '../card-search'
  */
 function toSwapSourceList(loaded: LoadedListDetail): SwapSourceList {
   const ref: NamedListRef = { ...loaded.ref, name: loaded.name }
+  const lines =
+    loaded.kind === 'deck'
+      ? loaded.detail.deck.sections.flatMap((section) => section.cards)
+      : loaded.detail.entries
+  const artIds = new Set(lines.flatMap((line) => (line.hasCustomArt ? [line.cardId] : [])))
+  const wearsArt = (cardId: number): boolean => artIds.has(cardId)
   const entries =
     loaded.kind === 'deck'
-      ? deckSectionsToSwapEntries(loaded.detail.deck.sections, loaded.detail.labels)
+      ? deckSectionsToSwapEntries(loaded.detail.deck.sections, loaded.detail.labels, wearsArt)
       : flatEntriesToSwapEntries(
           loaded.detail.entries,
           'labels' in loaded.detail ? loaded.detail.labels : undefined,
+          wearsArt,
         )
   return {
     ref,

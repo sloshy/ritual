@@ -58,7 +58,6 @@ type MoveSuccessPayload = {
   card: { name: string; set?: string; collectorNumber?: string; cardId?: number }
   from: { listType: string; slug: string; name: string }
   to: { listType: string; slug: string; name: string }
-  droppedNotes: { cardName: string; cardId?: number; note: string }[]
 }
 
 let dir: string
@@ -622,7 +621,7 @@ describe('move CLI headless mode (Integration)', () => {
     expect(source).toContain('2 Lightning Bolt (LEA:161) &1')
   })
 
-  test('a note dropped by a destination quantity-merge is warned on stderr and reported in JSON', async () => {
+  test('a noted card moves into a deck beside its plain line, keeping the note', async () => {
     await writeCollectionFile(dir, 'notes', {
       entries: [
         { name: 'Sol Ring', set: 'c19', collectorNumber: '221', note: 'trade pile', cardId: 1 },
@@ -650,12 +649,10 @@ describe('move CLI headless mode (Integration)', () => {
     expect(result.exitCode).toBe(0)
     const json = JSON.parse(result.stdout) as MoveSuccessPayload
     expect(json.moved).toBe(1)
-    expect(json.droppedNotes).toEqual([{ cardName: 'Sol Ring', cardId: 1, note: 'trade pile' }])
-    // The warning goes to stderr, never stdout.
-    expect(result.stderr).toContain('trade pile')
 
     const deck = await fs.readFile(path.join(dir, 'decks', 'ringdeck.md'), 'utf-8')
-    expect(deck).toContain('2 Sol Ring (C19:221)')
+    expect(deck).toContain('1 Sol Ring (C19:221) &1')
+    expect(deck).toContain('1 Sol Ring (C19:221) {trade pile} &2')
   })
 
   test('a malformed --set value is a usage error', async () => {

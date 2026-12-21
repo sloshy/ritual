@@ -127,7 +127,6 @@ test.describe('Collection Editor — card languages', () => {
           success: true,
           message: 'Saved 1 changes to lang-binder',
           contentHash: 'hash-2',
-          droppedNotes: [],
           effects: [{ action: 'updated', cardId: 1, name: 'Sol Ring', quantity: 1 }],
         }),
       })

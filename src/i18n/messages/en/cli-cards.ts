@@ -345,10 +345,6 @@ export const cliCardsMessages = {
   'cli.move.toSectionEmpty': '{flag} cannot be empty.',
   'cli.move.toSectionDeckOnly': '{flag} requires a deck destination.',
   'cli.move.listNotLoaded': 'A resolved list could not be loaded.',
-  'cli.move.noteDroppedWarning':
-    'Warning: note on "{name}"{id} was dropped (merged onto an existing line): {note}',
-  'cli.move.noteDroppedLine':
-    '  ⚠ Note on "{name}"{id} was dropped (merged onto an existing line): {note}',
   'cli.move.noCardWithId': 'No card with id {id} found in {list}.',
   'cli.move.noCardMatching': "No card matching '{name}' found in {list}.",
   'cli.move.noCopiesMatching': "No copies of '{name}' matching {criteria} found in {list}.",

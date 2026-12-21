@@ -1,3 +1,4 @@
+import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import type { DeckLandingOptions } from '../../src/changes/deck-changes'
 import { describe, expect, test } from 'bun:test'
 import {
@@ -26,7 +27,7 @@ import {
 } from '../helpers/archidekt-deck'
 
 /** No deck-level default labels. */
-const NO_LABELS: DeckLandingOptions = { listLabels: undefined }
+const NO_LABELS: DeckLandingOptions = { listLabels: undefined, art: NO_LANDING_ART }
 
 /**
  * Board moves at the engine layer: how the diff pairs copies one board loses
@@ -414,6 +415,7 @@ function pullAndReplay(
   for (const event of events) {
     deck = applyChangeToDeck(deck, event, {
       listLabels: undefined,
+      art: NO_LANDING_ART,
       onMiss: () => {
         throw new Error(`replay missed ${JSON.stringify(event)}`)
       },

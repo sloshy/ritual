@@ -6,7 +6,7 @@ import { listRefDisplay, listRefMessage } from '../changes/change-message'
 import { listInfoOf, type ListEntry } from '../list/list-info'
 import type { ListInfo } from '../list/list-identity'
 import type { MoveSessionConfig, VirtualCard } from '../list/move-commit'
-import type { PhysicalCard, DroppedNote } from '../list/move-staging'
+import type { PhysicalCard } from '../list/move-staging'
 import { loadAllLists } from '../list/list-info'
 import {
   loadPhysicalCards,
@@ -371,8 +371,6 @@ type MoveSuccessOutput = {
   card: MovedCardSummary
   from: ListInfo
   to: ListInfo
-  /** Notes discarded by deck quantity-merges at the destination. */
-  droppedNotes: DroppedNote[]
 }
 
 function parseQuantityFlag(raw: string): number {
@@ -483,27 +481,14 @@ async function runHeadlessMove(args: HeadlessMoveArgs, scripting: ScriptingOptio
   for (const vc of selected) {
     applyVirtualMove(state, vc.physicalKey, toEntry, { section: toSection })
   }
-  const { moved, droppedNotes, prunedCategories } = await commitAllMoves(state)
+  const { moved, prunedCategories } = await commitAllMoves(state)
 
   // Categories are keyed by card name, so a source that lost its last copy of a
   // name loses that entry on this write. Dropping an assignment the user made
-  // is data loss: it goes on stderr like the note warning below.
+  // is data loss: it goes on stderr.
   if (prunedCategories.length > 0) {
     process.stderr.write(
       `${t('cli.session.categoriesPruned', { names: formatUnitList(currentLocale(), prunedCategories) })}\n`,
-    )
-  }
-
-  // Surface any note discarded by a destination quantity-merge on stderr, so it
-  // never pollutes stdout in json/ndjson mode. Data loss is essential output —
-  // not suppressed by --quiet.
-  for (const dn of droppedNotes) {
-    process.stderr.write(
-      `${t('cli.move.noteDroppedWarning', {
-        name: dn.cardName,
-        id: cardIdLabel(dn.cardId),
-        note: dn.note,
-      })}\n`,
     )
   }
 
@@ -516,7 +501,7 @@ async function runHeadlessMove(args: HeadlessMoveArgs, scripting: ScriptingOptio
     )
   }
 
-  emitMoveSuccess(selected[0]!.card, moved, fromEntry, toEntry, droppedNotes, scripting)
+  emitMoveSuccess(selected[0]!.card, moved, fromEntry, toEntry, scripting)
 }
 
 /**
@@ -792,7 +777,6 @@ function emitMoveSuccess(
   moved: number,
   from: ListEntry,
   to: ListEntry,
-  droppedNotes: DroppedNote[],
   scripting: ScriptingOptions,
 ): void {
   if (scripting.output === 'text') {
@@ -822,7 +806,6 @@ function emitMoveSuccess(
     },
     from: listInfoOf(from),
     to: listInfoOf(to),
-    droppedNotes,
   }
   emitOutput(payload, scripting)
 }
@@ -835,20 +818,11 @@ async function savePendingMoves(virtualState: Map<string, VirtualCard>): Promise
   }
 
   console.log(t('cli.move.saving', { count: pending.length }))
-  const { moved, droppedNotes, prunedCategories } = await commitAllMoves(virtualState)
+  const { moved, prunedCategories } = await commitAllMoves(virtualState)
   if (prunedCategories.length > 0) {
     console.warn(
       t('cli.session.categoriesPruned', {
         names: formatUnitList(currentLocale(), prunedCategories),
-      }),
-    )
-  }
-  for (const dn of droppedNotes) {
-    console.log(
-      t('cli.move.noteDroppedLine', {
-        name: dn.cardName,
-        id: cardIdLabel(dn.cardId),
-        note: dn.note,
       }),
     )
   }

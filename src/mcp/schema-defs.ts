@@ -123,7 +123,6 @@ export type SharedDefName =
   | 'ListSectionCount'
   | 'SaveEffect'
   | 'SaveEffectPrinting'
-  | 'DroppedNote'
   | 'PhysicalCard'
   | 'ChangeEvent'
   | 'ChangeSet'
@@ -526,7 +525,6 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
     },
     ['action', 'cardId', 'name', 'quantity'],
   ),
-  DroppedNote: obj({ cardName: str(), cardId: int(), note: str() }, ['cardName', 'note']),
 
   PhysicalCard: obj(
     {
@@ -607,10 +605,6 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
         'Changes applied after dropping conflicts, moves arriving in the list included (a replacement printing written back to a move source is not counted).',
       ),
       conflicts: arr(ref('ImportConflict')),
-      droppedNotes: arr(
-        ref('DroppedNote'),
-        "Notes this list's saves discarded: a moved card that merged onto a deck line already holding a different note keeps the line's note. Empty when none.",
-      ),
       error: str(
         "Present when the list could not be resolved, loaded, or saved (English). The failing batch applied nothing and the list's later batches were skipped; batches already applied stay applied and are counted in `applied`.",
       ),
@@ -621,7 +615,7 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
         'What `errorKey` interpolates; a param may itself be a message (`messageKey`, `messageParams`) or a list (`list`, `join`).',
       ),
     } satisfies Record<keyof ListImportResult, JsonSchemaType>,
-    ['listType', 'slug', 'name', 'applied', 'conflicts', 'droppedNotes'],
+    ['listType', 'slug', 'name', 'applied', 'conflicts'],
   ),
 
   DiffPrinting: obj(

@@ -122,6 +122,7 @@ import { artUndoActions, type ArtRestore } from './pending-art'
 import {
   NO_STAGED_ART,
   applyArtActions,
+  artOnLine,
   artStateFromLoad,
   stagedArtForLines,
   stagedArtOf,
@@ -1454,6 +1455,8 @@ export function importChanges<TData, TCardEntry>(
       ...ID_LANDING[ops.listType],
     },
     listLabels: state.listLabels,
+    // An imported move's source is not at hand: its copy's art is not known.
+    art: { onLine: (cardId) => artOnLine(state.art, cardId), onArrival: () => undefined },
   })
   // The import ends on the model's own replay, so what it shows is what every
   // later replay and the save give: an event the import applied by name to a

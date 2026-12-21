@@ -13,7 +13,6 @@ import { commitCategoryChanges, isCategoryChange } from '../../list/card-categor
 import { shouldAutoCommit, shouldAutoPush, commitFiles, pushChanges } from '../git'
 import { apiError, badRequest, nestedRefusal, type ApiConflictResponse } from '../../api/http'
 import type { ChangeEvent } from '../../changes/change-event'
-import type { DroppedNote } from '../../list/move-staging'
 import type { SaveEffect } from '../../changes/save-effects'
 import type { SelectBranch } from '../../i18n/t'
 import { apiMessage, apiText } from '../../api/result'
@@ -213,19 +212,16 @@ export interface ListSaveTailResult {
   prunedCategories?: string[]
 }
 
-/** What a save learned that {@link ListSaveTail} does not already say. */
-export interface ListSaveOutcome extends ListSaveTailResult {
-  /** Notes the destination side of a cross-list move could not keep. */
-  droppedNotes: DroppedNote[]
-}
-
 /**
  * The save response's outcome, assembled from the two halves that produce one:
  * this list's own save tail and the other side of its cross-list moves.
  * Both can leave a sidecar unreconciled, and the response carries one
  * `artWarnings` list, so the merge lives here rather than in each save route.
  */
-export function listSaveOutcome(result: ListSaveTailResult, moves: MovesOutcome): ListSaveOutcome {
+export function listSaveOutcome(
+  result: ListSaveTailResult,
+  moves: MovesOutcome,
+): ListSaveTailResult {
   // The move side reports the reconcile's own refusal, so the response's
   // wording is applied here — the same sentence this list's own reconcile
   // failure already carries.
@@ -239,7 +235,6 @@ export function listSaveOutcome(result: ListSaveTailResult, moves: MovesOutcome)
   const prunedCategories = [...(result.prunedCategories ?? []), ...moves.prunedCategories]
   return {
     contentHash: result.contentHash,
-    droppedNotes: moves.droppedNotes,
     ...(artWarnings.length > 0 ? { artWarnings } : {}),
     ...(result.categoryWarnings === undefined ? {} : { categoryWarnings: result.categoryWarnings }),
     ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
@@ -370,7 +365,10 @@ export function categoriesUnreconciledWarning(reason: SyncMessage): string {
  * were saved with so the message and the subject cannot disagree with the
  * changelog and the commit.
  */
-export function listSaveResponse(tail: ListSaveTail, outcome: ListSaveOutcome): ListSaveResponse {
+export function listSaveResponse(
+  tail: ListSaveTail,
+  outcome: ListSaveTailResult,
+): ListSaveResponse {
   return {
     success: true,
     ...apiMessage('admin.api.save.saved', {
@@ -378,7 +376,6 @@ export function listSaveResponse(tail: ListSaveTail, outcome: ListSaveOutcome): 
       name: tail.changelogName,
     }),
     contentHash: outcome.contentHash,
-    droppedNotes: outcome.droppedNotes,
     effects: [...tail.effects],
     ...(outcome.artWarnings === undefined ? {} : { artWarnings: outcome.artWarnings }),
     ...(outcome.categoryWarnings === undefined

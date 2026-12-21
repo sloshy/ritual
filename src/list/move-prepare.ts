@@ -22,6 +22,7 @@ import {
   type MoveToChange,
   type PrintingTuple,
 } from '../changes/change-event'
+import type { WornArt } from '../changes/deck-changes'
 import { createCardArtCache, type CardArtMap, type CardArtReconcileFailure } from './card-art'
 import { artReconcileFor, commitArtReconciles, type ArtReconcile } from './move-commit'
 import { loadAllLists, type ListEntry } from './list-info'
@@ -34,13 +35,11 @@ import {
   applyAddToStaged,
   applyRemoveIncomingFromStaged,
   commitStagedCategoryPrunes,
-  dedupeDroppedNotes,
   loadStagedOrThrow,
   stagedCardIds,
   stagedDefaultLabels,
   writeStagedFiles,
   type ArrivingCopy,
-  type DroppedNote,
   type StagedFile,
 } from './move-staging'
 import { replayLineCopies, type LineQuantities } from '../changes/line-copies'
@@ -98,20 +97,19 @@ type IncomingStage = {
 }
 
 /**
- * What a copy brings to the line a move adds: its printing tuple, the source
- * line id that names it in a dropped-note report, and its move payload
+ * What a copy brings to the line a move adds: its printing tuple, the custom art
+ * it wears in its source, and its move payload
  * (`MovedCopyPayload`). Each payload field is required-but-nullable on purpose, so every
  * caller says whether the copy had one — a caller that forgot one would
  * otherwise compile as "none".
  */
-type MovedCopy = PrintingTuple & MovedCopyPayload & { sourceCardId: number | undefined }
+type MovedCopy = PrintingTuple & MovedCopyPayload & { art: WornArt }
 
 /**
  * The {@link ArrivingCopy} `applyAddToStaged` consumes, from a printing tuple
  * the save carries: a move-from event (the copy leaving a saved list, whose
  * payload rides along exactly as `ritual move` carries it — tags unfiltered,
- * its carried labels landed against the destination on arrival, the note
- * discarded only by a deck quantity-merge, which reports it) or an incoming
+ * its carried labels landed against the destination on arrival) or an incoming
  * move's `replacement` (the printing its source gets back, standing in for the
  * departed line and so wearing that line's tags). The event's labels are
  * already the carried labels, so they ride as they are. The set code is
@@ -136,7 +134,7 @@ function arrivingFrom(
     note,
     carriedLabels: labels,
     sourceType,
-    sourceCardId: tuple.sourceCardId,
+    art: tuple.art,
   }
 }
 
@@ -163,8 +161,6 @@ function freshMoveToChangeIds(
 
 /** What the other side of a save's moves reports back, beyond the files it wrote. */
 export type MovesOutcome = {
-  /** Notes the destination adds had to discard (deck quantity merges). */
-  droppedNotes: DroppedNote[]
   /**
    * Why a sidecar could not be re-filed, one raw reason per failure. The moved
    * cards' lines are in place; what did not happen is their art following
@@ -252,15 +248,12 @@ export type OutgoingMoveBatch = {
  * aborts the whole save with no other list written.
  */
 export type PreparedMoves = {
-  /** Notes the destination adds had to discard (deck quantity merges). */
-  droppedNotes: DroppedNote[]
   /** WRITE phase: the other lists' files, their art, then one changelog entry per list. */
   commit: () => Promise<CrossListMovesResult>
 }
 
 /** {@link PreparedMoves} for an outgoing-only staging. */
 export type PreparedOutgoingMoves = {
-  droppedNotes: DroppedNote[]
   commit: () => Promise<OutgoingMovesResult>
 }
 
@@ -314,10 +307,8 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
   }
   if (outgoing.length === 0 && incoming.length === 0) {
     return {
-      droppedNotes: [],
       commit: async () => ({
         writtenFiles: [],
-        droppedNotes: [],
         artFailures: [],
         prunedCategories: [],
         adoptedArt: new Map(),
@@ -433,7 +424,7 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
             tags: line.tags,
             labels: undefined,
             note: undefined,
-            sourceCardId: undefined,
+            art: undefined,
           },
           undefined,
         ),
@@ -454,7 +445,6 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
   }
 
   // APPLY: in-memory adds (a bad add — e.g. a printing-less card into a collection — throws here).
-  const dropped: DroppedNote[] = []
   const artByFile = new Map<string, ArtReconcile>()
   // Read here, in the staging phase: a saved list's own save re-files its
   // sidecar against the ids its removal freed, and by then the departed entry
@@ -466,16 +456,12 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
   const landedOn = new Map<string, number>()
   for (const { listEntry, outgoing: departures, file } of prepared) {
     for (const { move, source } of departures) {
+      const worn = await art.worn(source.file, move.cardId)
       const added = applyAddToStaged(
         file,
-        arrivingFrom(
-          move.cardName,
-          { ...move, ...movedCopyOf(move), sourceCardId: move.cardId },
-          source.ref.type,
-        ),
+        arrivingFrom(move.cardName, { ...move, ...movedCopyOf(move), art: worn }, source.ref.type),
         listEntry.ref.type,
       )
-      if (added.droppedNote) dropped.push(added.droppedNote)
       if (added.cardId !== undefined) landedOn.set(move.id, added.cardId)
       const adopted = adoptedCardId(added)
       if (adopted === undefined) continue
@@ -528,8 +514,6 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
     }
   }
 
-  const droppedNotes = dedupeDroppedNotes(dropped)
-
   // appendChangelog is not idempotent, so committing the same staging twice
   // would duplicate the mirrored blocks. Latched rather than trusted to callers.
   let committed = false
@@ -568,14 +552,13 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
     }
     return {
       writtenFiles: [...new Set(written)],
-      droppedNotes,
       artFailures,
       prunedCategories: categoryPrunes.pruned,
       adoptedArt,
     }
   }
 
-  return { droppedNotes, commit }
+  return { commit }
 }
 
 /**
@@ -612,10 +595,9 @@ export async function prepareOutgoingMoves(
     })),
   )
   return {
-    droppedNotes: prepared.droppedNotes,
     commit: async (): Promise<OutgoingMovesResult> => {
-      const { writtenFiles, droppedNotes, artFailures, prunedCategories } = await prepared.commit()
-      return { writtenFiles, droppedNotes, artFailures, prunedCategories }
+      const { writtenFiles, artFailures, prunedCategories } = await prepared.commit()
+      return { writtenFiles, artFailures, prunedCategories }
     },
   }
 }

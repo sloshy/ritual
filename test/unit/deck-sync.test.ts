@@ -1,3 +1,4 @@
+import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import type { DeckLandingOptions } from '../../src/changes/deck-changes'
 import { describe, test, expect } from 'bun:test'
 import {
@@ -20,7 +21,7 @@ import type { Card } from '../../src/card/card'
 import type { DeckData, DeckSection } from '../../src/list/deck'
 
 /** No deck-level default labels. */
-const NO_LABELS: DeckLandingOptions = { listLabels: undefined }
+const NO_LABELS: DeckLandingOptions = { listLabels: undefined, art: NO_LANDING_ART }
 
 /**
  * A name-keyed diff (the shape a sync without `--sync-printings` produces),

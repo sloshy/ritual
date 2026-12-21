@@ -1177,20 +1177,16 @@ export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
   'SaveEffect',
 )
 
-export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = withDefs(
-  obj(
-    {
-      moved: int(),
-      requested: int(),
-      skipped: int('Moves whose card or destination could not be resolved.'),
-      droppedNotes: arr(ref('DroppedNote'), 'Notes the destination could not keep.'),
-      warnings: arr(str(), 'List files that could not be fully read.'),
-      prunedCategories: PRUNED_CATEGORIES,
-      ...MESSAGE_PROPS,
-    },
-    ['moved', 'requested', 'skipped', 'droppedNotes', 'warnings', 'message'],
-  ),
-  'DroppedNote',
+export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
+  {
+    moved: int(),
+    requested: int(),
+    skipped: int('Moves whose card or destination could not be resolved.'),
+    warnings: arr(str(), 'List files that could not be fully read.'),
+    prunedCategories: PRUNED_CATEGORIES,
+    ...MESSAGE_PROPS,
+  },
+  ['moved', 'requested', 'skipped', 'warnings', 'message'],
 )
 
 export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(

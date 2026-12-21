@@ -89,7 +89,6 @@ describe('applyOutgoingMoves', () => {
     )
     expect(result).toEqual({
       writtenFiles: [],
-      droppedNotes: [],
       artFailures: [],
       prunedCategories: [],
     })
@@ -118,9 +117,9 @@ describe('applyOutgoingMoves', () => {
     expect(changelog).not.toContain("Deck 'My Deck'")
   })
 
-  test('a quantity merge onto an existing deck line reports droppedNotes', async () => {
-    // The deck already holds Sol Ring (C19:221); moving the same printing in
-    // merges quantities on the existing line rather than adding a second line.
+  test('a noted copy lands beside the plain line of a deck, not on it', async () => {
+    // The deck already holds Sol Ring (C19:221) without a note, so the noted
+    // copy is a different card and takes a line of its own.
     const change = createMoveFromChange('Sol Ring', {
       set: 'c19',
       collectorNumber: '221',
@@ -128,19 +127,11 @@ describe('applyOutgoingMoves', () => {
       cardId: 2,
       to: { type: 'deck', name: 'My Deck' },
     })
-    const result = await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [
-      change,
-    ])
+    await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [change])
 
     const deckContent = await fs.readFile(path.join(tmpDir, 'decks', 'my-deck.md'), 'utf-8')
-    expect(deckContent).toContain('2 Sol Ring (C19:221) &1')
-    // The line's single note slot keeps what it had (nothing); the copy's note
-    // is the report the editor save surfaces.
-    expect(deckContent).not.toContain('from the binder')
-    // Named by the source line's id, which is what tells N copies of one line apart.
-    expect(result.droppedNotes).toEqual([
-      { cardName: 'Sol Ring', cardId: 2, note: 'from the binder' },
-    ])
+    expect(deckContent).toContain('1 Sol Ring (C19:221) &1')
+    expect(deckContent).toContain('1 Sol Ring (C19:221) {from the binder} &2')
   })
 
   test('lands the moved card’s note and the labels the destination accepts, and logs them', async () => {
@@ -156,9 +147,8 @@ describe('applyOutgoingMoves', () => {
       cardId: 1,
       to: MY_DECK,
     })
-    const result = await applyOutgoingMoves(BINDER, binderPath(), [proxy])
+    await applyOutgoingMoves(BINDER, binderPath(), [proxy])
 
-    expect(result.droppedNotes).toEqual([])
     expect(await fs.readFile(deckPath(), 'utf-8')).toContain(
       '1 Lightning Bolt (LEA:161) [proxy] {printed at home} &2',
     )
@@ -223,10 +213,9 @@ describe('applyOutgoingMoves', () => {
     expect(await fs.readFile(artSidecarPath(deckPath()), 'utf-8')).toBe('{ this is not json')
   })
 
-  test('a quantity merge keeps the destination line’s own art', async () => {
-    // The copy lands on the deck's existing Sol Ring line, which already stands
-    // for the card and has art of its own — adopting the incoming reference
-    // would repaint copies that never moved.
+  test('a copy with other art than the destination line keeps its own, on its own line', async () => {
+    // Art is part of what a card is: the deck's Sol Ring wears another image, so
+    // the copy is not that card and must not repaint it.
     await saveCardArt(deckPath(), new Map<number, CardArtRef>([[1, { file: 'deck/own.png' }]]))
     await saveCardArt(
       binderPath(),
@@ -243,12 +232,15 @@ describe('applyOutgoingMoves', () => {
       change,
     ])
 
-    // The merge really happened — without this the art assertion below would
-    // hold for an add that silently did nothing.
-    expect(await fs.readFile(deckPath(), 'utf-8')).toContain('2 Sol Ring')
+    const deck = await fs.readFile(deckPath(), 'utf-8')
+    expect(deck).toContain('1 Sol Ring (C19:221) &1')
+    expect(deck).toContain('1 Sol Ring (C19:221) &2')
     const deckArt = await loadCardArt(deckPath())
-    expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([[1, { file: 'deck/own.png' }]])
-    expect(result.writtenFiles).not.toContain(artSidecarPath(deckPath()))
+    expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([
+      [1, { file: 'deck/own.png' }],
+      [2, { file: 'proxies/ring.png' }],
+    ])
+    expect(result.writtenFiles).toContain(artSidecarPath(deckPath()))
   })
 
   test('throws moving a printing-less card into a collection', async () => {
@@ -675,7 +667,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     )
   })
 
-  test('an incoming copy merging onto a deck line with another note is reported', async () => {
+  test('an incoming copy aimed at a deck line with another note gets its own line', async () => {
     await writeDeckFile(tmpDir, 'my-deck', {
       name: 'My Deck',
       cards: [{ ...SOL_RING, note: 'keep me' }],
@@ -695,11 +687,9 @@ describe('incoming moves (move-to saved on the destination)', () => {
       }),
     ])
     expect(resp.status).toBe(200)
-    const body = (await resp.json()) as { droppedNotes: unknown[] }
-    expect(body.droppedNotes).toEqual([
-      { cardName: 'Sol Ring', cardId: 4, note: 'from the binder' },
-    ])
-    expect(await fs.readFile(deckPath(), 'utf-8')).toContain('2 Sol Ring (C19:221) {keep me} &1')
+    const deck = await fs.readFile(deckPath(), 'utf-8')
+    expect(deck).toContain('1 Sol Ring (C19:221) {keep me} &1')
+    expect(deck).toContain('1 Sol Ring (C19:221) {from the binder} &2')
   })
 
   test('a swap stages both directions against one copy of the other list', async () => {

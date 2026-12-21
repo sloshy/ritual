@@ -26,14 +26,6 @@ export const adminMessages = {
   'admin.layout.removeSelectedTitle': 'Remove selected cards?',
   'admin.layout.removeSelectedConfirm': 'Remove',
   'admin.layout.actionFailedTitle': 'That did not work',
-  'admin.layout.notesDroppedTitle': 'Some notes could not travel',
-  'admin.layout.notesDropped': {
-    $plural: 'count',
-    one: 'The cards moved, but {count} note was lost when its card merged onto an existing line:',
-    other:
-      'The cards moved, but {count} notes were lost when their cards merged onto existing lines:',
-  },
-  'admin.layout.droppedNote': '{name}: "{note}"',
   'admin.layout.categoriesPrunedTitle': 'Some categories were dropped',
   'admin.layout.cardsSkippedTitle': 'Some cards were skipped',
   'admin.layout.cardsSkipped': {
@@ -341,8 +333,6 @@ export const adminMessages = {
     other: 'applied {count} changes',
   },
   'admin.importChanges.skipped': 'Skipped ({reason}): {change}',
-  'admin.importChanges.droppedNote':
-    'Note on {name} was dropped (merged onto an existing line): "{note}"',
   'admin.importChanges.sourceLabel': 'JSON source',
   'admin.importChanges.fileLabel': 'Change bundle (JSON)',
   'admin.importChanges.fileHint':

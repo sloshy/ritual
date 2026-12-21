@@ -4,7 +4,7 @@
  * lists came from (the public site's baked JSON or the admin API).
  */
 
-import type { SwapSourceEntry } from './swap-printings'
+import type { SwapCopyPayload, SwapSourceEntry } from './swap-printings'
 import type { CardLabel } from '../card/card-labels'
 import { movedCopyFromLine, type MovedCopySource } from '../changes/change-event'
 
@@ -20,8 +20,23 @@ export type SwapFlatLine = Omit<SwapSourceEntry, 'quantity' | 'payload'> & Moved
 /** A deck line as a source: a source entry whose section the caller supplies. */
 export type SwapDeckLine = Omit<SwapSourceEntry, 'section' | 'payload'> & MovedCopySource
 
+/** Whether the source list's line with this `&N` wears custom art. */
+export type LineWearsArt = (cardId: number) => boolean
+
 /** A deck section as a source: its name and lines. */
 export type SwapDeckSection = { name: string; cards: readonly SwapDeckLine[] }
+
+/** What a line's copies carry across the move ({@link SwapCopyPayload}). */
+function copyPayloadOf(
+  line: SwapFlatLine | SwapDeckLine,
+  listDefault: readonly CardLabel[] | undefined,
+  wearsArt: LineWearsArt,
+): SwapCopyPayload {
+  const payload = movedCopyFromLine(line, listDefault)
+  return line.cardId !== undefined && wearsArt(line.cardId)
+    ? { ...payload, wearsArt: true }
+    : payload
+}
 
 /** Copy only the fields that are set, so an entry never carries `undefined` keys. */
 function printingFields(line: SwapFlatLine | SwapDeckLine): SwapSourceEntry {
@@ -42,6 +57,7 @@ function printingFields(line: SwapFlatLine | SwapDeckLine): SwapSourceEntry {
 export function deckSectionsToSwapEntries(
   sections: readonly SwapDeckSection[],
   listDefault: readonly CardLabel[] | undefined,
+  wearsArt: LineWearsArt,
 ): SwapSourceEntry[] {
   const entries: SwapSourceEntry[] = []
   for (const section of sections) {
@@ -50,7 +66,7 @@ export function deckSectionsToSwapEntries(
         ...printingFields(card),
         quantity: card.quantity,
         section: section.name,
-        payload: movedCopyFromLine(card, listDefault),
+        payload: copyPayloadOf(card, listDefault, wearsArt),
       })
     }
   }
@@ -65,11 +81,12 @@ export function deckSectionsToSwapEntries(
 export function flatEntriesToSwapEntries(
   lines: readonly SwapFlatLine[],
   listDefault: readonly CardLabel[] | undefined,
+  wearsArt: LineWearsArt,
 ): SwapSourceEntry[] {
   return lines.map((line) => {
     const entry: SwapSourceEntry = {
       ...printingFields(line),
-      payload: movedCopyFromLine(line, listDefault),
+      payload: copyPayloadOf(line, listDefault, wearsArt),
     }
     if (line.section !== undefined) entry.section = line.section
     return entry

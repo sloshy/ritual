@@ -44,7 +44,14 @@ import {
 } from '../card/card-labels'
 import type { ListType } from './list-type'
 import { normalizedTags, sameCardTags, type CardTag } from '../card/card-tags'
-import { findDeckMergeLine, type DeckAdd } from '../changes/deck-changes'
+import {
+  findDeckMergeLine,
+  NO_LANDING_ART,
+  type DeckAdd,
+  type LandingArt,
+  type WornArt,
+} from '../changes/deck-changes'
+import { loadCardArt } from './card-art'
 import { listDefaultLabelsInLines } from './flat-list-front-matter'
 import type { ListEntry } from './list-info'
 import { readCardId } from '../card/card-line-grammar'
@@ -72,8 +79,8 @@ export type PhysicalCard = PrintingTuple &
     /** The source list's front-matter default labels, which a line without an override inherits. */
     listLabels?: CardLabel[]
     /**
-     * The source line's `&N`. Names the copy in a dropped-note report; the
-     * destination always allocates (or merges onto) a line id of its own.
+     * The source line's `&N`. The destination always allocates (or merges
+     * onto) a line id of its own.
      */
     cardId?: number
     listEntry: ListEntry
@@ -100,8 +107,9 @@ export function movingLabels(card: PhysicalCard): LabelOverride | undefined {
  * whether its `proxy` state is a stated fact (`undefined` for a copy that left
  * no list, such as a swap's replacement printing). The destination writes the
  * override that keeps them (`arrivalLabels`). Every payload field is
- * required-but-nullable, so a caller states each one. `sourceCardId` is the
- * source line's `&N`, naming the copy in a dropped-note report; the destination
+ * required-but-nullable, so a caller states each one. `art` is the custom art
+ * the copy wears in its source: art is part of what a card is, so a deck
+ * destination merges the copy only onto a line wearing the same. The destination
  * always allocates (or merges onto) a line id of its own.
  */
 export type ArrivingCopy = PrintingTuple & {
@@ -110,11 +118,11 @@ export type ArrivingCopy = PrintingTuple & {
   note: string | undefined
   carriedLabels: LabelOverride | undefined
   sourceType: ListType | undefined
-  sourceCardId: number | undefined
+  art: WornArt
 }
 
-/** The {@link ArrivingCopy} a physical card makes: its printing, payload and carried labels. */
-export function arrivingCopyOf(card: PhysicalCard): ArrivingCopy {
+/** The {@link ArrivingCopy} a physical card makes: its printing, payload, carried labels and art. */
+export function arrivingCopyOf(card: PhysicalCard, art: WornArt): ArrivingCopy {
   return {
     name: card.name,
     set: card.set,
@@ -126,7 +134,7 @@ export function arrivingCopyOf(card: PhysicalCard): ArrivingCopy {
     note: card.note,
     carriedLabels: movingLabels(card),
     sourceType: card.listEntry.ref.type,
-    sourceCardId: card.cardId,
+    art,
   }
 }
 
@@ -146,7 +154,13 @@ type DeckWithFrontMatter = {
   frontMatter: DeckFrontMatter
 }
 
-type StagedDeckFile = { kind: 'deck'; data: DeckWithFrontMatter }
+/**
+ * A staged deck's custom art by `&N`, kept in step as copies leave and land;
+ * `unreadable` when its sidecar cannot be read.
+ */
+type StagedDeckArt = Map<number, WornArt> | 'unreadable'
+
+type StagedDeckFile = { kind: 'deck'; data: DeckWithFrontMatter; art: StagedDeckArt }
 /**
  * A staged flat list. It carries its own `type` because the card-line grammar
  * differs between the two: a collection line always names a printing and may
@@ -180,7 +194,15 @@ async function loadStagedDeck(filePath: string): Promise<LoadStagedResult> {
   // would be deleted by the write. Refuse the move instead.
   const refusal = rewriteRefusal(filePath, parsed, 'moving')
   if (refusal) return { ok: false, reason: 'unreadable-lines', message: refusal }
-  return { ok: true, file: { kind: 'deck', data: { deck: parsed.deck, frontMatter: fm } } }
+  const art = await loadCardArt(filePath)
+  return {
+    ok: true,
+    file: {
+      kind: 'deck',
+      data: { deck: parsed.deck, frontMatter: fm },
+      art: art.ok ? new Map(art.art) : 'unreadable',
+    },
+  }
 }
 
 /** Load a file into staged in-memory state. */
@@ -426,7 +448,11 @@ function removeDeckCopy(
     if (idx === -1) continue
     const c = section.cards[idx]!
     c.quantity -= 1
-    if (c.quantity <= 0) section.cards.splice(idx, 1)
+    if (c.quantity <= 0) {
+      section.cards.splice(idx, 1)
+      // The id is free now, and the next line to take it wears art of its own.
+      if (staged.art !== 'unreadable' && c.cardId !== undefined) staged.art.delete(c.cardId)
+    }
     return {
       name: c.name,
       tags: c.tags,
@@ -723,42 +749,9 @@ function collapseBlankRuns(lines: readonly string[]): string {
 }
 
 /**
- * A note discarded by a deck quantity-merge: the incoming card carried a note,
- * but it merged onto an existing line whose single note slot already holds a
- * different value (or none). Reported rather than merged — merging would
- * fabricate text and could not round-trip through changelogs.
- */
-export type DroppedNote = {
-  cardName: string
-  /** The incoming card's ID in its source list, when it has one. */
-  cardId?: number
-  note: string
-}
-
-/**
- * `notes` with repeats removed, first occurrence kept. Moving N copies of one
- * deck line onto a line with a different note drops the same note N times;
- * the copies share a name, a source line id and a note, so they are reported
- * once. Every surface that reports dropped notes reports them through this.
- */
-export function dedupeDroppedNotes(notes: readonly DroppedNote[]): DroppedNote[] {
-  const seen = new Set<string>()
-  const out: DroppedNote[] = []
-  for (const note of notes) {
-    const key = JSON.stringify([note.cardName, note.cardId ?? null, note.note])
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(note)
-  }
-  return out
-}
-
-/**
- * What one staged addition did, beyond mutating the file.
- *
- * `cardId` is the whole reason this is a record rather than a bare dropped
- * note: the destination allocates a fresh `&N`, and a caller carrying per-card
- * sidecar data across the move (custom art) has no other way to learn it.
+ * What one staged addition did, beyond mutating the file. The destination
+ * allocates a fresh `&N`, and a caller carrying per-card sidecar data across the
+ * move (custom art) has no other way to learn it.
  */
 export type StagedAddResult = {
   /**
@@ -769,17 +762,14 @@ export type StagedAddResult = {
   cardId?: number
   /** True when the copy landed on a line the destination already had. */
   merged: boolean
-  /** Set when a deck quantity-merge discarded the incoming card's note. */
-  droppedNote?: DroppedNote
 }
 
 /**
  * The destination `&N` a moved card's per-line sidecar data (its custom art)
  * should follow onto, or `undefined` when nothing should follow.
  *
- * A quantity merge lands on a line that already stands for the card and may
- * carry art of its own; only a line this move created adopts the incoming
- * reference. Written once here, beside the result it interrogates, so the two
+ * A quantity merge lands on a line that already wears the same art; only a line
+ * this move created adopts the incoming reference. Written once here, beside the result it interrogates, so the two
  * move engines cannot state the rule in opposite polarities and drift.
  */
 export function adoptedCardId(added: StagedAddResult): number | undefined {
@@ -838,23 +828,26 @@ function applyAddToDeck(
     language: card.language,
     labels,
     tags: card.tags,
+    note: card.note,
+    art: card.art,
+  }
+  const { art } = staged
+  const landingArt: LandingArt = {
+    ...NO_LANDING_ART,
+    onLine: (cardId) => (art === 'unreadable' ? 'unknown' : art.get(cardId)),
   }
   // The reducer's own merge rule and scope (`findDeckMergeLine`): the named
   // section alone when the move names one, else every section — so `ritual
   // move`, a save's replay and a `ritual edit` destination write the same bytes.
-  const existing = findDeckMergeLine(deck.sections, card.name, copy, { listLabels, section })?.card
+  const existing = findDeckMergeLine(deck.sections, card.name, copy, {
+    listLabels,
+    art: landingArt,
+    section,
+  })?.card
 
   if (existing) {
-    // Quantity merge into an existing line: multiple copies share a single line
-    // and a single note slot, so the destination line's existing note wins. An
-    // incoming note not already on the line is discarded — reported so callers
-    // can surface the loss.
     existing.quantity += 1
-    const droppedNote: DroppedNote | undefined =
-      card.note && card.note !== existing.note
-        ? { cardName: card.name, cardId: card.sourceCardId, note: card.note }
-        : undefined
-    return { cardId: existing.cardId, merged: true, droppedNote }
+    return { cardId: existing.cardId, merged: true }
   }
   const targetSection =
     section !== undefined
@@ -881,6 +874,7 @@ function applyAddToDeck(
     note: card.note,
     cardId,
   })
+  if (art !== 'unreadable' && card.art !== undefined) art.set(cardId, card.art)
   return { cardId, merged: false }
 }
 

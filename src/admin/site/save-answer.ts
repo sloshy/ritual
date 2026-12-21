@@ -14,9 +14,7 @@ export type WithContentHash = Required<Pick<ListLoadStamp, 'contentHash'>>
 
 /** A landed save's body, as far as the editor reads it. */
 export type ListSaveAnswer = Pick<ListSaveResponse, 'success' | 'contentHash'> &
-  Partial<
-    Pick<ListSaveResponse, 'droppedNotes' | 'effects' | 'categoryWarnings' | 'prunedCategories'>
-  >
+  Partial<Pick<ListSaveResponse, 'effects' | 'categoryWarnings' | 'prunedCategories'>>
 
 /** Whether `body` is an object carrying a non-empty string `contentHash`. */
 export function hasContentHash(body: unknown): body is WithContentHash {
@@ -44,28 +42,18 @@ function isSaveEffect(value: unknown): boolean {
   )
 }
 
-function isDroppedNote(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    isString(value.cardName) &&
-    isString(value.note) &&
-    (value.cardId === undefined || Number.isInteger(value.cardId))
-  )
-}
-
 /**
  * Whether `raw` is a landed save's answer: `success: true`, a non-empty
  * `contentHash`, integer `&N`s in its `effects`, and string lists where it
- * names cards or warnings. The four lists may be absent: only what is sent is
+ * names cards or warnings. The three lists may be absent: only what is sent is
  * checked.
  */
 export function isListSaveAnswer(raw: unknown): raw is ListSaveAnswer {
   if (!isRecord(raw) || raw.success !== true) return false
-  const { effects, droppedNotes, categoryWarnings, prunedCategories } = raw
+  const { effects, categoryWarnings, prunedCategories } = raw
   return (
     hasContentHash(raw) &&
     isOptionalArrayOf(effects, isSaveEffect) &&
-    isOptionalArrayOf(droppedNotes, isDroppedNote) &&
     isOptionalArrayOf(categoryWarnings, isString) &&
     isOptionalArrayOf(prunedCategories, isString)
   )

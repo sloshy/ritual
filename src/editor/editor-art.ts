@@ -50,6 +50,12 @@ export function artDisplay(art: EditorArtState): CardArtRefs {
   return artDisplayRefs(art.saved, art.staged)
 }
 
+/** The art the line `cardId` shows: what is staged for it, else what the sidecar holds. */
+export function artOnLine(art: EditorArtState, cardId: number): CardArtRef | undefined {
+  const staged = stagedArtOf(art, cardId)
+  return staged === undefined ? art.saved.get(cardId) : (staged ?? undefined)
+}
+
 /** What is staged against an id: a reference, `null` (a staged clear), or `undefined` (nothing). */
 export function stagedArtOf(art: EditorArtState, cardId: number): StagedArt {
   return art.staged.has(cardId) ? (art.staged.get(cardId) ?? null) : undefined

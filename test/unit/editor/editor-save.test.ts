@@ -698,7 +698,7 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
     expectModelInvariants(back.state, FLAT)
   })
 
-  test('a deck: art staged on an existing line by a copy that joins it', () => {
+  test('a deck: art staged on the line a copy added with art starts', () => {
     const deck = deckOf({
       Main: [
         { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
@@ -716,9 +716,9 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
       art: RING,
       copies: 1,
     })
-    expect(joined.copies).toEqual([{ kind: 'recorded', cardId: 1 }])
+    expect(joined.copies).toEqual([{ kind: 'recorded', cardId: 3 }])
     expect(during.state.log.undoStack.at(-1)?.artRestores).toEqual([
-      { cardId: 1, before: undefined, after: RING },
+      { cardId: 3, before: undefined, after: RING },
     ])
     const step = settleSave(
       during.state,
@@ -730,12 +730,12 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
 
     expect(step.state.renumberings).toBe(0)
     expect(step.state.log.undoStack).toEqual([])
-    // The join is still pending, and its art still staged on the line.
+    // The add is still pending, and its art still staged on the line.
     expect(step.state.log.changes).toMatchObject([
-      { action: 'add', cardName: 'Lightning Bolt', cardId: 1 },
+      { action: 'add', cardName: 'Lightning Bolt', cardId: 3 },
     ])
     expect(DECK.findCardId(step.state.data, 'Lightning Bolt')).toBe(1)
-    expect(stagedArtOf(step.state.art, 1)).toEqual(RING)
+    expect(stagedArtOf(step.state.art, 3)).toEqual(RING)
     expectModelInvariants(step.state, DECK)
   })
 

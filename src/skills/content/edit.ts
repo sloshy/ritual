@@ -297,9 +297,9 @@ ritual move --card-id 7 --from "wanted:To Buy" --to deck:storm --output json
   the destination's default, and the destination writes the smallest token it needs. The
   art is re-filed under the destination line's new \`&N\`, unless the copy merged onto
   a line the destination already had. JSON output:
-  \`{moved, card, from, to, droppedNotes}\` (\`from\`/\`to\` are \`{listType, slug, name}\`), where \`droppedNotes\` lists any note discarded
-  by a quantity-merge onto an existing deck line whose note differs (also warned on
-  stderr).
+  \`{moved, card, from, to}\` (\`from\`/\`to\` are \`{listType, slug, name}\`). A copy joins an existing deck line
+  only when that line holds the same card, note and custom art included; otherwise it
+  gets its own line.
 
 Interactively, \`ritual move\` (requires a terminal) opens a TUI session across all
 lists; \`--from <list>\` alone starts it with only that list enabled as a source
@@ -330,9 +330,8 @@ a specific printing first. An editor/TUI move carries the card exactly as the sc
 stated sale/trade/keep kept, unstated labels taking the destination's default) as far as
 the destination type accepts them (\`proxy\` into a deck, everything into a collection,
 nothing into a wanted list; the smallest token that says so is written), and its **custom art**, re-filed under the
-destination line's new \`&N\`. A copy that merges onto a deck line with a different note
-keeps that line's note, and the dropped note is reported (by the editor's save, by
-\`ritual edit\`, and in \`ritual import-changes\`' per-list \`droppedNotes\`).
+destination line's new \`&N\`. A copy with a different note or custom art than the deck
+line of its printing gets a line of its own.
 
 The web editors (admin and public) carry the same categories affordances: an
 **Edit Categories…** row in a card's ⋯ menu (a comma-separated field, first name primary,

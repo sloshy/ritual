@@ -1,24 +1,19 @@
 /**
- * Combining identical deck lines: the rule that a deck never holds two lines
- * one `add` would have merged (same name, printing, effective labels and tags,
- * in the same section — {@link mergesOntoCard}) and that carry the same note
- * and custom art, or none.
- *
- * A deck is a set of exact cards, and a line is just the file's grouping of
- * identical copies: a copy's note and art are part of what it is, so two lines
- * that differ in either hold different cards and stay apart.
+ * Combining identical deck lines: the rule that a deck never holds two lines of
+ * the same card in one section. Same card means {@link isSameDeckCard} (name,
+ * printing, effective labels, tags, note) and the same custom art, or none.
  *
  * Every path that writes a deck runs its result through
- * {@link combineIdenticalDeckLines} and records what it combined: the changelog
- * events ({@link deckCombineEvents}) and the id moves its custom art and cover
- * follow ({@link deckCombineRenumbers}). A pure module, so each writer decides
- * how it logs and reconciles.
+ * {@link combineIdenticalDeckLines} (most through `combineDeckFile`, once the
+ * file is written) and records what it combined: the changelog events
+ * ({@link deckCombineEvents}) and the id moves its custom art and cover follow
+ * ({@link deckCombineRenumbers}). A pure module, so each writer decides how it
+ * logs and reconciles.
  */
 
 import type { Card } from '../card/card'
-import { isSameCardArtRef, type CardArtRef } from '../list/card-art'
+import type { CardArtRef } from '../list/card-art'
 import type { DeckData, DeckSection } from '../list/deck'
-import { noteOrUndefined } from '../card/note-helpers'
 import { normalizeBoard } from '../list/deck-format'
 import {
   createAddChange,
@@ -27,7 +22,7 @@ import {
   type AddRemoveOptions,
   type ChangeEvent,
 } from './change-event'
-import { mergesOntoCard, type DeckLandingOptions } from './deck-changes'
+import { isSameDeckCard, sameWornArt, type DeckLandingOptions } from './deck-changes'
 
 /** One line folded into an earlier identical line of its section. */
 export type DeckLineCombine = {
@@ -49,7 +44,7 @@ export type DeckCombineResult = {
 }
 
 /** What {@link combineIdenticalDeckLines} needs beyond the deck. */
-export type DeckCombineOptions = DeckLandingOptions & {
+export type DeckCombineOptions = Pick<DeckLandingOptions, 'listLabels'> & {
   /**
    * The list's custom art by `&N`. Custom art is part of what makes two lines
    * identical: they combine only when both carry none or both carry the same
@@ -69,32 +64,10 @@ function hasId(card: Card): card is IdentifiedCard {
   return card.cardId !== undefined
 }
 
-/** Whether two optional art references name the same image, both being absent included. */
-function sameArt(a: CardArtRef | undefined, b: CardArtRef | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b
-  return isSameCardArtRef(a, b)
-}
-
-/**
- * Whether a line can fold into `survivor` beyond the merge rule: the same note
- * and the same custom art, an absent one matching only another absent one.
- */
-function foldsInto(
-  survivor: Card,
-  line: Card,
-  artOf: (card: Card) => CardArtRef | undefined,
-): boolean {
-  return (
-    noteOrUndefined(survivor.note) === noteOrUndefined(line.note) &&
-    sameArt(artOf(survivor), artOf(line))
-  )
-}
-
 /**
  * Fold every deck line into the first earlier line of its section it is
- * identical to (the merge rule an `add` lands by), summing their quantities.
- * The note and custom art count toward identical: lines combine only when they
- * carry the same of each, or none, so a combine never loses or moves either.
+ * identical to, summing their quantities. The note and custom art count toward
+ * identical, so a combine never loses or moves either.
  *
  * Only lines carrying an `&N` combine: a combine is recorded under both ids, so
  * callers assign missing ids first. Returns the input deck itself when nothing
@@ -115,8 +88,8 @@ export function combineIdenticalDeckLines(
         ? kept.findIndex(
             (candidate) =>
               hasId(candidate) &&
-              mergesOntoCard(candidate, line.name, line, options.listLabels) &&
-              foldsInto(candidate, line, artOf),
+              isSameDeckCard(candidate, line.name, line, options.listLabels) &&
+              sameWornArt(artOf(candidate), artOf(line)),
           )
         : -1
       const survivor = kept[index]

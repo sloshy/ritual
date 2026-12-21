@@ -35,7 +35,7 @@ import {
 import type { CardTagsEdit } from './tag-edits'
 import type { UndoEntry } from './change-log'
 import type { ArtStagingAction } from './pending-art'
-import { applyArtActions, artWritten, stageArt } from './editor-art'
+import { applyArtActions, artOnLine, artWritten, stageArt } from './editor-art'
 import {
   adoptMetadata,
   allocateCardId,
@@ -84,6 +84,8 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
   /** The pending changes without the dormant ones (`liveChangesOf`): what the badge counts and a save sends. */
   readonly liveChanges: readonly ChangeEvent[]
   readonly listLabels: readonly CardLabel[] | undefined
+  /** The custom art the line `cardId` shows, staged edits included. */
+  artOnLine(cardId: number): CardArtRef | undefined
   sectionOrder(): readonly string[]
   /** The record the list shows and a save writes (`liveCategoriesOf`): cards with a line only. */
   liveCategories(): CardCategoriesRecord
@@ -303,6 +305,7 @@ export function createEditTransaction<TData, TCardEntry>(
     get listLabels() {
       return current.listLabels
     },
+    artOnLine: (cardId) => artOnLine(current.art, cardId),
     sectionOrder: () => sectionOrderOf(current, ops),
     liveCategories: () => liveCategoriesOf(current, ops),
     replayedCategories: () => replayedCategoriesOf(current),

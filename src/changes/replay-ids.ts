@@ -1,6 +1,5 @@
 import type { ChangeEvent, ChangeInput } from './change-event'
 import type { ListType } from '../list/list-type'
-import type { CardLabel } from '../card/card-labels'
 import {
   allocateId,
   claimId,
@@ -12,7 +11,15 @@ import {
   type EntryWithCardId,
 } from '../card/card-id'
 import type { ApplyBatchResult, ApplyChange, BatchApplyOptions } from './apply-batch'
-import { applyChangeToDeck, findDeckAddMergeLine } from './deck-changes'
+import {
+  applyChangeToDeck,
+  arrivesOnOwnCard,
+  findDeckAddMergeLine,
+  NO_LANDING_ART,
+  type DeckLandingOptions,
+  type LandingArt,
+  type MoveToInput,
+} from './deck-changes'
 import { applyChangeToCollection } from './collection-changes'
 import { applyChangeToWantedList } from './wanted-changes'
 import type { DeckData } from '../list/deck'
@@ -25,8 +32,8 @@ export type LineCreatingChange = Extract<ChangeInput, { action: 'add' | 'move-to
  * How a list type's reducer lands a pinning `move-to` (`replacesCardId`):
  * - `split` (decks): in place when `cardId === replacesCardId` (the line keeps
  *   its `&N`); otherwise one copy comes off the pinned line and lands as an
- *   arrival — on the line `cardId` names, else the line the merge rule folds
- *   it onto. A split that would start a line must carry the id for it: the
+ *   arrival — on the line `cardId` names, or with no id on the line the merge
+ *   rule folds it onto. A split that would start a line must carry the id for it: the
  *   deck reducer refuses an id-less one.
  * - `in-place` (collections): the pinned entry takes the printing and keeps
  *   its `&N`, whatever `cardId` the event carries.
@@ -48,8 +55,15 @@ export type IdReplayOps<TData> = {
   mergeLine?: (
     data: TData,
     change: LineCreatingChange,
-    listLabels: readonly CardLabel[] | undefined,
+    options: DeckLandingOptions,
   ) => EntryWithCardId | null
+  /**
+   * Whether an arriving copy may land on the live line its `cardId` names: a
+   * deck refuses one whose line holds a different card (another note, label or
+   * printing), and the replay gives that copy a line of its own. Omitted where
+   * no copy lands on a live line.
+   */
+  arrivesOnOwnCard?: (data: TData, change: MoveToInput, options: DeckLandingOptions) => boolean
   /**
    * Whether an `add` / `move-to` whose `cardId` names a line the list holds
    * lands on that line (a deck: the copy joins it). A flat list's reducer
@@ -74,17 +88,22 @@ export const ID_LANDING: Readonly<Record<ListType, IdLanding>> = {
 export const deckMergeLine: NonNullable<IdReplayOps<DeckData>['mergeLine']> = (
   deck,
   change,
-  listLabels,
-) => findDeckAddMergeLine(deck, change, { listLabels })?.card ?? null
+  options,
+) => findDeckAddMergeLine(deck, change, options)?.card ?? null
 
 /** The id rules of a deck: copies fold onto lines, and a pin may split one. */
 export const DECK_ID_OPS: IdReplayOps<DeckData> = {
-  // The deck reducer requires the `listLabels` key (present, possibly
-  // undefined) so no caller can forget the default; the batch hands it over.
+  // Art only decides which line an id-less copy merges onto, and the replay has
+  // settled that before it applies: the copy names its line's id by then, or
+  // merges onto a line without one, which can wear no art.
   apply: (deck, change, options) =>
-    applyChangeToDeck(deck, change, { ...options, listLabels: options?.listLabels }),
+    applyChangeToDeck(deck, change, {
+      ...options,
+      listLabels: options?.listLabels,
+    }),
   cardIds: collectDeckCardIds,
   mergeLine: deckMergeLine,
+  arrivesOnOwnCard,
   ...ID_LANDING.deck,
 }
 
@@ -115,6 +134,8 @@ export type IdReplayOptions<TData> = BatchApplyOptions<TData, ChangeEvent> & {
    * change naming the placeholder is re-aimed at that id.
    */
   isProvisional?: (id: number) => boolean
+  /** Which lines and arriving copies wear custom art (a deck's merge rule); none when omitted. */
+  art?: LandingArt
 }
 
 /** The replay's result: the list, the misses, and the batch as it was applied (ids stamped). */
@@ -168,14 +189,15 @@ function stampCardId<T extends ChangeEvent>(change: T, cardId: number | undefine
  *
  * For each `add` / `move-to` that starts or joins a line ({@link createsLine}):
  * - an id naming a line the list holds is kept where the reducer lands the copy
- *   on that line ({@link IdReplayOps.targetsLiveLine}); on a flat list it is a
- *   collision, and the copy gets a free id like an id-less one;
- * - otherwise, a copy the reducer folds onto an existing line (a deck merge)
- *   takes that line's id and draws nothing — a client's id that names no line
- *   would only be a phantom there;
- * - otherwise a client's own free id is kept (an editor allocated it);
- * - otherwise — no id, or a {@link IdReplayOptions.isProvisional} one — the
- *   smallest free id is drawn. An id a later change in the batch names for a
+ *   on that line ({@link IdReplayOps.targetsLiveLine}); on a flat list, or for
+ *   a copy that brings another card than the line holds
+ *   ({@link IdReplayOps.arrivesOnOwnCard}), it is a collision, and the copy is
+ *   placed like an id-less one;
+ * - a client's own free id is kept, for a line of its own (an editor allocated
+ *   it, having asked which line the copy joins);
+ * - otherwise — no id, or a {@link IdReplayOptions.isProvisional} one — a copy
+ *   the merge rule folds onto an existing line takes that line's id and draws
+ *   nothing, and any other draws the smallest free id. An id a later change in the batch names for a
  *   new line is held back from the draw until that change has applied, so a
  *   stamped add never takes an id a later event is about to create.
  *
@@ -190,6 +212,10 @@ export function replayAssigningIds<TData>(
   options: IdReplayOptions<TData> = {},
 ): IdReplayResult<TData> {
   const isProvisional = options.isProvisional ?? (() => false)
+  const landing: DeckLandingOptions = {
+    listLabels: options.listLabels,
+    art: options.art ?? NO_LANDING_ART,
+  }
 
   // The explicit id each line-creating change names, and how many changes
   // still to come name each one: those ids are held back from the draw.
@@ -251,16 +277,22 @@ export function replayAssigningIds<TData>(
       const { live, pool } = state
       const id = change.cardId
       const fresh = id === undefined || isProvisional(id)
-      if (!fresh && live.has(id) && ops.targetsLiveLine) {
+      const joins =
+        !fresh &&
+        live.has(id) &&
+        ops.targetsLiveLine &&
+        (change.action === 'add' || (ops.arrivesOnOwnCard?.(current, change, landing) ?? true))
+      if (joins) {
         // Names a line the list holds: the reducer lands the copy on it.
         idsSettled = true
       } else {
-        const merge = ops.mergeLine?.(current, change, options.listLabels)
+        const ownId = !fresh && !live.has(id)
+        const merge = ownId ? null : ops.mergeLine?.(current, change, landing)
         let cardId: number | undefined
         if (merge) {
           cardId = merge.cardId
           idsSettled = true
-        } else if (!fresh && !live.has(id)) {
+        } else if (ownId) {
           cardId = id
           claimId(pool, id)
           landed = id

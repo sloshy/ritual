@@ -74,7 +74,10 @@ export function addCopies<TData, TCardEntry>(
     tx.ops.mergeLine?.(
       tx.data,
       { action: 'add', cardName, ...printing, labels, tags },
-      tx.listLabels,
+      {
+        listLabels: tx.listLabels,
+        art: { onLine: (id) => tx.artOnLine(id), onArrival: () => input.art ?? undefined },
+      },
     ) ?? null
   const shares = tx.ops.copyModel === 'quantity'
   let sharedId = !shares ? undefined : mergeTarget ? mergeTarget.cardId : tx.allocateId()

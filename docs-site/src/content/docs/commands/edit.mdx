@@ -360,10 +360,10 @@ If a destination cannot be written at save time (its file was deleted, a deck de
 
 What follows a moved card:
 
-- **Note**: yes, on every list type. The one exception matches [`ritual move`](/commands/move/): when the copy merges onto a deck line that already has a different note, the line keeps its own note and the CLI reports the dropped one.
+- **Note**: yes, on every list type. As with [`ritual move`](/commands/move/), a copy with a different note than the deck line of its printing gets a line of its own.
 - **[Labels](#card-labels)**: yes, as `ritual move` carries them: a proxy stays a proxy and a real card stays real wherever both lists carry `proxy`, a `sale`/`trade`/`keep` state the source list stated (in its default or on the card) is kept, and a label the source never stated takes the destination's default. The destination keeps what its type can express (another collection keeps all of them, a deck keeps `proxy`, a wanted list keeps none) and writes the smallest token that says so.
 - **[Tags](#card-tags)**: yes, on every path, since every list type carries them.
-- **[Custom art](/custom-art/#art-follows-the-card)**: yes. The entry leaves the source list's `.art.json` and is re-filed under the destination line's new `&N`, unless the copy merged onto a line the destination already had, which keeps its own art.
+- **[Custom art](/custom-art/#art-follows-the-card)**: yes. The entry leaves the source list's `.art.json` and is re-filed under the destination line's new `&N`, unless the copy merged onto a line that already wears the same art.
 - **[Categories](#card-categories)**: no. A category belongs to a card _name in one list_, so the destination inherits nothing. The save also prunes the source list's `<list>.categories.json` of any name the source no longer holds. It skips that pruning for a list with a bullet the card-line grammar could not read.
 
 ## Card Labels

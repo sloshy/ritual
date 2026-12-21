@@ -239,16 +239,14 @@ Apply a change bundle exported from the site editor to the underlying lists. Use
       "slug": "Winota Stax",
       "name": "Winota Stax",
       "applied": 1,
-      "conflicts": [],
-      "droppedNotes": [{ "cardName": "Sol Ring", "cardId": 3, "note": "from trade" }]
+      "conflicts": []
     },
     {
       "listType": "collection",
       "slug": "binder",
       "name": "Binder",
       "applied": 1,
-      "conflicts": [],
-      "droppedNotes": []
+      "conflicts": []
     }
   ]
 }
@@ -259,8 +257,6 @@ Apply a change bundle exported from the site editor to the underlying lists. Use
 **Conflicts.** Changes whose target line is gone or cannot be told apart, whose action cannot apply to that list (a commander change aimed at a collection), or which would set a foil/etched finish on a card that pins no printing are skipped and reported in that list's `conflicts` as `{ change, reason }`, where `reason` is `"target-not-found"`, `"not-applicable"`, or `"needs-printing"`.
 
 **Moves.** Each entry of `moves` is applied on its destination list as a `move-to`: that save adds the copy there, takes it out of the source list (by the source line id the move names, else by the exact printing, else by name for a printing-less source line), and writes both changelogs. A destination named only by a move is resolved by its slug, then by its name, and reported as a list of its own (`slug` is the file basename it resolved to). Each `lists[]` entry names its list by `listType`, `slug` and `name` (the bundle's own `kind` is input vocabulary only). `lists[].applied` counts moves arriving in the list; a replacement printing written back to a move's source list is not counted.
-
-**Dropped notes.** Each list's `droppedNotes` gathers its saves' own `droppedNotes` (see [Save a List](/admin/api/lists/#save-a-list)): a moved card that merged onto a deck line already holding a different note keeps the line's note. Each distinct note is listed once. Empty when none.
 
 **Failures.** A list that fails to resolve, load, or save carries an `error` string (English) and is counted in `failedCount`. When the failure has a catalog entry (the load or save route's own keyed refusal, such as `admin.api.list.notFoundListRoute`), `errorKey` and `errorParams` accompany it, as `messageKey` and `messageParams` do beside `message`. The failing batch applied nothing, that list's later batches are skipped, and batches already applied stay applied and counted; the other lists continue. `success` stays `true` on a partial import, so read `failedCount` (and each list's `error`), not the envelope. Every list that received changes gets a changelog entry, through the same save path as the editors. The response is `400` when the body is not a valid change bundle; its `message` says why (`Move #1 "from" is not an object.`, `List #2: Missing or invalid "slug".`), keyed `domain.changes.problem.*`, and when the problem is about one change or move that record is nested as the `subject` param.
 

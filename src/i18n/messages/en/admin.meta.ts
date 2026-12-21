@@ -199,17 +199,6 @@ export const adminMeta = {
     description:
       'Title of the notice shown when a cross-list remove or move was refused; the server’s own message is the body.',
   },
-  'admin.layout.notesDroppedTitle': {
-    description: 'Title of the notice listing per-card notes lost during a move.',
-  },
-  'admin.layout.notesDropped': {
-    description:
-      'Body of the dropped-notes notice. A card moved onto a line that already existed keeps that line’s note, so its own is lost; {count} is how many.',
-  },
-  'admin.layout.droppedNote': {
-    description:
-      'One row of the dropped-notes notice: the card name and the note text that was lost.',
-  },
   'admin.layout.categoriesPrunedTitle': {
     description:
       'Title of the notice shown when a navbar move or remove took a list’s last line of a card, so that card’s categories were dropped from the list.',
@@ -843,10 +832,6 @@ export const adminMeta = {
   'admin.importChanges.appliedCount': {
     description:
       'Per-list result: how many changes were written to that list. A sentence fragment following the list’s name.',
-  },
-  'admin.importChanges.droppedNote': {
-    description:
-      'Per-list result line after an import: a moved card merged onto a deck line that already had a different note, so the line kept its own note and this one was discarded. {name} is the card name and {note} the discarded note text.',
   },
   'admin.importChanges.skipped': {
     description:

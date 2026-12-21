@@ -50,7 +50,6 @@ type CommitResult = {
   success: boolean
   moved: number
   skipped: number
-  droppedNotes: { cardName: string; cardId?: number; note: string }[]
 }
 
 /** A commit item for an index card, carrying the name the index reported. */
@@ -198,40 +197,10 @@ describe('move API', () => {
     ])
     expect(result.moved).toBe(1)
     // No quantity-merge happened, so nothing was dropped.
-    expect(result.droppedNotes).toEqual([])
 
     const deck = await fs.readFile(deckPath, 'utf-8')
     expect(deck).toContain('## Sideboard')
     expect(deck.indexOf('Duress')).toBeGreaterThan(deck.indexOf('## Sideboard'))
-  })
-
-  test('a quantity-merge into a deck reports the discarded note', async () => {
-    await writeCollectionFile(tmpDir, 'binder', {
-      title: 'Binder',
-      entries: [
-        {
-          name: 'Sol Ring',
-          set: 'c21',
-          collectorNumber: '167',
-          note: 'from trade',
-          cardId: 3,
-        },
-      ],
-    })
-    await writeDeckFile(tmpDir, 'my-deck', {
-      name: 'My Deck',
-      cards: [{ quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '167', cardId: 1 }],
-    })
-
-    const data = await loadData()
-    // The load endpoint returns both copies; pick the collection one as the source.
-    const source = data.cards.find((c) => c.name === 'Sol Ring' && c.listType === 'collection')!
-
-    const result = await commit([
-      { cardKey: source.key, name: source.name, toListType: 'deck', toSlug: 'my-deck' },
-    ])
-    expect(result.moved).toBe(1)
-    expect(result.droppedNotes).toEqual([{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }])
   })
 
   test('rejects toSection when the destination is not a deck', async () => {

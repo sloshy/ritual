@@ -1,3 +1,4 @@
+import { loadLandingArt } from '../list/landing-art'
 import * as fs from 'node:fs/promises'
 import matter from 'gray-matter'
 import { BOARDS, type Board, type DeckData, type DeckSection } from '../list/deck'
@@ -26,7 +27,7 @@ import {
   type CardLabel,
   type LabelOverride,
 } from '../card/card-labels'
-import { findDeckMergeLine } from '../changes/deck-changes'
+import { findDeckMergeLine, NO_LANDING_ART, type LandingArt } from '../changes/deck-changes'
 import type { CardTag } from '../card/card-tags'
 import { parseTitleFromContent, serializeSectionedList } from '../list/section-format'
 import {
@@ -323,7 +324,7 @@ function buildDeckMarkdown(
       sectionsByName.set(entry.section, cards)
     }
     // Rows naming the same card merge into one deck line under the deck
-    // engine's own rule (`findDeckMergeLine`: printing, effective labels, tags),
+    // engine's own rule (`findDeckMergeLine`: printing, effective labels, tags, note),
     // exactly as `appendToDeck` merges them into an existing one — real CSV
     // exports repeat a card across rows, and create/append must not disagree
     // about what the same file means. A different printing, or a `[proxy]`
@@ -331,6 +332,7 @@ function buildDeckMarkdown(
     // one an overwrite kept, or none for a new deck.
     const existing = findDeckMergeLine([{ name: entry.section, cards }], entry.name, entry, {
       listLabels: kept.labels,
+      art: NO_LANDING_ART,
     })?.card
     if (existing) {
       existing.quantity += entry.quantity
@@ -594,6 +596,7 @@ function appendToDeck(
   content: string,
   fallbackName: string,
   entries: ImportCardEntry[],
+  art: LandingArt,
 ): AppendOutcome {
   const parsedDeck = parseDeckText(content, fallbackName)
   const refusal = rewriteRefusal(filePath, parsedDeck, 'appending')
@@ -611,10 +614,11 @@ function appendToDeck(
       deck.sections.push(section)
     }
     // The deck engine's merge rule (printing, effective labels against the
-    // deck's default, tags), within the row's section, so the line the file
+    // deck's default, tags, note, and custom art, which no row has), within the row's section, so the line the file
     // gets and the add event recorded for it describe the same copies.
     const existing = findDeckMergeLine(deck.sections, entry.name, entry, {
       listLabels,
+      art,
       section: entry.section,
     })?.card
     let cardId: number | undefined
@@ -720,7 +724,13 @@ async function appendToList(
   const content = await Bun.file(location.filePath).text()
   const result =
     target.listType === 'deck'
-      ? appendToDeck(location.filePath, content, location.name, entries)
+      ? appendToDeck(
+          location.filePath,
+          content,
+          location.name,
+          entries,
+          await loadLandingArt(location.filePath, []),
+        )
       : appendToFlatList(location.filePath, target.listType, content, location.name, entries)
 
   if ('refusal' in result) return { error: result.refusal }

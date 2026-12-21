@@ -1039,8 +1039,8 @@ function applyBoardMove(
       continue
     }
     // Only part of the line moves. The copies staying keep the line — and with
-    // it the `&N` the rest of the deck's history is filed under, and its note
-    // (one line, one note slot, the same rule a changelog `add` replays by) —
+    // it the `&N` the rest of the deck's history is filed under, its note and
+    // its custom art (a changelog `add` records neither) —
     // while the moved copies become a new line in the target board.
     const { cardId: _cardId, note: _note, ...copy } = line
     const split: Card = { ...copy, quantity: remaining }

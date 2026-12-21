@@ -333,7 +333,7 @@ A deck's front-matter `tags:` key describes the **deck** (`ritual metadata set <
 
 Edit a card's tags with [`set-card --tag` / `--untag`](/commands/set-card/#tag-updates), [`add-card --tag`](/commands/add-card/), or the editors' tag dialogs ([`ritual edit`](/commands/edit/#card-tags), the [admin editors](/admin/editors/#card-tags)). Every change is recorded as **one changelog event per tag** that actually changed (`Added tag "Ramp" to "Sol Ring" &2`, `Removed tag "Staple" from "Sol Ring" &2`), never as a whole-set replacement. An add and a remove of the same tag on the same card cancel out, so re-adding a tag you removed earlier in a session leaves no changelog trace.
 
-Like labels, tags are part of a deck line's **identity** for merging. Copies added with different tags land on their own line.
+Like labels, tags are part of a deck line's **identity** for merging. Copies added with different tags land on their own line. So are the note and [custom art](/custom-art/): a line that has either never takes a copy without it, or with another.
 
 ## Card language
 

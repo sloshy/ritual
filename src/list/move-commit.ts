@@ -31,11 +31,9 @@ import {
   arrivingCopyOf,
   stagedCardIds,
   commitStagedCategoryPrunes,
-  dedupeDroppedNotes,
   movingLabels,
   stagedDefaultLabels,
   writeStagedFiles,
-  type DroppedNote,
   type PhysicalCard,
   type StagedAddResult,
   type StagedFile,
@@ -45,6 +43,7 @@ import {
   type CardArtReconcileFailure,
   type CardArtReconcileInput,
   type CardArtRef,
+  type CardArtCache,
 } from './card-art'
 import { reconcileListRefs } from './list-refs'
 import type { ListEntry } from './list-info'
@@ -373,9 +372,9 @@ async function planMovedArt(
   surviving: ReadonlyMap<string, Set<number>>,
   removedKeys: Set<string>,
   landed: Map<string, StagedAddResult>,
+  cache: CardArtCache,
 ): Promise<Map<string, ArtReconcile>> {
   const byFile = new Map<string, ArtReconcile>()
-  const cache = createCardArtCache()
   for (const { listEntry, removes } of bySource.values()) {
     const departed = removes.filter((vc) => removedKeys.has(vc.physicalKey))
     if (departed.length === 0) continue
@@ -411,11 +410,6 @@ export type CommitMovesResult = {
    */
   writtenFiles: string[]
   /**
-   * Notes discarded by deck quantity-merges (the incoming note differed from the
-   * existing line's). Only reported for moves whose removal succeeded.
-   */
-  droppedNotes: DroppedNote[]
-  /**
    * Stored card names whose categories entry this commit pruned, because a list
    * lost its last copy of that name. Categories are keyed by name and never
    * follow a move, so this is the assignment the move dropped — reported, not
@@ -436,8 +430,7 @@ export type CommitMovesResult = {
  */
 export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<CommitMovesResult> {
   const pending = getPendingMoves(state)
-  if (pending.length === 0)
-    return { moved: 0, writtenFiles: [], droppedNotes: [], prunedCategories: [] }
+  if (pending.length === 0) return { moved: 0, writtenFiles: [], prunedCategories: [] }
 
   // Group by source file (for removals) and destination file (for additions)
   const bySource = new Map<string, PerFileChanges>()
@@ -512,7 +505,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   const survivingBySource = snapshotSurvivingIds(bySource, staged)
 
   // --- APPLY: Additions in memory (only for successfully removed cards) ---
-  const dropped: DroppedNote[] = []
+  const sourceArt = createCardArtCache()
   /** Where each moved card landed, so its custom art can follow it. */
   const landed = new Map<string, StagedAddResult>()
   for (const { listEntry, adds } of byDest.values()) {
@@ -521,17 +514,19 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
       if (!removedKeys.has(vc.physicalKey)) continue
       const added = applyAddToStaged(
         stagedFile,
-        arrivingCopyOf(atCommit(vc)),
+        arrivingCopyOf(
+          atCommit(vc),
+          await sourceArt.worn(vc.card.listEntry.filePath, vc.card.cardId),
+        ),
         listEntry.ref.type,
         vc.destSection,
       )
       landed.set(vc.physicalKey, added)
-      if (added.droppedNote) dropped.push(added.droppedNote)
     }
   }
 
   // --- APPLY: Custom art follows the cards (sidecars, written below) ---
-  const artByFile = await planMovedArt(bySource, survivingBySource, removedKeys, landed)
+  const artByFile = await planMovedArt(bySource, survivingBySource, removedKeys, landed, sourceArt)
 
   // --- WRITE: All modified files to disk in a single pass ---
   const writtenFiles = await writeStagedFiles(staged)
@@ -583,7 +578,6 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   return {
     moved: removedKeys.size,
     writtenFiles: [...new Set(writtenFiles)],
-    droppedNotes: dedupeDroppedNotes(dropped),
     prunedCategories: categoryPrunes.pruned,
   }
 }
@@ -655,6 +649,7 @@ export async function commitAllRemovals(
     snapshotSurvivingIds(bySource, staged),
     removedKeys,
     new Map(),
+    createCardArtCache(),
   )
 
   // --- WRITE: All modified files to disk in a single pass ---

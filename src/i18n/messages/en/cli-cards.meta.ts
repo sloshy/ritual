@@ -657,14 +657,6 @@ export const cliCardsMeta = {
   'cli.move.listNotLoaded': {
     description: 'Internal guard: a resolved list vanished before loading.',
   },
-  'cli.move.noteDroppedWarning': {
-    description:
-      "Data-loss warning on stderr: a merged deck line kept its own note. {id} is the card's ' &N' suffix and may be empty.",
-  },
-  'cli.move.noteDroppedLine': {
-    description:
-      'The same data-loss notice as an indented line: under the interactive `ritual move` save summary, when a `ritual edit` save delivers a moved card onto a deck line holding a different note, and in `ritual import-changes` results. {name} is the card name, {id} an optional " &N" suffix, {note} the discarded note text.',
-  },
   'cli.move.noCardWithId': {
     description: 'No card in the source list carries the requested &N id.',
   },

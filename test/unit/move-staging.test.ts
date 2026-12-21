@@ -1,3 +1,4 @@
+import type { WornArt } from '../../src/changes/deck-changes'
 import { describe, test, expect } from 'bun:test'
 import {
   applyAddToStaged,
@@ -24,8 +25,8 @@ import {
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { bindWorkspace } from '../helpers/workspace'
 
-function deckStaged(deck: DeckData): StagedFile {
-  return { kind: 'deck', data: { deck, frontMatter: {} } }
+function deckStaged(deck: DeckData, art: readonly [number, WornArt][] = []): StagedFile {
+  return { kind: 'deck', data: { deck, frontMatter: {} }, art: new Map(art) }
 }
 
 function physicalCard(name: string, extra?: Partial<PhysicalCard>): PhysicalCard {
@@ -39,8 +40,8 @@ function physicalCard(name: string, extra?: Partial<PhysicalCard>): PhysicalCard
 }
 
 /** The copy a physical card makes arriving in a staged list (its effective labels carried). */
-function arriving(name: string, extra?: Partial<PhysicalCard>): ArrivingCopy {
-  return arrivingCopyOf(physicalCard(name, extra))
+function arriving(name: string, extra?: Partial<PhysicalCard>, art?: WornArt): ArrivingCopy {
+  return arrivingCopyOf(physicalCard(name, extra), art)
 }
 
 describe('applyRemoveFromStaged (text) line matching', () => {
@@ -230,7 +231,11 @@ describe('applyAddToStaged with inherited labels and destination defaults', () =
         },
       ],
     }
-    const staged: StagedFile = { kind: 'deck', data: { deck, frontMatter: { labels: ['proxy'] } } }
+    const staged: StagedFile = {
+      kind: 'deck',
+      art: new Map(),
+      data: { deck, frontMatter: { labels: ['proxy'] } },
+    }
     const result = applyAddToStaged(
       staged,
       arriving('Sol Ring', { set: 'lea', collectorNumber: '270', labels: ['proxy'] }),
@@ -299,7 +304,11 @@ describe('applyAddToStaged with inherited labels and destination defaults', () =
         },
       ],
     }
-    const staged: StagedFile = { kind: 'deck', data: { deck, frontMatter: { labels: ['proxy'] } } }
+    const staged: StagedFile = {
+      kind: 'deck',
+      art: new Map(),
+      data: { deck, frontMatter: { labels: ['proxy'] } },
+    }
     const result = applyAddToStaged(
       staged,
       arriving('Sol Ring', { set: 'lea', collectorNumber: '270', labels: ['proxy'] }),
@@ -576,57 +585,50 @@ describe('applyAddToStaged (deck) section targeting', () => {
   })
 })
 
-describe('applyAddToStaged (deck) dropped-note reporting', () => {
-  function deckWithLine(note?: string): DeckData {
-    return {
-      name: 'Test',
-      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Sol Ring', note, cardId: 1 }] }],
-    }
-  }
+describe('applyAddToStaged (deck) note and art identity', () => {
+  const deckWithLine = (note?: string): DeckData => ({
+    name: 'Test',
+    sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Sol Ring', note, cardId: 1 }] }],
+  })
+  const lines = (staged: StagedFile): [number | undefined, number, string | undefined][] =>
+    staged.kind === 'deck'
+      ? staged.data.deck.sections[0]!.cards.map((c) => [c.cardId, c.quantity, c.note])
+      : []
 
-  test('reports the incoming note when a merge discards it', () => {
+  test('a copy with another note takes a line of its own, note and all', () => {
     const staged = deckStaged(deckWithLine('keep me'))
-
-    const added = applyAddToStaged(
-      staged,
-      arriving('Sol Ring', { note: 'incoming note', cardId: 7 }),
-      'deck',
-    )
-
-    expect(added).toEqual({
-      cardId: 1,
-      merged: true,
-      droppedNote: { cardName: 'Sol Ring', cardId: 7, note: 'incoming note' },
-    })
-    // The destination line's existing note wins; nothing is merged into it.
-    expect(staged.kind === 'deck' && staged.data.deck.sections[0]!.cards[0]!.note).toBe('keep me')
+    expect(
+      applyAddToStaged(staged, arriving('Sol Ring', { note: 'incoming note' }), 'deck'),
+    ).toEqual({ cardId: 2, merged: false })
+    expect(lines(staged)).toEqual([
+      [1, 1, 'keep me'],
+      [2, 1, 'incoming note'],
+    ])
   })
 
-  test('reports nothing when the incoming card has no note', () => {
-    const staged = deckStaged(deckWithLine('existing'))
-
-    const added = applyAddToStaged(staged, arriving('Sol Ring'), 'deck')
-
-    expect(added).toEqual({ cardId: 1, merged: true, droppedNote: undefined })
+  test('a copy with the same note merges', () => {
+    const staged = deckStaged(deckWithLine('same'))
+    applyAddToStaged(staged, arriving('Sol Ring', { note: 'same' }), 'deck')
+    expect(lines(staged)).toEqual([[1, 2, 'same']])
   })
 
-  test('reports nothing when the incoming note matches the existing line note', () => {
-    const staged = deckStaged(deckWithLine('same note'))
-
-    const added = applyAddToStaged(staged, arriving('Sol Ring', { note: 'same note' }), 'deck')
-
-    expect(added.droppedNote).toBeUndefined()
-  })
-
-  test('reports nothing when the card appends a new line (note travels with it)', () => {
+  test('copies wearing one image share a line, apart from the plain one', () => {
     const staged = deckStaged(deckWithLine())
+    const ref = { file: 'ring.png' }
+    applyAddToStaged(staged, arriving('Sol Ring', {}, ref), 'deck')
+    applyAddToStaged(staged, arriving('Sol Ring', {}, ref), 'deck')
+    applyAddToStaged(staged, arriving('Sol Ring'), 'deck')
+    expect(lines(staged)).toEqual([
+      [1, 2, undefined],
+      [2, 2, undefined],
+    ])
+  })
 
-    const added = applyAddToStaged(staged, arriving('Lightning Bolt', { note: 'travels' }), 'deck')
-
-    // A new line, so the note travels with it and the id is the one allocated.
-    expect(added).toEqual({ cardId: 2, merged: false })
-    const deck = staged.kind === 'deck' ? staged.data.deck : null
-    expect(deck!.sections[0]!.cards.find((c) => c.name === 'Lightning Bolt')!.note).toBe('travels')
+  test('a freed id leaves its art behind, so the next line on it is judged plain', () => {
+    const staged = deckStaged(deckWithLine(), [[1, { file: 'ring.png' }]])
+    applyRemoveFromStaged(staged, physicalCard('Sol Ring', { cardId: 1 }))
+    applyAddToStaged(staged, arriving('Sol Ring'), 'deck')
+    expect(applyAddToStaged(staged, arriving('Sol Ring'), 'deck')).toMatchObject({ merged: true })
   })
 })
 

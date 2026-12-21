@@ -57,12 +57,6 @@ export const uiMessages = {
   'ui.editor.importConflictItem': '{change} — {reason}',
   'ui.editor.importWhileSaving':
     'Nothing was loaded: a save of this list is in progress. Try again once it has finished.',
-  'ui.editor.droppedNoteItem': '{name} ("{note}")',
-  'ui.editor.droppedNotes': {
-    $plural: 'count',
-    one: 'Note dropped on merge: {items}.',
-    other: 'Notes dropped on merge: {items}.',
-  },
   'ui.editor.prunedCategories': {
     $plural: 'count',
     one: 'Categories dropped for a card the list no longer holds: {items}.',

@@ -33,7 +33,6 @@ import {
 } from '../../changes/replay-ids'
 import { toCollectionCardEntries } from '../../changes/collection-changes'
 import type { CardLabel } from '../../card/card-labels'
-import { dedupeDroppedNotes, type DroppedNote } from '../../list/move-staging'
 import { toWantedCardEntries } from '../../list/wanted-entries'
 import { buildSyntheticRequest } from '../../util/synthetic-request'
 import type { CollectionLoadResult, DeckLoadResult, WantedLoadResult } from './load-results'
@@ -58,6 +57,8 @@ import { listSavePath, listSaveRequest, toWireChange } from '../../changes/wire-
 import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import type { ListSaveResponse } from './list-save'
 import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-data'
+import { loadLandingArt } from '../../list/landing-art'
+import { resolveDeckFilePath } from '../../list/deck-file'
 import { MAX_EDIT_BODY_SIZE, MAX_UPLOAD_BODY_SIZE } from '../validation'
 
 /** Origin for synthetic in-process request URLs; nothing leaves the process. */
@@ -86,13 +87,6 @@ export type ListImportOutcome = ListInfo & {
   applied: number
   /** Changes skipped: target card no longer exists, or the action cannot apply to the list. */
   conflicts: ImportConflict[]
-  /**
-   * Notes the list's saves discarded: a moved copy that merged onto a deck line
-   * already holding a different note keeps the line's note, on this list (a
-   * move arriving here) or on a list a move from here landed in. Each save
-   * route's own `droppedNotes`, gathered across the list's batches.
-   */
-  droppedNotes: DroppedNote[]
 }
 
 /**
@@ -165,13 +159,11 @@ async function call<T>(
 type ApplyOutcome = {
   retargeted: ChangeEvent[]
   conflicts: ImportConflict[]
-  /** What the batch's saves reported in `droppedNotes`. */
-  droppedNotes: DroppedNote[]
   error?: SyncMessage
 }
 
-/** How many of a list's changes landed, the notes their saves dropped, and why the rest did not. */
-type SaveChangesOutcome = { applied: number; droppedNotes: DroppedNote[]; error?: SyncMessage }
+/** How many of a list's changes landed, and why the rest did not. */
+type SaveChangesOutcome = { applied: number; error?: SyncMessage }
 
 /**
  * Split `changes` into save-sized batches: no more events than one save may
@@ -215,7 +207,6 @@ async function saveChanges(
 ): Promise<SaveChangesOutcome> {
   let hash = contentHash
   let applied = 0
-  const droppedNotes: DroppedNote[] = []
   for (const chunk of saveChunks(changes)) {
     const saved = await call<ListSaveResponse>(
       (req) => handleListSave(req, type),
@@ -227,12 +218,11 @@ async function saveChanges(
         ? { changes: chunk.map(toWireChange) }
         : listSaveRequest(chunk, hash, { continueSession: applied > 0 }),
     )
-    if (!saved.ok) return { applied, droppedNotes, error: saved.error }
+    if (!saved.ok) return { applied, error: saved.error }
     hash = saved.data.contentHash
     applied += chunk.length
-    droppedNotes.push(...saved.data.droppedNotes)
   }
-  return { applied, droppedNotes }
+  return { applied }
 }
 
 /** A list as the import engine reads it: its data, its lines that carry an id, its hash. */
@@ -329,8 +319,13 @@ async function applyToList<TData>(
   state: RetargetState,
 ): Promise<ApplyOutcome> {
   const loaded = await target.load(slug)
-  if (!loaded.ok) return { retargeted: [], conflicts: [], droppedNotes: [], error: loaded.error }
+  if (!loaded.ok) return { retargeted: [], conflicts: [], error: loaded.error }
   const { data, lines, contentHash, listLabels } = loaded.data
+
+  // Only a deck merges copies, and only its merge rule reads art; the load has
+  // already found the file.
+  const file = target.type === 'deck' ? await resolveDeckFilePath(dirForType('deck'), slug) : null
+  const art = file === null ? undefined : await loadLandingArt(file, changes)
 
   // The save route replays the changes against the file itself and refuses the
   // whole batch when any change does not apply, so the inapplicable ones are
@@ -343,16 +338,16 @@ async function applyToList<TData>(
     ops: target,
     state,
     listLabels,
+    art,
   })
   if (applicable.length === 0) {
-    return { retargeted: applicable, conflicts: allConflicts, droppedNotes: [] }
+    return { retargeted: applicable, conflicts: allConflicts }
   }
 
   const saved = await saveChanges(target.type, slug, applicable, contentHash)
   return {
     retargeted: applicable.slice(0, saved.applied),
     conflicts: allConflicts,
-    droppedNotes: saved.droppedNotes,
     ...(saved.error === undefined ? {} : { error: saved.error }),
   }
 }
@@ -447,7 +442,6 @@ async function applyBatch(progress: TargetProgress, batch: ImportBatch): Promise
   )
   result.applied += outcome.error ? 0 : outcome.retargeted.length
   result.conflicts.push(...outcome.conflicts)
-  result.droppedNotes = dedupeDroppedNotes([...result.droppedNotes, ...outcome.droppedNotes])
   if (outcome.error) Object.assign(result, prefixedFields('error', outcome.error))
 }
 
@@ -474,7 +468,6 @@ export async function applyChangeBundle(bundle: ChangeBundle): Promise<BundleImp
       name: target.name,
       applied: 0,
       conflicts: [],
-      droppedNotes: [],
     },
   }))
   for (const batch of plan.batches) {

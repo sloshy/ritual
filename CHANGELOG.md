@@ -21,6 +21,13 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Breaking
 
+- **A deck line's note and custom art are part of the card.** A copy added or moved into a deck
+  joins an existing line only when that line has the same note and the same custom art, or neither.
+  Before, `ritual move`, the editors and imports merged by printing, labels and tags alone: the
+  copy's note was dropped with a warning and its art was left behind. Nothing is dropped now, so
+  `droppedNotes` is gone from the JSON of `ritual move` and `ritual import-changes`, from the
+  save, move and import responses of the admin API, and from the `move_selected_cards` and
+  `import_change_bundle` MCP results.
 - The MCP `get_price_report` tool is now
   [`get_list_prices`](https://ritual.rpeters.dev/commands/mcp/#tools) and prices **one** list:
   `listType` and `slug` are both required. For totals across many lists (every list, or every
@@ -255,6 +262,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- `ritual edit` on a deck: adding a plain copy of a card that also has a `[proxy]`, tagged or noted
+  line of the same printing could record the add against that other line (#64).
 - Site editors (public and admin): moving a `[foil]` (or etched) line that names no printing into a
   collection keeps its finish. The printing picker now starts each printing on the line's finish
   wherever that printing offers it, and on the printing's default otherwise. Before, it always

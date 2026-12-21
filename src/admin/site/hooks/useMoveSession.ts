@@ -22,7 +22,6 @@ import { compareData, compareDisplay } from '../../../i18n/collate'
 import type { CardIndexResponse } from '../../api/card-index'
 import { createChangeId } from '../../../changes/change-event'
 import { joinSentences, saveNoticeSentences } from '../../../editor/save-notices'
-import type { DroppedNote } from '../../../list/move-staging'
 import { t } from '../../../i18n/t'
 import { apiMessage } from '../../../api/result'
 import type { ApiActionMessage } from '../../../api/result'
@@ -66,22 +65,20 @@ import { ListWritesContext } from '../list-writes'
 export type MoveCommitStatus = {
   moved: number
   skipped: number
-  droppedNotes: readonly DroppedNote[]
   /** Card names whose categories the move dropped with the list's last line of that name. */
   prunedCategories: readonly string[]
 }
 
 /**
  * The commit banner's sentence, in the active locale. The same channel the
- * editor's save tail and the CLI's `move` report: dropped notes and pruned
- * categories ride after the count. Call it in JSX so it tracks the locale.
+ * editor's save tail and the CLI's `move` report: pruned categories ride after
+ * the count. Call it in JSX so it tracks the locale.
  */
 export function moveStatusText(status: MoveCommitStatus): string {
   const moved = t('admin.api.move.moved', { count: status.moved })
   return joinSentences([
     status.skipped > 0 ? t('admin.move.movedSkipped', { moved, count: status.skipped }) : moved,
     ...saveNoticeSentences({
-      droppedNotes: status.droppedNotes,
       prunedCategories: status.prunedCategories,
     }),
   ])
@@ -458,7 +455,6 @@ export function useMoveSession(): UseMoveSessionResult {
     setCommitted({
       moved: result.moved,
       skipped: result.skipped,
-      droppedNotes: result.droppedNotes,
       prunedCategories: result.prunedCategories ?? [],
     })
   })

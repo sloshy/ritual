@@ -47,7 +47,6 @@ import {
   type RitualTestEnv,
 } from './harness'
 import { stubFetch } from '../../helpers/stub-fetch'
-import { writeCollectionFile, writeDeckFile } from '../../helpers/workspace'
 import type { DeleteListResult, RenameListResult } from '../../../src/mcp/tools/destructive-tools'
 
 // In registration order (read → write → destructive, as server.ts registers
@@ -1199,56 +1198,6 @@ describe('Ritual MCP server (in-memory transport)', () => {
     expect(data).toMatchObject({ moved: 1, requested: 2, skipped: 1 })
   })
 
-  test('move_selected_cards reports a note the destination could not keep', async () => {
-    // `droppedNotes` is the one field of this result no other test reaches: it
-    // fills only when a deck quantity-merge lands a noted card on an existing
-    // line whose single note slot already says something else. Seed exactly that.
-    await fs.writeFile(
-      path.join(env.dir, 'collections', 'shoebox.md'),
-      '# Shoebox\n\n- Lightning Bolt (LEA:161) {signed by the artist} &1\n',
-    )
-    // The merge is by name + printing, so pin the deck line to the same one.
-    await callTool(client, 'apply_changes', {
-      listType: 'deck',
-      slug: 'test-deck',
-      changes: [
-        {
-          action: 'set-printing',
-          cardName: 'Lightning Bolt',
-          set: 'lea',
-          collectorNumber: '161',
-        },
-        { action: 'set-note', cardName: 'Lightning Bolt', note: 'the deck copy' },
-      ],
-    })
-
-    const result = await callTool(client, 'move_selected_cards', {
-      moves: [
-        {
-          listType: 'collection',
-          slug: 'shoebox',
-          cardName: 'Lightning Bolt',
-          cardId: 1,
-          toListType: 'deck',
-          toSlug: 'test-deck',
-        },
-      ],
-    })
-    expect(result.isError).toBeFalsy()
-    const data = toolData<{
-      moved: number
-      droppedNotes: { cardName: string; cardId?: number; note: string }[]
-    }>(result)
-    expect(data.moved).toBe(1)
-    expect(data.droppedNotes).toEqual([
-      { cardName: 'Lightning Bolt', cardId: 1, note: 'signed by the artist' },
-    ])
-    // The deck line's own note is what survives the merge.
-    const onDisk = await fs.readFile(path.join(env.dir, 'decks', 'test-deck.md'), 'utf-8')
-    expect(onDisk).toContain('the deck copy')
-    expect(onDisk).not.toContain('signed by the artist')
-  })
-
   test('move_selected_cards rejects toSection for a non-deck destination', async () => {
     const result = await callTool(client, 'move_selected_cards', {
       moves: [
@@ -1587,11 +1536,10 @@ describe('Ritual MCP server (in-memory transport)', () => {
     const result = await callTool(client, 'import_change_bundle', { json: JSON.stringify(bundle) })
     expect(result.isError).toBeFalsy()
     const data = toolData<{
-      lists: { slug: string; applied: number; droppedNotes: unknown[] }[]
+      lists: { slug: string; applied: number }[]
     }>(result)
     expect(data.lists.map((l) => l.applied)).toEqual([1, 1])
     // Every list reports the notes its saves discarded, empty when none.
-    expect(data.lists.map((l) => l.droppedNotes)).toEqual([[], []])
 
     const deckOnDisk = await fs.readFile(path.join(env.dir, 'decks', 'test-deck.md'), 'utf-8')
     expect(deckOnDisk).toMatch(/Counterspell &\d+/)
@@ -1656,51 +1604,6 @@ describe('Ritual MCP server (in-memory transport)', () => {
     if (failure === undefined) throw new Error('expected the second list to fail')
     expect(failure.messageKey).toBe('errors.resolveList.notFoundOfType')
     expect(keyedMessage(failure)).toBe("No wanted list named 'No Such List' found.")
-  })
-
-  test('import_change_bundle passes through the notes a deck merge discarded', async () => {
-    await writeDeckFile(env.dir, 'test-deck', {
-      name: 'Test Deck',
-      cards: [
-        {
-          quantity: 1,
-          name: 'Sol Ring',
-          set: 'c21',
-          collectorNumber: '263',
-          note: 'mine',
-          cardId: 7,
-        },
-      ],
-    })
-    await writeCollectionFile(env.dir, 'binder', {
-      title: 'Binder',
-      entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 }],
-    })
-    const bundle = {
-      format: 'ritual-change-bundle',
-      version: 1,
-      exportedAt: '2026-06-04T00:00:00.000Z',
-      lists: [],
-      moves: [
-        {
-          id: 'm1',
-          timestamp: 1,
-          cardName: 'Sol Ring',
-          from: { kind: 'collection', name: 'Binder' },
-          to: { kind: 'deck', slug: 'test-deck', name: 'Test Deck' },
-          set: 'c21',
-          collectorNumber: '263',
-          note: 'from the binder',
-          cardId: 1,
-        },
-      ],
-    }
-    const result = await callTool(client, 'import_change_bundle', { json: JSON.stringify(bundle) })
-    expect(result.isError).toBeFalsy()
-    const data = toolData<{ lists: { slug: string; droppedNotes: unknown[] }[] }>(result)
-    expect(data.lists.find((list) => list.slug === 'test-deck')?.droppedNotes).toEqual([
-      { cardName: 'Sol Ring', cardId: 1, note: 'from the binder' },
-    ])
   })
 
   test('import_change_bundle rejects malformed JSON with a clear error', async () => {

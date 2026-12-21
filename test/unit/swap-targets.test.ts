@@ -1,3 +1,4 @@
+import { NO_LANDING_ART } from '../../src/changes/deck-changes'
 import { describe, expect, test } from 'bun:test'
 import type { DeckData } from '../../src/list/deck'
 import type { ChangeInput } from '../../src/changes/change-event'
@@ -569,7 +570,8 @@ describe('swapMovesToChanges', () => {
       allocateId: () => next++,
       quantityOf: (id) =>
         current.sections.flatMap((s) => s.cards).find((c) => c.cardId === id)?.quantity ?? 0,
-      mergeLine: (move, i) => deckSwapMergeLine(current, move, { listLabels }, i),
+      mergeLine: (move, i) =>
+        deckSwapMergeLine(current, move, { listLabels, art: NO_LANDING_ART }, i),
       pinConvertsInPlace: (move, i, lineId) =>
         deckSwapPinConvertsInPlace(current, move, { listLabels }, i, lineId),
     })) {
@@ -696,13 +698,19 @@ describe('swapMovesToChanges', () => {
         ],
       },
     ])
-    expect(deckSwapMergeLine(live, inMove(), { listLabels: undefined })?.cardId).toBe(9)
     expect(
-      deckSwapMergeLine(live, inMove({ finish: 'foil' }), { listLabels: undefined }),
+      deckSwapMergeLine(live, inMove(), { listLabels: undefined, art: NO_LANDING_ART })?.cardId,
+    ).toBe(9)
+    expect(
+      deckSwapMergeLine(live, inMove({ finish: 'foil' }), {
+        listLabels: undefined,
+        art: NO_LANDING_ART,
+      }),
     ).toBeNull()
     expect(
       deckSwapMergeLine(live, inMove({ set: 'sta', collectorNumber: '42' }), {
         listLabels: undefined,
+        art: NO_LANDING_ART,
       }),
     ).toBeNull()
   })

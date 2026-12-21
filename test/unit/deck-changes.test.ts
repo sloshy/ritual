@@ -15,7 +15,11 @@ import type {
   ChangeEvent,
   ChangeInput,
 } from '../../src/changes/change-event'
-import { applyChangeToDeck, findDeckAddMergeLine } from '../../src/changes/deck-changes'
+import {
+  applyChangeToDeck,
+  findDeckAddMergeLine,
+  NO_LANDING_ART,
+} from '../../src/changes/deck-changes'
 import type { DeckData } from '../../src/list/deck'
 import { runMissMatrix, type MissMatrixCase } from '../test-utils'
 import type { MissReason } from '../../src/changes/apply-batch'
@@ -717,7 +721,7 @@ describe('applyChangeToDeck — change-printing support', () => {
     expect(cards[1]!.quantity).toBe(1)
   })
 
-  test('add with the same printing merges into the existing entry', () => {
+  test('add with the same printing and no id merges into the existing entry', () => {
     const deck = makeDeck()
     const result = applyChangeToDeck(
       deck,
@@ -727,7 +731,6 @@ describe('applyChangeToDeck — change-printing support', () => {
         set: 'lea',
         collectorNumber: '161',
         finish: 'nonfoil',
-        cardId: 99,
       },
       { listLabels: undefined },
     )
@@ -901,7 +904,7 @@ describe('applyChangeToDeck — change-printing support', () => {
 })
 
 describe('applyChangeToDeck — additional action coverage', () => {
-  test('ownLine lands an id-carrying add on its own line, never merged onto an identical one', () => {
+  test('an add naming an id lands on that line or starts it, never merging onto an identical one', () => {
     const deck: DeckData = {
       name: 'Test Deck',
       sections: [
@@ -912,27 +915,22 @@ describe('applyChangeToDeck — additional action coverage', () => {
     const ids = (d: DeckData): [number | undefined, number][] =>
       d.sections[0]!.cards.map((c) => [c.cardId, c.quantity])
 
-    expect(ids(applyChangeToDeck(deck, add, { listLabels: undefined }))).toEqual([[1, 2]])
-    const restored = applyChangeToDeck(deck, add, { listLabels: undefined, ownLine: true })
+    const restored = applyChangeToDeck(deck, add, { listLabels: undefined })
     expect(ids(restored)).toEqual([
       [1, 1],
       [2, 1],
     ])
     // The next copy finds the line it started by id.
-    expect(ids(applyChangeToDeck(restored, add, { listLabels: undefined, ownLine: true }))).toEqual(
-      [
-        [1, 1],
-        [2, 2],
-      ],
-    )
+    expect(ids(applyChangeToDeck(restored, add, { listLabels: undefined }))).toEqual([
+      [1, 1],
+      [2, 2],
+    ])
     // An add carrying no id has no line of its own, so the merge rule applies.
     const { cardId: _, ...noId } = add
-    expect(ids(applyChangeToDeck(deck, noId, { listLabels: undefined, ownLine: true }))).toEqual([
-      [1, 2],
-    ])
+    expect(ids(applyChangeToDeck(deck, noId, { listLabels: undefined }))).toEqual([[1, 2]])
   })
 
-  test('ownLine refuses an id another card holds, as a miss', () => {
+  test('an add naming an id another card holds is a miss', () => {
     const deck: DeckData = {
       name: 'Test Deck',
       sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }] }],
@@ -941,7 +939,7 @@ describe('applyChangeToDeck — additional action coverage', () => {
     const result = applyChangeToDeck(
       deck,
       { action: 'add', cardName: 'Sol Ring', cardId: 1 },
-      { listLabels: undefined, ownLine: true, onMiss: (reason) => misses.push(reason) },
+      { listLabels: undefined, onMiss: (reason) => misses.push(reason) },
     )
     expect(result.sections[0]!.cards).toEqual(deck.sections[0]!.cards)
     expect(misses).toEqual(['no-target'])
@@ -1215,7 +1213,7 @@ describe('applyChangeToDeck — labels', () => {
 })
 
 /** No front-matter default: the probe compares overrides as written. */
-const NO_DEFAULT = { listLabels: undefined }
+const NO_DEFAULT = { listLabels: undefined, art: NO_LANDING_ART }
 
 describe('findDeckAddMergeLine', () => {
   /** The add an editing session builds: a freshly allocated id no line carries. */
@@ -1228,16 +1226,8 @@ describe('findDeckAddMergeLine', () => {
     ...overrides,
   })
 
-  test('names the line the add merges into, whose id is not the one it carries', () => {
-    const deck = makeDeck()
-    const add = addOf()
-    expect(mergeTargetIdOf(deck, add, NO_DEFAULT)).toBe(5)
-    // The reason it matters: the allocated `&99` reaches no card line, so
-    // per-line metadata (custom art) aimed at it would be written for nothing.
-    const result = applyChangeToDeck(deck, add, { listLabels: undefined })
-    expect(result.sections[0]!.cards).toHaveLength(1)
-    expect(result.sections[0]!.cards[0]!.quantity).toBe(5)
-    expect(result.sections.flatMap((s) => s.cards).map((c) => c.cardId)).toEqual([5])
+  test('names the line the add merges into, whatever id it carries', () => {
+    expect(mergeTargetIdOf(makeDeck(), addOf(), NO_DEFAULT)).toBe(5)
   })
 
   test('an add naming another section merges with nothing outside it', () => {
@@ -1579,14 +1569,14 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
     const base = nameOnlyDeck(2)
     base.sections[0]!.cards[0]!.language = 'ja'
     base.sections[0]!.cards[0]!.condition = 'LP'
-    let deck = applyChangeToDeck(base, pin(4), { listLabels: undefined })
+    let deck = applyChangeToDeck(base, pin(4), { listLabels: undefined, art: NO_LANDING_ART })
     // The input is not mutated (undo replays the stack over the baseline).
     expect(base.sections[0]!.cards[0]!.set).toBeUndefined()
     // A second copy of the fill, even spelled with another printing, is a no-op.
     deck = applyChangeToDeck(
       deck,
       pin(4, { set: 'm10', collectorNumber: '146', finish: undefined }),
-      { listLabels: undefined },
+      { listLabels: undefined, art: NO_LANDING_ART },
     )
     expect(deck.sections[0]!.cards[0]).toEqual({
       quantity: 2,
@@ -1603,7 +1593,10 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
 
   test('a pinned id that resolved to a line of another printing is a miss, not a silent success', () => {
     const misses: MissReason[] = []
-    const deck = applyChangeToDeck(nameOnlyDeck(1), pin(4), { listLabels: undefined })
+    const deck = applyChangeToDeck(nameOnlyDeck(1), pin(4), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
     applyChangeToDeck(deck, pin(4, { set: 'm10', collectorNumber: '146', finish: undefined }), {
       listLabels: undefined,
       onMiss: (reason) => misses.push(reason),
@@ -1621,7 +1614,10 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
   })
 
   test('split: one copy leaves the name-only line and lands on a fresh line right after it', () => {
-    const deck = applyChangeToDeck(nameOnlyDeck(3), pin(9), { listLabels: undefined })
+    const deck = applyChangeToDeck(nameOnlyDeck(3), pin(9), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
     expect(deck.sections[0]!.cards.map((c) => [c.name, c.quantity, c.cardId, c.set])).toEqual([
       ['Lightning Bolt', 2, 4, undefined],
       ['Lightning Bolt', 1, 9, 'lea'],
@@ -1632,8 +1628,14 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
   test('split: the copy lands as a normal arrival with its own labels and tags; a later copy merges onto it', () => {
     const base = nameOnlyDeck(3)
     base.sections[0]!.cards[0]!.tags = ['Ramp']
-    let deck = applyChangeToDeck(base, pin(9, { tags: ['Signed'] }), { listLabels: undefined })
-    deck = applyChangeToDeck(deck, pin(9, { tags: ['Signed'] }), { listLabels: undefined })
+    let deck = applyChangeToDeck(base, pin(9, { tags: ['Signed'] }), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
+    deck = applyChangeToDeck(deck, pin(9, { tags: ['Signed'] }), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
     expect(deck.sections[0]!.cards.map((c) => [c.quantity, c.cardId, c.tags, c.labels])).toEqual([
       [1, 4, ['Ramp'], undefined],
       [2, 9, ['Signed'], undefined],
@@ -1653,7 +1655,10 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
     expect(inPlace.sections[0]!.cards[0]).toMatchObject({ cardId: 4, quantity: 1 })
     expect(inPlace.sections[0]!.cards[0]!.set).toBeUndefined()
     // A split lands the copy as the proxy it is.
-    const split = applyChangeToDeck(nameOnlyDeck(2), pin(9, proxyCopy), { listLabels: undefined })
+    const split = applyChangeToDeck(nameOnlyDeck(2), pin(9, proxyCopy), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
     expect(split.sections[0]!.cards.map((c) => [c.cardId, c.quantity, c.labels])).toEqual([
       [4, 1, undefined],
       [9, 1, ['proxy']],
@@ -1685,8 +1690,11 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
   })
 
   test('split: the last copy off the line removes it, and a copy merges onto the line its id names', () => {
-    let deck = applyChangeToDeck(nameOnlyDeck(2), pin(9), { listLabels: undefined })
-    deck = applyChangeToDeck(deck, pin(9), { listLabels: undefined })
+    let deck = applyChangeToDeck(nameOnlyDeck(2), pin(9), {
+      listLabels: undefined,
+      art: NO_LANDING_ART,
+    })
+    deck = applyChangeToDeck(deck, pin(9), { listLabels: undefined, art: NO_LANDING_ART })
     expect(deck.sections[0]!.cards.map((c) => [c.name, c.quantity, c.cardId])).toEqual([
       ['Lightning Bolt', 2, 9],
       ['Counterspell', 1, 5],
@@ -1703,7 +1711,9 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
       finish: 'foil',
       cardId: 8,
     })
-    const result = applyChangeToDeck(deck, pin(50), { listLabels: undefined })
+    const result = applyChangeToDeck(deck, pin(50, { cardId: undefined }), {
+      listLabels: undefined,
+    })
     expect(result.sections[0]!.cards.map((c) => [c.quantity, c.cardId])).toEqual([
       [1, 4],
       [1, 5],
@@ -1721,7 +1731,7 @@ describe('applyChangeToDeck — move-to pinning a name-only line', () => {
       finish: 'foil',
     })
     const misses: MissReason[] = []
-    const deck = applyChangeToDeck(base, pin(7), {
+    const deck = applyChangeToDeck(base, pin(7, { cardId: undefined }), {
       listLabels: undefined,
       onMiss: (reason) => misses.push(reason),
     })

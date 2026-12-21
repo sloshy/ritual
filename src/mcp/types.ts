@@ -22,7 +22,7 @@ export type { ParsedWantedEntry }
 /**
  * Response shape shared by the deck/collection/wanted save endpoints, and the
  * per-entry effects it reports. Re-exported from the handler rather than
- * redeclared — an MCP-side copy silently went stale against `droppedNotes`.
+ * redeclared — an MCP-side copy silently went stale against a widened response.
  */
 export type { ListSaveResponse } from '../admin/api/list-save'
 export type { SaveEffect, SaveEffectAction, SaveEffectPrinting } from '../changes/save-effects'

@@ -94,7 +94,6 @@ test.describe('Admin navbar bulk operations', () => {
     moved: 1,
     requested: 1,
     skipped: 0,
-    droppedNotes: [],
     warnings: [],
     message: 'ok',
     ...overrides,

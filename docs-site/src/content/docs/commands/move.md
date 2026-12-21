@@ -51,7 +51,7 @@ Scripted moves behave like interactive ones: deck sources decrement quantity, no
 
 `--to-section <name>` places the card in that deck section instead of the default (the first main-deck section: not Commander, Companion, Sideboard, Maybeboard or Tokens). The name is matched exactly and created when missing. Using it with a collection or wanted-list destination is a usage error.
 
-When a card merges onto an existing deck line that already has a different note, the existing note wins and the incoming note is dropped. Each dropped note is warned on stderr, and JSON output lists them in a `droppedNotes` array (`{ cardName, cardId?, note }`).
+A card joins an existing deck line only when that line holds the same card, note and [custom art](/custom-art/) included. Otherwise it gets a line of its own, so no note is lost.
 
 ### Examples
 
@@ -97,8 +97,7 @@ ritual move --card-id 7 --from wanted:needs --to deck:storm --output json
   "moved": 1,
   "card": { "name": "Demonic Tutor", "cardId": 7 },
   "from": { "listType": "wanted", "slug": "needs", "name": "needs" },
-  "to": { "listType": "deck", "slug": "storm", "name": "Storm" },
-  "droppedNotes": []
+  "to": { "listType": "deck", "slug": "storm", "name": "Storm" }
 }
 ```
 
@@ -130,8 +129,8 @@ The session needs a terminal with prompts enabled. When [prompts are unavailable
 Key behaviors:
 
 - **Deck moves**: moving a card out of a deck decrements its quantity by 1. The line is removed at 0.
-- **Deck merges**: a copy arriving in a deck joins an existing line only when card, printing, finish, condition, language, labels, and tags all match, the same rule the editors' add uses. Labels are compared as each side's effective labels against the deck's default, so a line with a redundant `[proxy]` in a `proxy`-default deck still takes an arriving proxy. A `[foil]` or `[LP]` copy gets its own line beside the plain one. With `--to-section` the copy merges only with a line in that section; without it, with a matching line in any section. Every path that lands a moved copy (the editors' saves, `import-changes`, `ritual edit`) follows the same rule.
-- **Note preservation**: notes (`{note}`) travel to the destination. The one exception is a merge onto a deck line that already has a different note: the existing note wins, and the dropped note is reported after saving.
+- **Deck merges**: a copy arriving in a deck joins an existing line only when card, printing, finish, condition, language, labels, tags, note, and custom art all match (a missing note or art matches only another missing one), the same rule the editors' add uses. Labels are compared as each side's effective labels against the deck's default, so a line with a redundant `[proxy]` in a `proxy`-default deck still takes an arriving proxy. A `[foil]` or `[LP]` copy gets its own line beside the plain one. With `--to-section` the copy merges only with a line in that section; without it, with a matching line in any section. Every path that lands a moved copy (the editors' saves, `import-changes`, `ritual edit`) follows the same rule.
+- **Note preservation**: notes (`{note}`) travel to the destination. They are part of the identity a deck merge checks, so a copy with a different note lands on its own line.
 - **Tag preservation**: [tags](/list-format/#card-tags) travel on every list type. They are part of the identity a deck merge checks, so a tagged copy lands on its own line rather than folding into an untagged one.
 - **Label preservation**: a card keeps its [labels](/list-format/#card-labels) as its source states them: a proxy stays a proxy and a real card stays real wherever both lists carry `proxy` (a real card arriving in a `proxy`-default list is written `[no-proxy]`); a `sale`/`trade`/`keep` state its source list stated (in its default, or on the card's own line, positively or as `no-…`) is kept; and a label the source never stated takes the destination's default. So an unlabelled card from a collection without a default takes a trade binder's `sale,trade`, while a `[no-sale]` card from one `sale` binder stays not-for-sale in another. The destination keeps only what its type carries (another collection keeps all of them, a deck keeps `proxy` only, a wanted list keeps none) and writes the smallest token that says so, none when its own default already does.
 - **Language preservation**: a language token (`[ja]`) travels to any list type, and a bare (English) line stays bare. When a printing is resolved for a collection destination, its availability in the card's language is checked too. The JSON record's `card` includes `language` for non-English copies.
@@ -243,7 +242,7 @@ Destination list changelog:
 
 ## Custom Art
 
-A moved card takes its [custom art](/custom-art/#art-follows-the-card) with it: the entry leaves the source list's `.art.json` and is re-filed under the destination line's new `&N`. Two exceptions leave the destination's art alone: a copy that merges onto a line the destination already had, and a deck line that still has copies left in the source (it keeps its ID and its art). Art sidecars carry no changelog entry, but an auto-commit stages them.
+A moved card takes its [custom art](/custom-art/#art-follows-the-card) with it: the entry leaves the source list's `.art.json` and is re-filed under the destination line's new `&N`. Two exceptions leave the destination's art alone: a copy that merges onto a line the destination already had, which wears the same art, and a deck line that still has copies left in the source (it keeps its ID and its art). Art sidecars carry no changelog entry, but an auto-commit stages them.
 
 ## Categories
 

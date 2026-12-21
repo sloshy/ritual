@@ -54,7 +54,6 @@ import type { RemoveCommitResponse, SelectedMoveResponse } from '../../api/move'
 import { call } from '../../../ui/action'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { useAdminLists, listInfosToNamedRefs } from '../move-targets'
-import type { DroppedNote } from '../../../list/move-staging'
 import { apiMessage } from '../../../api/result'
 import { prunedCategoriesMessage } from '../../../editor/save-notices'
 import type { ParameterlessKey } from '../../../i18n/t'
@@ -110,7 +109,6 @@ type BulkReport = {
   requested: number
   /** The server's own (worded) warnings, shown when it skipped something. */
   warnings: readonly string[]
-  droppedNotes: readonly DroppedNote[]
   prunedCategories?: readonly string[]
   /** Selected copies no item could address (no id yet), left as they were. */
   readonly unaddressed: number
@@ -237,30 +235,19 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
 
   /**
    * Say what a navbar move/remove did beyond moving cards, in one dialog.
-   * Neither action has a status surface, so a copy the server skipped, a
-   * dropped note — or a set of categories dropped because the list lost its
-   * last line of that name — would otherwise pass silently. The CLI warns
+   * Neither action has a status surface, so a copy the server skipped, or
+   * a set of categories dropped because the list lost its last line of that
+   * name, would otherwise pass silently. The CLI warns
    * about these (`ritual move`), and so does the editor's save tail; this is
    * the third client of the same channel.
    */
   const reportSideEffects = (report: BulkReport): void => {
     const pruned = prunedCategoriesMessage(report.prunedCategories ?? [])
     const prunedLines: ApiActionMessage[] = pruned ? [pruned] : []
-    const noteLines = report.droppedNotes.map((d) =>
-      apiMessage('admin.layout.droppedNote', { name: d.cardName, note: d.note }),
-    )
-    const notesMessage = apiMessage('admin.layout.notesDropped', {
-      count: report.droppedNotes.length,
-    })
     const leftLines: ApiActionMessage[] =
       report.unaddressed > 0 ? [copiesLeftMessage(report.unaddressed)] : []
     if (report.skipped > 0) {
-      const details: ApiActionMessage[] = [
-        ...leftLines,
-        ...report.warnings,
-        ...(noteLines.length > 0 ? [notesMessage, ...noteLines] : []),
-        ...prunedLines,
-      ]
+      const details: ApiActionMessage[] = [...leftLines, ...report.warnings, ...prunedLines]
       setNotice({
         title: 'admin.layout.cardsSkippedTitle',
         message: apiMessage('admin.layout.cardsSkipped', {
@@ -268,14 +255,6 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
           requested: report.requested,
         }),
         ...(details.length > 0 ? { details } : {}),
-      })
-      return
-    }
-    if (noteLines.length > 0) {
-      setNotice({
-        title: 'admin.layout.notesDroppedTitle',
-        message: notesMessage,
-        details: [...noteLines, ...prunedLines, ...leftLines],
       })
       return
     }
@@ -310,7 +289,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       return
     }
     selection.deselect(plan.sent)
-    reportSideEffects({ ...result, droppedNotes: [], unaddressed: plan.unaddressed })
+    reportSideEffects({ ...result, unaddressed: plan.unaddressed })
   })
 
   /** Send the planned moves; only the cards that produced a move are deselected. */

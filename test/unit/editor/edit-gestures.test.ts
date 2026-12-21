@@ -95,19 +95,24 @@ describe('addCopies', () => {
     expectPoolCoversLines(tx.state, DECK)
   })
 
-  test('deck: a merge target’s art is staged on it, and undo takes it back', () => {
+  test('deck: copies added with art start a line beside a plain identical one, and undo takes both back', () => {
     const tx = deckTx(boltDeck(4))
-    addCopies(tx, {
+    const add = {
       cardName: 'Lightning Bolt',
       printing: { set: 'lea', collectorNumber: '161' },
       art: RING,
-      copies: 2,
-    })
-    expect(stagedArtOf(tx.state.art, 4)).toEqual(RING)
-
-    tx.undo()
-    tx.undo()
+      copies: 1,
+    }
+    const [first] = addCopies(tx, add).copies
+    expect(first?.cardId).not.toBe(4)
     expect(stagedArtOf(tx.state.art, 4)).toBeUndefined()
+    expect(stagedArtOf(tx.state.art, first!.cardId!)).toEqual(RING)
+    // Another copy with the same art joins that line; one without joins the plain one.
+    expect(addCopies(tx, add).copies[0]?.cardId).toBe(first?.cardId)
+    expect(addCopies(tx, { ...add, art: null }).copies[0]?.cardId).toBe(4)
+
+    for (let i = 0; i < 3; i++) tx.undo()
+    expect(stagedArtOf(tx.state.art, first!.cardId!)).toBeUndefined()
     expectArtFollowsLines(tx.state, DECK)
   })
 

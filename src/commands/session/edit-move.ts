@@ -4,7 +4,6 @@ import {
   type MovedCopySource,
   type PrintingTupleWithId,
 } from '../../changes/change-event'
-import type { DroppedNote } from '../../list/move-staging'
 import { LIST_TYPE_DISPLAY } from '../../list/list-type'
 import { t } from '../../i18n/t'
 import { resolveCardPrinting, type PrintingFilterConfig } from './prompts'
@@ -152,19 +151,4 @@ export async function resolveMoveDestination(
     language: result.language,
   }
   return { target, printing }
-}
-
-/**
- * Report a note a move's destination discarded — the copy merged onto a deck
- * line that already holds a different note — with `ritual move`'s own wording,
- * so a session move and the one-shot command say the same thing about the loss.
- */
-export function warnDroppedMoveNote(dropped: DroppedNote): void {
-  console.log(
-    t('cli.move.noteDroppedLine', {
-      name: dropped.cardName,
-      id: dropped.cardId !== undefined ? ` &${dropped.cardId}` : '',
-      note: dropped.note,
-    }),
-  )
 }

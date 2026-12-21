@@ -22,8 +22,10 @@ import {
 } from '../../src/changes/change-event'
 import {
   applyChangeToDeck,
-  droppedMoveNote,
   findDeckAddMergeLine,
+  NO_LANDING_ART,
+  type DeckLandingOptions,
+  type WornArt,
   type MoveToInput,
 } from '../../src/changes/deck-changes'
 import { applyChangeToCollection } from '../../src/changes/collection-changes'
@@ -57,7 +59,6 @@ function arriving(
     collectorNumber: '221',
     labels,
     note,
-    cardId: 7,
     from,
   }
 }
@@ -89,7 +90,7 @@ function deckWith(note?: string, labels?: LabelOverride): DeckData {
 const EMPTY_DECK: DeckData = { name: 'My Deck', sections: [{ name: 'Main', cards: [] }] }
 
 /** A deck with no front-matter default labels. */
-const NONE = { listLabels: undefined }
+const NONE: DeckLandingOptions = { listLabels: undefined, art: NO_LANDING_ART }
 
 describe('the reducers land a move-to through arrivalLabels', () => {
   test('a real card from a deck keeps being real in a proxy-default collection', () => {
@@ -171,9 +172,13 @@ describe('validateMovedCopyFields', () => {
 
 describe('a move-to landing on a deck', () => {
   test('a proxy keeps its label and note on the line it starts', () => {
-    const deck = applyChangeToDeck(EMPTY_DECK, arriving(['proxy'], 'printed at home'), {
-      listLabels: undefined,
-    })
+    const deck = applyChangeToDeck(
+      EMPTY_DECK,
+      { ...arriving(['proxy'], 'printed at home'), cardId: 7 },
+      {
+        listLabels: undefined,
+      },
+    )
     expect(deck.sections[0]!.cards).toEqual([
       {
         quantity: 1,
@@ -204,46 +209,54 @@ describe('a move-to landing on a deck', () => {
   test('the merge-target probe uses the same filtered, default-measured labels', () => {
     // A proxy arriving in a proxy-default deck writes no override, so it folds
     // onto the deck's override-less line — the probe must agree with the reducer.
-    expect(mergeTargetIdOf(deckWith(), arriving(['proxy']), { listLabels: ['proxy'] })).toBe(1)
+    expect(
+      mergeTargetIdOf(deckWith(), arriving(['proxy']), { ...NONE, listLabels: ['proxy'] }),
+    ).toBe(1)
     expect(mergeTargetIdOf(deckWith(), arriving(['proxy']), NONE)).toBeUndefined()
   })
 
-  test('a quantity merge keeps the line’s own note, and droppedMoveNote reports the copy’s', () => {
-    const before = deckWith('keep me')
-    const change = arriving(undefined, 'incoming')
-    expect(droppedMoveNote(before, change, NONE)).toBe('incoming')
-    const after = applyChangeToDeck(before, change, { listLabels: undefined })
-    expect(after.sections[0]!.cards[0]).toMatchObject({ quantity: 2, note: 'keep me' })
+  test('a copy merges only onto a line with the same note, a missing one matching only a missing one', () => {
+    const cards = (deck: DeckData): [number, string | undefined][] =>
+      deck.sections[0]!.cards.filter((c) => c.name === 'Sol Ring').map((c) => [c.quantity, c.note])
+    const land = (lineNote?: string, copyNote?: string): [number, string | undefined][] =>
+      cards(applyChangeToDeck(deckWith(lineNote), arriving(undefined, copyNote), NONE))
+    expect(land('same', 'same')).toEqual([[2, 'same']])
+    expect(land(undefined, undefined)).toEqual([[2, undefined]])
+    expect(land('keep me', 'incoming')).toEqual([
+      [1, 'keep me'],
+      [1, 'incoming'],
+    ])
+    expect(land(undefined, 'incoming')).toEqual([
+      [1, undefined],
+      [1, 'incoming'],
+    ])
+    expect(land('keep me', undefined)).toEqual([
+      [1, 'keep me'],
+      [1, undefined],
+    ])
   })
 
-  test('droppedMoveNote finds the landing line by the event’s cardId first, as the reducer does', () => {
-    // &2 (Island) is named by id, so the copy lands there — not on the Sol Ring
-    // line the merge rule would pick — and Island's (absent) note is what wins.
-    const change: MoveToInput = { ...arriving(undefined, 'incoming'), cardId: 2 }
-    expect(droppedMoveNote(deckWith('incoming'), change, NONE)).toBe('incoming')
-  })
-
-  test.each<[string, DeckData, MoveToInput]>([
-    ['a fresh line', EMPTY_DECK, arriving(undefined, 'travels')],
-    ['a line with the same note', deckWith('same'), arriving(undefined, 'same')],
-    ['a copy with no note', deckWith('keep me'), arriving(undefined)],
-    // A proxy copy does not merge onto the real line, so its note travels.
-    ['a proxy copy beside a real line', deckWith('keep me'), arriving(['proxy'], 'mine')],
-    // A pinning move fills a line this deck holds and applies no note at all.
-    [
-      'a pinning move',
-      deckWith('keep me'),
-      { ...arriving(undefined, 'mine'), cardId: 1, replacesCardId: 1 },
-    ],
-  ])('droppedMoveNote reports nothing for %s', (_, deck, change) => {
-    expect(droppedMoveNote(deck, change, NONE)).toBeUndefined()
+  test('a copy merges only onto a line wearing the same custom art', () => {
+    const art = (line: WornArt, copy: WornArt): DeckLandingOptions => ({
+      listLabels: undefined,
+      art: { onLine: () => line, onArrival: () => copy },
+    })
+    const proxy = { file: 'proxy.png' }
+    const target = (line: WornArt, copy: WornArt): number | undefined =>
+      mergeTargetIdOf(deckWith(), arriving(undefined), art(line, copy))
+    expect(target(undefined, undefined)).toBe(1)
+    expect(target(proxy, { file: 'proxy.png' })).toBe(1)
+    expect(target(proxy, undefined)).toBeUndefined()
+    expect(target(undefined, proxy)).toBeUndefined()
+    expect(target(proxy, { file: 'other.png' })).toBeUndefined()
+    // A sidecar nothing could read vouches for no match, not even with itself.
+    expect(target('unknown', undefined)).toBeUndefined()
+    expect(target('unknown', 'unknown')).toBeUndefined()
   })
 })
 
 describe('a move-to landing on a deck: default labels and merge scope', () => {
   test('a proxy arriving in a proxy-default deck merges onto its override-less line', () => {
-    // What the editors must replay too: landing it as a `[proxy] &7` line of
-    // its own would leave a phantom &7 in the baseline the save adopts.
     const deck = applyChangeToDeck(deckWith(), arriving(['proxy']), { listLabels: ['proxy'] })
     expect(deck.sections[0]!.cards.map((c) => [c.cardId, c.quantity, c.labels])).toEqual([
       [1, 2, undefined],
@@ -260,6 +273,7 @@ describe('a move-to landing on a deck: default labels and merge scope', () => {
     expect(deck.sections[0]!.cards[0]).toMatchObject({ cardId: 1, quantity: 2 })
     expect(
       mergeTargetIdOf(deckWith(undefined, ['proxy']), arriving(['proxy']), {
+        ...NONE,
         listLabels: ['proxy'],
       }),
     ).toBe(1)
@@ -272,8 +286,7 @@ describe('a move-to landing on a deck: default labels and merge scope', () => {
     }
     const change: MoveToInput = { ...arriving(undefined, 'sb note'), section: 'Sideboard' }
     // The Main line is the same copy, but the move names the Sideboard: a new
-    // line there, so no note is lost and the probe names no line.
-    expect(droppedMoveNote(withSideboard, change, NONE)).toBeUndefined()
+    // line there, and the probe names no line.
     expect(mergeTargetIdOf(withSideboard, change, NONE)).toBeUndefined()
     const after = applyChangeToDeck(withSideboard, change, { listLabels: undefined })
     expect(after.sections.map((section) => section.cards.map((c) => c.quantity))).toEqual([
@@ -300,7 +313,10 @@ describe('a move-to landing on a deck: default labels and merge scope', () => {
 
 describe('a move-to landing on a flat list', () => {
   test('a collection keeps every label and the note', () => {
-    const [entry] = applyChangeToCollection([], arriving(['trade', 'sale'], 'binder page 3'))
+    const [entry] = applyChangeToCollection([], {
+      ...arriving(['trade', 'sale'], 'binder page 3'),
+      cardId: 7,
+    })
     expect(entry).toMatchObject({ labels: ['sale', 'trade'], note: 'binder page 3', cardId: 7 })
   })
 
@@ -310,7 +326,10 @@ describe('a move-to landing on a flat list', () => {
   })
 
   test('a wanted list keeps the note but no labels', () => {
-    const [entry] = applyChangeToWantedList([], arriving(['proxy'], 'for the cube'))
+    const [entry] = applyChangeToWantedList([], {
+      ...arriving(['proxy'], 'for the cube'),
+      cardId: 7,
+    })
     expect(entry).toMatchObject({ note: 'for the cube', cardId: 7 })
     expect(entry && 'labels' in entry ? entry.labels : undefined).toBeUndefined()
   })

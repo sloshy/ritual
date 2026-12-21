@@ -6,7 +6,6 @@
 import { displayFinish } from '../../card/finish-condition'
 import { t } from '../../i18n/t'
 import { listRefKey, type ListRefKey, type NamedListRef } from '../../list-view/combined-list'
-import type { MovedCopyFields } from '../../changes/change-event'
 import { currentPrintingPrice } from './auto'
 import { definedPrintingDetails, targetPinsPrinting } from './printing-fields'
 import type {
@@ -19,6 +18,7 @@ import type {
   SwapCandidate,
   SwapCardDelta,
   SwapCopyLedger,
+  SwapCopyPayload,
   SwapFlag,
   SwapListTotals,
   SwapMove,
@@ -92,19 +92,24 @@ function takeTargetPayloads(
   target: Pick<SwapTarget, 'payloads' | 'sharedLine'>,
   cursor: number,
   count: number,
-): MovedCopyFields[] {
+): SwapCopyPayload[] {
   const payloads = target.payloads ?? []
   if (target.sharedLine) return Array.from({ length: count }, () => payloads[0] ?? {})
   return Array.from({ length: count }, (_, i) => payloads[cursor + i] ?? {})
 }
 
-/** True when a payload carries nothing (no tags, labels or note). */
-function isEmptyPayload(payload: MovedCopyFields): boolean {
-  return payload.tags === undefined && payload.labels === undefined && payload.note === undefined
+/** True when a payload carries nothing (no tags, labels, note or art). */
+function isEmptyPayload(payload: SwapCopyPayload): boolean {
+  return (
+    payload.tags === undefined &&
+    payload.labels === undefined &&
+    payload.note === undefined &&
+    payload.wearsArt === undefined
+  )
 }
 
 /** Attach `payloads` to a move only when some copy carries something, so plain moves stay plain. */
-function withPayloads(move: SwapMove, payloads: MovedCopyFields[]): void {
+function withPayloads(move: SwapMove, payloads: SwapCopyPayload[]): void {
   if (payloads.every(isEmptyPayload)) delete move.payloads
   else move.payloads = payloads
 }

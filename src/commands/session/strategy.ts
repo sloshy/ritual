@@ -1,4 +1,3 @@
-import type { DroppedNote } from '../../list/move-staging'
 import type { ScryfallCard } from '../../scryfall/types'
 import type { ChangeEvent, MoveToChange } from '../../changes/change-event'
 import type { CardArtRef } from '../../list/card-art'
@@ -180,12 +179,8 @@ export type CardSessionStrategy = {
    * `art` is the moved card's custom art in the source list, if it had any: the
    * strategy files it under the id it just allocated, so the art follows the
    * card the way it does on the on-disk move paths.
-   *
-   * Returns the note the arrival discarded (a deck quantity-merge onto a line
-   * holding a different note keeps the line's), for the save to report — it
-   * gathers every destination's and reports each distinct note once.
    */
-  receiveMove: (change: MoveToChange, art?: CardArtRef) => DroppedNote | undefined
+  receiveMove: (change: MoveToChange, art?: CardArtRef) => void | Promise<void>
   /**
    * Write the in-memory list model to the list file. Changelog events the write
    * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,

@@ -222,7 +222,6 @@ test.describe('Editor — discard guard on navigation', () => {
       success: true,
       ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
       contentHash: 'hash-saved',
-      droppedNotes: [],
       effects: [
         { action: 'updated', cardId: 9, previousCardId: 1, name: 'Lightning Bolt', quantity: 2 },
       ],

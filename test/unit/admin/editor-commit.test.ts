@@ -78,7 +78,6 @@ const ROWS: AnswerRow[] = [
       Response.json({
         success: true,
         contentHash: 'abc123',
-        droppedNotes: [{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }],
       }),
     {
       kind: 'saved',
@@ -86,7 +85,6 @@ const ROWS: AnswerRow[] = [
       effects: [],
       prunedCategories: [],
       notices: {
-        droppedNotes: [{ cardName: 'Sol Ring', cardId: 3, note: 'from trade' }],
         prunedCategories: undefined,
         categoryWarnings: undefined,
       },
@@ -100,14 +98,13 @@ const ROWS: AnswerRow[] = [
         contentHash: 'hash-after',
         effects: [effect],
         prunedCategories: ['Ramp'],
-        droppedNotes: [],
       }),
     {
       kind: 'saved',
       contentHash: 'hash-after',
       effects: [effect],
       prunedCategories: ['Ramp'],
-      notices: { droppedNotes: [], prunedCategories: ['Ramp'], categoryWarnings: undefined },
+      notices: { prunedCategories: ['Ramp'], categoryWarnings: undefined },
     },
   ],
   [
@@ -124,7 +121,6 @@ const ROWS: AnswerRow[] = [
       effects: [],
       prunedCategories: [],
       notices: {
-        droppedNotes: undefined,
         prunedCategories: undefined,
         categoryWarnings: ['Sidecar unreadable.'],
       },

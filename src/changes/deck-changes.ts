@@ -3,6 +3,7 @@ import type { DeckData, DeckSection } from '../list/deck'
 import type { ChangeInput, PrintingTuple, SetPrintingChange } from './change-event'
 import type { CardLabel, SignedCardLabel } from '../card/card-labels'
 import type { ApplyChangeOptions } from './apply-batch'
+import { isSameCardArtRef, type CardArtRef } from '../list/card-art'
 import { isSamePrinting } from './change-event'
 import {
   COMMANDER_SECTION,
@@ -29,42 +30,71 @@ import { applyConditionUpdate } from '../card/finish-condition'
 import { noteOrUndefined } from '../card/note-helpers'
 import { storedLanguage } from '../card/card-language'
 
-/** What one copy landing on a deck brings: its printing, override, tags and section. */
+/**
+ * The custom art a line or a copy wears: the image, nothing, or `unknown` when
+ * the sidecar that would say cannot be read. Unknown matches nothing, itself
+ * included, so cards whose art might differ stay apart.
+ */
+export type WornArt = CardArtRef | 'unknown' | undefined
+
+/** Whether two cards wear the same custom art, both wearing none included. */
+export function sameWornArt(a: WornArt, b: WornArt): boolean {
+  if (a === 'unknown' || b === 'unknown') return false
+  if (a === undefined || b === undefined) return a === b
+  return isSameCardArtRef(a, b)
+}
+
+/** What one copy landing on a deck brings: its printing, override, tags, note, art and section. */
 export type DeckAdd = PrintingTuple & {
   labels?: readonly SignedCardLabel[]
   tags?: readonly CardTag[]
+  note?: string
+  art?: WornArt
   section?: string
+}
+
+/**
+ * The custom art a landing is judged by. Art is part of what a card is, but it
+ * lives in a sidecar no card line or change event names, so whoever lands a copy
+ * says what it wears and what the lines wear.
+ */
+export type LandingArt = {
+  /** The art of the deck line with this `&N`. */
+  onLine: (cardId: number) => WornArt
+  /** The art the arriving copy wears: an add's own, or a moved copy's in the list it left. */
+  onArrival: (change: ArrivalInput) => WornArt
+}
+
+/** The two changes that land a copy on a list. */
+export type ArrivalInput = Extract<ChangeInput, { action: 'add' | 'move-to' }>
+
+/** The {@link LandingArt} of a landing where nothing wears art. */
+export const NO_LANDING_ART: LandingArt = {
+  onLine: () => undefined,
+  onArrival: () => undefined,
 }
 
 /**
  * What a deck must know to land a copy: its own front-matter default labels,
  * which decide the minimal override an arriving copy is written with and which
- * lines count as carrying the same labels. Required-but-nullable on every seam
- * that lands a copy, so one that forgot the default cannot compile.
+ * lines count as carrying the same labels, and which lines and copies wear art.
+ * Both are required on every seam that merges a copy, so one that forgot either
+ * cannot compile.
  */
-export type DeckLandingOptions = { listLabels: readonly CardLabel[] | undefined }
+export type DeckLandingOptions = {
+  listLabels: readonly CardLabel[] | undefined
+  art: LandingArt
+}
 
 /**
- * What {@link applyChangeToDeck} takes: the shared apply options with the
- * deck's default labels required-but-nullable — an `add` merges by effective
- * labels and a `move-to` lands against them, so a caller that forgot the
- * default must not compile.
+ * What {@link applyChangeToDeck} takes: the shared apply options with the deck's
+ * default labels required, since landing a copy measures its labels against
+ * them. `art` matters only to a copy that names no `&N` (it merges by rule);
+ * omitted, nothing wears any.
  */
 export type DeckApplyOptions = ApplyChangeOptions &
-  DeckLandingOptions & {
-    /**
-     * Land an id-carrying copy only on the line holding its id, starting that
-     * line when none does, instead of merging it onto an identical line. An
-     * edit session's undo restores a removed or moved line this way, so the
-     * line comes back under the id its returned events, note and custom art
-     * name rather than folding onto another card's line. A line holding the id
-     * under another card's name is a miss (`no-target`), never a landing. Only
-     * the reducer's `add` / `move-to` landing reads it — not a pinning
-     * `move-to` (`replacesCardId`), and not the merge probes, which no caller
-     * pairs with it.
-     */
-    ownLine?: boolean
-  }
+  Pick<DeckLandingOptions, 'listLabels'> &
+  Partial<Pick<DeckLandingOptions, 'art'>>
 
 /**
  * Where a merge search looks: every section, or — for a `move-to` or an `add`
@@ -80,16 +110,14 @@ export type DeckMergeScope = DeckLandingOptions & { section?: string }
 type CommanderTarget = { cardId?: number; name: string }
 
 /**
- * Whether an `add` of this name, printing and label override folds into `card`
- * rather than starting a line of its own.
- *
- * A card whose printing differs (e.g. after a partial "change printing" split)
- * stays its own entry instead of merging into a same-named entry with a
- * different set/finish/condition — and a `[proxy]` copy stays off the line
- * holding the real card, which would otherwise either lose its label or hand it
- * to copies that are not proxies.
+ * Whether `copy` of `cardName` is the same card as `card`, as far as the deck's
+ * file says: same name, printing, effective labels, tags and note. A deck is a
+ * set of exact cards and a line groups identical copies of one, so a copy that
+ * differs in any of them is a different card with a line of its own (a missing
+ * note matches only another missing one). Custom art counts too, but lives in a
+ * sidecar: {@link mergesOntoCard} and `combineIdenticalDeckLines` add it.
  */
-export function mergesOntoCard(
+export function isSameDeckCard(
   card: Card,
   cardName: string,
   copy: DeckAdd,
@@ -105,9 +133,24 @@ export function mergesOntoCard(
       effectiveLabels(card.labels, listLabels),
       effectiveLabels(copy.labels, listLabels),
     ) &&
-    // A line's tags describe every copy on it, so a differently-tagged copy
-    // starts its own line rather than inheriting (or overwriting) the tags.
-    sameCardTags(card.tags, copy.tags)
+    sameCardTags(card.tags, copy.tags) &&
+    noteOrUndefined(card.note) === noteOrUndefined(copy.note)
+  )
+}
+
+/**
+ * Whether a copy landing on the deck folds into `card` rather than starting a
+ * line of its own: the same card ({@link isSameDeckCard}) wearing the same art.
+ */
+export function mergesOntoCard(
+  card: Card,
+  cardName: string,
+  copy: DeckAdd,
+  options: DeckLandingOptions,
+): boolean {
+  return (
+    isSameDeckCard(card, cardName, copy, options.listLabels) &&
+    sameWornArt(card.cardId === undefined ? undefined : options.art.onLine(card.cardId), copy.art)
   )
 }
 
@@ -128,7 +171,10 @@ export function findDeckAddMergeLine(
   options: DeckLandingOptions,
 ): DeckLineAt | null {
   if (change.action !== 'add' && change.action !== 'move-to') return null
-  const copy = change.action === 'add' ? change : arrivingCopy(change, options.listLabels)
+  const copy =
+    change.action === 'add'
+      ? { ...change, art: options.art.onArrival(change) }
+      : arrivingCopy(change, options)
   return findDeckMergeLine(deck.sections, change.cardName, copy, {
     ...options,
     section: change.section,
@@ -142,8 +188,8 @@ export type DeckLineAt = { section: DeckSection; idx: number; card: Card }
  * The line a copy of `cardName` folds onto under {@link mergesOntoCard}, in
  * `scope` ({@link DeckMergeScope}), or `null` when it would start a line of its
  * own. Ignores ids: the one merge-line finder behind the reducer's add, the
- * merge-target probe, the dropped-note probe and the on-disk move engine's
- * staged add, so none of them can disagree.
+ * merge-target probe and the on-disk move engine's staged add, so none of them
+ * can disagree.
  */
 export function findDeckMergeLine(
   sections: readonly DeckSection[],
@@ -160,7 +206,7 @@ export function findDeckMergeLine(
         )
   for (const section of sections) {
     if (scoped !== undefined && section.name !== scoped) continue
-    const idx = section.cards.findIndex((c) => mergesOntoCard(c, cardName, copy, scope.listLabels))
+    const idx = section.cards.findIndex((c) => mergesOntoCard(c, cardName, copy, scope))
     if (idx !== -1) return { section, idx, card: section.cards[idx]! }
   }
   return null
@@ -176,9 +222,11 @@ function findLineById(sections: readonly DeckSection[], cardId: number): DeckLin
 }
 
 /**
- * The line a copy lands on: the one carrying `cardId` first, then the line the
- * merge rule folds it onto in `scope` — the reducer's own order, shared by the
- * add, the dropped-note probe and a pin's split.
+ * The line a copy lands on, or `null` when it starts one. A copy that names an
+ * `&N` lands on that line or starts it, and never merges onto another: whoever
+ * chose the id already asked which line the copy joins, and everything else
+ * recorded under it (later events, note, custom art) has to find that line.
+ * Only a copy naming none goes by the merge rule, in `scope`.
  */
 function findLandingLine(
   sections: readonly DeckSection[],
@@ -187,10 +235,9 @@ function findLandingLine(
   copy: DeckAdd,
   scope: DeckMergeScope,
 ): DeckLineAt | null {
-  return (
-    (cardId !== undefined ? findLineById(sections, cardId) : null) ??
-    findDeckMergeLine(sections, cardName, copy, scope)
-  )
+  return cardId !== undefined
+    ? findLineById(sections, cardId)
+    : findDeckMergeLine(sections, cardName, copy, scope)
 }
 
 /**
@@ -219,6 +266,11 @@ export function applyChangeToDeck(
     cards: s.cards.map((c) => ({ ...c })),
   }))
 
+  const landing: DeckLandingOptions = {
+    listLabels: options.listLabels,
+    art: options.art ?? NO_LANDING_ART,
+  }
+
   // Section-meta changes carry no card; guard the reads so the closures type-check.
   const changeCardId = 'cardId' in change ? change.cardId : undefined
   const changeCardName = 'cardName' in change ? change.cardName : ''
@@ -238,21 +290,11 @@ export function applyChangeToDeck(
     return null
   }
 
-  // For adds, an existing entry is matched by cardId first, then by the
-  // merge rule ({@link mergesOntoCard}) — name AND identical printing AND the
-  // same label override and tags. Under `ownLine`, an id-carrying copy skips
-  // the merge rule and lands only on its own line.
-  const ownLineId = options.ownLine ? changeCardId : undefined
-  const findCardForAdd = (add: DeckAdd, scope: DeckMergeScope): DeckLineAt | null =>
-    ownLineId !== undefined
-      ? findLineById(sections, ownLineId)
-      : findLandingLine(sections, changeCardId, changeCardName, add, scope)
-
-  // Land one copy: onto the line it merges with in `scope` (that line keeps its
-  // own note — one line, one note slot), else on a fresh line carrying `note`.
-  const addCopy = (add: DeckAdd, note: string | undefined, scope: DeckMergeScope): DeckData => {
-    const found = findCardForAdd(add, scope)
-    if (found && ownLineId !== undefined && found.card.name !== changeCardName) {
+  // Land one copy ({@link findLandingLine}): onto a line the deck has, else on a
+  // fresh one.
+  const addCopy = (add: DeckAdd, scope: DeckMergeScope): DeckData => {
+    const found = findLandingLine(sections, changeCardId, changeCardName, add, scope)
+    if (found && found.card.name !== changeCardName) {
       // The id is another card's: landing would hand this copy to it.
       options.onMiss?.('no-target')
       return { ...deck, sections }
@@ -283,7 +325,7 @@ export function applyChangeToDeck(
       // applies, exactly as on a collection.
       labels: normalizedOverride(add.labels),
       tags: normalizedTags(add.tags),
-      note: noteOrUndefined(note),
+      note: noteOrUndefined(add.note),
       cardId: changeCardId,
     })
     return { ...deck, sections }
@@ -297,10 +339,10 @@ export function applyChangeToDeck(
       // a partial board move (copies removed from a line, then added to a new
       // one in the target section) — unscoped, the adds would land straight
       // back on the line they left.
-      return addCopy(change, undefined, {
-        listLabels: options?.listLabels,
-        section: change.section,
-      })
+      return addCopy(
+        { ...change, art: landing.art.onArrival(change) },
+        { ...landing, section: change.section },
+      )
 
     case 'remove': {
       const found = findCard(sections)
@@ -526,7 +568,7 @@ export function applyChangeToDeck(
       // A copy pinning a name-only line the deck already holds (the swap
       // wizard's "set printing from another list"): see `pinDeckLine`.
       if (change.replacesCardId !== undefined) {
-        if (pinDeckLine(sections, change, change.replacesCardId, options?.listLabels)) {
+        if (pinDeckLine(sections, change, change.replacesCardId, landing)) {
           return { ...deck, sections }
         }
         options?.onMiss?.('no-target')
@@ -535,10 +577,7 @@ export function applyChangeToDeck(
       // A move into this deck adds the card (e.g. when importing a destination
       // list's changes), keeping its tags, its note and the labels a deck
       // accepts (see `arrivingCopy`).
-      return addCopy(arrivingCopy(change, options?.listLabels), change.note, {
-        listLabels: options?.listLabels,
-        section: change.section,
-      })
+      return addCopy(arrivingCopy(change, landing), { ...landing, section: change.section })
     }
   }
 }
@@ -567,13 +606,13 @@ export function pinConvertsInPlace(
 export type MoveToInput = Extract<ChangeInput, { action: 'move-to' }>
 
 /**
- * What a `move-to` lands on a deck as: its printing, tags and section, and the
- * override {@link arrivalLabels} writes for the labels it carries — the part a
+ * What a `move-to` lands on a deck as: its printing, tags, note, art and section,
+ * and the override {@link arrivalLabels} writes for the labels it carries — the part a
  * deck line can express (`proxy`), omitted when that equals the deck's own
  * default `listLabels`. That override is also what decides which line it merges
  * onto.
  */
-function arrivingCopy(change: MoveToInput, listLabels: readonly CardLabel[] | undefined): DeckAdd {
+function arrivingCopy(change: MoveToInput, { listLabels, art }: DeckLandingOptions): DeckAdd {
   return {
     set: change.set,
     collectorNumber: change.collectorNumber,
@@ -582,35 +621,28 @@ function arrivingCopy(change: MoveToInput, listLabels: readonly CardLabel[] | un
     language: change.language,
     labels: arrivalLabels('deck', change.labels, listLabels, change.from.type),
     tags: change.tags,
+    note: change.note,
+    art: art.onArrival(change),
     section: change.section,
   }
 }
 
 /**
- * The note a `move-to` would discard landing on this deck: the copy lands on an
- * existing line (one line, one note slot) whose note differs from the copy's,
- * so the line keeps its own. The landing line is found the way the reducer
- * finds it — the line carrying the event's `cardId` first, then the merge rule.
- * `undefined` when the copy carries no note, starts a line of its own, lands on
- * a line with the same note, or pins a line (`replacesCardId`: a pinning move
- * applies no note). What lets a save or an editor report the loss the way
- * `ritual move` does.
+ * Whether a `move-to` naming the line with its `cardId` brings the card that
+ * line holds. When it does not, landing there would hand the copy the line's
+ * note, labels or tags in place of its own (its art is the caller's to file).
  */
-export function droppedMoveNote(
+export function arrivesOnOwnCard(
   deck: DeckData,
   change: MoveToInput,
   options: DeckLandingOptions,
-): string | undefined {
-  if (!change.note || change.replacesCardId !== undefined) return undefined
-  const line = findLandingLine(
-    deck.sections,
-    change.cardId,
-    change.cardName,
-    arrivingCopy(change, options.listLabels),
-    { ...options, section: change.section },
+): boolean {
+  if (change.cardId === undefined) return false
+  const line = findLineById(deck.sections, change.cardId)
+  return (
+    line !== null &&
+    isSameDeckCard(line.card, change.cardName, arrivingCopy(change, options), options.listLabels)
   )
-  if (line === null || line.card.note === change.note) return undefined
-  return change.note
 }
 
 /**
@@ -625,9 +657,8 @@ export function droppedMoveNote(
  * Split (`change.cardId` names another line): one copy comes off the
  * name-only line (the line goes at zero) and lands as a normal arrival would —
  * its carried labels landed against the deck default (`arrivingCopy`), its
- * tags and note — on the line `cardId` names, else on the line the merge rule
- * folds it onto (in the move's section, like the merge-target probe), else on a
- * fresh line inserted right after the one it came from, so a partially filled
+ * tags and note — on the line `cardId` names, or with no id on the line the merge
+ * rule folds it onto (in the move's section), else on a fresh line inserted right after the one it came from, so a partially filled
  * card stays next to its unpinned remainder.
  *
  * In place is legal only when {@link pinConvertsInPlace} says the copy's landed
@@ -639,7 +670,7 @@ function pinDeckLine(
   sections: DeckSection[],
   change: MoveToInput,
   replacesCardId: number,
-  listLabels: readonly CardLabel[] | undefined,
+  options: DeckLandingOptions,
 ): boolean {
   const found = findLineById(sections, replacesCardId)
   if (!found) return false
@@ -648,7 +679,7 @@ function pinDeckLine(
   if (!finishMatchesPrinting(change)) return false
 
   if (change.cardId === replacesCardId) {
-    if (!pinConvertsInPlace(line, change, listLabels)) return false
+    if (!pinConvertsInPlace(line, change, options.listLabels)) return false
     // Copies 2..n of a deck line's fill find it already pinned by the first
     // and change nothing — but only when it is THIS printing: a pinned id
     // that resolved to some other line (an import's name fallback) is a miss.
@@ -659,9 +690,9 @@ function pinDeckLine(
   // The copy lands as a normal arrival: its own landed labels and tags, merged
   // by the rule (and in the scope) the merge-target probe uses — judged before
   // the copy leaves its line.
-  const copy = arrivingCopy(change, listLabels)
+  const copy = arrivingCopy(change, options)
   const landing = findLandingLine(sections, change.cardId, change.cardName, copy, {
-    listLabels,
+    ...options,
     section: change.section,
   })?.card
   // A split that starts a line needs the id for it: an id-less line would be
@@ -685,7 +716,7 @@ function pinDeckLine(
     cardId: change.cardId,
     labels: normalizedOverride(copy.labels),
     tags: normalizedTags(copy.tags),
-    note: noteOrUndefined(change.note),
+    note: noteOrUndefined(copy.note),
   }
   writePrinting(fresh, change)
   found.section.cards.splice(insertAt, 0, fresh)

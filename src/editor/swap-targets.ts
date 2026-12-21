@@ -25,6 +25,8 @@ import { printingKey } from '../card/printing-key'
 import { displayLanguage } from '../card/card-language'
 import {
   findDeckAddMergeLine,
+  NO_LANDING_ART,
+  type LandingArt,
   pinConvertsInPlace,
   type DeckLandingOptions,
 } from '../changes/deck-changes'
@@ -239,7 +241,7 @@ export type SwapApplyContext = {
 /**
  * The deck host's {@link SwapApplyContext.mergeLine}: the line arriving copy
  * `copyIndex` of `move` would merge onto under the reducer's own landing rule
- * (`mergesOntoCard`: name, `isSamePrinting` tuple, tags, and effective labels —
+ * (`mergesOntoCard`: name, `isSamePrinting` tuple, tags, note, art, and effective labels —
  * the copy's carried labels landed against the deck's `listLabels`).
  */
 export function deckSwapMergeLine(
@@ -248,6 +250,12 @@ export function deckSwapMergeLine(
   options: DeckLandingOptions,
   copyIndex = 0,
 ): EntryWithCardId | null {
+  // A copy known to wear art, but not which, starts its own line; the save
+  // combines it with a line wearing the same.
+  const art: LandingArt = {
+    ...options.art,
+    onArrival: () => (move.payloads?.[copyIndex]?.wearsArt ? 'unknown' : undefined),
+  }
   const line = findDeckAddMergeLine(
     deck,
     {
@@ -261,7 +269,7 @@ export function deckSwapMergeLine(
       // Scoped like the reducer's own landing: a move-to merges within its section.
       ...(move.section !== undefined ? { section: move.section } : {}),
     },
-    options,
+    { ...options, art },
   )
   return line?.card ?? null
 }
@@ -273,7 +281,7 @@ export function deckSwapMergeLine(
 export function deckSwapPinConvertsInPlace(
   deck: DeckData,
   move: SwapMove,
-  options: DeckLandingOptions,
+  options: Pick<DeckLandingOptions, 'listLabels'>,
   copyIndex: number,
   lineId: number,
 ): boolean {
@@ -295,7 +303,15 @@ export const DECK_SWAP_OP_DEPS: SwapOpDeps<DeckData, Card> = {
   quantityOf: (tx, cardId) =>
     tx.data.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
   mergeLine: (tx, move, copyIndex) =>
-    deckSwapMergeLine(tx.data, move, { listLabels: tx.listLabels }, copyIndex),
+    deckSwapMergeLine(
+      tx.data,
+      move,
+      {
+        listLabels: tx.listLabels,
+        art: { ...NO_LANDING_ART, onLine: (cardId) => tx.artOnLine(cardId) },
+      },
+      copyIndex,
+    ),
   pinConvertsInPlace: (tx, move, copyIndex, lineId) =>
     deckSwapPinConvertsInPlace(tx.data, move, { listLabels: tx.listLabels }, copyIndex, lineId),
 }

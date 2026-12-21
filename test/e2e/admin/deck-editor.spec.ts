@@ -1090,7 +1090,6 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
       success: true,
       ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
       contentHash: 'hash-saved',
-      droppedNotes: [],
       effects: [{ action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 }],
     }))
     const held = await saveDeckAHeld(page)
@@ -1365,7 +1364,6 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
         success: true,
         ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: 'Renumber' }),
         contentHash: `hash-${bodies.length + 1}`,
-        droppedNotes: [],
         effects: effects(bodies.length),
       }
     })

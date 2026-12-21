@@ -5,6 +5,7 @@ import {
   type CardArtReconcileResult,
   type CardArtRef,
 } from '../../list/card-art'
+import type { LandingArt } from '../../changes/deck-changes'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { reconcileListRefs } from '../../list/list-refs'
@@ -247,6 +248,33 @@ export async function currentSessionArt(
     art.baseline = loaded.art
   }
   return { ok: true, ref: art.baseline.get(cardId) ?? null }
+}
+
+/**
+ * The session's custom art as a landing copy is judged by it: what each line
+ * wears now, pending edits included, and `arriving` on the copy itself. Reads
+ * the sidecar like {@link currentSessionArt}; one that cannot be read leaves a
+ * line's art unknown, so a copy lands on a line of its own.
+ */
+export async function sessionLandingArt(
+  listFilePath: string,
+  art: SessionArtChanges,
+  arriving?: CardArtRef,
+): Promise<LandingArt> {
+  if (art.baseline === null) {
+    const loaded = await loadCardArt(listFilePath)
+    if (loaded.ok) art.baseline = loaded.art
+  }
+  return {
+    onLine: (cardId) => {
+      if (art.edited.has(cardId)) return art.edited.get(cardId) ?? undefined
+      const arrived = art.added.get(cardId)
+      if (arrived !== undefined) return arrived
+      if (art.removed.has(cardId)) return undefined
+      return art.baseline === null ? 'unknown' : art.baseline.get(cardId)
+    },
+    onArrival: () => arriving,
+  }
 }
 
 /**

@@ -1218,7 +1218,7 @@ describe('a cancel is taken only when the log without the cancelled change repla
     expect(tx.changes).toEqual([])
   })
 
-  test('[+ name-only, tag Fire &4, + name-only, untag &4]: the untag is recorded, and the two lines stay', () => {
+  test('[+ name-only, tag Fire &4, + name-only, untag &4]: the tag is cancelled, and the two lines stay', () => {
     const tx = deckTx()
     addNameOnly(tx)
     expect(
@@ -1227,16 +1227,14 @@ describe('a cancel is taken only when the log without the cancelled change repla
     ).toBe('recorded')
     // The tagged &4 does not merge the second copy: it is a line of its own.
     addNameOnly(tx)
-    // Cancelling the add-tag would replay &5 onto &4: the removal is recorded instead.
+    // Each add names its own line, so without the tag they still replay apart.
     expect(
       tx.setTags({ cardName: 'Lightning Bolt', cardId: 4, tags: [], currentTags: ['Fire'] }),
-    ).toMatchObject({ kind: 'recorded', cancelled: [] })
+    ).toMatchObject({ kind: 'recorded', added: [] })
 
     expect(pending(tx)).toEqual([
       ['add', 4],
-      ['add-tag', 4],
       ['add', 5],
-      ['remove-tag', 4],
     ])
     expect(bolts(tx.data)).toEqual([
       [1, 1, undefined, undefined],
@@ -2249,8 +2247,8 @@ describe('adoptMetadata', () => {
   })
 
   test('new default labels replay the pending list, so the screen shows what the save writes', () => {
-    // A proxy-default deck: the pending `[proxy]` add merges onto the line once
-    // the default makes that line a proxy too.
+    // The default makes both lines proxies. The add named its own line, so the
+    // two stay apart on screen until a save combines them.
     const deck = deckOf({
       Main: [
         { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
@@ -2270,7 +2268,7 @@ describe('adoptMetadata', () => {
     const adopted = adoptMetadata(added, DECK, { contentHash: 'h2', labels: ['proxy'] }, true)
 
     expect(adopted.data).toEqual(replayOf(adopted, DECK))
-    expect(adopted.data).not.toEqual(added.data)
+    expect(adopted.data).toEqual(added.data)
     expectPoolCoversLines(adopted, DECK)
   })
 })

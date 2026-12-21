@@ -173,7 +173,7 @@ describe('saveOpenList', () => {
     expect(dest).toMatch(/- Lightning Bolt \(LEA:161\) \{mint\} &2/)
   })
 
-  test('a copy merging onto an open deck line with another note keeps that note and says so', async () => {
+  test('a noted copy lands beside an open deck’s plain line, not on it', async () => {
     await writeCollectionFile(tmpDir, 'binder', {
       title: 'Binder',
       entries: [{ name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 }],
@@ -185,19 +185,10 @@ describe('saveOpenList', () => {
       { name: 'Sol Ring', set: 'c19', collectorNumber: '221', note: 'binder copy' },
       { type: 'deck', name: 'My Deck' },
     )
-    const { result: saved, lines } = await captureConsole(['log'], () =>
-      saveOpenList(binder, () => [binder, deck]),
-    )
-    expect(saved).toBe(true)
-    // The open deck's own model merged the copy (the open-session branch).
-    const entries = deck.strategy.listEntries().map((entry) => entry.label)
-    expect(entries.join('\n')).toContain('2 Sol Ring')
+    expect(await saveOpenList(binder, () => [binder, deck])).toBe(true)
     const dest = await fs.readFile(path.join(tmpDir, 'decks', 'my-deck.md'), 'utf-8')
-    expect(dest).toContain('2 Sol Ring (C19:221) &1')
-    expect(dest).not.toContain('binder copy')
-    expect(lines.log.join('\n')).toContain(
-      'Note on "Sol Ring" &1 was dropped (merged onto an existing line): binder copy',
-    )
+    expect(dest).toContain('1 Sol Ring (C19:221) &1')
+    expect(dest).toContain('1 Sol Ring (C19:221) {binder copy} &2')
   })
 
   test('a deck line that inherits its deck’s `proxy` default moves into the binder as a proxy', async () => {
@@ -225,10 +216,9 @@ describe('saveOpenList', () => {
     expect(await fs.readFile(binderRef.file, 'utf-8')).toContain('- Sol Ring (C19:221) [proxy] &2')
   })
 
-  test('copies merging onto a closed deck line with another note are reported once', async () => {
+  test('noted copies leaving for a closed deck share one line beside its plain one', async () => {
     // Two copies of one source line leave for a deck that is not open: the
-    // destination is written directly (the offline branch), and the drop the
-    // two copies share is one warning, not two.
+    // destination is written directly (the offline branch).
     await writeDeckFile(tmpDir, 'other-deck', {
       name: 'Other Deck',
       cards: [
@@ -251,17 +241,10 @@ describe('saveOpenList', () => {
     }
     recordMove(other, ring, { type: 'deck', name: 'My Deck' })
     recordMove(other, ring, { type: 'deck', name: 'My Deck' })
-    const { result: saved, lines } = await captureConsole(['log'], () =>
-      saveOpenList(other, () => [other]),
-    )
-    expect(saved).toBe(true)
-    expect(await fs.readFile(path.join(tmpDir, 'decks', 'my-deck.md'), 'utf-8')).toContain(
-      '3 Sol Ring (C19:221) &1',
-    )
-    const warnings = lines.log.filter((line) => line.includes('was dropped'))
-    expect(warnings).toEqual([
-      '  ⚠ Note on "Sol Ring" &1 was dropped (merged onto an existing line): spare',
-    ])
+    expect(await saveOpenList(other, () => [other])).toBe(true)
+    const dest = await fs.readFile(path.join(tmpDir, 'decks', 'my-deck.md'), 'utf-8')
+    expect(dest).toContain('1 Sol Ring (C19:221) &1')
+    expect(dest).toContain('2 Sol Ring (C19:221) {spare} &2')
   })
 
   test('a move to an open list lands on its session and saves it in the same step', async () => {
@@ -433,9 +416,7 @@ describe('saveOpenList', () => {
     ])
   })
 
-  test('a copy merging onto an open deck’s existing line keeps that line’s own art', async () => {
-    // `deck-strategy.receiveMove`'s merge branch: no new `&N` appears, so the
-    // incoming reference is not adopted and the deck's own art stands.
+  test('a copy with other custom art than an open deck’s line lands beside it, art and all', async () => {
     const binder = await openBinder()
     const deck = await openDeck()
     const deckFile = path.join(tmpDir, 'decks', 'my-deck.md')
@@ -444,7 +425,7 @@ describe('saveOpenList', () => {
       path.join(tmpDir, 'collections', 'binder.md'),
       new Map<number, CardArtRef>([[1, { file: 'proxies/ring.png' }]]),
     )
-    // The deck already holds this exact printing, so the copy merges. The
+    // The deck holds this exact printing, wearing another image. The
     // binder's single entry (&1) stands in as the departing card, which is what
     // the move-from event — and so the source art lookup — is keyed on.
     recordMove(
@@ -455,9 +436,14 @@ describe('saveOpenList', () => {
 
     expect(await saveOpenList(binder, () => [binder, deck])).toBe(true)
 
-    expect(await fs.readFile(deckFile, 'utf-8')).toContain('2 Sol Ring')
+    const saved = await fs.readFile(deckFile, 'utf-8')
+    expect(saved).toMatch(/1 Sol Ring .*&1/)
+    expect(saved).toMatch(/1 Sol Ring .*&2/)
     const deckArt = await loadCardArt(deckFile)
-    expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([[1, { file: 'deck/own.png' }]])
+    expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([
+      [1, { file: 'deck/own.png' }],
+      [2, { file: 'proxies/ring.png' }],
+    ])
   })
 
   test('a closed destination’s unreadable sidecar is warned about, not swallowed', async () => {

@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { dedupeDroppedNotes, type DroppedNote } from '../../list/move-staging'
 import type { CardLabel } from '../../card/card-labels'
 import type { SaveEffect } from '../../changes/save-effects'
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
@@ -22,7 +21,7 @@ import { parseWantedListFile } from '../../list/wanted-file'
 import { toWantedCardEntries } from '../../list/wanted-entries'
 import { collectionToMarkdown, wantedToMarkdown } from '../../list/list-export'
 import { parseTitleFromContent } from '../../list/section-format'
-import { droppedMoveNote } from '../../changes/deck-changes'
+import { loadLandingArt } from '../../list/landing-art'
 import {
   findCollectionPrintingError,
   toCollectionCardEntries,
@@ -74,13 +73,10 @@ export type { ListSaveRequest } from '../../changes/wire-changes'
 
 /**
  * Success body of `POST /api/{deck|collection|wanted}/:slug/save`.
- * `droppedNotes` reports notes discarded by the destination side of this save's
- * cross-list moves (deck quantity merges keep the existing line's note).
  */
 export type ListSaveResponse = ApiMessage & {
   success: true
   contentHash: string
-  droppedNotes: DroppedNote[]
   /**
    * What the save did to individual entries, with the `&N` ids it allocated.
    *
@@ -174,15 +170,6 @@ interface ListSaveAdapter<TData> extends IdReplayOps<TData> {
   finalize: (before: TData, after: TData) => FinalizedList<TData>
   /** Refuse a batch this list type cannot take before any file is read. */
   refuseChanges?: (changes: readonly ChangeEvent[]) => SyncMessage | null
-  /**
-   * The note an incoming change would discard landing on the list as it stands
-   * (a deck quantity-merge keeps the line's own note); flat lists never merge.
-   */
-  droppedNote?: (
-    data: TData,
-    change: ChangeEvent,
-    listLabels: readonly CardLabel[] | undefined,
-  ) => DroppedNote | undefined
 }
 
 type FinalizedList<TData> = { data: TData; effects: SaveEffect[]; cardNames: string[] }
@@ -225,13 +212,6 @@ const deckAdapter: ListSaveAdapter<DeckData> = {
   },
   // The replay hands every apply the file's own default (`baseline.listLabels`).
   ...DECK_ID_OPS,
-  droppedNote: (deck, change, listLabels) => {
-    if (change.action !== 'move-to') return undefined
-    const note = droppedMoveNote(deck, change, { listLabels })
-    return note === undefined
-      ? undefined
-      : { cardName: change.cardName, cardId: change.sourceCardId, note }
-  },
   lineQuantities: deckLineQuantities,
   cardNames: deckCardNames,
   finalize: (before, after) => {
@@ -477,20 +457,16 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
   // answer: a save that reported success while dropping changes would also
   // write a changelog entry for edits that never happened.
   // Replayed against the file's own default labels, so an incoming move writes
-  // the minimal override; a `move-to` that merges onto a deck line with a
-  // different note is recorded as it lands, the way the move engines report it.
+  // the minimal override.
   //
   // Ids are given out during the replay, in apply order (`replayAssigningIds`):
   // an `add` that arrived without one takes the smallest id free at that point
   // — one a removal earlier in the batch released included — and the event
   // carries it from here on, so the changelog records the id the line got.
-  const replayDrops: DroppedNote[] = []
   const replayed = replayAssigningIds(baseline.data, rawChanges, adapter, {
     listLabels: baseline.listLabels,
-    before: (current, change) => {
-      const dropped = adapter.droppedNote?.(current, change, baseline.listLabels)
-      if (dropped !== undefined) replayDrops.push(dropped)
-    },
+    // Only a deck merges copies, and only its merge rule reads art.
+    ...(type === 'deck' ? { art: await loadLandingArt(filePath, rawChanges) } : {}),
   })
   if (isNonEmpty(replayed.unmatched)) {
     const refused: ListSaveRefusal = {
@@ -536,8 +512,7 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
     cardNames: finalized.cardNames,
   }
   const saved = await finishListSave(tail)
-  const droppedNotes = dedupeDroppedNotes([...replayDrops, ...moves.droppedNotes])
-  return Response.json(listSaveResponse(tail, listSaveOutcome(saved, { ...moves, droppedNotes })))
+  return Response.json(listSaveResponse(tail, listSaveOutcome(saved, moves)))
 }
 
 /**
