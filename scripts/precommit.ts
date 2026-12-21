@@ -9,12 +9,9 @@
  *     type check, and unit tests still run over the whole project (those can't
  *     be meaningfully scoped to a subset of files).
  *   - --test: type check, lint, and unit-test the entire repo (no format check).
- *     The frequent local command, exposed as `bun run test`. Lint runs with
- *     `--cache` for a fast edit loop.
+ *     The frequent local command, exposed as `bun run test`.
  *   - --full: lint/format the entire repo. Full effectiveness; use before a
- *     push or in CI. Exposed as `bun run verify`. Lint runs cold (no cache) so
- *     the type-aware rules can't return a stale pass on a file whose type
- *     dependencies changed.
+ *     push or in CI. Exposed as `bun run verify`.
  *
  * All modes build assets only (`build:assets`) rather than the full
  * `--compile` binary — the type check reads the generated modules
@@ -24,19 +21,18 @@
  *
  * Scheduling: `build:assets` writes the generated assets (`src/generated/*.ts`,
  * `*.compiled.js`, `*.compiled.css`). Only checks that READ those assets must
- * wait for it — flagged with `needsBuild`. Everything else (lint always ignores
- * the generated assets; unit tests don't touch them; `bun fmt` skips every
- * git-ignored path, which all the generated assets are) runs concurrently with
- * the build.
+ * wait for it — flagged with `needsBuild`: the type check, and lint, whose
+ * type-aware rules resolve them. Everything else (unit tests don't touch them;
+ * `bun fmt` skips every git-ignored path, which all the generated assets are)
+ * runs concurrently with the build.
  *
  * Speed flags: unit tests run with `--parallel` (worker-per-core), the type
  * check is `bun check` (Bun's native checker, a second or two for the whole
- * project), and lint uses `--concurrency 2` plus `--cache` in the local-loop
- * modes. Lint is capped at two workers because each one loads its own copy of
- * the type-aware TypeScript program: measured on this repo, `auto` (12 cores)
- * peaked above 17 GB and took WSL down, 4 workers 14.9 GB, 2 workers 8.3 GB
- * (72s cold), 1 worker 4.6 GB (98s cold). Keep `package.json`'s `lint` script
- * in step.
+ * project), and lint is `bun lint`, which runs `eslint.config.js` (the
+ * type-aware rules, `eslint-plugin-solid` and the project's own rules included)
+ * over the whole repo in under a second and 1 GB, so it needs no cache. The
+ * `eslint` package stays for the rule tests, `scripts/untranslated-baseline.ts`
+ * and editors.
  *
  * Stall guard: a check with `stallTimeoutMs` runs in its own process group; a
  * run that prints nothing for that long has the whole group killed and is
@@ -45,9 +41,6 @@
  */
 
 import type { Subprocess } from 'bun'
-
-/** ESLint worker count; see the header comment for why it's capped. */
-const LINT_CONCURRENCY = '2'
 
 type Mode = 'staged' | 'full' | 'test'
 
@@ -145,6 +138,17 @@ const TYPECHECK: Check = {
 }
 
 /**
+ * Bun's native linter over `eslint.config.js`. `needsBuild`: the type-aware
+ * rules follow imports into the generated modules, and report errors where
+ * those are missing. `--no-script` runs the linter, not package.json's `lint`.
+ */
+const LINT: Check = {
+  name: 'lint',
+  cmd: ['bun', 'lint', '--no-script'],
+  needsBuild: true,
+}
+
+/**
  * The unit suite, run with missing message keys and missing plural/select
  * parameters made fatal.
  *
@@ -220,9 +224,7 @@ async function planChecks(mode: Mode): Promise<Plan> {
         runBuild: true,
         checks: [
           TYPECHECK,
-          // Cold (no --cache): type-aware rules can otherwise return a stale pass
-          // for a file whose type dependencies changed but whose own bytes did not.
-          { name: 'lint', cmd: ['bun', 'run', 'lint'], needsBuild: false },
+          LINT,
           LOCALES_CHECK,
           baselineGuard(false),
           UNIT_TEST_CHECK,
@@ -234,16 +236,7 @@ async function planChecks(mode: Mode): Promise<Plan> {
     case 'test':
       return {
         runBuild: true,
-        checks: [
-          TYPECHECK,
-          // Local edit loop: --cache turns repeat runs from ~16s into <1s. The
-          // stale-pass risk it carries for type-aware rules is acceptable here;
-          // `verify` (full mode) runs cold as the correctness gate.
-          { name: 'lint', cmd: ['bun', 'run', 'lint', '--cache'], needsBuild: false },
-          LOCALES_CHECK,
-          baselineGuard(false),
-          UNIT_TEST_CHECK,
-        ],
+        checks: [TYPECHECK, LINT, LOCALES_CHECK, baselineGuard(false), UNIT_TEST_CHECK],
       }
 
     case 'staged': {
@@ -282,18 +275,13 @@ async function planChecks(mode: Mode): Promise<Plan> {
       if (codeFiles.length > 0) {
         checks.push(
           {
-            name: 'lint',
+            ...LINT,
             cmd: [
-              'bunx',
-              'eslint',
-              '--cache',
-              '--concurrency',
-              LINT_CONCURRENCY,
+              ...LINT.cmd,
               '--no-warn-ignored',
               '--no-error-on-unmatched-pattern',
               ...codeFiles,
             ],
-            needsBuild: false,
           },
           TYPECHECK,
           UNIT_TEST_CHECK,
@@ -474,7 +462,7 @@ async function main(): Promise<void> {
     console.error(`\n──── ${result.name} output ────\n${result.output}`)
   }
   if (buildResult && !buildResult.ok && dependent.length > 0) {
-    console.error('\n(skipped the type check because the build failed)')
+    console.error('\n(skipped the type check and lint because the build failed)')
   }
 
   const label: Record<Mode, string> = { full: 'verify', test: 'test', staged: 'pre-commit' }

@@ -8,9 +8,6 @@ import noInlinePlural from './eslint-rules/no-inline-plural.js'
 import noUntranslatedLiteral from './eslint-rules/no-untranslated-literal.js'
 import noUpwardImport from './eslint-rules/no-upward-import.js'
 import { loadUntranslatedBaseline } from './eslint-rules/untranslated-baseline.js'
-import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import path from 'node:path'
 
 /** The web UIs' sources: both SPAs and the layers they are built from. */
 const WEB_SOURCES = [
@@ -37,27 +34,9 @@ const SOLID_RULES = Object.fromEntries(
   Object.entries(solidV2.rules).map(([rule, entry]) => [rule, raiseToError(entry)]),
 )
 
-const RULES_DIR = path.join(import.meta.dirname, 'eslint-rules')
-
-/**
- * A hash of the rule sources. ESLint's `--cache` keys results on the config,
- * and a plugin enters the config only as `name@version` — so without a version
- * that changes with the code, editing a rule would keep serving cached passes.
- */
-const RULES_VERSION = createHash('sha256')
-  .update(
-    readdirSync(RULES_DIR)
-      .filter((file) => file.endsWith('.js'))
-      .sort()
-      .map((file) => readFileSync(path.join(RULES_DIR, file), 'utf8'))
-      .join('\0'),
-  )
-  .digest('hex')
-  .slice(0, 16)
-
 // Project-local plugin housing custom rules that enforce AGENTS.md guidelines.
 const ritualPlugin = {
-  meta: { name: 'ritual', version: RULES_VERSION },
+  meta: { name: 'ritual' },
   rules: {
     'no-anonymous-object-types': noAnonymousObjectTypes,
     'no-upward-import': noUpwardImport,

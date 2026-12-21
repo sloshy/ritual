@@ -1,7 +1,7 @@
 name: CI
 
 # The gates CONTRIBUTING.md names, enforced: `bun run verify` (build, type
-# check, cold lint, message catalog, unit tests, whole-repo formatting), the
+# check, lint, message catalog, unit tests, whole-repo formatting), the
 # integration and Playwright suites, the docs site's build and link check, the
 # repository lints (shellcheck, actionlint, hadolint, typos), the Docker image
 # build and its health check, and every shipped binary started on its own OS and

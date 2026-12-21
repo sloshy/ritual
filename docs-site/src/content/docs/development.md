@@ -112,7 +112,7 @@ Tests never touch your real [card cache](/card-cache/). The test preload (`test/
 bun run test
 ```
 
-Unit tests run with `--parallel` (one worker per core), the type check is Bun's native checker (`bun check`), and lint uses two workers (`--concurrency 2`; each worker loads the whole TypeScript project, so more workers cost a lot of memory) plus `--cache`, so repeat runs take a few seconds. It does not check formatting; use `bun run check-format` or `bun run verify` for that.
+Unit tests run with `--parallel` (one worker per core), the type check is Bun's native checker (`bun check`), and lint is Bun's native linter (`bun lint`). It does not check formatting; use `bun run check-format` or `bun run verify` for that.
 
 ### Integration Tests
 
@@ -180,7 +180,7 @@ ritual/
 
 ## Code Style
 
-This project formats with `bun fmt`, Bun's Prettier-compatible formatter, which reads `.prettierrc` and `.prettierignore` (and skips everything in `.gitignore`). The type check is `bun check`; the `typescript` package stays installed only for ESLint and editors.
+This project formats with `bun fmt`, Bun's Prettier-compatible formatter, which reads `.prettierrc` and `.prettierignore` (and skips everything in `.gitignore`). The type check is `bun check`, and `bun run lint` is `bun lint`, which runs the rules in `eslint.config.js`. The `eslint` and `typescript` packages stay installed for the config itself, the tests of the project's own rules, and editors.
 
 ```bash
 bun run format        # Format all files
@@ -210,9 +210,8 @@ bun run scripts/check-locales.ts --report
 
 See [Localization → Contributing a locale](/localization/#contributing-a-locale).
 
-How the three modes differ:
+How the modes differ:
 
-- `bun run precommit` and `bun run test` add `--cache` to lint for a fast local loop. `bun run verify` runs lint **cold**, because type-aware rules can return a stale pass for a file whose type dependencies changed but whose own contents did not.
 - `bun run precommit` scopes **lint** and **format** to the staged files. The build, type check, and unit tests still run over the whole project. When no `.js`/`.ts`/`.tsx` files are staged, only the staged files' format check, the message-catalog check, and the untranslated-baseline guard run.
 - `bun run verify` lints and formats the entire repository. Run it before pushing to catch drift in files a commit did not touch; CI runs it on every pull request.
 
@@ -220,7 +219,7 @@ How the three modes differ:
 
 ## Repository Lints
 
-`bun run lint:repo` runs the linters that cover what ESLint and `bun fmt` do not: [shellcheck](https://www.shellcheck.net/) over `scripts/*.sh`, [actionlint](https://github.com/rhysd/actionlint) over the workflows, [hadolint](https://github.com/hadolint/hadolint) over the `Dockerfile`, and [typos](https://github.com/crate-ci/typos) over everything. `scripts/tools.sh` downloads each one, at the version CI uses, into `.tools/` on first run (Linux and macOS). A word typos flags that is deliberate, such as a search prefix a test types, goes in `_typos.toml`.
+`bun run lint:repo` runs the linters that cover what `bun lint` and `bun fmt` do not: [shellcheck](https://www.shellcheck.net/) over `scripts/*.sh`, [actionlint](https://github.com/rhysd/actionlint) over the workflows, [hadolint](https://github.com/hadolint/hadolint) over the `Dockerfile`, and [typos](https://github.com/crate-ci/typos) over everything. `scripts/tools.sh` downloads each one, at the version CI uses, into `.tools/` on first run (Linux and macOS). A word typos flags that is deliberate, such as a search prefix a test types, goes in `_typos.toml`.
 
 ## Demo Site
 
