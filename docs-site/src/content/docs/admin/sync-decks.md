@@ -69,6 +69,7 @@ The same as the CLI:
 
 - A **pull** applies remote card additions, removals, quantity changes, and board moves per board, adopts the deck's Archidekt format, records every card change in the deck's `.changes.md`, and stamps `lastSynced`.
 - A **push** sends local card changes, board moves included, to Archidekt and stamps `lastSynced`, only for decks that pushed cleanly.
+- Either way, writing the deck combines any [identical deck lines](/list-format/#identical-deck-lines) it holds, and the log says so.
 - Both directions **move a card between boards** when it sits on a different board on each side: a pull moves the local line (keeping its ID), and a push moves the existing Archidekt entry by changing its board category. The change filter never skips a move. See [Board moves](/commands/deck-sync/#board-moves).
 - With **Sync printings** ticked, a pull also rewrites local printings and finishes to what Archidekt records (as `set-printing` changelog entries), and a push moves the remote entries to the local file's printing and finish. A card held at several printings is reconciled printing by printing, adding and removing copies as needed. See [Printing Sync](/commands/deck-sync/#printing-sync---sync-printings).
 - With it **unticked**, printings are never added or removed. A card's new total is spread over the lines (or Archidekt entries) it already occupies, and a card whose printings the two sides cannot square up is reported and left alone. See [Without the flag](/commands/deck-sync/#without-the-flag).

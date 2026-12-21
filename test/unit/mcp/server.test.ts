@@ -1198,6 +1198,42 @@ describe('Ritual MCP server (in-memory transport)', () => {
     expect(data).toMatchObject({ moved: 1, requested: 2, skipped: 1 })
   })
 
+  test('apply_changes and move_selected_cards report the identical deck lines they combined', async () => {
+    const line = '1 Lightning Bolt (LEA:161)'
+    const deckFile = path.join(env.dir, 'decks', 'test-deck.md')
+    await fs.writeFile(deckFile, `# Test Deck\n\n## Main\n- ${line} &1\n- ${line} {x} &2\n`)
+    const fold = { cardName: 'Lightning Bolt', section: 'Main', survivorId: 1, foldedId: 2 }
+    const edited = await callTool(client, 'apply_changes', {
+      listType: 'deck',
+      slug: 'test-deck',
+      changes: [{ action: 'set-note', cardName: 'Lightning Bolt', cardId: 2, note: '' }],
+    })
+    expect(edited.isError).toBeFalsy()
+    expect(toolData(edited)).toMatchObject({ linesCombined: [{ ...fold, quantity: 1 }] })
+
+    await fs.writeFile(deckFile, `# Test Deck\n\n## Main\n- ${line} &1\n- ${line} &2\n`)
+    await fs.writeFile(
+      path.join(env.dir, 'collections', 'shoebox.md'),
+      '# Shoebox\n\n- Opt (DOM:60) &1\n',
+    )
+    const moved = await callTool(client, 'move_selected_cards', {
+      moves: [
+        {
+          listType: 'collection',
+          slug: 'shoebox',
+          cardName: 'Opt',
+          cardId: 1,
+          toListType: 'deck',
+          toSlug: 'test-deck',
+        },
+      ],
+    })
+    expect(moved.isError).toBeFalsy()
+    expect(toolData(moved)).toMatchObject({
+      linesCombined: [{ listType: 'deck', slug: 'test-deck', ...fold, quantity: 1 }],
+    })
+  })
+
   test('move_selected_cards rejects toSection for a non-deck destination', async () => {
     const result = await callTool(client, 'move_selected_cards', {
       moves: [

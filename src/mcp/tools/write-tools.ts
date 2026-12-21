@@ -705,7 +705,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
     {
       title: 'Add card',
       description:
-        'Add a card to any list (decks increment quantity if the same printing already exists, ' +
+        'Add a card to any list (decks add to an existing line of the same printing, labels and tags with no note or custom art, ' +
         'within the named section when section is given, anywhere in the deck otherwise). ' +
         'Supply set + collectorNumber to pin the printing. quantity adds that many copies in ' +
         'one save. Collections require set + collectorNumber together, and an add without one is ' +
@@ -1049,7 +1049,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         'listType + slug + cardName, with cardId/copyIndex to pin the exact entry. Unresolvable ' +
         'items (an item whose cardId now belongs to a card of another name among them) are ' +
         "skipped and counted. A removed line's custom art is dropped with it; a deck " +
-        'line that still has copies left keeps its cardId, and its art. A removal that takes a ' +
+        'line that still has copies left keeps its cardId, and its art, unless linesCombined says it was folded. A removal that takes a ' +
         'list’s last copy of a name also drops that name’s categories, reported in ' +
         'prunedCategories.',
       inputSchema: z.object({

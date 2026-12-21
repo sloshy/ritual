@@ -1,3 +1,5 @@
+import { linesCombinedMessage } from '../changes/deck-combine'
+import type { ListLineCombine } from '../list/deck-combine-file'
 import { Command } from 'commander'
 import { cappedCandidateLines } from '../util/capped-list'
 import type { Choice } from 'prompts'
@@ -26,6 +28,7 @@ import { createBatchSession, runBatchRound, type BatchSession } from './move-bat
 import { addScriptingOptions, parseCardIdFlag } from '../cli/options'
 import {
   emitOutput,
+  emitWarnings,
   emitResolveListError,
   normalizeScriptingOptions,
   type ScriptingOptions,
@@ -42,6 +45,7 @@ import {
   syncRef,
   type SyncListParam,
   type SyncMessageRef,
+  renderSyncMessage,
 } from '../sync/message'
 import { describeEntry, ensureCardIdMatchesName } from '../list/entry-ref'
 import { resolvePinnedPrinting } from '../card/printing-pin'
@@ -371,6 +375,8 @@ type MoveSuccessOutput = {
   card: MovedCardSummary
   from: ListInfo
   to: ListInfo
+  /** Identical deck lines the move combined on the lists it wrote; absent when none. */
+  linesCombined?: ListLineCombine[]
 }
 
 function parseQuantityFlag(raw: string): number {
@@ -481,7 +487,11 @@ async function runHeadlessMove(args: HeadlessMoveArgs, scripting: ScriptingOptio
   for (const vc of selected) {
     applyVirtualMove(state, vc.physicalKey, toEntry, { section: toSection })
   }
-  const { moved, prunedCategories } = await commitAllMoves(state)
+  const { moved, prunedCategories, linesCombined, leftApart } = await commitAllMoves(state)
+  emitWarnings(
+    leftApart.map((notice) => renderSyncMessage(notice)),
+    scripting,
+  )
 
   // Categories are keyed by card name, so a source that lost its last copy of a
   // name loses that entry on this write. Dropping an assignment the user made
@@ -501,7 +511,7 @@ async function runHeadlessMove(args: HeadlessMoveArgs, scripting: ScriptingOptio
     )
   }
 
-  emitMoveSuccess(selected[0]!.card, moved, fromEntry, toEntry, scripting)
+  emitMoveSuccess(selected[0]!.card, moved, fromEntry, toEntry, linesCombined, scripting)
 }
 
 /**
@@ -777,6 +787,7 @@ function emitMoveSuccess(
   moved: number,
   from: ListEntry,
   to: ListEntry,
+  linesCombined: ListLineCombine[],
   scripting: ScriptingOptions,
 ): void {
   if (scripting.output === 'text') {
@@ -791,6 +802,9 @@ function emitMoveSuccess(
       }),
       scripting,
     )
+    if (linesCombined.length > 0) {
+      emitOutput(renderSyncMessage(linesCombinedMessage(linesCombined)), scripting)
+    }
     return
   }
 
@@ -806,6 +820,7 @@ function emitMoveSuccess(
     },
     from: listInfoOf(from),
     to: listInfoOf(to),
+    ...(linesCombined.length > 0 ? { linesCombined } : {}),
   }
   emitOutput(payload, scripting)
 }
@@ -818,7 +833,11 @@ async function savePendingMoves(virtualState: Map<string, VirtualCard>): Promise
   }
 
   console.log(t('cli.move.saving', { count: pending.length }))
-  const { moved, prunedCategories } = await commitAllMoves(virtualState)
+  const { moved, prunedCategories, linesCombined, leftApart } = await commitAllMoves(virtualState)
+  for (const notice of leftApart) console.warn(renderSyncMessage(notice))
+  if (linesCombined.length > 0) {
+    console.log(renderSyncMessage(linesCombinedMessage(linesCombined)))
+  }
   if (prunedCategories.length > 0) {
     console.warn(
       t('cli.session.categoriesPruned', {

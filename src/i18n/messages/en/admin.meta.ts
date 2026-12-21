@@ -199,6 +199,10 @@ export const adminMeta = {
     description:
       'Title of the notice shown when a cross-list remove or move was refused; the server’s own message is the body.',
   },
+  'admin.layout.linesCombinedTitle': {
+    description:
+      'Title of the notice shown when a navbar move or remove left a deck with identical lines, which were folded into one.',
+  },
   'admin.layout.categoriesPrunedTitle': {
     description:
       'Title of the notice shown when a navbar move or remove took a list’s last line of a card, so that card’s categories were dropped from the list.',

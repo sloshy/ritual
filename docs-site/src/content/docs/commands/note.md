@@ -141,6 +141,10 @@ In a deck, copies of the same printing share one line and one `&N` ID (`4 Lightn
 
 Notes are single-line text. Surrounding whitespace is trimmed, and control characters (newlines, tabs, NUL, DEL, escape sequences, NEL) and the Unicode line and paragraph separators (U+2028, U+2029) are rejected. Quotes and other printable punctuation are allowed. The admin UI applies the same validation. An empty or whitespace-only `--note` is rejected; clearing is done only with `--clear`.
 
+### Identical Lines
+
+After the note is written to a deck, any [identical deck lines](/list-format/#identical-deck-lines) in it are combined, and the output says so. In JSON the result then carries `linesCombined`. If the edited line itself was folded, `cardId` is its old, released id, and that entry's `survivorId` is the line now holding the copies. A dry run does not preview this.
+
 ### Change Tracking
 
 A set is recorded in the list's `.changes.md` changelog as `Set note on "<Card>" &N to "<text>"`, and a clear as `Cleared note on "<Card>" &N`. An idempotent `--clear` records nothing.

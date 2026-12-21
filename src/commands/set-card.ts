@@ -1,3 +1,4 @@
+import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
 import { Command, InvalidArgumentError } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import type { Stats } from 'node:fs'
@@ -724,6 +725,9 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
       : { writtenFiles: [] }
   const artFiles =
     !input.dryRun && artWrite !== undefined ? await writeCardArt(filePath, artWrite) : []
+  const combine = input.dryRun
+    ? NO_COMMAND_COMBINE
+    : await combineAfterEdit(type, filePath, { joinLastEntry: changes.length > 0 }, scripting)
 
   const landed = mutation.section ?? input.section
   if (landed !== undefined) {
@@ -736,7 +740,8 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
     cardName: target.name,
     cardId: target.cardId,
     applied: applied.map(toSyncMessage),
-    writtenFiles: [...new Set([...mutation.writtenFiles, ...artFiles])],
+    writtenFiles: [...new Set([...mutation.writtenFiles, ...artFiles, ...combine.writtenFiles])],
+    ...combine.fields,
   }
   const line = t('cli.setCard.updated', {
     mode: input.dryRun ? 'preview' : 'done',
@@ -747,5 +752,5 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
       applied.map((change) => renderSyncMessage(change)),
     ),
   })
-  emitCardResult(result, line, scripting, input.dryRun)
+  emitCardResult(result, combine.withNotice(line), scripting, input.dryRun)
 }

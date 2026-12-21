@@ -1147,6 +1147,13 @@ const PRUNED_CATEGORIES = arr(
     'of that name. Absent when nothing was pruned.',
 )
 
+/** Identical deck lines a save folded together, which moves copies to another `&N`. */
+const LINES_COMBINED = arr(
+  ref('LineCombine'),
+  'Identical deck lines this save combined: foldedId is gone and its copies are on survivorId. ' +
+    'Absent when none.',
+)
+
 export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
   obj(
     {
@@ -1158,6 +1165,7 @@ export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
         ref('SaveEffect'),
         'What the save did to individual entries, with the &N ids it allocated.',
       ),
+      linesCombined: LINES_COMBINED,
       unmatched: arr(str(), 'Always empty on a returning call; a miss fails the whole batch.'),
       artWarnings: arr(
         str(),
@@ -1175,6 +1183,23 @@ export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
     ['applied', 'message', 'listType', 'slug', 'effects', 'unmatched'],
   ),
   'SaveEffect',
+  'LineCombine',
+)
+
+/** {@link LINES_COMBINED} for a write that touched several lists: each entry names its own. */
+const LIST_LINES_COMBINED = arr(
+  obj(
+    {
+      ...LIST_INFO_PROPS,
+      cardName: str(),
+      section: str(),
+      survivorId: int('The &N of the line that stayed and now holds every copy.'),
+      foldedId: int('The &N of the line folded into it, released for reuse.'),
+      quantity: int('Copies moved onto the surviving line.'),
+    },
+    ['listType', 'slug', 'name', 'cardName', 'section', 'survivorId', 'foldedId', 'quantity'],
+  ),
+  'Identical deck lines combined on the lists written. Absent when none.',
 )
 
 export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
@@ -1182,8 +1207,12 @@ export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
     moved: int(),
     requested: int(),
     skipped: int('Moves whose card or destination could not be resolved.'),
-    warnings: arr(str(), 'List files that could not be fully read.'),
+    warnings: arr(
+      str(),
+      'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
+    ),
     prunedCategories: PRUNED_CATEGORIES,
+    linesCombined: LIST_LINES_COMBINED,
     ...MESSAGE_PROPS,
   },
   ['moved', 'requested', 'skipped', 'warnings', 'message'],
@@ -1194,8 +1223,12 @@ export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
     removed: int(),
     requested: int(),
     skipped: int('Items whose card could not be resolved.'),
-    warnings: arr(str(), 'List files that could not be fully read.'),
+    warnings: arr(
+      str(),
+      'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
+    ),
     prunedCategories: PRUNED_CATEGORIES,
+    linesCombined: LIST_LINES_COMBINED,
     ...MESSAGE_PROPS,
   },
   ['removed', 'requested', 'skipped', 'warnings', 'message'],

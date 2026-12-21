@@ -1253,16 +1253,6 @@ describe('a cancel is taken only when the log without the cancelled change repla
     ])
     expectModelInvariants(tx.state, DECK)
   })
-
-  test('a tag taken back with no merge depending on it still cancels', () => {
-    const tx = deckTx()
-    addNameOnly(tx)
-    tx.setTags({ cardName: 'Lightning Bolt', cardId: 4, tags: ['Fire'], currentTags: undefined })
-    expect(
-      tx.setTags({ cardName: 'Lightning Bolt', cardId: 4, tags: [], currentTags: ['Fire'] }),
-    ).toMatchObject({ kind: 'recorded', added: [] })
-    expect(pending(tx)).toEqual([['add', 4]])
-  })
 })
 
 describe('recordTags', () => {
@@ -1648,7 +1638,13 @@ describe('importChanges', () => {
       begun.state,
       FLAT,
       begun.outcome.ticket,
-      { kind: 'saved', contentHash: 'h1', effects: [saveEffect('added', 6)], prunedCategories: [] },
+      {
+        kind: 'saved',
+        contentHash: 'h1',
+        linesCombined: [],
+        effects: [saveEffect('added', 6)],
+        prunedCategories: [],
+      },
       NO_ART_FLUSH,
     ).state
     const step = importChanges(settled, FLAT, forest)
@@ -2204,6 +2200,7 @@ describe('lineIsInFile', () => {
       {
         kind: 'saved',
         contentHash: 'hash-1',
+        linesCombined: [],
         effects: [saveEffect('added', 3)],
         prunedCategories: [],
       },
@@ -2247,28 +2244,26 @@ describe('adoptMetadata', () => {
   })
 
   test('new default labels replay the pending list, so the screen shows what the save writes', () => {
-    // The default makes both lines proxies. The add named its own line, so the
-    // two stay apart on screen until a save combines them.
-    const deck = deckOf({
-      Main: [
-        { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
-      ],
-    })
-    const added = recordEvent(stateOf<DeckData>(deckLoad(deck), DECK), DECK, {
+    // A proxy arriving in a deck with no default writes `[proxy]`; once the deck
+    // is a proxy deck it needs no override of its own.
+    const deck = deckOf({ Main: [{ quantity: 1, name: 'Opt', cardId: 1 }] })
+    const arrived = recordEvent(stateOf<DeckData>(deckLoad(deck), DECK), DECK, {
       record: {
-        action: 'add',
+        action: 'move-to',
         cardName: 'Lightning Bolt',
-        set: 'lea',
-        collectorNumber: '161',
+        ...BOLT_PRINTING,
         labels: ['proxy'],
         cardId: 2,
+        from: BINDER,
       },
     }).state
-    expect(added.data.sections[0]?.cards).toHaveLength(2)
-    const adopted = adoptMetadata(added, DECK, { contentHash: 'h2', labels: ['proxy'] }, true)
+    const labels = (state: EditorState<DeckData, unknown>) =>
+      state.data.sections[0]?.cards.find((card) => card.cardId === 2)?.labels
+    expect(labels(arrived)).toEqual(['proxy'])
+    const adopted = adoptMetadata(arrived, DECK, { contentHash: 'h2', labels: ['proxy'] }, true)
 
+    expect(labels(adopted)).toBeUndefined()
     expect(adopted.data).toEqual(replayOf(adopted, DECK))
-    expect(adopted.data).toEqual(added.data)
     expectPoolCoversLines(adopted, DECK)
   })
 })
@@ -2490,6 +2485,7 @@ describe('no operation writes into the state it is given', () => {
           {
             kind: 'saved',
             contentHash: 'h',
+            linesCombined: [],
             effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
             prunedCategories: [],
           },
@@ -2507,6 +2503,7 @@ describe('no operation writes into the state it is given', () => {
           {
             kind: 'saved',
             contentHash: 'h',
+            linesCombined: [],
             effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
             prunedCategories: [],
           },
@@ -2532,14 +2529,19 @@ describe('no operation writes into the state it is given', () => {
       'planSaveArtFlush with an unfollowed renumbering',
       savingPonder,
       (s) =>
-        planSaveArtFlush(s, FLAT, ticket, [
-          saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' }),
-        ]),
+        planSaveArtFlush(s, FLAT, ticket, {
+          effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' })],
+          linesCombined: [],
+        }),
     ],
     [
       'planSaveArtFlush',
       savingPonder,
-      (s) => planSaveArtFlush(s, FLAT, ticket, [saveEffect('updated', 4, { previousCardId: 3 })]),
+      (s) =>
+        planSaveArtFlush(s, FLAT, ticket, {
+          effects: [saveEffect('updated', 4, { previousCardId: 3 })],
+          linesCombined: [],
+        }),
     ],
     [
       'transaction setCategories while saving',
@@ -2583,6 +2585,7 @@ describe('no operation writes into the state it is given', () => {
           {
             kind: 'saved',
             contentHash: 'h',
+            linesCombined: [],
             effects: [saveEffect('added', 3)],
             prunedCategories: [],
           },
@@ -2605,6 +2608,7 @@ describe('no operation writes into the state it is given', () => {
           {
             kind: 'saved',
             contentHash: 'h',
+            linesCombined: [],
             effects: [saveEffect('added', 3), saveEffect('added', 42)],
             prunedCategories: [],
           },

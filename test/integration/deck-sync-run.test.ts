@@ -542,6 +542,30 @@ describe('deck-sync push divergence (Integration)', () => {
     expect(after.slice(after.indexOf('\n## '))).toBe(before.slice(before.indexOf('\n## ')))
   })
 
+  test('a pull that rewrites the deck combines its identical lines, and says so', async () => {
+    const opt = { set: 'dom', collectorNumber: '60' }
+    await writeLinkedDeck([
+      { quantity: 1, name: 'Sol Ring', cardId: 1 },
+      { quantity: 1, name: 'Opt', ...opt, cardId: 2 },
+      { quantity: 1, name: 'Opt', ...opt, cardId: 3 },
+    ])
+    // The remote holds the two Opts as one entry, and a card the deck lacks.
+    stubFetch(
+      pushRoutes('2026-08-02T00:00:00.000Z', {}, [
+        remoteEntry(12, 'Opt', 2, { ...opt, cardId: 700 }),
+        remoteEntry(13, 'Ponder', 1, { set: 'm12', collectorNumber: '73', cardId: 701 }),
+      ]),
+    )
+
+    expect(await runDeckSync(['pull'])).toBe(0)
+
+    const deck = await readDeck()
+    expect(deck).toContain('- 2 Opt (DOM:60) &2\n')
+    expect(deck).not.toContain('&3')
+    expect(deck).toContain('Ponder')
+    expect(logged()).toContain('Combined 1 identical line into the line above it: Opt')
+  })
+
   test('a dry-run pull records nothing', async () => {
     await writeLinkedDeck([{ quantity: 1, name: 'Sol Ring' }], {
       sourceUpdatedAt: '2026-08-01T00:00:00.000Z',

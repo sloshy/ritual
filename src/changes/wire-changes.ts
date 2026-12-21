@@ -43,6 +43,12 @@ export type ListSaveRequest = {
    * list, and the check needs a warm cache.
    */
   validateCardNames?: boolean
+  /**
+   * The `&N`s whose custom art the client writes right after this save (an
+   * editor flushes staged art once the lines exist). A deck save leaves those
+   * lines uncombined: the art on disk does not say what they are about to wear.
+   */
+  pendingArt?: number[]
 }
 
 /** The save route's path for one list. */

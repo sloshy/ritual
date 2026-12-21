@@ -195,7 +195,7 @@ test.describe('Import changes into a deck with default labels (admin)', () => {
     collector_number: '221',
   })
 
-  test('an imported proxy lands on the proxy-default deck’s line, as the save will replay it', async ({
+  test('an imported proxy needs no label of its own in a proxy-default deck, and waits for the save to combine', async ({
     page,
   }) => {
     await gotoAdminDashboard(page)
@@ -264,7 +264,10 @@ test.describe('Import changes into a deck with default labels (admin)', () => {
 
     // Measured against the default, the proxy needs no override of its own and
     // folds onto &3 — not a separate `[proxy]` line the save would never write.
-    await expect(page.locator('.card-item')).toHaveCount(1)
-    await expect(page.locator('.card-item .qty-badge').first()).toHaveText('2x')
+    // Whether the arriving copy wears custom art is the source list's to say, so
+    // it takes a line of its own here; the save knows, and combines the two.
+    await expect(page.locator('.card-item')).toHaveCount(2)
+    await expect(page.locator('.card-item .card-label-badge')).toHaveCount(0)
+    await expect(page.locator('.card-item .card-label-price')).toHaveText(['PROXY', 'PROXY'])
   })
 })

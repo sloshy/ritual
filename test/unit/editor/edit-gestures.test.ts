@@ -112,6 +112,8 @@ describe('addCopies', () => {
     expect(addCopies(tx, { ...add, art: null }).copies[0]?.cardId).toBe(4)
 
     for (let i = 0; i < 3; i++) tx.undo()
+    expect(tx.data).toEqual(boltDeck(4))
+    expect(tx.changes).toEqual([])
     expect(stagedArtOf(tx.state.art, first!.cardId!)).toBeUndefined()
     expectArtFollowsLines(tx.state, DECK)
   })

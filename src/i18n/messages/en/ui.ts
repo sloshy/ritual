@@ -57,6 +57,11 @@ export const uiMessages = {
   'ui.editor.importConflictItem': '{change} — {reason}',
   'ui.editor.importWhileSaving':
     'Nothing was loaded: a save of this list is in progress. Try again once it has finished.',
+  'ui.editor.linesCombined': {
+    $plural: 'count',
+    one: 'Combined {count} identical line into the line above it: {names}.',
+    other: 'Combined {count} identical lines into the lines above them: {names}.',
+  },
   'ui.editor.prunedCategories': {
     $plural: 'count',
     one: 'Categories dropped for a card the list no longer holds: {items}.',

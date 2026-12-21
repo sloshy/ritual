@@ -1,3 +1,4 @@
+import { addToDeckText } from '../helpers/deck-add'
 import { describe, expect, test } from 'bun:test'
 import { applyChangeToDeck } from '../../src/changes/deck-changes'
 import {
@@ -8,7 +9,7 @@ import {
   type UnsetCommanderChange,
 } from '../../src/changes/change-event'
 import { parseDeckText } from '../../src/importers/text-file'
-import { applyDeckAddToContent, applyTargetedChangesToContent } from '../../src/list/line-mutate'
+import { applyTargetedChangesToContent } from '../../src/list/line-mutate'
 import type { DeckData } from '../../src/list/deck'
 
 /**
@@ -45,7 +46,7 @@ function addBoth(
   section?: string,
 ): [SectionShape[], SectionShape[]] {
   const reducer = viaReducer(content, { action: 'add', cardName: name, section })
-  const onDisk = applyDeckAddToContent(content, { name }, 1, { section }).content
+  const onDisk = addToDeckText(content, { name }, 1, { section }).content
   return [reducer, shape(parse(onDisk))]
 }
 

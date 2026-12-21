@@ -316,7 +316,8 @@ Decks must be linked to Archidekt: their YAML front matter carries `sourceUrl` a
    - A section the pull leaves with no cards is removed with its last card, such as an emptied `## Commander`, `## Maybeboard`, or custom section. Empty `## Main` and `## Sideboard` headers are kept.
 4. Records all changes in the deck's `.changes.md` changelog. Card names are quoted, and changes to a non-main board name the board, such as `Added "Cavern-Hoard Dragon" to Maybeboard` or `Removed "Lightning Bolt" from Sideboard`. A line that moved between boards is recorded as a section move (`Moved "Sol Ring" to section "Sideboard"`); a line split by a partial move is recorded as the copies removed from it and added to the new line.
 5. Adopts the deck's Archidekt format, mapped onto Ritual's format keys ("Commander / EDH" becomes `commander`, "Dual Commander" becomes `duel-commander`, and so on). A format Ritual does not model (Custom, Frontier, Future Standard) leaves the local format untouched. A format change alone is enough to make the deck sync, but it is not recorded in the changelog, which tracks cards only.
-6. Sets `lastSynced` and `sourceUpdatedAt` in front matter, including on a pull that found no changes (which rewrites the front matter only).
+6. When cards changed, combines any [identical deck lines](/list-format/#identical-deck-lines) the deck then holds, recorded in the same changelog entry. The run logs which cards it combined; the JSON report does not list them.
+7. Sets `lastSynced` and `sourceUpdatedAt` in front matter, including on a pull that found no changes (which rewrites the front matter only).
 
 ### Push (`deck-sync push`)
 
@@ -330,7 +331,7 @@ Decks must be linked to Archidekt: their YAML front matter carries `sourceUrl` a
    - Removed cards are set to quantity 0, on the board they were removed from only.
    - Quantity changes are set to the new absolute value.
    - A card the local file holds on a different board is moved there on Archidekt.
-7. Sets `lastSynced` and `sourceUpdatedAt` in front matter, **only for decks that pushed cleanly**. A deck whose cards could not all be turned into upload entries is reported `failed` and keeps its old stamps. `sourceUpdatedAt` is re-read from Archidekt after the push, since the push itself moved it.
+7. Sets `lastSynced` and `sourceUpdatedAt` in front matter, **only for decks that pushed cleanly**. A deck whose cards could not all be turned into upload entries is reported `failed` and keeps its old stamps. `sourceUpdatedAt` is re-read from Archidekt after the push, since the push itself moved it. This write also combines any [identical deck lines](/list-format/#identical-deck-lines) the local deck held, which adds a changelog entry of its own and a log line, even when the deck had nothing to push.
 
 ### What Is Compared
 

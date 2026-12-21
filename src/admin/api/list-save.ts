@@ -1,3 +1,12 @@
+import type { ListSaveRequest } from '../../changes/wire-changes'
+import {
+  combineIdenticalDeckLines,
+  type DeckCombineOptions,
+  type DeckLineCombine,
+  type LineCombine,
+} from '../../changes/deck-combine'
+import type { WornArt } from '../../changes/deck-changes'
+import { loadCardArt, reconcileCardArtMap } from '../../list/card-art'
 import path from 'node:path'
 import type { CardLabel } from '../../card/card-labels'
 import type { SaveEffect } from '../../changes/save-effects'
@@ -50,7 +59,7 @@ import {
   type ApiErrorResponse,
 } from '../../api/http'
 import { changeProblemMessage } from '../../changes/change-problem-message'
-import { isNonEmpty, type SyncMessage } from '../../sync/message'
+import { isNonEmpty, nestSync, syncMessage, type SyncMessage } from '../../sync/message'
 import {
   validateContentHash,
   finishListSave,
@@ -58,6 +67,7 @@ import {
   listSaveResponse,
   refuseLineBreaks,
   refuseUnreadableBaseline,
+  artReconcile,
   type ListSaveTail,
 } from './save-helpers'
 import {
@@ -69,7 +79,7 @@ import {
 import { parseSlugFromUrl } from './target'
 import { MAX_EDIT_BODY_SIZE } from '../validation'
 
-export type { ListSaveRequest } from '../../changes/wire-changes'
+export type { ListSaveRequest }
 
 /**
  * Success body of `POST /api/{deck|collection|wanted}/:slug/save`.
@@ -85,6 +95,12 @@ export type ListSaveResponse = ApiMessage & {
    * card learns its id here rather than by re-reading the list.
    */
   effects: SaveEffect[]
+  /**
+   * Identical deck lines this save combined: `foldedId` is gone (its effect says
+   * `removed`) and its copies are on `survivorId`. A client holding edits made
+   * while the save was out re-aims those naming a folded line. Omitted when none.
+   */
+  linesCombined?: LineCombine[]
   /**
    * Custom-art sidecars this save could not re-file — its own, or a move
    * destination's. The card lines were written either way, which is why this is
@@ -168,11 +184,25 @@ interface ListSaveAdapter<TData> extends IdReplayOps<TData> {
   cardNames: (data: TData) => string[]
   /** Assign ids to every line, reporting what each line ended up with. */
   finalize: (before: TData, after: TData) => FinalizedList<TData>
+  /** Fold the identical lines of a finalized deck. Flat lists hold one copy per line. */
+  combine?: (input: CombineInput<TData>) => FinalizedList<TData>
   /** Refuse a batch this list type cannot take before any file is read. */
   refuseChanges?: (changes: readonly ChangeEvent[]) => SyncMessage | null
 }
 
-type FinalizedList<TData> = { data: TData; effects: SaveEffect[]; cardNames: string[] }
+type FinalizedList<TData> = {
+  data: TData
+  effects: SaveEffect[]
+  cardNames: string[]
+  combines?: readonly DeckLineCombine[]
+}
+
+/** What {@link ListSaveAdapter.combine} folds a finalized list's lines by. */
+type CombineInput<TData> = {
+  before: TData
+  finalized: FinalizedList<TData>
+  options: DeckCombineOptions
+}
 
 function deckCardNames(deck: DeckData): string[] {
   return deck.sections.flatMap((section) => section.cards.map((card) => card.name))
@@ -220,6 +250,20 @@ const deckAdapter: ListSaveAdapter<DeckData> = {
       data: deck,
       effects: computeDeckSaveEffects({ before, after: deck, assignments }),
       cardNames: deckCardNames(deck),
+    }
+  },
+  combine: ({ before, finalized, options }) => {
+    const { deck, combines } = combineIdenticalDeckLines(finalized.data, options)
+    if (combines.length === 0) return finalized
+    // The renumberings the ids were settled with still explain a kept line.
+    const assignments = finalized.effects.flatMap(({ cardId, previousCardId }) =>
+      previousCardId === undefined ? [] : [{ cardId, previousCardId }],
+    )
+    return {
+      ...finalized,
+      data: deck,
+      effects: computeDeckSaveEffects({ before, after: deck, assignments }),
+      combines,
     }
   },
 }
@@ -313,7 +357,7 @@ const wantedAdapter: ListSaveAdapter<WantedListCardEntry[]> = flatListAdapter({
 })
 
 /** The fields of a save request that are not the events themselves, checked. */
-type SaveOptions = { contentHash: string; continueSession: boolean; validateCardNames: boolean }
+type SaveOptions = Required<Omit<ListSaveRequest, 'changes'>>
 
 function readSaveOptions(body: Record<string, unknown>): SaveOptions | ApiMessage {
   // The refusal says why a client may have no hash: a filtered or paged load
@@ -322,6 +366,10 @@ function readSaveOptions(body: Record<string, unknown>): SaveOptions | ApiMessag
   // told how to get one.
   if (body.changes === undefined || typeof body.contentHash !== 'string') {
     return apiMessage('admin.api.save.fieldsRequired')
+  }
+  const { pendingArt = [] } = body
+  if (!Array.isArray(pendingArt) || !pendingArt.every((id) => Number.isInteger(id))) {
+    return apiMessage('admin.api.field.notIntegerArray', { field: 'pendingArt' })
   }
   for (const flag of ['continueSession', 'validateCardNames'] as const) {
     if (body[flag] !== undefined && typeof body[flag] !== 'boolean') {
@@ -332,6 +380,7 @@ function readSaveOptions(body: Record<string, unknown>): SaveOptions | ApiMessag
     contentHash: body.contentHash,
     continueSession: body.continueSession === true,
     validateCardNames: body.validateCardNames === true,
+    pendingArt: pendingArt as number[],
   }
 }
 
@@ -390,7 +439,58 @@ function refuseRunawayIds(
   return null
 }
 
-async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): Promise<Response> {
+/** What {@link combineFinalized} folds a list by: the list, and the art the save leaves it wearing. */
+type CombineFinalizedInput<TData> = {
+  filePath: string
+  before: TData
+  finalized: FinalizedList<TData>
+  listLabels: readonly CardLabel[] | undefined
+  pendingArt: readonly number[]
+  art: Parameters<typeof artReconcile>[0]
+}
+
+/** The finalized list with its identical lines folded, or why they were left apart. */
+type CombineFinalizedResult<TData> = { finalized: FinalizedList<TData>; artWarning?: string }
+
+/**
+ * Fold a finalized deck's identical lines before it is written, judged by the
+ * art the save is about to leave: the sidecar re-filed as the save re-files it.
+ * A line whose art the client is still to write is left alone.
+ */
+async function combineFinalized<TData>(
+  { combine }: Pick<ListSaveAdapter<TData>, 'combine'>,
+  { filePath, before, finalized, listLabels, pendingArt, art }: CombineFinalizedInput<TData>,
+): Promise<CombineFinalizedResult<TData>> {
+  if (combine === undefined) return { finalized }
+  const probe = combine({ before, finalized, options: { listLabels, art: undefined } })
+  if (probe.combines === undefined) return { finalized }
+  const loaded = await loadCardArt(filePath)
+  if (!loaded.ok) {
+    const { message } = syncMessage('domain.list.linesNotCombined', {
+      reason: nestSync(loaded.message),
+    })
+    return { finalized, artWarning: message }
+  }
+  const worn = new Map<number, WornArt>(reconcileCardArtMap(loaded.art, artReconcile(art)).art)
+  for (const id of pendingArt) worn.set(id, 'unknown')
+  return { finalized: combine({ before, finalized, options: { listLabels, art: worn } }) }
+}
+
+/** How an in-process caller may run a save. */
+export type ListSaveMode = {
+  /**
+   * Leave identical deck lines as they are and collect the files of the decks
+   * written (the other side of the save's moves included), for a caller making
+   * several saves that name lines by `&N` to combine once at the end.
+   */
+  deferCombine?: Set<string>
+}
+
+async function saveList<TData>(
+  req: Request,
+  adapter: ListSaveAdapter<TData>,
+  { deferCombine }: ListSaveMode,
+): Promise<Response> {
   const { type } = adapter
   const parsedSlug = parseSlugFromUrl(req)
   if (!parsedSlug.ok) return apiError(parsedSlug.refusal, 400)
@@ -491,9 +591,24 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
     filePath,
     changes,
     previousLineQuantities,
+    deferCombine,
   )
 
-  const finalized = adapter.finalize(baseline.data, replayed.data)
+  const settled = adapter.finalize(baseline.data, replayed.data)
+  if (type === 'deck') deferCombine?.add(filePath)
+  const { finalized, artWarning } = await combineFinalized(deferCombine ? {} : adapter, {
+    filePath,
+    before: baseline.data,
+    finalized: settled,
+    listLabels: baseline.listLabels,
+    pendingArt: options.pendingArt,
+    art: {
+      changes,
+      previousLineQuantities,
+      effects: settled.effects,
+      adoptedArt: moves.adoptedArt,
+    },
+  })
   const tail: ListSaveTail = {
     listType: type,
     filePath,
@@ -504,6 +619,7 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
     // against the ids these effects report as freed or renumbered.
     effects: finalized.effects,
     previousLineQuantities,
+    combines: finalized.combines,
     continueSession: options.continueSession,
     extraFiles: moves.writtenFiles,
     adoptedArt: moves.adoptedArt,
@@ -512,6 +628,7 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
     cardNames: finalized.cardNames,
   }
   const saved = await finishListSave(tail)
+  if (artWarning !== undefined) saved.artWarnings = [...(saved.artWarnings ?? []), artWarning]
   return Response.json(listSaveResponse(tail, listSaveOutcome(saved, moves)))
 }
 
@@ -526,15 +643,19 @@ async function saveList<TData>(req: Request, adapter: ListSaveAdapter<TData>): P
  * (the order replayed over the events' section changes); front matter is edited
  * through the metadata route.
  */
-export async function handleListSave(req: Request, type: ListType): Promise<Response> {
+export async function handleListSave(
+  req: Request,
+  type: ListType,
+  mode: ListSaveMode = {},
+): Promise<Response> {
   try {
     switch (type) {
       case 'deck':
-        return await saveList(req, deckAdapter)
+        return await saveList(req, deckAdapter, mode)
       case 'collection':
-        return await saveList(req, collectionAdapter)
+        return await saveList(req, collectionAdapter, mode)
       case 'wanted':
-        return await saveList(req, wantedAdapter)
+        return await saveList(req, wantedAdapter, mode)
     }
   } catch (error) {
     return errorResponse(error)

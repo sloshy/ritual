@@ -58,7 +58,6 @@ import type {
   SessionChangeEditAction,
 } from './strategy'
 import { collectDeckCardIds } from '../../card/card-id'
-import type { CardArtRef } from '../../list/card-art'
 import {
   commitSessionArt,
   createSessionArtChanges,
@@ -287,7 +286,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     updateConfig: (excludeDigital: boolean) =>
       promptDeckConfigUpdate(state.deck, sessionConfig, excludeDigital),
     applyChange: (change: ChangeEvent) => applyDeckChange(state, change),
-    receiveMove: async (change, art?: CardArtRef): Promise<void> => {
+    receiveMove: async (change, art): Promise<number | undefined> => {
       // The event carries no destination id (`sourceCardId` names the source
       // line), so the copy lands by the merge rule: on the line holding the same
       // card, note and art included, else on a line of its own.
@@ -298,9 +297,9 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
         arriving,
         await sessionLandingArt(deckFile, state.art, art),
       )
-      if (art !== undefined && landed !== undefined && !standing.has(landed)) {
-        noteArtArrival(state.art, landed, art)
-      }
+      const adopts = landed !== undefined && !standing.has(landed)
+      if (adopts && art !== undefined && art !== 'unknown') noteArtArrival(state.art, landed, art)
+      return landed
     },
     persist: async (ctx: CardSessionContext): Promise<void> => {
       // Planned before the write and adopted only after it, so a failed write

@@ -553,14 +553,6 @@ export const cliMeta = {
     description:
       'Internal error: something asked a multi-list editing session (`ritual edit` over several lists) to save as a whole, when each open list is saved on its own.',
   },
-  'cli.session.linesCombined': {
-    description:
-      'Notice during a deck save in the interactive editor: lines identical to an earlier line of their section (same card, printing, labels, tags, note and custom art) were folded into it, adding their copies to it. {count} is how many lines were folded, {names} the card names joined as a list (never translated).',
-  },
-  'cli.session.linesNotCombined': {
-    description:
-      "Warning during a deck save in the interactive editor: identical lines were saved as separate lines because the deck's <list>.art.json custom-art sidecar could not be read, so the editor could not tell whether their art differs. {reason} is untranslated engine prose naming the file and the problem.",
-  },
   'cli.session.artSidecarUnreadable': {
     description:
       "Warning after a session save that could not re-file a <list>.art.json custom-art sidecar — either the saved list's own (the ids its removals freed stay filed under the old numbers) or, when the save delivered cards moved to another list, that destination's (the moved cards' art did not follow them). Says \"A list's\" rather than \"The list's\" because it is not always the list being saved; {reason} is untranslated engine prose naming the file and the parse failure. Warns rather than fails: the card lines were written correctly.",

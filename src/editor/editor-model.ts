@@ -52,6 +52,7 @@
  * Plain TypeScript: no reactive imports. `useEditor` publishes these states.
  */
 
+import type { LineCombine } from '../changes/deck-combine'
 import {
   type BaseChange,
   type CardPrintingOptions,
@@ -232,6 +233,12 @@ export type EditorModelOps<TData> = {
    * data, `data` untouched.
    */
   renumberLine: (data: TData, from: number, to: number, cardName: string) => TData
+  /**
+   * `data` with the line `foldedId` gone and its copies on the line `survivorId`,
+   * as the save that combined them wrote it; `null` when `data` does not hold
+   * both as lines of the card. Omitted on a flat list, whose lines never combine.
+   */
+  foldLine?: (data: TData, combine: LineCombine) => TData | null
 }
 
 /** Identifies one load (and the list it is of). A save answer for another load is dropped. Compared by identity. */
@@ -1455,8 +1462,12 @@ export function importChanges<TData, TCardEntry>(
       ...ID_LANDING[ops.listType],
     },
     listLabels: state.listLabels,
-    // An imported move's source is not at hand: its copy's art is not known.
-    art: { onLine: (cardId) => artOnLine(state.art, cardId), onArrival: () => undefined },
+    // An imported move's source is not at hand, so its copy's art is not known:
+    // it takes its own line, and the save combines it with one wearing the same.
+    art: {
+      onLine: (cardId) => artOnLine(state.art, cardId),
+      onArrival: (change) => (change.action === 'move-to' ? 'unknown' : undefined),
+    },
   })
   // The import ends on the model's own replay, so what it shows is what every
   // later replay and the save give: an event the import applied by name to a

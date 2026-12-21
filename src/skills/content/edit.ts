@@ -71,7 +71,8 @@ ritual add-card "Winota Stax" "Sol Ring" --deck -q 4 --dry-run   # preview, writ
   Stax (Main)\`, \`Added to Main Binder: - Sol Ring (C21:263) &4\`); the JSON \`list\`
   field is the file name.
 - Deck adds go through the same engine as the editors: copies **merge onto an
-  existing line** for the same card and printing, a new line is appended at the end
+  existing line** of the same card (printing, labels and tags match, and the line has no
+  note or custom art), else a new line is appended at the end
   of the target section (the deck's first regular section by default, never a
   hardcoded \`## Main\`), and \`-q N\` records N add events in the changelog.
 - \`--set <code>\` + \`--collector-number <cn>\` (always together) pin an exact printing;
@@ -80,7 +81,7 @@ ritual add-card "Winota Stax" "Sol Ring" --deck -q 4 --dry-run   # preview, writ
 - \`-q\` quantity (deck only), \`-f\` finish (nonfoil/foil/etched; any list type),
   \`-c\` condition (NM/LP/MP/HP/DMG, or \`NONE\` to record no condition; decks and
   collections). Decks also take \`--section <name>\` and \`--commander\` to place the
-  new line; with \`--section\`, copies merge only with a same-printing line in that
+  new line; with \`--section\`, copies merge only with such a line in that
   section (else a new line there). Section names match the deck's own sections
   case-insensitively or by role (\`Main\`/\`Deck\` = first main-deck section, card lines
   above the first heading included; a resolving name never creates a new section).
@@ -299,7 +300,8 @@ ritual move --card-id 7 --from "wanted:To Buy" --to deck:storm --output json
   a line the destination already had. JSON output:
   \`{moved, card, from, to}\` (\`from\`/\`to\` are \`{listType, slug, name}\`). A copy joins an existing deck line
   only when that line holds the same card, note and custom art included; otherwise it
-  gets its own line.
+  gets its own line. An optional \`linesCombined\` lists identical lines combined on the
+  written decks, each entry also naming its list.
 
 Interactively, \`ritual move\` (requires a terminal) opens a TUI session across all
 lists; \`--from <list>\` alone starts it with only that list enabled as a source
@@ -444,11 +446,15 @@ autocompletes over every in-scope list's entries at once (each labelled with its
 cards can be edited or removed across lists without switching. Save writes each list to its
 own file and changelog; there is no "save current list" item in these modes.
 
-A deck save combines identical lines (same card, printing, labels, tags, note and custom art,
+Every write to a deck (a save, \`set-card\`, \`note\`, \`add-card\`, \`remove-card\`, \`move\`, imports,
+\`deck-sync\`, \`cleanup\`) combines identical lines (same card, printing, labels, tags, note and custom art,
 a missing note or art matching only another missing one, in one section, e.g. left side by
 side by a printing change or an undone removal) into the first, which keeps its \`&N\`. A line
 with a note or art and one without hold different cards and stay apart. The combine is logged
-to the changelog, as \`cleanup\` does.
+to the changelog, and \`linesCombined\` lists it in the JSON of the one-shot commands,
+\`move\`, \`import-changes\` (per list) and \`cleanup\` (\`{cardName, section, survivorId,
+foldedId, quantity}\`): after an edit, a \`cardId\` equal to a \`foldedId\` is gone, so use its
+\`survivorId\` from then on. \`deck-sync\` only logs it, and an import reports it in \`advisories\`.
 
 Creating a list (from the selection menu or from All Lists mode) only creates it **in
 memory**: the file appears when you save the editor, and never if you exit without

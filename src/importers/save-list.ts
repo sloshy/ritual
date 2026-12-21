@@ -3,6 +3,7 @@
  * name/ID conflict protocol (overwrite / rename / cancel). Used by the CLI
  * importers (`import`, `import-account`) and the admin import handler.
  */
+import { combineNewDeck, lineCombines, linesCombinedMessage } from '../changes/deck-combine'
 import path from 'node:path'
 import * as fs from 'node:fs/promises'
 import { findFoldedListFile, listFileName } from '../list/list-file-name'
@@ -428,10 +429,13 @@ export async function saveDeck(
     description: kept.description ?? deckData.description,
     tags: kept.tags ?? [],
   }
-  const fileContent = serializeDeckToMarkdown(
+  // A source may list one card on several lines; the deck holds it on one.
+  const { deck, combines } = combineNewDeck(
     { ...withLandedLabels(deckData, resolvedOptions.sourceLabels, kept.labels), name },
-    frontMatter,
+    kept.labels,
   )
+  if (combines.length > 0) advisories.push(linesCombinedMessage(lineCombines(combines)))
+  const fileContent = serializeDeckToMarkdown(deck, frontMatter)
 
   // Derive primer sidecar path from the deck file path
   const primerPath = primerSidecarPath(filePath)

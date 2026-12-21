@@ -19,7 +19,7 @@ export function noopCardSessionStrategy(
     sessionConfig: buildInitialSessionConfig({}, undefined),
     updateConfig: async () => [],
     applyChange: () => {},
-    receiveMove: () => {},
+    receiveMove: () => Promise.resolve(undefined),
     persist: async () => {},
     hasUnsavedChanges: () => false,
     sessionSaved: () => {},

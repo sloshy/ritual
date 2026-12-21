@@ -80,6 +80,8 @@ Use the standard decklist format: quantity-led lines, with or without Ritual's `
 2 Pyroblast
 ```
 
+A card repeated on several identical lines is written as [one line](/list-format/#identical-deck-lines) in a deck.
+
 Lines may also carry a printing, finish, condition, language, labels, tags, and note, as in `1 Sol Ring (C19:221) [foil] [NM] [ja] [sale] #Ramp, Staple {trade binder}`. The `#tags` token is kept on every list type (see [Card tags](/list-format/#card-tags)). The `[sale]` / `[trade]` / `[keep]` label token (and its `no-` forms) is **collection-only**: a collection import keeps it, a deck import warns that it was dropped, and a wanted-list import drops it the same way.
 
 Into a collection or wanted list, each line expands to one bullet line per copy (`4 Lightning Bolt` becomes four `- Lightning Bolt` lines). Into a deck, the quantity stays on the line and the bullet is added (`- 4 Lightning Bolt`).
@@ -209,7 +211,7 @@ With `--output json` (or `ndjson`), a URL or text-file import emits a summary on
 
 - `action` is `created`, `overwritten`, or `renamed` (the interactive rename resolution).
 - `warnings` lists text-file lines the parser skipped (always empty for URL imports). A non-empty array means content was lost and the command exits `1` (see [Partial Failures](#partial-failures)).
-- `advisories` lists notices about content that was read: a card name still carrying a printing token, a skipped Arena `About` line, or an empty extras section (`## Maybeboard`, `## Tokens`) dropped because it holds nothing. Advisories print on stderr (even under `--quiet`) and never change the exit code, so a file whose only oddity is a bare `## Maybeboard` exits `0`. A run of four or more digits with no `x` is part of the card name ([read tolerances](/list-format/#read-tolerances)), so a source line meaning 1,000 or more copies needs the `x` (`1234x Sol Ring`).
+- `advisories` lists notices about content that was read: a card name still carrying a printing token, a skipped Arena `About` line, or an empty extras section (`## Maybeboard`, `## Tokens`) dropped because it holds nothing. A deck import also notes here any [identical deck lines](/list-format/#identical-deck-lines) it combined. Advisories print on stderr (even under `--quiet`) and never change the exit code, so a file whose only oddity is a bare `## Maybeboard` exits `0`. A run of four or more digits with no `x` is part of the card name ([read tolerances](/list-format/#read-tolerances)), so a source line meaning 1,000 or more copies needs the `x` (`1234x Sol Ring`).
 - Each entry of `warnings` and `advisories` is a message object: the English `message`, plus `messageKey` and `messageParams` when the text has a catalog entry. They stay English whatever the CLI's language; text mode prints them in it. Match on `messageKey` when it is present, never on the prose. A card-line grammar refusal is keyed `domain.card.line.atLine` (pasted text) or `domain.card.line.inFile`, its diagnostic nested as `text` (`domain.card.line.*`). A warning whose card was imported without the labels it carried has `"labelsDropped": true`:
 
   ```json
@@ -247,7 +249,7 @@ A CSV import emits a different result:
 - `imported` counts copies written. `failures` lists rejected rows by CSV line number. Each `reason` is English (several reasons joined with `; `), with `reasonKey`/`reasonParams` beside it; several reasons nest as a list under `reasonParams.reasons`.
 - `mode` is the resolved `create`/`overwrite`/`append`.
 - `replacesExisting` is `true` when the import replaced (or, under `--dry-run`, would replace) an existing list.
-- `advisories` carries non-fatal notices about rows that did import: category values the grammar refused, category values that named a board and became the row's section, and a categories sidecar that could not be written. Each is a message object, as on a text import. In text mode these print on stderr as `Warning: ...` (even under `--quiet`). They never change the exit code.
+- `advisories` carries non-fatal notices about rows that did import: category values the grammar refused, category values that named a board and became the row's section, a categories sidecar that could not be written, and any [identical deck lines](/list-format/#identical-deck-lines) an append combined. Each is a message object, as on a text import. In text mode these print on stderr as `Warning: ...` (even under `--quiet`). They never change the exit code.
 - A CSV import has no `warnings` key. On a URL or text-file import that key means content was lost, which exits `1`.
 
 Errors are emitted on stderr as `{ "error": { "code", "message" } }` in JSON modes, with `messageKey`/`messageParams` when the refusal has a catalog entry (a bad `--columns` spec, an unparseable CSV, an unsupported URL, or a deck service answering an error: `cli.import.failed`, whose `reason` is the service's failure, such as `Failed to fetch Archidekt deck 123456 (HTTP 404): Not found.` for an Archidekt deck that does not exist or is private). A partial failure still exits `1` even though the output was printed.
@@ -277,7 +279,7 @@ The wizard asks for the list type, a name (and deck format for decks), whether t
 
 ### Create, Overwrite, or Append
 
-In a **deck**, rows naming the same card **and** the same printing merge into one line with summed quantities, in every mode, so the same file produces the same list either way. A different printing (set, collector number, finish, or condition) stays its own line. **Collections and wanted lists** keep one bullet line per physical copy in every mode, so N rows of the same printing stay N lines, each with its own `&N` id.
+In a **deck**, rows naming the same card merge into one line with summed quantities, in every mode, so the same file produces the same list either way. A different printing (set, collector number, finish, condition, or language) or different tags stay on their own line. **Collections and wanted lists** keep one bullet line per physical copy in every mode, so N rows of the same printing stay N lines, each with its own `&N` id.
 
 Replacing an existing list prints `Overwriting <file>...` on stderr, even under `--quiet`, for every source kind. Under `--dry-run` the preview line says it instead (`[dry-run] Would overwrite collection 'Red Binder' with 12 cards: ...`), and the JSON output carries `replacesExisting: true`.
 
@@ -287,7 +289,7 @@ Appending:
 
 - Resolves the list name like every other command (see [List Names](/list-resolution/)).
 - Continues the list's `&N` card IDs from its existing pool.
-- For decks, merges rows into existing lines when name and printing match (incrementing quantity) and creates any missing sections.
+- For decks, merges rows into an existing line of the same card (printing, labels, tags, note, and [custom art](/custom-art/), which a row never has), creates any missing sections, and combines any [identical deck lines](/list-format/#identical-deck-lines).
 - Records every added card in the list's changelog (visible in `ritual history` and the admin Change History page).
 - Rewrites the whole target file in canonical form, so it refuses (exit `1`, nothing written) when the file holds content the rewrite cannot reproduce: a line the parser could not read, or a [fenced code block](/list-format/#fenced-code-blocks). `--overwrite` has no such gate.
 

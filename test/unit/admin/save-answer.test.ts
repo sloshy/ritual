@@ -4,6 +4,7 @@ import type { SaveEffect } from '../../../src/changes/save-effects'
 
 describe('isListSaveAnswer', () => {
   const effect: SaveEffect = { action: 'updated', cardId: 3, name: 'Sol Ring', quantity: 1 }
+  const combine = { cardName: 'Bolt', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 }
   /** A landed answer with nothing optional: each row below varies one field of it. */
   const landed = { success: true, contentHash: 'h' }
 
@@ -12,6 +13,7 @@ describe('isListSaveAnswer', () => {
       isListSaveAnswer({
         ...landed,
         effects: [effect],
+        linesCombined: [combine],
         categoryWarnings: ['Sidecar unreadable.'],
         prunedCategories: ['X'],
       }),
@@ -47,6 +49,10 @@ describe('isListSaveAnswer', () => {
     ],
     ['an effect with an unknown action', { ...landed, effects: [{ ...effect, action: 'moved' }] }],
     ['an effect whose name is not a string', { ...landed, effects: [{ ...effect, name: 3 }] }],
+    [
+      'a combined line with a fractional foldedId',
+      { ...landed, linesCombined: [{ ...combine, foldedId: 2.5 }] },
+    ],
     ['a pruned category that is not a string', { ...landed, prunedCategories: [1] }],
     ['category warnings that are not a list', { ...landed, categoryWarnings: 'bad' }],
     ['a category warning that is not a string', { ...landed, categoryWarnings: [1] }],

@@ -6,6 +6,7 @@
  * `move-commit.ts`.
  */
 
+import { combineWrittenDecks } from './deck-combine-file'
 import { appendChangelog } from '../changes/changelog-writer'
 import {
   createAddChange,
@@ -290,8 +291,14 @@ const NO_BASELINE: LineQuantities = new Map()
  * (see {@link freshMoveToChangeIds}); a copy that merged onto a standing line
  * leaves that line's art alone, the rule `adoptedCardId` states for the
  * outgoing side.
+ *
+ * `deferCombine` collects the decks written instead of combining their identical
+ * lines, for a caller that does so itself once it is done.
  */
-export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Promise<PreparedMoves> {
+export async function prepareCrossListMoves(
+  batches: readonly MoveBatch[],
+  deferCombine?: Set<string>,
+): Promise<PreparedMoves> {
   const outgoing: Outgoing[] = []
   const incoming: Incoming[] = []
   for (const { ref, file, changes, baseline } of batches) {
@@ -550,6 +557,15 @@ export async function prepareCrossListMoves(batches: readonly MoveBatch[]): Prom
       ].sort((a, b) => a.timestamp - b.timestamp)
       written.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, events))
     }
+    const others = prepared.map(({ listEntry }) => listEntry)
+    if (deferCombine === undefined) {
+      // Not reported: a save answers for its own list, and each of these decks
+      // records its combine in its own changelog.
+      const logged = new Set(others.map(({ filePath }) => filePath))
+      written.push(...(await combineWrittenDecks(others, logged)).writtenFiles)
+    } else {
+      for (const { ref, filePath } of others) if (ref.type === 'deck') deferCombine.add(filePath)
+    }
     return {
       writtenFiles: [...new Set(written)],
       artFailures,
@@ -572,8 +588,9 @@ export async function applyCrossListMoves(
   file: string,
   changes: readonly ChangeEvent[],
   baseline: LineQuantities,
+  deferCombine?: Set<string>,
 ): Promise<ListMovesResult> {
-  const prepared = await prepareCrossListMoves([{ ref, file, changes, baseline }])
+  const prepared = await prepareCrossListMoves([{ ref, file, changes, baseline }], deferCombine)
   const { adoptedArt, ...result } = await prepared.commit()
   return { ...result, adoptedArt: adoptedArt.get(file) ?? new Map() }
 }

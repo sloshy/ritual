@@ -1,3 +1,4 @@
+import { linesCombinedMessage } from '../changes/deck-combine'
 import { Command } from 'commander'
 import fs from 'node:fs/promises'
 import { formatChange, listRefDisplay } from '../changes/change-message'
@@ -159,6 +160,9 @@ function printResults(result: BundleImportResult, quiet: boolean): void {
         changes: t('domain.count.changes', { count: list.applied }),
       })}`,
     )
+    if (list.linesCombined !== undefined) {
+      console.log(`  ${renderSyncMessage(linesCombinedMessage(list.linesCombined))}`)
+    }
     for (const conflict of list.conflicts) {
       console.error(
         `  ⚠ ${t('cli.importChanges.skippedChange', {

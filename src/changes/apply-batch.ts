@@ -1,3 +1,4 @@
+import type { LandingArt } from './deck-changes'
 import type { ChangeEvent } from './change-event'
 import { changeRef } from './change-message'
 import { DEFAULT_LOCALE } from '../i18n/runtime'
@@ -41,6 +42,8 @@ export type ApplyChangeOptions = {
    * reads it, and every move seam passes it.
    */
   listLabels?: readonly CardLabel[]
+  /** The custom art a deck's merge rule judges an id-less copy by; none when omitted. */
+  art?: LandingArt
 }
 
 /**

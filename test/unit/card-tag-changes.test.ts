@@ -1,3 +1,4 @@
+import { addToDeckText } from '../helpers/deck-add'
 import { describe, expect, it, test } from 'bun:test'
 import {
   areOppositeChanges,
@@ -17,7 +18,7 @@ import { applyChangeToCollection } from '../../src/changes/collection-changes'
 import { applyChangeToDeck } from '../../src/changes/deck-changes'
 import { applyChangeToWantedList } from '../../src/changes/wanted-changes'
 import { buildDefaultChangeEvents } from '../../src/changes/list-snapshot'
-import { applyDeckAddToContent, applyTargetedChangesToContent } from '../../src/list/line-mutate'
+import { applyTargetedChangesToContent } from '../../src/list/line-mutate'
 import type { DeckData } from '../../src/list/deck'
 import type { EntryRef } from '../../src/list/entry-ref'
 import type { CollectionCardEntry, WantedListCardEntry } from '../../src/list/site-data'
@@ -495,13 +496,13 @@ describe('line-preserving one-shot path', () => {
       createRemoveChange('Sol Ring', { cardId: 1 }),
     ])
     expect(decremented).toContain('- 2 Sol Ring (C21:263) #ramp &1')
-    const { content: merged } = applyDeckAddToContent(
+    const { content: merged } = addToDeckText(
       deckText,
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', tags: ['ramp'] },
       1,
     )
     expect(merged).toContain('- 4 Sol Ring (C21:263) #ramp &1')
-    const { content: split } = applyDeckAddToContent(
+    const { content: split } = addToDeckText(
       deckText,
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', tags: ['staple'] },
       1,

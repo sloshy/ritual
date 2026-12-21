@@ -93,6 +93,10 @@ A deck line like `4 Lightning Bolt &7` carries a quantity. `remove-card` removes
 
 Collection and wanted-list entries are one physical card each, so `-q` greater than 1 and `--all-copies` are rejected. Remove each entry individually, using `--card-id` to pick between same-named entries.
 
+### Identical Lines
+
+After the removal is written to a deck, any [identical deck lines](/list-format/#identical-deck-lines) in it are combined, and the output says so. In JSON the result then carries `linesCombined`. If the edited line itself was folded, `cardId` is its old, released id, and that entry's `survivorId` is the line now holding the copies. A dry run does not preview this.
+
 ### Change Tracking
 
 Each removal is recorded in the list's `.changes.md` changelog: one `Removed "<Card>" ... &N` line per copy, in a single changelog block per invocation.

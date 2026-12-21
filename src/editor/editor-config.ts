@@ -176,7 +176,9 @@ export type EditorConfig<TData> = {
    * Supplied by the deck / flat-list controller. Never called from a
    * computation, and not for a load: a load, a re-read from disk and a save's
    * settle (its reload, or a renumbering of the lines it gave an `&N`) replace
-   * the session outside a gesture, so they never call it.
+   * the session outside a gesture, so they never call it. The one exception is
+   * a save that combined identical lines: it calls this with the folded ones,
+   * whose numbers are free again, and the list as it was sent.
    */
   linesEnded?: (lines: readonly EndedLine[], data: TData) => void
   /**

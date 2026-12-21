@@ -241,6 +241,7 @@ export function handleImportCsv(req: Request): Promise<Response> {
     if ('error' in result) return nestedRefusal(result.error)
     warnings.push(...result.categoryNotices)
     if (result.categoryError !== undefined) warnings.push(result.categoryError)
+    if (result.combineNotice !== undefined) warnings.push(result.combineNotice)
 
     // The categories sidecar and its `.sha256` are written by the import too, so
     // they join the auto-commit set; an import with no categories column writes

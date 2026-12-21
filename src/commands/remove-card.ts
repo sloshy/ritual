@@ -1,3 +1,4 @@
+import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
 import { Command } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import path from 'node:path'
@@ -159,6 +160,9 @@ async function runRemoveCard(input: RunInput, scripting: ScriptingOptions): Prom
   // A dry run resolves the list, the target, and every validation above, then
   // stops before the first write: no list file, no changelog, no sidecar.
   if (!input.dryRun) await applyTargetedChanges(type, filePath, target, changes)
+  const combine = input.dryRun
+    ? NO_COMMAND_COMBINE
+    : await combineAfterEdit(type, filePath, { joinLastEntry: true }, scripting)
 
   const result: RemoveCardResult = {
     ...(await loadListInfo({ type, filePath })),
@@ -166,6 +170,7 @@ async function runRemoveCard(input: RunInput, scripting: ScriptingOptions): Prom
     cardId: target.cardId,
     removed: copies,
     remaining,
+    ...combine.fields,
   }
   const line = t('cli.removeCard.removed', {
     mode: input.dryRun ? 'preview' : 'done',
@@ -174,5 +179,5 @@ async function runRemoveCard(input: RunInput, scripting: ScriptingOptions): Prom
     list: listSlug,
     remaining,
   })
-  emitCardResult(result, line, scripting, input.dryRun)
+  emitCardResult(result, combine.withNotice(line), scripting, input.dryRun)
 }

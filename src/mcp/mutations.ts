@@ -1,3 +1,4 @@
+import type { LineCombine } from '../changes/deck-combine'
 import { ProtocolError } from '@modelcontextprotocol/server'
 import { pickMessage, type ApiMessage } from '../api/result'
 import type { ChangeEvent } from '../changes/change-event'
@@ -95,6 +96,7 @@ export interface MutationResult extends ApiMessage {
    * the round trip to `get_list` this used to require.
    */
   effects: SaveEffect[]
+  linesCombined?: LineCombine[]
   /**
    * Changes that did not apply. Always empty on a returning call: single-list
    * edits are all-or-nothing, so a batch with a miss fails with a structured
@@ -139,6 +141,7 @@ export async function applyMutation(
     listType: type,
     slug,
     effects: saved.effects,
+    ...(saved.linesCombined === undefined ? {} : { linesCombined: saved.linesCombined }),
     unmatched: [],
     ...(saved.artWarnings === undefined ? {} : { artWarnings: saved.artWarnings }),
     ...(saved.categoryWarnings === undefined ? {} : { categoryWarnings: saved.categoryWarnings }),

@@ -51,7 +51,7 @@ Scripted moves behave like interactive ones: deck sources decrement quantity, no
 
 `--to-section <name>` places the card in that deck section instead of the default (the first main-deck section: not Commander, Companion, Sideboard, Maybeboard or Tokens). The name is matched exactly and created when missing. Using it with a collection or wanted-list destination is a usage error.
 
-A card joins an existing deck line only when that line holds the same card, note and [custom art](/custom-art/) included. Otherwise it gets a line of its own, so no note is lost.
+A card joins an existing deck line only when that line holds the same card, note and [custom art](/custom-art/) included. Otherwise it gets a line of its own, so no note is lost. Any [identical deck lines](/list-format/#identical-deck-lines) a written deck holds are combined; JSON output then lists them in `linesCombined`, each entry naming its list (`listType`, `slug`, `name`).
 
 ### Examples
 

@@ -1,3 +1,5 @@
+import { loadLandingArt } from '../list/landing-art'
+import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { ask, type SuggestCallback } from '../cli/prompts'
 import { cliRefreshPolicy } from '../cli/refresh-policy'
@@ -689,8 +691,11 @@ async function addToDeck(
   // existing same-printing line, and a new line is appended at the end of the
   // target section — one add change event per copy.
   const outcome = options.dryRun
-    ? previewDeckAdd(await fs.readFile(target.filePath, 'utf-8'), card, options.quantity, placement)
+    ? await previewDeckAdd(target.filePath, card, options.quantity, placement)
     : await applyDeckAdd(target.filePath, card, options.quantity, placement)
+  const combine = options.dryRun
+    ? NO_COMMAND_COMBINE
+    : await combineAfterEdit('deck', target.filePath, { joinLastEntry: true }, scripting)
 
   const printingLabel = pinned ? ` (${pinned.set.toUpperCase()}:${pinned.collector_number})` : ''
   const dryRun = options.dryRun ?? false
@@ -708,26 +713,31 @@ async function addToDeck(
       quantity: options.quantity,
       cardId: outcome.cardId,
       section: outcome.section,
+      ...combine.fields,
     },
-    t('cli.addCard.addedToDeck', {
-      mode: addMode(dryRun),
-      card: `${options.quantity} ${selectedName}${printingLabel}`,
-      list: target.displayName,
-      section: sectionDisplayName(outcome.section),
-    }),
+    combine.withNotice(
+      t('cli.addCard.addedToDeck', {
+        mode: addMode(dryRun),
+        card: `${options.quantity} ${selectedName}${printingLabel}`,
+        list: target.displayName,
+        section: sectionDisplayName(outcome.section),
+      }),
+    ),
     scripting,
     dryRun,
   )
 }
 
 /** The outcome a deck add would have, computed without writing anything. */
-function previewDeckAdd(
-  content: string,
+async function previewDeckAdd(
+  filePath: string,
   card: EntryRef,
   copies: number,
   placement: DeckAddPlacement,
-): DeckAddOutcome {
-  return applyDeckAddToContent(content, card, copies, placement).outcome
+): Promise<DeckAddOutcome> {
+  const content = await fs.readFile(filePath, 'utf-8')
+  const { onLine } = await loadLandingArt(filePath, [])
+  return applyDeckAddToContent(content, card, copies, placement, onLine).outcome
 }
 
 async function addToCollection(

@@ -78,6 +78,10 @@ export const uiMeta = {
     description:
       'One skipped change in the import dialog: {change} is the rendered change line, {reason} one of the domain.importConflict.* phrases saying why it was skipped.',
   },
+  'ui.editor.linesCombined': {
+    description:
+      'Sentence added to the "saved" status, and shown after moves and imports, when the server folded identical deck lines (same card, printing, labels, tags, note and custom art) into the first of them. {count} is how many lines were folded, {names} the card names, already joined into a list and never translated.',
+  },
   'ui.editor.prunedCategories': {
     description:
       "Reported after a save whose card removals left categories sidecar entries behind; the save pruned them. {count} is how many names were pruned (the plural selector) and {items} lists them, already joined the way the reader's language lists items. The CLI states the same fact in its own voice as cli.session.categoriesPruned; the two are deliberately worded per surface.",

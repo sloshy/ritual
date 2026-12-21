@@ -16,6 +16,7 @@
  * ({@link settledCategoryLog}).
  */
 
+import type { LineCombine } from '../changes/deck-combine'
 import type { ChangeEvent } from '../changes/change-event'
 import { createSetCategoriesChange, replaySectionOrder } from '../changes/change-event'
 import { foldCategoryCardName } from '../card/card-categories'
@@ -36,6 +37,7 @@ import {
   type UndoEntry,
 } from './change-log'
 import {
+  foldStagedArt,
   planArtFlush,
   renumberStagedArt,
   settleArtAfterSave,
@@ -331,28 +333,79 @@ export function renumberingPlan<TData>(
 }
 
 /**
+ * The combines the unsent changes leave standing. A folded line emptied while
+ * the save was out gave its number up, and a card added since may hold it: that
+ * line is not the folded one, so nothing recorded for it moves.
+ */
+function standingCombines(
+  combines: readonly LineCombine[],
+  unsent: readonly ChangeEvent[],
+): LineCombine[] {
+  return combines.filter(({ foldedId }) => {
+    const emptied = reuseIndex(unsent, foldedId)
+    if (emptied === 0) return true
+    return !unsent
+      .slice(emptied)
+      .some(
+        (change) =>
+          (change.action === 'add' || change.action === 'move-to') && change.cardId === foldedId,
+      )
+  })
+}
+
+/** Where in `unsent` the number of a folded line went to another one: the first add after its last removal. */
+function reuseIndex(unsent: readonly ChangeEvent[], foldedId: number): number {
+  const emptied = unsent.findLastIndex(
+    (change) =>
+      (change.action === 'remove' || change.action === 'move-from') && change.cardId === foldedId,
+  )
+  return emptied + 1
+}
+
+/**
+ * `effects` with each combined line as a renumbering onto its survivor, which is
+ * what it is to art filed under its `&N`.
+ */
+function withFolds(
+  effects: readonly SaveEffect[],
+  combines: readonly LineCombine[],
+): readonly SaveEffect[] {
+  if (combines.length === 0) return effects
+  const folds = combines.map(({ cardName, survivorId, foldedId, quantity }): SaveEffect => ({
+    action: 'updated',
+    cardId: survivorId,
+    previousCardId: foldedId,
+    name: cardName,
+    quantity,
+  }))
+  return [...effects, ...folds]
+}
+
+/**
  * The art flush a landed save allows, planned from the same renumbering plan
  * the settle uses, so the two agree by construction: writes follow only the
  * followed renumberings, the staged art of a line still pending (unsent) is
  * never written, even when its id is one an effect reports, and art staged
  * under an unfollowed p is not written by this flush and stays staged (the
- * owed reload settles it).
+ * owed reload settles it). Art staged on a line the save folded away is written
+ * to the line that took its copies.
  */
 export function planSaveArtFlush<TData>(
   state: EditorState<TData, unknown>,
   ops: EditorModelOps<TData>,
   ticket: SaveTicket<TData>,
-  effects: readonly SaveEffect[],
+  { effects, linesCombined }: Pick<LandedSave, 'effects' | 'linesCombined'>,
 ): ArtFlushPlan {
   const unsent = unsentChanges(state, ticket)
   const plan = renumberingPlan(ops, ticket.replayed, unsent, effects, state.pool)
+  const standing = standingCombines(linesCombined, unsent)
   const followed = new Set(plan.lines.map((line) => line.from))
   const held = new Set(carriedLineIds(unsent))
   for (const effect of effects) {
     const from = effect.previousCardId
     if (from !== undefined && !followed.has(from)) held.add(from)
   }
-  return planArtFlush(state.art, plan.effects, held)
+  return planArtFlush(foldStagedArt(state.art, standing), withFolds(plan.effects, standing), held)
 }
 
 /**
@@ -406,15 +459,18 @@ export function settledCategoryLog<TData, TCardEntry>(
     : { changes: [...kept.changes, ...appended], undoStack: kept.undoStack }
 }
 
-/** The commit's answer, as far as the model reads it. */
-export type SaveResult =
-  | {
-      kind: 'saved'
-      contentHash: string
-      effects: readonly SaveEffect[]
-      prunedCategories: readonly string[]
-    }
-  | { kind: 'failed' }
+/** A landed save's answer, as far as the model reads it. */
+export type LandedSave = {
+  kind: 'saved'
+  contentHash: string
+  effects: readonly SaveEffect[]
+  /** The identical deck lines the save combined. */
+  linesCombined: readonly LineCombine[]
+  prunedCategories: readonly string[]
+}
+
+/** The commit's answer. */
+export type SaveResult = LandedSave | { kind: 'failed' }
 
 export type SettleSaveOutcome =
   /** The list was reloaded or replaced while the request was out: nothing was adopted. */
@@ -500,21 +556,56 @@ export function settleSave<TData, TCardEntry>(
   // Every id the file now holds is spoken for, including ones the server gave
   // lines this editor never numbered (a hand-added line without an `&N`).
   const plan = renumberingPlan(ops, ticket.replayed, unsent, result.effects, state.pool)
-  const remaining = unsent.map((change) => renumberedChange(change, plan.ids))
+  const ids = new Map(plan.ids)
   let baseline = ticket.replayed
   for (const line of plan.lines) {
     baseline = ops.renumberLine(baseline, line.from, line.to, line.cardName)
   }
+  // A line the save folded away is its survivor's now, so an edit made to it
+  // while the request was out is an edit of the survivor, on screen as in the
+  // next save. Folded after the renumbering: a combine names the file's ids.
+  for (const combine of result.linesCombined) {
+    const folded = ops.foldLine?.(baseline, combine) ?? null
+    if (folded === null) continue
+    baseline = folded
+    const { foldedId, survivorId } = combine
+    for (const [from, to] of ids) if (to === foldedId) ids.set(from, survivorId)
+    if (!ids.has(foldedId)) ids.set(foldedId, survivorId)
+  }
+  const standing = standingCombines(result.linesCombined, unsent)
+  // Of a combine that no longer stands, only the changes up to the one that
+  // reused the number were made to the folded line.
+  const reused = new Map(
+    result.linesCombined
+      .filter((combine) => !standing.includes(combine))
+      .map(({ foldedId }) => [foldedId, reuseIndex(unsent, foldedId)]),
+  )
+  const remaining = unsent.map((change, index) => {
+    const own = [...reused].filter(([, from]) => index >= from).map(([id]) => id)
+    if (own.length === 0) return renumberedChange(change, ids)
+    return renumberedChange(change, new Map([...ids].filter(([id]) => !own.includes(id))))
+  })
+  for (const id of reused.keys()) ids.delete(id)
   // A save numbers every line it writes, so a line the sent list held without
-  // an id has one in the file now that this editor's copy lacks.
+  // an id has one in the file now that this editor's copy lacks. A combine is
+  // re-read too: what the load brought beside the lines (the cover, by `&N`)
+  // may name a line that is gone.
   const renumbered =
+    result.linesCombined.length > 0 ||
     result.effects.some((e) => e.previousCardId !== undefined) ||
     idlessLineCount(ops, ticket.replayed) > 0
   // Every renumbering this editor follows counts, a still-pending line moved
   // off a number the server gave another line (c → f, no `previousCardId`)
   // included: an id held from before it may name another line now.
-  const followsRenumbering = plan.ids.size > 0 || renumbered
-  const art = renumberStagedArt(settleArtAfterSave(state.art, plan.effects, artFlush), plan.ids)
+  const followsRenumbering = ids.size > 0 || renumbered
+  const art = renumberStagedArt(
+    settleArtAfterSave(
+      foldStagedArt(state.art, standing),
+      withFolds(plan.effects, standing),
+      artFlush,
+    ),
+    ids,
+  )
   // A landed save is an undo boundary for what it was begun with, and for
   // everything when it moved an id (an entry may hold a number the save gave
   // another line) or an entry pushed since carries an art restore that changes

@@ -14,6 +14,8 @@ export type CommitContext = {
    * a new one.
    */
   continueSession: boolean
+  /** The lines whose staged art is written once this save lands (`ListSaveRequest.pendingArt`). */
+  pendingArt: readonly number[]
 }
 
 /**

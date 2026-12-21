@@ -56,13 +56,14 @@ import {
 } from '../../changes/deck-changes'
 import {
   combineIdenticalDeckLines,
+  lineCombines,
+  linesCombinedMessage,
+  type LineCombine,
   deckCombineEvents,
   deckCombineRenumbers,
 } from '../../changes/deck-combine'
 import { loadCardArt, reconcileCardArtMap } from '../../list/card-art'
-import { renderSyncMessage } from '../../sync/message'
-import { formatUnitList } from '../../i18n/format'
-import { currentLocale } from '../../i18n/runtime'
+import { nestSync, renderSyncMessage, syncMessage } from '../../sync/message'
 import { findCardById, type DeckCardLocation } from '../../list/deck-io'
 import { discardDeckCopy, renderDeckCopyRecord, type DeckCopyRecord } from './deck-discard'
 import { promptMoveSection } from './deck-prompts'
@@ -796,8 +797,8 @@ export type DeckSessionCombine = {
   sessionChanges: ChangeEvent[]
   /** Folded id → survivor id, re-filing the art and cover after the session's own art. */
   renumbered: ReadonlyMap<number, number>
-  /** The folded lines' card names, for the save's notice. */
-  names: string[]
+  /** What was combined, for the save's notice. */
+  combined: LineCombine[]
 }
 
 /**
@@ -812,11 +813,6 @@ export type DeckSessionCombine = {
  * session's pending art applied. When the sidecar cannot be read, nothing
  * combines (two lines whose art differs must stay apart, and it cannot say),
  * and the save says so.
- *
- * A folded line the session created is recorded by pointing its own events at
- * the survivor rather than by a remove/add pair: its add names an id the file
- * never had, so replayed over the file it would already land on the survivor by
- * the merge rule, and a remove of that id would then miss.
  */
 export async function planDeckSessionCombine(
   state: DeckSessionState,
@@ -827,7 +823,11 @@ export async function planDeckSessionCombine(
   if (!loaded.ok) {
     const probe = combineIdenticalDeckLines(state.deck, { listLabels, art: undefined })
     if (probe.combines.length > 0) {
-      console.warn(t('cli.session.linesNotCombined', { reason: renderSyncMessage(loaded.message) }))
+      console.warn(
+        `⚠️  ${renderSyncMessage(
+          syncMessage('domain.list.linesNotCombined', { reason: nestSync(loaded.message) }),
+        )}`,
+      )
     }
     return null
   }
@@ -835,22 +835,11 @@ export async function planDeckSessionCombine(
   const { deck, combines } = combineIdenticalDeckLines(state.deck, { listLabels, art })
   if (combines.length === 0) return null
 
-  const sessionLines = new Set(state.sessionLineIds)
-  const retargets = new Map<number, number>()
-  const recorded = combines.filter((combine) => {
-    if (!sessionLines.has(combine.foldedId)) return true
-    retargets.set(combine.foldedId, combine.survivorId)
-    return false
-  })
-  const retargeted = sessionChanges.map((change) => {
-    const target = 'cardId' in change ? retargets.get(change.cardId ?? -1) : undefined
-    return target === undefined ? change : { ...change, cardId: target }
-  })
   return {
     deck,
-    sessionChanges: [...retargeted, ...deckCombineEvents(recorded)],
+    sessionChanges: [...sessionChanges, ...deckCombineEvents(combines)],
     renumbered: deckCombineRenumbers(combines),
-    names: [...new Set(combines.map((combine) => combine.folded.name))],
+    combined: lineCombines(combines),
   }
 }
 
@@ -862,12 +851,7 @@ export function adoptDeckSessionCombine(
 ): void {
   state.deck = plan.deck
   ctx.sessionChanges = plan.sessionChanges
-  console.log(
-    t('cli.session.linesCombined', {
-      count: plan.renumbered.size,
-      names: formatUnitList(currentLocale(), plan.names),
-    }),
-  )
+  console.log(renderSyncMessage(linesCombinedMessage(plan.combined)))
 }
 
 /** Label of the operation Undo Last Edit would revert, or null when the stack is empty. */

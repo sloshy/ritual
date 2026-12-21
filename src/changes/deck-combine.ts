@@ -11,8 +11,9 @@
  * logs and reconciles.
  */
 
+import { assignMissingDeckCardIds, collectDeckCardIds } from '../card/card-id'
+import { syncList, syncMessage, type SyncMessage } from '../sync/message'
 import type { Card } from '../card/card'
-import type { CardArtRef } from '../list/card-art'
 import type { DeckData, DeckSection } from '../list/deck'
 import { normalizeBoard } from '../list/deck-format'
 import {
@@ -22,7 +23,7 @@ import {
   type AddRemoveOptions,
   type ChangeEvent,
 } from './change-event'
-import { isSameDeckCard, sameWornArt, type DeckLandingOptions } from './deck-changes'
+import { isSameDeckCard, sameWornArt, type DeckLandingOptions, type WornArt } from './deck-changes'
 
 /** One line folded into an earlier identical line of its section. */
 export type DeckLineCombine = {
@@ -34,6 +35,37 @@ export type DeckLineCombine = {
   foldedId: number
   /** The folded line as it was, before its copies joined the survivor. */
   folded: Card
+}
+
+/** One combined line as every surface reports it (`linesCombined`). */
+export type LineCombine = {
+  cardName: string
+  section: string
+  /** The `&N` of the line that stayed. */
+  survivorId: number
+  /** The `&N` of the line folded into it, now released. */
+  foldedId: number
+  /** How many copies moved onto the survivor. */
+  quantity: number
+}
+
+/** `combines` as {@link LineCombine} reports. */
+export function lineCombines(combines: readonly DeckLineCombine[]): LineCombine[] {
+  return combines.map(({ section, survivorId, foldedId, folded }) => ({
+    cardName: folded.name,
+    section,
+    survivorId,
+    foldedId,
+    quantity: folded.quantity,
+  }))
+}
+
+/** What was combined, as one sentence naming each card once. */
+export function linesCombinedMessage(combines: readonly LineCombine[]): SyncMessage {
+  return syncMessage('domain.list.linesCombined', {
+    count: combines.length,
+    names: syncList([...new Set(combines.map((combine) => combine.cardName))], 'unit'),
+  })
 }
 
 /** A deck with its identical lines combined, and what was combined. */
@@ -54,7 +86,7 @@ export type DeckCombineOptions = Pick<DeckLandingOptions, 'listLabels'> & {
    * the art would combine lines whose art differs. `undefined` only for a list
    * known to have no art sidecar.
    */
-  art: ReadonlyMap<number, CardArtRef> | undefined
+  art: ReadonlyMap<number, WornArt> | undefined
 }
 
 /** A deck line carrying its `&N`, the only kind a combine can record. */
@@ -78,7 +110,7 @@ export function combineIdenticalDeckLines(
   options: DeckCombineOptions,
 ): DeckCombineResult {
   const combines: DeckLineCombine[] = []
-  const artOf = (card: Card): CardArtRef | undefined =>
+  const artOf = (card: Card): WornArt =>
     card.cardId === undefined ? undefined : options.art?.get(card.cardId)
 
   const sections: DeckSection[] = deck.sections.map((section) => {
@@ -110,6 +142,30 @@ export function combineIdenticalDeckLines(
   })
 
   return combines.length === 0 ? { deck, combines } : { deck: { ...deck, sections }, combines }
+}
+
+/**
+ * {@link combineIdenticalDeckLines} for a deck about to be written for the first
+ * time (an import): nothing is recorded, so its lines need no ids, and no line
+ * wears art yet. Lines that came without an id are left without one.
+ */
+export function combineNewDeck(
+  deck: DeckData,
+  listLabels: DeckCombineOptions['listLabels'],
+): DeckCombineResult {
+  const own = new Set(collectDeckCardIds(deck))
+  const result = combineIdenticalDeckLines(assignMissingDeckCardIds(deck), {
+    listLabels,
+    art: undefined,
+  })
+  if (result.combines.length === 0) return { deck, combines: [] }
+  const sections = result.deck.sections.map((section) => ({
+    ...section,
+    cards: section.cards.map((card) =>
+      card.cardId !== undefined && own.has(card.cardId) ? card : { ...card, cardId: undefined },
+    ),
+  }))
+  return { ...result, deck: { ...result.deck, sections } }
 }
 
 /**

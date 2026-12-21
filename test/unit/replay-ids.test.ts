@@ -1,3 +1,4 @@
+import type { LandingArt } from '../../src/changes/deck-changes'
 import { describe, expect, test } from 'bun:test'
 import type { ChangeEvent, ChangeInput } from '../../src/changes/change-event'
 import type { DeckData } from '../../src/list/deck'
@@ -9,6 +10,7 @@ import {
   WANTED_ID_OPS,
   replayAssigningIds,
   type IdReplayOps,
+  type IdReplayResult,
 } from '../../src/changes/replay-ids'
 import { parseDeckText } from '../../src/importers/text-file'
 
@@ -39,6 +41,12 @@ const pin = (cardName: string, ids: { cardId?: number; replacesCardId: number })
     finish: 'nonfoil',
     ...ids,
   })
+
+type ArriveFields = Omit<Partial<Extract<ChangeInput, { action: 'move-to' }>>, 'replacesCardId'>
+
+/** A copy of Opt arriving from the binder. */
+const arrive = (extra: ArriveFields = {}): ChangeEvent =>
+  event({ action: 'move-to', cardName: 'Opt', from: FROM_BINDER, ...extra })
 
 /** The `&N` each replayed change carries. */
 const idsOf = (changes: readonly ChangeEvent[]): (number | undefined)[] =>
@@ -150,6 +158,49 @@ describe('replayAssigningIds', () => {
     )
     expect(idsOf(result.changes)).toEqual([9, 1])
     expect(deckIds(result.data)).toEqual([1, 3, 9])
+  })
+
+  describe('a move-to naming a live deck line', () => {
+    const land = (over: ArriveFields, art?: LandingArt): IdReplayResult<DeckData> =>
+      replayAssigningIds(deck('1 Opt &3\n'), [arrive({ cardId: 3, ...over })], DECK_ID_OPS, {
+        listLabels: [],
+        art,
+      })
+
+    test('joins it when it brings the same card', () => {
+      expect(idsOf(land({}).changes)).toEqual([3])
+    })
+
+    test.each<[string, ArriveFields]>([
+      ['another note', { note: 'signed' }],
+      ['another label', { labels: ['proxy'] }],
+      ['another printing', { set: 'dom', collectorNumber: '60' }],
+    ])('takes a line of its own when it brings %s', (_, over) => {
+      const result = land(over)
+      expect(result.unmatched).toEqual([])
+      expect(idsOf(result.changes)).toEqual([1])
+      expect(deckIds(result.data)).toEqual([1, 3])
+    })
+
+    test('takes a line of its own when it wears other art', () => {
+      const art: LandingArt = { onLine: () => undefined, onArrival: () => ({ file: 'opt.png' }) }
+      expect(idsOf(land({}, art).changes)).toEqual([1])
+    })
+  })
+
+  test('art follows the lines a batch makes: a plain copy does not join one started by a worn copy', () => {
+    const from = (sourceCardId: number): ChangeEvent => arrive({ sourceCardId })
+    const result = replayAssigningIds(deck(''), [from(1), from(2), from(1)], DECK_ID_OPS, {
+      listLabels: [],
+      art: {
+        onLine: () => undefined,
+        onArrival: (change) =>
+          change.action === 'move-to' && change.sourceCardId === 1
+            ? { file: 'opt.png' }
+            : undefined,
+      },
+    })
+    expect(idsOf(result.changes)).toEqual([1, 2, 1])
   })
 
   test('a deck copy that merges onto a line takes its id and draws none', () => {

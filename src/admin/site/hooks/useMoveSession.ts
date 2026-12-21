@@ -1,3 +1,4 @@
+import type { LineCombine } from '../../../changes/deck-combine'
 import {
   listIdentityKey,
   entryListKey,
@@ -67,18 +68,21 @@ export type MoveCommitStatus = {
   skipped: number
   /** Card names whose categories the move dropped with the list's last line of that name. */
   prunedCategories: readonly string[]
+  /** Identical deck lines the move combined on the lists it wrote. */
+  linesCombined: readonly LineCombine[]
 }
 
 /**
  * The commit banner's sentence, in the active locale. The same channel the
- * editor's save tail and the CLI's `move` report: pruned categories ride after
- * the count. Call it in JSX so it tracks the locale.
+ * editor's save tail and the CLI's `move` report: combined lines and
+ * pruned categories ride after the count. Call it in JSX so it tracks the locale.
  */
 export function moveStatusText(status: MoveCommitStatus): string {
   const moved = t('admin.api.move.moved', { count: status.moved })
   return joinSentences([
     status.skipped > 0 ? t('admin.move.movedSkipped', { moved, count: status.skipped }) : moved,
     ...saveNoticeSentences({
+      linesCombined: status.linesCombined,
       prunedCategories: status.prunedCategories,
     }),
   ])
@@ -456,6 +460,7 @@ export function useMoveSession(): UseMoveSessionResult {
       moved: result.moved,
       skipped: result.skipped,
       prunedCategories: result.prunedCategories ?? [],
+      linesCombined: result.linesCombined ?? [],
     })
   })
 

@@ -220,12 +220,13 @@ release changes a file format or a generated file, it ships the change as a
   `.logins/mcp-oauth.json` with the server stopped also forgets every registered client.
 - **A `--pending-opacity` theme variable** (Misc group in the theme editor, default `0.6`) sets
   how far content dims while it stays on screen and newer data for it loads.
-- `ritual cleanup` and a deck save in `ritual edit` combine identical deck lines: two lines in
-  one section with the same card, printing, labels, tags, note and custom art become one, which
-  keeps the first line's `&N`. A missing note or art matches only another missing one, so a line
-  with a note or art and one without stay apart. The cleanup run reports each combine (`linesCombined` in `--output json`) and logs it to
-  `.changes.md`, except in a hand-edited file, where `detect-changes` records it with the rest
-  of the edit. An editor save logs it with the session's other changes.
+- **Identical deck lines are combined whenever Ritual writes the deck.** Two lines in one section with the same card, printing,
+  labels, tags, note and custom art become one, which keeps the first line's `&N`; a missing note or
+  art matches only another missing one. Every command that writes a deck's card lines does this:
+  saves in `ritual edit`, the web editors, the admin API and MCP, `set-card`, `note`, `add-card`,
+  `remove-card`, `move`, imports, `deck-sync` and `cleanup`. It is logged to `.changes.md`
+  (`cleanup` leaves a hand-edited file's to `detect-changes`). Results list it in
+  `linesCombined`; imports report it in `advisories` or `warnings`, and `deck-sync` in its log.
 
 ### Changed
 
@@ -262,6 +263,8 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- A CSV append to a deck records one changelog event per copy, and the note a new line starts with.
+  It recorded one event per row, so a rebuilt history had too few copies.
 - `ritual edit` on a deck: adding a plain copy of a card that also has a `[proxy]`, tagged or noted
   line of the same printing could record the add against that other line (#64).
 - Site editors (public and admin): moving a `[foil]` (or etched) line that names no printing into a

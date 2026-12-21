@@ -464,15 +464,14 @@ export async function saveOpenList(
     // it was carrying was quietly dropped.
     const committed = await offline.commit()
     for (const failure of committed.artFailures) warnUnreconciledArt(failure)
-    // Deliver to the open destinations (each allocates its own line id; the
-    // pushed move-to names the source line as `sourceCardId` and carries no
-    // destination id — `receiveMove` does not report the line it landed on).
+    // Deliver to the open destinations. Each gives the copy a line id of its
+    // own, which the pushed move-to records beside the source's `sourceCardId`.
     for (const plan of plans) {
       for (const { dest, move } of plan.openDest) {
         const moveTo = mirrorMoveTo(move, plan.sourceRef)
-        const art = await sourceArt.lookup(plan.source.ref.file, move.cardId)
-        await dest.strategy.receiveMove(moveTo, art)
-        dest.ctx.sessionChanges.push(moveTo)
+        const art = await sourceArt.worn(plan.source.ref.file, move.cardId)
+        const cardId = await dest.strategy.receiveMove(moveTo, art)
+        dest.ctx.sessionChanges.push({ ...moveTo, cardId })
       }
     }
     for (const list of [...queue].reverse()) {

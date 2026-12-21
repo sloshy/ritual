@@ -1,3 +1,4 @@
+import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
 import { Command, Option } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import type { ListInfo } from '../list/list-identity'
@@ -129,6 +130,9 @@ async function runNote(input: RunInput, scripting: ScriptingOptions): Promise<vo
   // A dry run resolves the list, the target, and the note text, then stops
   // before the first write: no list file, no changelog, no sidecar.
   if (!input.dryRun) await persistNote(type, filePath, target, noteText)
+  const combine = input.dryRun
+    ? NO_COMMAND_COMBINE
+    : await combineAfterEdit(type, filePath, { joinLastEntry: true }, scripting)
 
   const result: NoteSetResult = {
     ...list,
@@ -136,6 +140,7 @@ async function runNote(input: RunInput, scripting: ScriptingOptions): Promise<vo
     cardId: target.cardId,
     note: noteText,
     previousNote: target.note,
+    ...combine.fields,
   }
   const line = t('cli.note.set', {
     mode: input.dryRun ? 'preview' : 'done',
@@ -143,7 +148,7 @@ async function runNote(input: RunInput, scripting: ScriptingOptions): Promise<vo
     id: cardIdLabel(target),
     note: noteText,
   })
-  emitCardResult(result, line, scripting, input.dryRun)
+  emitCardResult(result, combine.withNotice(line), scripting, input.dryRun)
 }
 
 // ── Clearing ──────────────────────────────────────────────────────────────────
@@ -179,6 +184,9 @@ async function runClear(
   const previousNote = target.note
 
   if (!dryRun) await persistNote(type, filePath, target, '')
+  const combine = dryRun
+    ? NO_COMMAND_COMBINE
+    : await combineAfterEdit(type, filePath, { joinLastEntry: true }, scripting)
 
   const result: NoteClearResult = {
     ...list,
@@ -186,13 +194,14 @@ async function runClear(
     cardId: target.cardId,
     cleared: true,
     previousNote,
+    ...combine.fields,
   }
   const line = t('cli.note.cleared', {
     mode: dryRun ? 'preview' : 'done',
     name: target.name,
     id: cardIdLabel(target),
   })
-  emitCardResult(result, line, scripting, dryRun)
+  emitCardResult(result, combine.withNotice(line), scripting, dryRun)
 }
 
 /**

@@ -491,7 +491,8 @@ export function flatListDelegates<E extends EditableFlatListEntry>(
   const { session, state } = list
   return {
     applyChange: (change: ChangeEvent) => applyFlatListChange(session, change),
-    receiveMove: (change, art) => receiveFlatListMove(session, change, list.listLabels(), art),
+    receiveMove: async (change, art) =>
+      receiveFlatListMove(session, change, list.listLabels(), art),
     persist: () => persistFlatListSession(session),
     hasUnsavedChanges: () => session.dirty,
     sessionSaved: () => resetFlatListSessionTracking(list),

@@ -348,6 +348,7 @@ describe('MCP output schemas, as authored', () => {
       'listType',
       'slug',
       'effects',
+      'linesCombined',
       'unmatched',
       // The sidecar channels a save reports on, mirroring get_list's arms.
       'artWarnings',

@@ -1,3 +1,9 @@
+import {
+  deckCombineEvents,
+  deckCombineRenumbers,
+  lineCombines,
+  type DeckLineCombine,
+} from '../../changes/deck-combine'
 import { rewriteRefusal, type ParsedListContent } from '../../list/unreadable-content'
 import { cardCache } from '../../cache'
 import { computeHash, hashPath, writeFileWithHash } from '../../changes/content-hash'
@@ -16,7 +22,7 @@ import type { ChangeEvent } from '../../changes/change-event'
 import type { SaveEffect } from '../../changes/save-effects'
 import type { SelectBranch } from '../../i18n/t'
 import { apiMessage, apiText } from '../../api/result'
-import type { SyncMessage } from '../../sync/message'
+import { isNonEmpty, type SyncMessage } from '../../sync/message'
 import { findLineBreak } from '../../util/single-line'
 import type { ListSaveResponse } from './list-save'
 import type { MovesOutcome } from '../../list/move-prepare'
@@ -160,6 +166,11 @@ export interface ListSaveTail {
    * from one this save removed and re-created under the same id.
    */
   previousLineQuantities: LineQuantities
+  /**
+   * The identical deck lines `content` already combines, logged after `changes`.
+   * What was filed under a folded id follows it onto the line that stayed.
+   */
+  combines?: readonly DeckLineCombine[]
   /** Merge into the session's existing changelog entry instead of a new one. */
   continueSession?: boolean
   /**
@@ -247,19 +258,36 @@ export function listSaveOutcome(
  * An `added` line is new — nothing the save kept can have been filed under an id
  * it had to allocate.
  */
-function artReconcile(tail: ListSaveTail): CardArtReconcileInput {
-  const removed = removedArtCardIds(tail.changes, tail.previousLineQuantities)
+export function artReconcile(
+  tail: Pick<
+    ListSaveTail,
+    'changes' | 'previousLineQuantities' | 'effects' | 'adoptedArt' | 'combines'
+  >,
+): CardArtReconcileInput {
+  const emptied = removedArtCardIds(tail.changes, tail.previousLineQuantities)
+  const removed = new Set(emptied)
   const renumbered = new Map<number, number>()
   for (const effect of tail.effects) {
     if (effect.action === 'removed') removed.add(effect.cardId)
     else if (effect.previousCardId !== undefined)
       renumbered.set(effect.previousCardId, effect.cardId)
   }
+  // A folded line's effect says `removed`, but its cover is not gone: it is the
+  // surviving line's now.
+  // Unless this save emptied the number first and gave it to the line it then
+  // folded: what is on disk under it belongs to the card that left.
+  const folds = deckCombineRenumbers(tail.combines ?? [])
+  for (const [foldedId, survivorId] of folds) {
+    if (emptied.has(foldedId)) continue
+    removed.delete(foldedId)
+    renumbered.set(foldedId, survivorId)
+  }
   // Arriving art is keyed by the id the client gave the line; if the write
   // renumbered that line, the art follows it to the number it actually got.
   const added = new Map<number, CardArtRef>()
   for (const [cardId, ref] of tail.adoptedArt ?? []) {
-    added.set(renumbered.get(cardId) ?? cardId, ref)
+    const settled = renumbered.get(cardId) ?? cardId
+    added.set(folds.get(settled) ?? settled, ref)
   }
   return { removed, renumbered, added }
 }
@@ -311,10 +339,12 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
   // from the batch rather than recorded as a phantom edit `history --rebuild`,
   // the bundle export and `import-changes` would all replay. The failure itself
   // rides the response as `categoryWarnings`.
-  const loggable =
-    categories.error === undefined
+  const loggable = [
+    ...(categories.error === undefined
       ? tail.changes
-      : tail.changes.filter((change) => !isCategoryChange(change))
+      : tail.changes.filter((change) => !isCategoryChange(change))),
+    ...deckCombineEvents(tail.combines ?? []),
+  ]
   if (loggable.length > 0) {
     const changelogPath = await appendChangelog(tail.filePath, tail.changelogName, loggable, {
       continueSession: tail.continueSession,
@@ -377,6 +407,9 @@ export function listSaveResponse(
     }),
     contentHash: outcome.contentHash,
     effects: [...tail.effects],
+    ...(isNonEmpty(tail.combines ?? [])
+      ? { linesCombined: lineCombines(tail.combines ?? []) }
+      : {}),
     ...(outcome.artWarnings === undefined ? {} : { artWarnings: outcome.artWarnings }),
     ...(outcome.categoryWarnings === undefined
       ? {}

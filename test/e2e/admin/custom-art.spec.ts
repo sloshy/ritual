@@ -524,7 +524,7 @@ test.describe('Collection Editor — art at add time', () => {
   })
 })
 
-test.describe('Deck Editor — undoing art an add put on an existing line', () => {
+test.describe('Deck Editor — undoing an add beside a line on disk', () => {
   /** Every art write the editor makes for the deck. */
   let artRequests: ArtRequestBody[]
   /** The changes the latest save sent. */
@@ -561,13 +561,13 @@ test.describe('Deck Editor — undoing art an add put on an existing line', () =
     await page.locator('.card-item').first().waitFor({ state: 'visible', timeout: 15_000 })
   })
 
-  test('undo takes back art a merged copy staged, and the save writes none', async ({ page }) => {
+  test('undo takes back a copy added with art, and the save writes none', async ({ page }) => {
     const ring = page.locator('.card-item').filter({ hasText: 'Sol Ring' })
-    const ringImage = ring.locator('img').first()
+    const ringImage = ring.first().locator('img').first()
     await expect(ringImage).not.toHaveAttribute('src', ART_URL)
 
-    // The same printing the deck holds: the copy merges onto `&1`, and the art
-    // it names is staged for that line.
+    // The same printing the deck holds, wearing art: another card, so it takes a
+    // line of its own and `&1` keeps its image.
     // A deck takes the copy straight from the printing grid, whose options row
     // carries the custom-art field.
     await page.keyboard.press('Control+Enter')
@@ -579,12 +579,13 @@ test.describe('Deck Editor — undoing art an add put on an existing line', () =
     await page.locator('.add-card-options #add-card-art').fill(ART_URL)
     await page.locator('.printing-select-card').first().click()
     await expect(page.locator('.modal-heading-flex')).toHaveCount(0, { timeout: 5_000 })
-    await expect(ring.locator('.qty-badge')).toHaveText('2x')
-    await expect(ringImage).toHaveAttribute('src', ART_URL)
+    await expect(ring).toHaveCount(2)
+    await expect(ringImage).not.toHaveAttribute('src', ART_URL)
+    await expect(ring.nth(1).locator('img').first()).toHaveAttribute('src', ART_URL)
 
     await page.locator('.btn-undo').click()
     await expect(page.locator('.changes-badge')).toHaveCount(0)
-    await expect(ring.locator('.qty-badge')).toHaveCount(0)
+    await expect(ring).toHaveCount(1)
     await expect(ringImage).not.toHaveAttribute('src', ART_URL)
 
     // An unrelated edit, saved: nothing of the undone add may ride along.
@@ -597,7 +598,7 @@ test.describe('Deck Editor — undoing art an add put on an existing line', () =
     await expect.poll(() => saved()?.length).toBe(1)
     expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt' })
     await expect(page.locator('.changes-badge')).toHaveCount(0)
-    expect(artRequests.filter((request) => request.cardId === 1)).toEqual([])
+    expect(artRequests).toEqual([])
   })
 
   test('art set in the dialog after the add survives undoing the add', async ({ page }) => {
@@ -611,12 +612,10 @@ test.describe('Deck Editor — undoing art an add put on an existing line', () =
     await searchInput.fill('Sol Ring')
     await expect(page.locator('.search-result-item', { hasText: 'Sol Ring' })).toBeVisible()
     await page.keyboard.press('Enter')
-    await page.locator('.add-card-options #add-card-art').fill(ART_URL)
     await page.locator('.printing-select-card').first().click()
-    await expect(ringImage).toHaveAttribute('src', ART_URL)
+    await expect(ring.locator('.qty-badge')).toHaveText('2x')
 
-    // The line is on disk, so the dialog writes straight through — and that
-    // choice replaces what the add had staged.
+    // The line is on disk, so the dialog writes straight through.
     await ring.locator('.edit-btn-context').click()
     await page.locator('.card-context-menu button', { hasText: 'Set Custom Art…' }).click()
     const modal = page.locator('.modal-panel', { hasText: 'Custom Art' })

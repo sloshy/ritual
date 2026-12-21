@@ -1,3 +1,4 @@
+import type { LineCombine } from '../../../src/changes/deck-combine'
 import { changeProblemMessage } from '../../../src/changes/change-problem-message'
 import { locatedProblem } from '../../../src/changes/change-problem'
 import { describe, it, expect, afterEach } from 'bun:test'
@@ -33,6 +34,7 @@ function commitContext(overrides: Partial<CommitContext> = {}): CommitContext {
     changes: [solRing],
     contentHash: 'hash-before',
     continueSession: true,
+    pendingArt: [],
     ...overrides,
   }
 }
@@ -63,6 +65,13 @@ function throwing(error: Error): () => Response {
 }
 
 const effect: SaveEffect = { action: 'added', cardId: 7, name: 'Sol Ring', quantity: 1 }
+const combine: LineCombine = {
+  cardName: 'Sol Ring',
+  section: 'Main',
+  survivorId: 1,
+  foldedId: 2,
+  quantity: 1,
+}
 const conflict = apiMessage('admin.api.save.conflict', { listType: 'deck' })
 const problem = changeProblemMessage(
   locatedProblem('field-invalid', { subject: { kind: 'save-change', index: 0 } }, { field: 'set' }),
@@ -73,7 +82,7 @@ type AnswerRow = [label: string, answer: () => Response, expected: CommitResult]
 
 const ROWS: AnswerRow[] = [
   [
-    'a landed save, its dropped notes held as data',
+    'a landed save with nothing to add',
     () =>
       Response.json({
         success: true,
@@ -82,9 +91,27 @@ const ROWS: AnswerRow[] = [
     {
       kind: 'saved',
       contentHash: 'abc123',
+      linesCombined: [],
       effects: [],
       prunedCategories: [],
       notices: {
+        linesCombined: undefined,
+        prunedCategories: undefined,
+        categoryWarnings: undefined,
+      },
+    },
+  ],
+  [
+    'a landed save’s combined lines, for the model and the notice',
+    () => Response.json({ success: true, contentHash: 'abc123', linesCombined: [combine] }),
+    {
+      kind: 'saved',
+      contentHash: 'abc123',
+      linesCombined: [combine],
+      effects: [],
+      prunedCategories: [],
+      notices: {
+        linesCombined: [combine],
         prunedCategories: undefined,
         categoryWarnings: undefined,
       },
@@ -102,9 +129,14 @@ const ROWS: AnswerRow[] = [
     {
       kind: 'saved',
       contentHash: 'hash-after',
+      linesCombined: [],
       effects: [effect],
       prunedCategories: ['Ramp'],
-      notices: { prunedCategories: ['Ramp'], categoryWarnings: undefined },
+      notices: {
+        linesCombined: undefined,
+        prunedCategories: ['Ramp'],
+        categoryWarnings: undefined,
+      },
     },
   ],
   [
@@ -118,9 +150,11 @@ const ROWS: AnswerRow[] = [
     {
       kind: 'saved',
       contentHash: 'hash-after',
+      linesCombined: [],
       effects: [],
       prunedCategories: [],
       notices: {
+        linesCombined: undefined,
         prunedCategories: undefined,
         categoryWarnings: ['Sidecar unreadable.'],
       },
@@ -239,6 +273,12 @@ describe('createAdminCommit', () => {
       'Content has been modified. Please reload to continue editing.',
     )
     expect(await words(throwing(new Error('Network error')))).toBe('Failed to save changes')
+  })
+
+  it('names the lines whose art is written after the save', async () => {
+    const fetched = stubSave(() => Response.json({ success: true, contentHash: 'abc123' }))
+    await commit('deck', { pendingArt: [2] })
+    expect(fetched.sent[0]?.body).toMatchObject({ pendingArt: [2] })
   })
 
   it.each([

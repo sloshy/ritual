@@ -314,6 +314,23 @@ describe('applyCsvImport', () => {
     expect(changelog).toContain('Added "Pyroblast" to Sideboard &3')
   })
 
+  test('append combines identical lines the deck already held', async () => {
+    const filePath = await writeDeckFile(tmpDir, 'Burn', {
+      name: 'Burn',
+      cards: [
+        { quantity: 2, name: 'Lightning Bolt', cardId: 1 },
+        { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
+      ],
+    })
+    const { entries } = prepareEntries('1,Goblin Guide', 'quantity=1,name=2', 'deck')
+    const result = await applyCsvImport({ listType: 'deck', name: 'Burn', mode: 'append' }, entries)
+    if ('error' in result) throw new Error(result.error.message)
+    expect(result.combineNotice?.messageKey).toBe('domain.list.linesCombined')
+    const content = await fs.readFile(filePath, 'utf-8')
+    expect(content).toContain('- 3 Lightning Bolt &1')
+    expect(content).not.toContain('&2')
+  })
+
   test('create merges identical rows into one deck line, like append does', async () => {
     // Real CSV exports repeat a card across rows; create and append must not
     // disagree about what the same file means.

@@ -1,6 +1,6 @@
 import type { ScryfallCard } from '../../scryfall/types'
 import type { ChangeEvent, MoveToChange } from '../../changes/change-event'
-import type { CardArtRef } from '../../list/card-art'
+import type { WornArt } from '../../changes/deck-changes'
 import type { SessionConfig } from './config'
 import type { MenuChoice, MenuSentinel } from './menu'
 
@@ -179,8 +179,10 @@ export type CardSessionStrategy = {
    * `art` is the moved card's custom art in the source list, if it had any: the
    * strategy files it under the id it just allocated, so the art follows the
    * card the way it does on the on-disk move paths.
+   *
+   * Answers the `&N` of the line the copy is on now, for the changelog.
    */
-  receiveMove: (change: MoveToChange, art?: CardArtRef) => void | Promise<void>
+  receiveMove: (change: MoveToChange, art: WornArt) => Promise<number | undefined>
   /**
    * Write the in-memory list model to the list file. Changelog events the write
    * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,

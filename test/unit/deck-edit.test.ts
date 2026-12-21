@@ -138,6 +138,10 @@ describe('landDeckCopy', () => {
   test('names the line it started beside one with a note or custom art', () => {
     const noted = stateOf(main(ring({ note: 'signed', cardId: 1 })))
     expect(landDeckCopy(noted, plain, NO_LANDING_ART)).toBe(2)
+    expect(noted.deck.sections[0]?.cards.map((c) => [c.cardId, c.quantity, c.note])).toEqual([
+      [1, 1, 'signed'],
+      [2, 1, undefined],
+    ])
     const art = { file: 'ring.png' }
     const worn = stateOf(main(ring({ cardId: 1 })))
     expect(landDeckCopy(worn, plain, { ...NO_LANDING_ART, onLine: () => art })).toBe(2)
@@ -337,7 +341,7 @@ describe('planDeckSessionCombine (#61)', () => {
     return replayed.deck
   }
 
-  test('a session line folded onto a line on disk moves its own events onto it', async () => {
+  test('a session line folded onto a line on disk is recorded so the log replays to the file', async () => {
     const state = stateOf(onDisk())
     const ctx = contextOf()
     // Added in another printing, then edited into the one already on disk.
@@ -347,14 +351,33 @@ describe('planDeckSessionCombine (#61)', () => {
     const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
 
     expect(plan.deck.sections[0]!.cards).toMatchObject([{ cardId: 1, quantity: 2 }])
-    // No remove of an id the file never had: the session's events now name &1.
-    expect(plan.sessionChanges.map((c) => [c.action, 'cardId' in c ? c.cardId : null])).toEqual(
-      ctx.sessionChanges.map((c) => [c.action, 1]),
-    )
     expect(replay(plan.sessionChanges)).toEqual(plan.deck)
     expect(plan.renumbered).toEqual(new Map([[2, 1]]))
     // Planning changes nothing: the session adopts the plan only after the write.
     expect(state.deck.sections[0]!.cards).toHaveLength(2)
+  })
+
+  test('the removal of a card whose number the folded line reused stays that card’s', async () => {
+    const before = deckOf([
+      { quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 },
+      { quantity: 1, name: 'Island', cardId: 2 },
+    ])
+    const state = stateOf(before)
+    const ctx = contextOf()
+    performDeckLineRemoval(state, ctx, 2)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
+    printingEdit(state, ctx, 2, C19)
+
+    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+
+    expect(plan.sessionChanges[0]).toMatchObject({
+      action: 'remove',
+      cardName: 'Island',
+      cardId: 2,
+    })
+    const replayed = stateOf(before)
+    for (const change of plan.sessionChanges) applyDeckChange(replayed, change)
+    expect(replayed.deck).toEqual(plan.deck)
   })
 
   test('a line from disk folded onto another is recorded as a remove/add pair', async () => {

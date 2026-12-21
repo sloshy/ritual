@@ -483,6 +483,10 @@ export const adminApiMeta = {
     description:
       'Refusal of a request whose {field} (an untranslated request field, e.g. printings) is not a JSON array. Keep the double quotes around {field}.',
   },
+  'admin.api.field.notIntegerArray': {
+    description:
+      'Refusal of a request whose field must be a list of whole numbers. {field} is the JSON field name, never translated.',
+  },
   'admin.api.field.notStringArray': {
     description:
       'Refusal of a request whose {field} (an untranslated request field, e.g. names) is not a JSON array of strings. Keep the double quotes around {field}.',

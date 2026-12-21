@@ -38,7 +38,7 @@ All edits are pending changes in memory until you save.
 
 ### Saving and Discarding
 
-**Save Changes** writes the file and appends to the changelog. It is disabled when nothing is pending. Saving again without leaving the editor folds the later changes into the same changelog entry (bumping its timestamp) rather than adding a new one. Reloading the file, or hitting a save conflict and reloading, starts a fresh session.
+**Save Changes** writes the file and appends to the changelog. It is disabled when nothing is pending. Saving again without leaving the editor folds the later changes into the same changelog entry (bumping its timestamp) rather than adding a new one. A deck save also combines any [identical deck lines](/list-format/#identical-deck-lines): two tiles of the same card become one, and the status names the cards. Reloading the file, or hitting a save conflict and reloading, starts a fresh session.
 
 **Discard Changes** shows a confirmation dialog listing everything that would be lost.
 

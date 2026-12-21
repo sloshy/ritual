@@ -127,6 +127,14 @@ export const domainListFilesMeta = {
     description:
       "An incoming cross-list move aborted before writing: the source list exists but holds no copy of the card (by line id, printing, or name) to take out — it was already removed or moved. {name} is the card name; {list} is the list, already named in the reader's language (domain.change.listRef).",
   },
+  'domain.list.linesCombined': {
+    description:
+      'Notice after a deck was written: lines identical to an earlier line of their section (same card, printing, labels, tags, note and custom art) were folded into it, adding their copies to it. Shown by the CLI, the web editors and sync logs. {count} is how many lines were folded, {names} the card names joined as a list (never translated).',
+  },
+  'domain.list.linesNotCombined': {
+    description:
+      "Warning after a deck was written: identical lines stayed separate because the deck's <list>.art.json custom-art sidecar could not be read, so Ritual could not tell whether their art differs. {reason} names the file and the problem.",
+  },
   'domain.list.move.artUnfiled': {
     description:
       "The reason an incoming move's custom art was dropped from the source list but could not be re-filed on the destination (the destination line has no id yet, or its file could not be read). Rendered as the {reason} of admin.api.save.artUnreconciled, so it reads as a clause, lowercase. {name} is the card name; {list} is the list, already named in the reader's language (domain.change.listRef).",

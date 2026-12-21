@@ -5,6 +5,7 @@
  * space in English, nothing in Japanese).
  */
 
+import type { LineCombine } from '../changes/deck-combine'
 import { apiMessage, type ApiMessage } from '../api/result'
 import { formatUnitList } from '../i18n/format'
 import { currentLocale, DEFAULT_LOCALE } from '../i18n/runtime'
@@ -50,20 +51,45 @@ export function prunedCategoriesSentence(names: readonly string[]): string | nul
   })
 }
 
+/** The card names of `combines`, each once. */
+function combinedNames(combines: readonly LineCombine[]): string[] {
+  return [...new Set(combines.map((combine) => combine.cardName))]
+}
+
+/** The combined deck lines as a message held unrendered (`null` when none). */
+export function linesCombinedNotice(combines: readonly LineCombine[]): ApiMessage | null {
+  if (combines.length === 0) return null
+  return apiMessage('ui.editor.linesCombined', {
+    count: combines.length,
+    names: formatUnitList(DEFAULT_LOCALE, combinedNames(combines)),
+  })
+}
+
+/** The same sentence as {@link linesCombinedNotice}, rendered in the active locale (`null` when none). */
+export function linesCombinedSentence(combines: readonly LineCombine[]): string | null {
+  if (combines.length === 0) return null
+  return t('ui.editor.linesCombined', {
+    count: combines.length,
+    names: formatUnitList(currentLocale(), combinedNames(combines)),
+  })
+}
+
 /** Everything a successful save reported beyond the write itself. */
 export type SaveSuccessNotices = {
+  linesCombined?: readonly LineCombine[]
   prunedCategories?: readonly string[]
   /** Sidecar trouble, arriving from the server as finished English sentences. */
   categoryWarnings?: readonly string[]
 }
 
 /**
- * Every notice a save produced, rendered, in a fixed order: pruned
- * categories, then the server's own sidecar warnings. Empty when the
+ * Every notice a save produced, rendered, in a fixed order: combined
+ * lines, pruned categories, then the server's own sidecar warnings. Empty when the
  * save had nothing to add.
  */
 export function saveNoticeSentences(notices: SaveSuccessNotices): string[] {
   return [
+    linesCombinedSentence(notices.linesCombined ?? []),
     prunedCategoriesSentence(notices.prunedCategories ?? []),
     ...(notices.categoryWarnings ?? []),
   ].filter((sentence): sentence is string => sentence !== null && sentence.length > 0)

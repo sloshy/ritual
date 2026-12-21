@@ -26,6 +26,7 @@ export const adminMessages = {
   'admin.layout.removeSelectedTitle': 'Remove selected cards?',
   'admin.layout.removeSelectedConfirm': 'Remove',
   'admin.layout.actionFailedTitle': 'That did not work',
+  'admin.layout.linesCombinedTitle': 'Identical lines were combined',
   'admin.layout.categoriesPrunedTitle': 'Some categories were dropped',
   'admin.layout.cardsSkippedTitle': 'Some cards were skipped',
   'admin.layout.cardsSkipped': {

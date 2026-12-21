@@ -9,6 +9,7 @@
  * the three tables that feed it in step.
  */
 
+import type { LineCombine } from '../changes/deck-combine'
 import type { CardArtRecord, CardArtRef } from '../list/card-art'
 import type { SaveEffect } from '../changes/save-effects'
 import { cardArtRefsFrom, type CardArtRefs } from './card-art-view'
@@ -188,11 +189,28 @@ export function stagedArtForLines(
 }
 
 /**
+ * The art with a folded line's staged entry dropped where the line it folded
+ * into has one of its own: one line wears one image, and the edit made to the
+ * line that stays is the one kept.
+ */
+export function foldStagedArt(
+  art: EditorArtState,
+  combines: readonly LineCombine[],
+): EditorArtState {
+  return combines.reduce(
+    (current, { foldedId, survivorId }) =>
+      current.staged.has(survivorId) ? resetStagedArt(current, foldedId) : current,
+    art,
+  )
+}
+
+/**
  * The art with every staged entry under a renumbered id (`remap`, old → new)
  * moved to the new id. Returns the art itself when nothing moves. `remap` is
  * applied once per id; a settle's map sends each id to a number no other
- * staged entry holds (a new id is on no live line before the move), so no two
- * entries land on one key.
+ * staged entry holds (a new id is on no live line before the move, and
+ * {@link foldStagedArt} clears a folded line's way), so no two entries land on
+ * one key.
  */
 export function renumberStagedArt(
   art: EditorArtState,

@@ -1,3 +1,4 @@
+import type { WornArt } from '../../changes/deck-changes'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -34,7 +35,6 @@ import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { trackAdd, trackAnotherCopy, trackEdit } from '../../changes/session-changelog'
 import type { FlatListFrontMatter } from '../../list/flat-list-front-matter'
-import type { CardArtRef } from '../../list/card-art'
 import {
   commitSessionArt,
   createSessionArtChanges,
@@ -247,8 +247,8 @@ export function receiveFlatListMove<E extends FlatListEntry>(
   session: FlatListSession<E>,
   change: MoveToChange,
   listLabels: readonly CardLabel[] | undefined,
-  art?: CardArtRef,
-): undefined {
+  art: WornArt,
+): number {
   const cardId = allocateId(session.pool)
   // Applied as the move-to itself, so the list's own reducer lands the copy
   // exactly as a save would.
@@ -257,9 +257,8 @@ export function receiveFlatListMove<E extends FlatListEntry>(
     { ...change, cardId, section: flatListTargetSection(session) },
     { listLabels },
   )
-  if (art) noteArtArrival(session.art, cardId, art)
-  // A flat list holds one entry per copy and never merges, so no note is lost.
-  return undefined
+  if (art !== undefined && art !== 'unknown') noteArtArrival(session.art, cardId, art)
+  return cardId
 }
 
 /**

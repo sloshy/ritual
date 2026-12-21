@@ -255,6 +255,20 @@ Some consequences:
 
 Which one to use: if Ritual should _act_ on it, it is a label. If it would still be true after you moved the card to another list, it is a tag. If it only makes sense inside this list, it is a category.
 
+### Identical deck lines
+
+A deck is a set of exact cards, and a line groups identical copies of one. So Ritual does not keep two lines of the same card in one section: same name, printing (set, collector number, finish, condition, language), effective labels, tags, note, and [custom art](/custom-art/). A missing note or art matches only another missing one.
+
+Whenever Ritual writes a deck's card lines, the later of two identical lines folds into the first, which keeps its `&N`; the other id is released. That covers editor and API saves, the one-shot card commands, moves, imports, `deck-sync`, and [`cleanup`](/commands/cleanup/). The changelog records one `Removed` per copy from the folded line and one `Added` per copy to the line it joined, and a cover image filed under the folded line follows it. Reports call this `linesCombined`: `{ cardName, section, survivorId, foldedId, quantity }` for each folded line.
+
+Lines stay apart when:
+
+- the deck's `.art.json` cannot be read, so Ritual cannot tell whether their art differs. The command, sync log or save response says so; `import-changes` does not;
+- one has a labels token the parser refuses;
+- they became identical without a card line being written: a hand edit, a changed default label, or art set in the web editor. The next write combines them.
+
+A save that moves cards combines the other decks it writes too. Those are recorded in each deck's changelog, not in the save's own report.
+
 ## Card labels
 
 A card entry can carry **labels**, a bracket token on its line (`[sale,trade]`, `[keep]`, `[no-proxy]`) declaring what you intend to do with that copy. Each list type carries a different set:
@@ -304,7 +318,7 @@ The site badges a card's own token: in the list view `no-proxy` shows as **Not a
 
 `set-card --label` is also how you **repair** a line whose token the parser refuses. It replaces the token outright, so it is the one edit the refusal does not block. Every other edit to that line refuses rather than drop the token silently, including a [`remove-card`](/commands/remove-card/) that would decrement the line's quantity.
 
-Labels are part of a deck line's **identity** for merging. Copies added by [`add-card`](/commands/add-card/), the editors, or [`ritual move`](/commands/move/) join an existing line only when its effective labels match theirs. A proxy never merges into the line holding the real copies, and a real card never inherits `[proxy]` from a line it lands beside. [`cleanup`](/commands/cleanup/) combines two existing lines by the same rule.
+Labels are part of a deck line's **identity** for merging. Copies added by [`add-card`](/commands/add-card/), the editors, or [`ritual move`](/commands/move/) join an existing line only when its effective labels match theirs. A proxy never merges into the line holding the real copies, and a real card never inherits `[proxy]` from a line it lands beside. Two existing lines [combine](#identical-deck-lines) by the same rule.
 
 ### Proxies carry no price
 

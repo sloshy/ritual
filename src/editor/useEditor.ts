@@ -400,6 +400,13 @@ export function useEditor<TData, TCardEntry = unknown>(
     return seen
   }
 
+  /** Tell the host which lines a published session no longer holds ({@link EditorConfig.linesEnded}). */
+  const reportEndedLines = (before: TData, after: TData): void => {
+    if (!config.linesEnded || after === before) return
+    const ended = endedLines(ops.cardNamesById(before), ops.cardNamesById(after))
+    if (ended.length > 0) config.linesEnded(ended, after)
+  }
+
   /**
    * The gated door, for gestures. Runs `fn` on the session as the last write
    * left it and publishes what it returns (outside the setter, so a callback
@@ -416,10 +423,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (next !== prev) {
       setSession(() => next)
       config.remember?.(next.load.slug, rememberedOf(next), liveChangesOf(next, ops))
-      if (config.linesEnded && next.data !== prev.data) {
-        const ended = endedLines(ops.cardNamesById(prev.data), ops.cardNamesById(next.data))
-        if (ended.length > 0) config.linesEnded(ended, next.data)
-      }
+      reportEndedLines(prev.data, next.data)
     }
     return true
   }
@@ -1078,6 +1082,7 @@ export function useEditor<TData, TCardEntry = unknown>(
         changes: ticket.sent,
         contentHash: ticket.contentHash,
         continueSession: ticket.continueSession,
+        pendingArt: [...out.begun.art.staged.keys()],
       })
     } catch {
       result = REQUEST_FAILED
@@ -1124,10 +1129,7 @@ export function useEditor<TData, TCardEntry = unknown>(
         const live = current !== null && carriesSave(current, out.ticket)
         if (!live && writes.length > 0) break
         const from = live ? current : out.begun
-        const round = unattemptedArt(
-          planSaveArtFlush(from, ops, out.ticket, result.effects).writes,
-          writes,
-        )
+        const round = unattemptedArt(planSaveArtFlush(from, ops, out.ticket, result).writes, writes)
         if (round.length === 0) break
         const flushed = await flushArt(out.ticket.slug, round)
         writes.push(...round)
@@ -1178,6 +1180,16 @@ export function useEditor<TData, TCardEntry = unknown>(
     const settled =
       latest === null ? null : settleSave(latest, ops, out.ticket, result, flushed.flush)
     if (settled !== null && settled.state !== latest) setSession(() => settled.state)
+    // A line the save folded away is gone from the file whatever this session
+    // shows by now, and its number is free: a selection still holding it would
+    // act on whichever line takes the number next.
+    if (result.kind === 'saved' && result.linesCombined.length > 0) {
+      const folded = result.linesCombined.map(({ cardName, foldedId }) => ({
+        name: cardName,
+        cardId: foldedId,
+      }))
+      config.linesEnded?.(folded, out.ticket.replayed)
+    }
     if (latest !== null && settled?.outcome.kind === 'stale') {
       recordStaleFlush(latest, out, flushed.flush)
     }

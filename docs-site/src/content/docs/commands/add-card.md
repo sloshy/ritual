@@ -272,6 +272,7 @@ With `--output json` (or `ndjson`), a successful add prints exactly one machine-
 
 Extra fields:
 
+- Deck adds include `linesCombined` when the write [combined identical lines](/list-format/#identical-deck-lines) the deck already held.
 - Deck adds include `quantity` (copies added, not the merged line's new total) and `section` (where the card's line ended up).
 - `--label` adds `labels` (the signed override the new line carries); `--tag` adds `tags` (trimmed, sorted).
 - A non-English add includes `language` (canonical lowercase code); English is omitted, like the line's token.

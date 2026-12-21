@@ -1,3 +1,7 @@
+import { combineDeckFile } from '../../list/deck-combine-file'
+import { loadAllLists } from '../../list/list-info'
+import { autoCommitAndPush } from './save-helpers'
+import type { LineCombine } from '../../changes/deck-combine'
 import path from 'node:path'
 import type { ListInfo } from '../../list/list-identity'
 import type { ChangeEvent } from '../../changes/change-event'
@@ -87,6 +91,8 @@ export type ListImportOutcome = ListInfo & {
   applied: number
   /** Changes skipped: target card no longer exists, or the action cannot apply to the list. */
   conflicts: ImportConflict[]
+  /** Identical deck lines the list's saves combined; absent when none. */
+  linesCombined?: LineCombine[]
 }
 
 /**
@@ -204,12 +210,13 @@ async function saveChanges(
   slug: string,
   changes: readonly ChangeEvent[],
   contentHash: string | undefined,
+  writtenDecks: Set<string>,
 ): Promise<SaveChangesOutcome> {
   let hash = contentHash
   let applied = 0
   for (const chunk of saveChunks(changes)) {
     const saved = await call<ListSaveResponse>(
-      (req) => handleListSave(req, type),
+      (req) => handleListSave(req, type, { deferCombine: writtenDecks }),
       'POST',
       listSavePath(type, slug),
       // A list loaded without a hash is posted without one, for the route to
@@ -317,6 +324,7 @@ async function applyToList<TData>(
   slug: string,
   changes: ChangeEvent[],
   state: RetargetState,
+  writtenDecks: Set<string>,
 ): Promise<ApplyOutcome> {
   const loaded = await target.load(slug)
   if (!loaded.ok) return { retargeted: [], conflicts: [], error: loaded.error }
@@ -344,7 +352,7 @@ async function applyToList<TData>(
     return { retargeted: applicable, conflicts: allConflicts }
   }
 
-  const saved = await saveChanges(target.type, slug, applicable, contentHash)
+  const saved = await saveChanges(target.type, slug, applicable, contentHash, writtenDecks)
   return {
     retargeted: applicable.slice(0, saved.applied),
     conflicts: allConflicts,
@@ -357,14 +365,15 @@ function applyByKind(
   slug: string,
   changes: ChangeEvent[],
   state: RetargetState,
+  writtenDecks: Set<string>,
 ): Promise<ApplyOutcome> {
   switch (kind) {
     case 'deck':
-      return applyToList(DECK_TARGET, slug, changes, state)
+      return applyToList(DECK_TARGET, slug, changes, state, writtenDecks)
     case 'collection':
-      return applyToList(COLLECTION_TARGET, slug, changes, state)
+      return applyToList(COLLECTION_TARGET, slug, changes, state, writtenDecks)
     case 'wanted':
-      return applyToList(WANTED_TARGET, slug, changes, state)
+      return applyToList(WANTED_TARGET, slug, changes, state, writtenDecks)
     default: {
       kind satisfies never
       throw localizedCommandError(
@@ -423,7 +432,11 @@ type TargetProgress = {
  * remembered; a failure (resolution, load, or save) marks the target and stops
  * its later batches.
  */
-async function applyBatch(progress: TargetProgress, batch: ImportBatch): Promise<void> {
+async function applyBatch(
+  progress: TargetProgress,
+  batch: ImportBatch,
+  writtenDecks: Set<string>,
+): Promise<void> {
   const { result } = progress
   if (result.error !== undefined) return
   progress.basename ??= await resolveListBasename(progress.ref)
@@ -439,10 +452,38 @@ async function applyBatch(progress: TargetProgress, batch: ImportBatch): Promise
     resolved.data,
     batch.changes,
     progress.retarget,
+    writtenDecks,
   )
   result.applied += outcome.error ? 0 : outcome.retargeted.length
   result.conflicts.push(...outcome.conflicts)
   if (outcome.error) Object.assign(result, prefixedFields('error', outcome.error))
+}
+
+/**
+ * Combine the identical lines of every deck an import wrote, onto that list's
+ * result. The bundle names every list its saves touch, so each deck has one.
+ */
+async function combineImportedDecks(
+  decks: ReadonlySet<string>,
+  results: readonly ListImportResult[],
+): Promise<void> {
+  if (decks.size === 0) return
+  const written = (await loadAllLists()).filter(({ filePath }) => decks.has(filePath))
+  for (const { filePath, ref } of written) {
+    const combine = await combineDeckFile(filePath, { joinLastEntry: true })
+    if (combine.linesCombined.length === 0) continue
+    const slug = path.basename(filePath, '.md')
+    const result = results.find(
+      (list) => list.listType === 'deck' && (list.slug === slug || list.name === ref.name),
+    )
+    if (result !== undefined) result.linesCombined = combine.linesCombined
+    const count = combine.linesCombined.length
+    await autoCommitAndPush(
+      path.dirname(filePath),
+      combine.writtenFiles,
+      `Combine identical lines in deck: ${ref.name} (${count} combined)`,
+    )
+  }
 }
 
 /**
@@ -470,9 +511,17 @@ export async function applyChangeBundle(bundle: ChangeBundle): Promise<BundleImp
       conflicts: [],
     },
   }))
+  // Combined once, after every batch: the bundle names lines by the `&N` they had
+  // when it was made, so folding one between batches would send a later change
+  // meant for it to every copy of the line it folded into.
+  const writtenDecks = new Set<string>()
   for (const batch of plan.batches) {
-    await applyBatch(progress[batch.target]!, batch)
+    await applyBatch(progress[batch.target]!, batch, writtenDecks)
   }
+  await combineImportedDecks(
+    writtenDecks,
+    progress.map(({ result }) => result),
+  )
   const lists = progress.map((p) => p.result)
   return { failedCount: lists.filter((l) => l.error !== undefined).length, lists }
 }

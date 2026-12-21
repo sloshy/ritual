@@ -446,7 +446,14 @@ export function begin<TData, TCardEntry>(
 
 /** A landed save's answer: hash `hash-1`, `effects`, nothing pruned unless `extra` says so. */
 export function saved(effects: SaveEffect[] = [], extra: Partial<SaveResult> = {}): SaveResult {
-  return { kind: 'saved', contentHash: 'hash-1', effects, prunedCategories: [], ...extra }
+  return {
+    kind: 'saved',
+    contentHash: 'hash-1',
+    linesCombined: [],
+    effects,
+    prunedCategories: [],
+    ...extra,
+  }
 }
 
 /** What the simulated server holds after a landed save, and the answer it gives. */

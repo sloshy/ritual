@@ -72,7 +72,7 @@ Those ids are recycled: removing a line releases its id to the next card added. 
 
 - the covered card is **removed**: the `image:` key is removed with it, and the built-in cover applies again;
 - a save **renumbers** the line: the key is rewritten to the new id;
-- [`cleanup`](/commands/cleanup/) **combines** the covered line into an identical earlier one: the key follows it to that line's id;
+- any write that **combines** [identical deck lines](/list-format/#identical-deck-lines) folds the covered line into an earlier one: the key follows it to that line's id;
 - anything else: the file is not rewritten.
 
 A `card` id is validated when it is **written**. Every surface refuses one the list does not carry (CLI exit `2`, HTTP/MCP `400`). A hand-edited file is the only way to get a stale one. The site build then warns, `List image for deck 'x' references card &12, which is no longer in the list`, and falls back to the default cover.

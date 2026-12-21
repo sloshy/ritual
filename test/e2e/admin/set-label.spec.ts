@@ -446,7 +446,9 @@ test.describe('Deck Editor — signed labels under a proxy default', () => {
 })
 
 test.describe('Deck Editor — a new default label lands the pending adds under it', () => {
-  test('a pending copy merges onto the proxy line once proxy is the default', async ({ page }) => {
+  test('a pending copy becomes a proxy with the default, on its own line until a save', async ({
+    page,
+  }) => {
     await disableSearchDebounce(page)
     await gotoAdminDashboard(page)
     await fulfillJson(
@@ -509,14 +511,15 @@ test.describe('Deck Editor — a new default label lands the pending adds under 
     await page.locator('.printing-select-card', { hasText: 'C21 #263' }).click()
     await expect(rings).toHaveCount(2)
 
-    // With proxy the deck's default, the pending copy is a proxy too, and
-    // folds onto the proxy line, before anything is saved.
+    await expect(rings.locator('.card-label-price')).not.toHaveText(['PROXY', 'PROXY'])
+
+    // With proxy the deck's default, the pending copy is a proxy too. The two
+    // lines are combined by the save, not on screen.
     await page.locator('.btn-labels').click()
     const modal = page.locator('.modal-panel', { hasText: 'Default Labels' })
     await modal.locator('label', { hasText: 'Proxy' }).click()
     await modal.getByRole('button', { name: 'Save' }).click()
     await expect(modal).not.toBeVisible()
-    await expect(rings).toHaveCount(1)
-    await expect(rings.locator('.qty-badge')).toHaveText('2x')
+    await expect(rings.locator('.card-label-price')).toHaveText(['PROXY', 'PROXY'])
   })
 })

@@ -30,7 +30,7 @@ export type ServerStatusMessage = { kind: 'message'; message: SyncMessage }
 
 /**
  * A save that had more to say than "saved" — held as the notices themselves, so
- * the dropped-note and pruned-category sentences relabel with the frame around
+ * the combined-line and pruned-category sentences relabel with the frame around
  * them on a language switch instead of freezing in the language they were
  * first rendered in.
  */

@@ -89,9 +89,9 @@ ritual note "Winota Stax" "Sol Ring" --deck -n "fast mana"         # or --clear
 ritual move "Lightning Bolt" --from "deck:Winota Stax" --to deck:burn
 \`\`\`
 
-Deck adds merge onto an existing line for the same card and printing (never a
-duplicate line, and the merged line keeps its \`&N\` and any \`{note}\`) and append
-new lines at the end of the deck's first regular section unless
+Deck adds join an existing line only when card, printing, effective labels and tags
+match and that line has no note or custom art (the line keeps its \`&N\`); otherwise
+they append new lines at the end of the deck's first regular section unless
 \`--section\`/\`--commander\` says otherwise. Merging wins over placement: when the
 deck already runs the printing, the copies join that line where it is, and
 \`--commander\` then moves the whole line into the Commander section. Add \`-n\`/\`--dry-run\`
@@ -262,7 +262,8 @@ ${csvImportSection({
 ritual import more.csv --type deck --name "Burn" --append \\
   --columns "quantity=1,name=2"          # merge into existing lines`,
   requiredColumns: 'only `name` is required for decks',
-  appendNote: 'appends merge identical printings, continue card IDs, and record the changelog',
+  appendNote:
+    'appends merge rows into lines of the same card (printing, labels, tags and note), continue card IDs, and record the changelog',
   typeNotes:
     'Conditions/finishes/sections are normalized (e.g. `Near Mint` → `NM`, `F` → foil, `side` → `Sideboard`). `--deck-format` applies only when creating a deck. Passing it with `--append` is a usage error.',
 })}

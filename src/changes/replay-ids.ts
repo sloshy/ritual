@@ -19,6 +19,7 @@ import {
   type DeckLandingOptions,
   type LandingArt,
   type MoveToInput,
+  type WornArt,
 } from './deck-changes'
 import { applyChangeToCollection } from './collection-changes'
 import { applyChangeToWantedList } from './wanted-changes'
@@ -93,9 +94,8 @@ export const deckMergeLine: NonNullable<IdReplayOps<DeckData>['mergeLine']> = (
 
 /** The id rules of a deck: copies fold onto lines, and a pin may split one. */
 export const DECK_ID_OPS: IdReplayOps<DeckData> = {
-  // Art only decides which line an id-less copy merges onto, and the replay has
-  // settled that before it applies: the copy names its line's id by then, or
-  // merges onto a line without one, which can wear no art.
+  // The deck reducer requires the `listLabels` key (present, possibly undefined)
+  // so no caller can forget the default; the batch hands it over.
   apply: (deck, change, options) =>
     applyChangeToDeck(deck, change, {
       ...options,
@@ -212,9 +212,16 @@ export function replayAssigningIds<TData>(
   options: IdReplayOptions<TData> = {},
 ): IdReplayResult<TData> {
   const isProvisional = options.isProvisional ?? (() => false)
+  // A line this batch started wears what its copy brought, not what the sidecar
+  // still files under a number an earlier line gave up.
+  const worn = new Map<number, WornArt>()
+  const art = options.art ?? NO_LANDING_ART
   const landing: DeckLandingOptions = {
     listLabels: options.listLabels,
-    art: options.art ?? NO_LANDING_ART,
+    art: {
+      onLine: (id) => (worn.has(id) ? worn.get(id) : art.onLine(id)),
+      onArrival: art.onArrival,
+    },
   }
 
   // The explicit id each line-creating change names, and how many changes
@@ -309,6 +316,7 @@ export function replayAssigningIds<TData>(
           resolvedHere = true
         }
         change = stampCardId(change, cardId)
+        if (landed !== undefined) worn.set(landed, art.onArrival(change))
       }
     } else if (
       ops.pins === 'in-place' &&
@@ -332,7 +340,7 @@ export function replayAssigningIds<TData>(
     let missed = false
     const target = change
     current = ops.apply(current, change, {
-      listLabels: options.listLabels,
+      ...landing,
       onMiss: (reason) => {
         missed = true
         unmatched.push({ change: target, reason })

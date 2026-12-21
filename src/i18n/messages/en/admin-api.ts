@@ -337,6 +337,7 @@ export const adminApiMessages = {
   'admin.api.field.notObject': '"{field}" must be an object.',
   'admin.api.field.notArray': '"{field}" must be an array.',
   'admin.api.field.notStringArray': '"{field}" must be an array of strings.',
+  'admin.api.field.notIntegerArray': '"{field}" must be an array of integers.',
   'admin.api.field.tooMany': {
     $plural: 'count',
     one: '"{field}" must contain at most {count} entry.',

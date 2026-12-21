@@ -26,6 +26,7 @@ export function createAdminCommit(listType: ListType): CommitSink {
     try {
       const request = listSaveRequest(ctx.changes, ctx.contentHash, {
         continueSession: ctx.continueSession,
+        ...(ctx.pendingArt.length > 0 ? { pendingArt: [...ctx.pendingArt] } : {}),
       })
       return landedCommit(await api.saveListChanges(listType, ctx.slug, request))
     } catch (error) {
@@ -40,11 +41,13 @@ function landedCommit(answer: api.ListSaveAnswer): LandedCommit {
     kind: 'saved',
     contentHash: answer.contentHash,
     effects: answer.effects ?? [],
+    linesCombined: answer.linesCombined ?? [],
     prunedCategories: answer.prunedCategories ?? [],
     // The notices are held as data and rendered with the status, so a
     // language switch relabels them with the sentence around them. The
     // server's own sidecar warnings arrive as English sentences and stay so.
     notices: {
+      linesCombined: answer.linesCombined,
       prunedCategories: answer.prunedCategories,
       categoryWarnings: answer.categoryWarnings,
     },

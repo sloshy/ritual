@@ -245,6 +245,10 @@ In the changelog the change appears as `Set language of "Sol Ring" to Japanese &
 
 `-n` / `--dry-run` resolves the list and the card and runs every validation, including the ones raised by the apply itself (performed in memory and discarded), so a preview never reports an edit the real run would refuse. It then reports the change it _would_ apply and stops. Nothing is written: no list file, changelog, `.sha256`, `.art.json`, or `.categories.json`, and the card-ID backfill is skipped too. Text output is prefixed `[dry-run]`; JSON output carries `"dryRun": true` alongside the usual fields. Because the backfill is skipped, a dry-run `--art` against a list whose lines have no `&N` ids yet reports the missing id rather than inventing one.
 
+### Identical Lines
+
+After the edit is written to a deck, any [identical deck lines](/list-format/#identical-deck-lines) in it are combined, and the output says so. In JSON the result then carries `linesCombined`. If the edited line itself was folded, `cardId` is its old, released id, and that entry's `survivorId` is the line now holding the copies. A dry run does not preview this.
+
 ### Change Tracking
 
 Every applied change is recorded in the list's `.changes.md` changelog in a single block per invocation (`Set ... finish to foil`, `Set ... printing to 2XM:157`, `Set labels on ... to [proxy]`, `Added tag "Ramp" to ...`, `Moved ... to section "Sideboard"`, `Set ... as commander`, and so on). A `--tag`/`--untag` whose every tag was already in its requested state records nothing.

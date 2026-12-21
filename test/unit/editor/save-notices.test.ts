@@ -44,12 +44,16 @@ describe('saveNoticeSentences', () => {
     expect(saveNoticeSentences({})).toEqual([])
   })
 
-  test('orders pruned categories, then server warnings', () => {
+  test('orders combined lines, pruned categories, then server warnings', () => {
     const sentences = saveNoticeSentences({
+      linesCombined: [
+        { cardName: 'Sol Ring', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 },
+      ],
       prunedCategories: ['Rhystic Study'],
       categoryWarnings: ['Categories sidecar could not be read: bad JSON'],
     })
     expect(sentences).toEqual([
+      'Combined 1 identical line into the line above it: Sol Ring.',
       'Categories dropped for a card the list no longer holds: Rhystic Study.',
       'Categories sidecar could not be read: bad JSON',
     ])

@@ -52,6 +52,8 @@ import type { ChangeEvent } from '../changes/change-event'
 import { appendChangelog } from '../changes/changelog-writer'
 import {
   combineIdenticalDeckLines,
+  lineCombines,
+  type LineCombine,
   deckCombineEvents,
   deckCombineRenumbers,
   type DeckLineCombine,
@@ -212,7 +214,7 @@ export type CleanupResult = {
    * and when the rewrite is blocked or declined — lines only combine in a
    * rewrite that happens.
    */
-  linesCombined?: CleanupLineCombine[]
+  linesCombined?: LineCombine[]
   /**
    * Card names whose category assignments were dropped, because the list no
    * longer holds a line of that name. Absent when nothing was pruned.
@@ -229,18 +231,6 @@ export type CleanupResult = {
    * renders them in its language; `--output json` carries them as they are.
    */
   warnings: SyncMessage[]
-}
-
-/** One deck line {@link CleanupResult.linesCombined} folded into another. */
-export type CleanupLineCombine = {
-  cardName: string
-  section: string
-  /** The `&N` of the line that stayed. */
-  survivorId: number
-  /** The `&N` of the line folded into it, now released. */
-  foldedId: number
-  /** How many copies moved onto the survivor. */
-  quantity: number
 }
 
 /** True when the result carries something worth reporting. */
@@ -636,13 +626,7 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
     result.rewritten = !sameFileContent(document.canonical, document.original)
     if (document.foldedNames.length > 0) result.cardNamesFolded = document.foldedNames
     if (document.combined !== undefined) {
-      result.linesCombined = document.combined.combines.map((combine) => ({
-        cardName: combine.folded.name,
-        section: combine.section,
-        survivorId: combine.survivorId,
-        foldedId: combine.foldedId,
-        quantity: combine.folded.quantity,
-      }))
+      result.linesCombined = lineCombines(document.combined.combines)
     }
   }
 

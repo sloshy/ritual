@@ -17,6 +17,7 @@ export type ListSaveOptions = {
   contentHash?: string
   continueSession?: boolean
   validateCardNames?: boolean
+  pendingArt?: unknown
 }
 
 /** The hash a load would hand the client: the file's own content, hashed. */

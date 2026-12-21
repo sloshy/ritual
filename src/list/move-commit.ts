@@ -5,6 +5,7 @@
  * the prompts and menus that drive it live under `src/commands/move*.ts`.
  */
 
+import { combineWrittenDecks, type WrittenDecksCombine } from './deck-combine-file'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { t } from '../i18n/t'
@@ -401,7 +402,10 @@ async function planMovedArt(
   return byFile
 }
 
-export type CommitMovesResult = {
+/** What a commit's combine of identical deck lines did, on every deck it wrote. */
+export type CommitCombine = Omit<WrittenDecksCombine, 'writtenFiles'>
+
+export type CommitMovesResult = CommitCombine & {
   /** Number of cards actually moved. */
   moved: number
   /**
@@ -430,7 +434,8 @@ export type CommitMovesResult = {
  */
 export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<CommitMovesResult> {
   const pending = getPendingMoves(state)
-  if (pending.length === 0) return { moved: 0, writtenFiles: [], prunedCategories: [] }
+  if (pending.length === 0)
+    return { moved: 0, writtenFiles: [], prunedCategories: [], linesCombined: [], leftApart: [] }
 
   // Group by source file (for removals) and destination file (for additions)
   const bySource = new Map<string, PerFileChanges>()
@@ -530,6 +535,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
 
   // --- WRITE: All modified files to disk in a single pass ---
   const writtenFiles = await writeStagedFiles(staged)
+  const logged = new Set<string>()
 
   // --- CHANGELOG: Write entries only for successfully moved cards ---
   // Each copy's two halves come from the one pair of mirrors every move engine
@@ -547,6 +553,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   for (const { listEntry, removes } of bySource.values()) {
     const changes = removes.filter((vc) => removedKeys.has(vc.physicalKey)).map(departureOf)
     if (changes.length > 0) {
+      logged.add(listEntry.filePath)
       writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
     }
   }
@@ -561,6 +568,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
         mirrorMoveTo(departureOf(vc), vc.card.listEntry.ref, landed.get(vc.physicalKey)?.cardId),
       )
     if (changes.length > 0) {
+      logged.add(listEntry.filePath)
       writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
     }
   }
@@ -575,14 +583,26 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   const categoryPrunes = await commitStagedCategoryPrunes(staged)
   writtenFiles.push(...categoryPrunes.writtenFiles)
 
+  // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
+  const written = new Map(
+    [...bySource.values(), ...byDest.values()].map(({ listEntry }) => [
+      listEntry.filePath,
+      listEntry,
+    ]),
+  )
+  const combine = await combineWrittenDecks(written.values(), logged)
+  writtenFiles.push(...combine.writtenFiles)
+
   return {
     moved: removedKeys.size,
     writtenFiles: [...new Set(writtenFiles)],
     prunedCategories: categoryPrunes.pruned,
+    linesCombined: combine.linesCombined,
+    leftApart: combine.leftApart,
   }
 }
 
-export type CommitRemovalsResult = {
+export type CommitRemovalsResult = CommitCombine & {
   /** Number of cards actually removed. */
   removed: number
   /** Every file written this commit (list markdown + hash sidecars + changelogs), deduplicated. */
@@ -606,7 +626,8 @@ export async function commitAllRemovals(
   state: Map<string, VirtualCard>,
 ): Promise<CommitRemovalsResult> {
   const pending = getPendingRemoves(state)
-  if (pending.length === 0) return { removed: 0, writtenFiles: [], prunedCategories: [] }
+  if (pending.length === 0)
+    return { removed: 0, writtenFiles: [], prunedCategories: [], linesCombined: [], leftApart: [] }
 
   // Group by source file.
   const bySource = new Map<string, PerFileChanges>()
@@ -654,6 +675,7 @@ export async function commitAllRemovals(
 
   // --- WRITE: All modified files to disk in a single pass ---
   const writtenFiles = await writeStagedFiles(staged)
+  const logged = new Set<string>()
 
   // --- CHANGELOG: One `remove` entry per successfully removed card ---
   for (const { listEntry, removes } of bySource.values()) {
@@ -666,9 +688,11 @@ export async function commitAllRemovals(
           ...printingOptionsFrom(vc.card),
           tags: vc.card.tags,
           labels: vc.card.labels,
+          cardId: vc.card.cardId,
         }),
       )
     if (changes.length > 0) {
+      logged.add(listEntry.filePath)
       writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
     }
   }
@@ -680,9 +704,18 @@ export async function commitAllRemovals(
   const categoryPrunes = await commitStagedCategoryPrunes(staged)
   writtenFiles.push(...categoryPrunes.writtenFiles)
 
+  // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
+  const combine = await combineWrittenDecks(
+    [...bySource.values()].map(({ listEntry }) => listEntry),
+    logged,
+  )
+  writtenFiles.push(...combine.writtenFiles)
+
   return {
     removed: removedKeys.size,
     writtenFiles: [...new Set(writtenFiles)],
     prunedCategories: categoryPrunes.pruned,
+    linesCombined: combine.linesCombined,
+    leftApart: combine.leftApart,
   }
 }

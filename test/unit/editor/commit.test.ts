@@ -5,6 +5,7 @@ describe('savedStatus', () => {
   const landed = {
     kind: 'saved',
     contentHash: 'h',
+    linesCombined: [],
     effects: [],
     prunedCategories: [],
   } as const

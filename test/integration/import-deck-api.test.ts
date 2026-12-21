@@ -142,6 +142,17 @@ describe('POST /api/import-deck reporting (Integration)', () => {
     return { status: resp.status, body: (await resp.json()) as ImportDeckResponse }
   }
 
+  test('a repeated card is combined and noted, but not counted as a misread line', async () => {
+    const { status, body } = await importDeck({
+      mode: 'text',
+      name: 'Repeats',
+      content: '1 Sol Ring\n1 Sol Ring\n',
+    })
+    expect(status).toBe(200)
+    expect(body.advisories).toMatchObject([{ messageKey: 'domain.list.linesCombined' }])
+    expect(body.message).not.toContain('understood')
+  })
+
   test('tells a line imported without its labels from a line it skipped', async () => {
     // One skipped line, one label the deck cannot carry, one conflicting labels
     // token: the two kept cards are counted apart from the lost line, by the

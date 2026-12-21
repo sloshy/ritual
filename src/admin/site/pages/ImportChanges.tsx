@@ -1,3 +1,4 @@
+import { linesCombinedSentence } from '../../../editor/save-notices'
 import type { JSX } from '@solidjs/web'
 import {
   For,
@@ -188,6 +189,9 @@ export function ImportChanges(): JSX.Element {
                     }
                   >
                     <span>{t('admin.importChanges.appliedCount', { count: list.applied })}</span>
+                  </Show>
+                  <Show when={linesCombinedSentence(list.linesCombined ?? [])}>
+                    {(sentence) => <span>{sentence()}</span>}
                   </Show>
                   <Show when={list.conflicts.length > 0}>
                     <ul class="import-changes-conflicts">

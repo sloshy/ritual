@@ -1,3 +1,4 @@
+import type { ListLineCombine } from '../../list/deck-combine-file'
 import { getBaseDir } from '../../config/base-dir'
 import type { ListEntryOrigin } from '../../list/list-identity'
 import type { Finish, Condition } from '../../card/finish-condition'
@@ -137,6 +138,8 @@ export type MoveCommitResponse = ApiMessage & {
    * the save routes. Absent when nothing was pruned.
    */
   prunedCategories?: string[]
+  /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
+  linesCombined?: ListLineCombine[]
 }
 
 /** Untrusted request body shape, validated before narrowing to {@link MoveCommitRequest}. */
@@ -230,7 +233,8 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
-    const { moved, writtenFiles, prunedCategories } = await commitAllMoves(state)
+    const { moved, writtenFiles, prunedCategories, linesCombined, leftApart } =
+      await commitAllMoves(state)
 
     // Auto-commit the written files (markdown, hashes, changelogs) when git is enabled,
     // matching the editor save endpoints. The whole repo lives under the base dir, so a
@@ -253,8 +257,9 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped,
-      warnings,
+      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
+      ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
     }
     return Response.json(responseBody)
@@ -298,6 +303,8 @@ export type RemoveCommitResponse = ApiMessage & {
    * the save routes. Absent when nothing was pruned.
    */
   prunedCategories?: string[]
+  /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
+  linesCombined?: ListLineCombine[]
 }
 
 /** Untrusted request body shape, validated before narrowing to {@link RemoveCommitRequest}. */
@@ -362,7 +369,8 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       }
     }
 
-    const { removed, writtenFiles, prunedCategories } = await commitAllRemovals(state)
+    const { removed, writtenFiles, prunedCategories, linesCombined, leftApart } =
+      await commitAllRemovals(state)
 
     if (removed > 0) {
       await autoCommitAndPush(
@@ -377,8 +385,9 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       removed,
       requested: body.removes.length,
       skipped,
-      warnings,
+      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
+      ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.removed', { count: removed }),
     }
     return Response.json(responseBody)
@@ -504,7 +513,8 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       applyVirtualMove(state, resolved.internalKey, dest, { section: m.toSection })
     }
 
-    const { moved, writtenFiles, prunedCategories } = await commitAllMoves(state)
+    const { moved, writtenFiles, prunedCategories, linesCombined, leftApart } =
+      await commitAllMoves(state)
 
     if (moved > 0) {
       await autoCommitAndPush(
@@ -519,8 +529,9 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped,
-      warnings,
+      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
+      ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
     }
     return Response.json(responseBody)

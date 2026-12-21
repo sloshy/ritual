@@ -5,7 +5,7 @@ import {
   type CardArtReconcileResult,
   type CardArtRef,
 } from '../../list/card-art'
-import type { LandingArt } from '../../changes/deck-changes'
+import type { LandingArt, WornArt } from '../../changes/deck-changes'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { reconcileListRefs } from '../../list/list-refs'
@@ -259,7 +259,7 @@ export async function currentSessionArt(
 export async function sessionLandingArt(
   listFilePath: string,
   art: SessionArtChanges,
-  arriving?: CardArtRef,
+  arriving?: WornArt,
 ): Promise<LandingArt> {
   if (art.baseline === null) {
     const loaded = await loadCardArt(listFilePath)

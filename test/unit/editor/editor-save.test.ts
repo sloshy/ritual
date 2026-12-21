@@ -10,7 +10,7 @@ import {
 import { createEditTransaction, type EditTransaction } from '../../../src/editor/edit-transaction'
 import { addCopies, toggleFoil } from '../../../src/editor/edit-gestures'
 import { decrementFlatCard, incrementFlatCard } from '../../../src/editor/flat-gestures'
-import { incrementDeckCard } from '../../../src/editor/deck-gestures'
+import { incrementDeckCard, removeDeckLine } from '../../../src/editor/deck-gestures'
 import { collectionPrintingOf } from '../../../src/editor/collection-config'
 import type { Card } from '../../../src/card/card'
 import type { DeckData } from '../../../src/list/deck'
@@ -698,7 +698,7 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
     expectModelInvariants(back.state, FLAT)
   })
 
-  test('a deck: art staged on the line a copy added with art starts', () => {
+  test('a deck: a copy added with art keeps its own line and staged art through the landing', () => {
     const deck = deckOf({
       Main: [
         { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
@@ -710,13 +710,13 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
     const begun = beginSave(tx.state, DECK)
     if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
     const during = createEditTransaction(begun.state, DECK)
-    const joined = addCopies(during, {
+    const started = addCopies(during, {
       cardName: 'Lightning Bolt',
       printing: { set: 'lea', collectorNumber: '161' },
       art: RING,
       copies: 1,
     })
-    expect(joined.copies).toEqual([{ kind: 'recorded', cardId: 3 }])
+    expect(started.copies).toEqual([{ kind: 'recorded', cardId: 3 }])
     expect(during.state.log.undoStack.at(-1)?.artRestores).toEqual([
       { cardId: 3, before: undefined, after: RING },
     ])
@@ -734,7 +734,11 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
     expect(step.state.log.changes).toMatchObject([
       { action: 'add', cardName: 'Lightning Bolt', cardId: 3 },
     ])
-    expect(DECK.findCardId(step.state.data, 'Lightning Bolt')).toBe(1)
+    expect(step.state.data.sections[0]?.cards.map((c) => [c.name, c.cardId, c.quantity])).toEqual([
+      ['Lightning Bolt', 1, 1],
+      ['Sol Ring', 2, 2],
+      ['Lightning Bolt', 3, 1],
+    ])
     expect(stagedArtOf(step.state.art, 3)).toEqual(RING)
     expectModelInvariants(step.state, DECK)
   })
@@ -794,7 +798,10 @@ describe('settleSave — an in-flight entry with art restores clears the undo st
     })
     expect(readded.copies).toEqual([{ kind: 'cancelled', cardId: 1, survivorId: 1 }])
     expect(stagedArtOf(during.state.art, 1)).toEqual(RING)
-    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, [saveEffect('updated', 2)])
+    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, {
+      effects: [saveEffect('updated', 2)],
+      linesCombined: [],
+    })
     expect(flush.writes).toEqual([{ cardId: 1, stagedId: 1, art: RING }])
     const step = settleSave(during.state, FLAT, begun.ticket, saved([saveEffect('updated', 2)]), {
       writes: flush.writes,
@@ -836,6 +843,120 @@ describe('a line added, edited and removed in one session', () => {
     // reserved gap, and the next card drawn gets &4.
     expect(allocateCardId(step.state).outcome).toBe(4)
     expectModelInvariants(step.state, FLAT)
+  })
+})
+
+describe('settleSave — a save that combined identical deck lines', () => {
+  const twoBolts = (): DeckData =>
+    deckOf({
+      Main: [
+        { quantity: 1, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+        { quantity: 2, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 2 },
+        { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 },
+      ],
+    })
+  const combined: SaveResult = saved(
+    [
+      saveEffect('updated', 1, { name: 'Lightning Bolt', quantity: 3 }),
+      saveEffect('removed', 2, { name: 'Lightning Bolt', quantity: 2 }),
+    ],
+    {
+      linesCombined: [
+        { cardName: 'Lightning Bolt', section: 'Main', survivorId: 1, foldedId: 2, quantity: 2 },
+      ],
+    },
+  )
+  const shown = (deck: DeckData): [number | undefined, number][] =>
+    deck.sections.flatMap((section) =>
+      section.cards.map((card): [number | undefined, number] => [card.cardId, card.quantity]),
+    )
+
+  /** A save of a Sol Ring increment is out; `during` edits the deck meanwhile. */
+  function landed(during: (tx: EditTransaction<DeckData, Card>) => void) {
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(twoBolts()), DECK), DECK)
+    incrementDeckCard(tx, 'Sol Ring', 3)
+    const { state, ticket } = begin(tx.state, DECK)
+    const meanwhile = createEditTransaction(state, DECK)
+    during(meanwhile)
+    return settleSave(meanwhile.state, DECK, ticket, combined, NO_ART_FLUSH)
+  }
+
+  test('the screen follows the file at once, a re-read is owed, and the folded id is free again', () => {
+    const step = landed(() => {})
+    expect(shown(step.state.data)).toEqual([
+      [1, 3],
+      [3, 2],
+    ])
+    expect(step.outcome).toMatchObject({ kind: 'saved', needsReload: true, stillPending: 0 })
+    expect(allocateCardId(step.state).outcome).toBe(2)
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('an edit made meanwhile to the folded line is an edit of the line that stayed', () => {
+    const step = landed((tx) => {
+      incrementDeckCard(tx, 'Lightning Bolt', 2)
+    })
+    expect(shown(step.state.data)).toEqual([
+      [1, 4],
+      [3, 2],
+    ])
+    expect(step.state.log.changes).toMatchObject([{ action: 'add', cardId: 1 }])
+    // An undo entry of before the landing may name the line that is gone.
+    expect(step.state.log.undoStack).toEqual([])
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('art set meanwhile on the folded line is written to the line that stayed', () => {
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(twoBolts()), DECK), DECK)
+    incrementDeckCard(tx, 'Sol Ring', 3)
+    const { state, ticket } = begin(tx.state, DECK)
+    const during = createEditTransaction(state, DECK)
+    during.stageArt(2, RING)
+    if (combined.kind !== 'saved') throw new Error('expected a landed save')
+    expect(planSaveArtFlush(during.state, DECK, ticket, combined).writes).toEqual([
+      { cardId: 1, stagedId: 2, art: RING },
+    ])
+    // Not written, it stays staged on the line that is still there.
+    const step = settleSave(during.state, DECK, ticket, combined, NO_ART_FLUSH)
+    expect([...step.state.art.staged]).toEqual([[1, RING]])
+    // An image set on the line that stays wins over the folded line's.
+    during.stageArt(1, BOLT_ART)
+    expect(planSaveArtFlush(during.state, DECK, ticket, combined).writes).toEqual([
+      { cardId: 1, stagedId: 1, art: BOLT_ART },
+    ])
+  })
+
+  test('a card added meanwhile on the folded line’s freed number keeps it, art and all', () => {
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(twoBolts()), DECK), DECK)
+    incrementDeckCard(tx, 'Sol Ring', 3)
+    const { state, ticket } = begin(tx.state, DECK)
+    const during = createEditTransaction(state, DECK)
+    expect(removeDeckLine(during, 'Lightning Bolt', 2)).toBe(2)
+    const added = addCopies(during, { cardName: 'Opt', printing: {}, art: RING, copies: 1 })
+    expect(added.copies).toEqual([{ kind: 'recorded', cardId: 2 }])
+
+    const step = settleSave(during.state, DECK, ticket, combined, NO_ART_FLUSH)
+
+    expect(shown(step.state.data)).toEqual([
+      [1, 1],
+      [3, 2],
+      [2, 1],
+    ])
+    expect([...step.state.art.staged]).toEqual([[2, RING]])
+    expectModelInvariants(step.state, DECK)
+  })
+
+  test('a combine this copy cannot follow asks for a re-read', () => {
+    const unknown = saved([], {
+      linesCombined: [
+        { cardName: 'Opt', section: 'Main', survivorId: 8, foldedId: 9, quantity: 1 },
+      ],
+    })
+    const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(twoBolts()), DECK), DECK)
+    incrementDeckCard(tx, 'Sol Ring', 3)
+    const { state, ticket } = begin(tx.state, DECK)
+    const step = settleSave(state, DECK, ticket, unknown, NO_ART_FLUSH)
+    expect(step.outcome).toMatchObject({ kind: 'saved', needsReload: true })
   })
 })
 
@@ -1220,7 +1341,10 @@ describe('following a renumbering save (bug 6)', () => {
     if (result.kind !== 'saved') throw new Error('expected a landed save')
 
     // The flush never writes the art of the line the save did not send.
-    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, result.effects)
+    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, {
+      effects: result.effects,
+      linesCombined: [],
+    })
     expect(flush.writes).toEqual([])
 
     const step = settleSave(during.state, FLAT, begun.ticket, result, NO_ART_FLUSH)
@@ -1412,7 +1536,7 @@ describe('one renumbering plan for the flush and the settle (bug 6)', () => {
     const begun = beginUnrelated(tx.state)
     const effects = [saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' })]
 
-    const flush = planSaveArtFlush(begun.state, FLAT, begun.ticket, effects)
+    const flush = planSaveArtFlush(begun.state, FLAT, begun.ticket, { effects, linesCombined: [] })
     expect(flush.writes).toEqual([])
     expect(flush.savedIds.has(3)).toBe(true)
 
@@ -1434,7 +1558,7 @@ describe('one renumbering plan for the flush and the settle (bug 6)', () => {
     during.stageArt(4, BOLT_ART)
     const effects = [saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' })]
 
-    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, effects)
+    const flush = planSaveArtFlush(during.state, FLAT, begun.ticket, { effects, linesCombined: [] })
     expect(flush.writes).toEqual([])
 
     const step = settleSave(during.state, FLAT, begun.ticket, saved(effects), NO_ART_FLUSH)

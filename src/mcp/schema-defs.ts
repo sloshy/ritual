@@ -122,6 +122,7 @@ export type SharedDefName =
   | 'ListCounts'
   | 'ListSectionCount'
   | 'SaveEffect'
+  | 'LineCombine'
   | 'SaveEffectPrinting'
   | 'PhysicalCard'
   | 'ChangeEvent'
@@ -526,6 +527,17 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
     ['action', 'cardId', 'name', 'quantity'],
   ),
 
+  LineCombine: obj(
+    {
+      cardName: str(),
+      section: str(),
+      survivorId: int('The &N of the line that stayed and now holds every copy.'),
+      foldedId: int('The &N of the line folded into it, released for reuse.'),
+      quantity: int('Copies moved onto the surviving line.'),
+    },
+    ['cardName', 'section', 'survivorId', 'foldedId', 'quantity'],
+  ),
+
   PhysicalCard: obj(
     {
       key: str('Opaque handle for this copy within a move session.'),
@@ -605,6 +617,10 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
         'Changes applied after dropping conflicts, moves arriving in the list included (a replacement printing written back to a move source is not counted).',
       ),
       conflicts: arr(ref('ImportConflict')),
+      linesCombined: arr(
+        ref('LineCombine'),
+        "Identical deck lines this list's saves combined. Absent when none.",
+      ),
       error: str(
         "Present when the list could not be resolved, loaded, or saved (English). The failing batch applied nothing and the list's later batches were skipped; batches already applied stay applied and are counted in `applied`.",
       ),

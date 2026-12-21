@@ -8,6 +8,7 @@
  * logger, the admin stream forwards them to the browser as they happen.
  */
 
+import { combineDeckFile, type DeckFileCombineOptions } from '../list/deck-combine-file'
 import { loadLandingArt } from '../list/landing-art'
 import {
   ArchidektClient,
@@ -140,6 +141,21 @@ function syncedFrontMatter(
     delete next.sourceUpdatedAt
   }
   return next
+}
+
+/** Combine a synced deck's identical lines ({@link combineDeckFile}), saying so in the log. */
+async function combineSyncedDeck(
+  target: DeckTarget,
+  item: string,
+  emit: DeckSyncEventHandler,
+  options: DeckFileCombineOptions,
+): Promise<string[]> {
+  const { linesCombined, writtenFiles, notice } = await combineDeckFile(target.filePath, options)
+  if (notice !== undefined) {
+    const level = linesCombined.length > 0 ? 'info' : 'warn'
+    emit({ kind: 'log', level, item, ...notice })
+  }
+  return writtenFiles
 }
 
 /**
@@ -689,6 +705,9 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     if (changes.length > 0) {
       stage([await appendChangelog(target.filePath, target.deck.name, changes)])
     }
+    if (cardsChanged) {
+      stage(await combineSyncedDeck(target, name, emit, { joinLastEntry: changes.length > 0 }))
+    }
     if (categoryError !== undefined) {
       // The cards were written; the categories were not, so the lines and the
       // report list the card changes alone.
@@ -1049,6 +1068,7 @@ async function uploadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<Syn
       rawDeck.updatedAt,
     )
     writtenFiles.push(...(await saveDeckWithSyncTimestamp(target, target.deck, pushedUpdatedAt)))
+    writtenFiles.push(...(await combineSyncedDeck(target, name, emit, { joinLastEntry: false })))
     emit({
       kind: 'log',
       level: 'info',

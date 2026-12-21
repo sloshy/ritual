@@ -281,10 +281,10 @@ describe('a move-to landing on a deck: default labels and merge scope', () => {
 
   test('a move-to naming a section merges within that section only', () => {
     const withSideboard: DeckData = {
-      ...deckWith('main note'),
-      sections: [...deckWith('main note').sections, { name: 'Sideboard', cards: [] }],
+      ...deckWith(),
+      sections: [...deckWith().sections, { name: 'Sideboard', cards: [] }],
     }
-    const change: MoveToInput = { ...arriving(undefined, 'sb note'), section: 'Sideboard' }
+    const change: MoveToInput = { ...arriving(undefined), section: 'Sideboard' }
     // The Main line is the same copy, but the move names the Sideboard: a new
     // line there, and the probe names no line.
     expect(mergeTargetIdOf(withSideboard, change, NONE)).toBeUndefined()

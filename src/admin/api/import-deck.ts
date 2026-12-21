@@ -267,7 +267,10 @@ export function handleImportDeck(req: Request): Promise<Response> {
       ...importDeckMessage(outcome.name, {
         skipped: warnings.length - labelsDropped,
         labelsDropped,
-        advisories: advisories.length,
+        // Combined lines are the import doing its job, not a doubt about a line.
+        advisories: advisories.filter(
+          ({ messageKey }) => messageKey !== 'domain.list.linesCombined',
+        ).length,
         mode: request.mode,
       }),
       deckName: outcome.name,

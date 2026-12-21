@@ -1336,6 +1336,65 @@ test.describe('Deck Editor — a ticked line that ends leaves the selection', ()
   })
 })
 
+test.describe('Deck Editor — a save that combines identical lines', () => {
+  test('the two tiles become one, and an edit made meanwhile lands on it', async ({ page }) => {
+    await disableSearchDebounce(page)
+    const line = { quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '263' }
+    await openMockedDeck(page, {
+      slug: 'doubled-deck',
+      name: 'Doubled Deck',
+      cards: [
+        { ...line, cardId: 1 },
+        { ...line, cardId: 2 },
+        { quantity: 1, name: 'Rhystic Study', set: 'c21', collectorNumber: '264', cardId: 3 },
+      ],
+      printings: { 'Sol Ring': [RING_C21], 'Rhystic Study': [STUDY_C21] },
+      extra: { contentHash: 'hash-1' },
+    })
+    const saveUrl = '**/api/deck/doubled-deck/save'
+    await fulfillJson(page, saveUrl, (): ListSaveResponse => ({
+      success: true,
+      ...apiMessage('admin.api.save.saved', { count: 1, name: 'Doubled Deck' }),
+      contentHash: 'hash-2',
+      effects: [
+        { action: 'updated', cardId: 1, name: 'Sol Ring', quantity: 2 },
+        { action: 'removed', cardId: 2, name: 'Sol Ring', quantity: 1 },
+      ],
+      linesCombined: [
+        { cardName: 'Sol Ring', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 },
+      ],
+    }))
+    const rings = page.locator('.card-item').filter({ hasText: 'Sol Ring' })
+    const study = page.locator('.card-item').filter({ hasText: 'Rhystic Study' })
+    await expect(rings).toHaveCount(2)
+
+    // Both tiles ticked: the folded one must leave the selection with its line.
+    const menu = page.locator('.toolbar .selection-menu-btn')
+    await selectTile(rings.nth(1))
+    await selectTile(study)
+    await expect(menu).toHaveText(/Selected \(2\)/)
+
+    const held = await holdRoute(page, saveUrl, { method: 'POST' })
+    await study.locator('.edit-btn-increment').click()
+    await page.locator('.btn-save').click()
+    await held.arrived
+    await rings.nth(1).locator('.edit-btn-increment').click()
+    held.release()
+
+    await expect(rings).toHaveCount(1)
+    await expect(rings.locator('.qty-badge')).toHaveText('3x')
+    await expect(menu).toHaveText(/Selected \(1\)/)
+    // The copy added meanwhile is still to be saved, against the line that stayed.
+    await expect(page.locator('.changes-badge')).toHaveText(/1/)
+    const posted = page.waitForRequest(saveUrl)
+    await page.locator('.btn-save').click()
+    expect((await posted).postDataJSON()).toMatchObject({
+      contentHash: 'hash-2',
+      changes: [{ action: 'add', cardName: 'Sol Ring', cardId: 1 }],
+    })
+  })
+})
+
 test.describe('Deck Editor — a dialog answered after a save renumbered the deck', () => {
   /** One posted event, without its stamps. */
   type PostedChange = { id: string; timestamp: number; action: string; cardName?: string }

@@ -7,6 +7,7 @@
  * cannot drift between commands.
  */
 
+import type { LineCombine } from '../changes/deck-combine'
 import { InvalidArgumentError, type Command } from 'commander'
 import { setSiteSellModeOverride } from '../config/ritual-config'
 import { parsePositiveInteger } from '../util/parse-number'
@@ -333,6 +334,12 @@ export function readSyncPrintingsFlag(
 export type CardCommandResultBase = ListInfo & {
   cardName: string
   cardId: number | undefined
+  /**
+   * Identical deck lines the write combined; absent when none. When the edited
+   * line itself was folded, `cardId` is its old, released id and the entry's
+   * `survivorId` is the line that now holds the copies.
+   */
+  linesCombined?: LineCombine[]
 }
 
 /**

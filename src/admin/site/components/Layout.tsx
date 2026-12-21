@@ -1,3 +1,4 @@
+import type { LineCombine } from '../../../changes/deck-combine'
 import type { JSX } from '@solidjs/web'
 import type { ParentComponent } from 'solid-js'
 import { useApiText } from '../api-text'
@@ -55,7 +56,7 @@ import { call } from '../../../ui/action'
 import { PromptHostContext } from '../../../ui/prompt-host'
 import { useAdminLists, listInfosToNamedRefs } from '../move-targets'
 import { apiMessage } from '../../../api/result'
-import { prunedCategoriesMessage } from '../../../editor/save-notices'
+import { linesCombinedNotice, prunedCategoriesMessage } from '../../../editor/save-notices'
 import type { ParameterlessKey } from '../../../i18n/t'
 
 /** Sidebar order. Names and icons come from {@link PAGE_DISPLAY}. */
@@ -90,7 +91,7 @@ interface LayoutProps {
 
 /**
  * Something the shell has to tell the user after the fact — a refused move, a
- * note that could not travel. Held as data rather than passed to `window.alert`,
+ * copy that was skipped. Held as data rather than passed to `window.alert`,
  * which cannot be styled, cannot be translated by the app, and blocks the whole
  * tab.
  */
@@ -110,6 +111,7 @@ type BulkReport = {
   /** The server's own (worded) warnings, shown when it skipped something. */
   warnings: readonly string[]
   prunedCategories?: readonly string[]
+  linesCombined?: readonly LineCombine[]
   /** Selected copies no item could address (no id yet), left as they were. */
   readonly unaddressed: number
 }
@@ -235,19 +237,20 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
 
   /**
    * Say what a navbar move/remove did beyond moving cards, in one dialog.
-   * Neither action has a status surface, so a copy the server skipped, or
-   * a set of categories dropped because the list lost its last line of that
-   * name, would otherwise pass silently. The CLI warns
+   * Neither action has a status surface, so a copy the server skipped,
+   * identical deck lines it combined, or a set of categories dropped because the
+   * list lost its last line of that name, would otherwise pass silently. The CLI warns
    * about these (`ritual move`), and so does the editor's save tail; this is
    * the third client of the same channel.
    */
   const reportSideEffects = (report: BulkReport): void => {
     const pruned = prunedCategoriesMessage(report.prunedCategories ?? [])
-    const prunedLines: ApiActionMessage[] = pruned ? [pruned] : []
+    const combined = linesCombinedNotice(report.linesCombined ?? [])
+    const sideLines: ApiActionMessage[] = [combined, pruned].filter((line) => line !== null)
     const leftLines: ApiActionMessage[] =
       report.unaddressed > 0 ? [copiesLeftMessage(report.unaddressed)] : []
     if (report.skipped > 0) {
-      const details: ApiActionMessage[] = [...leftLines, ...report.warnings, ...prunedLines]
+      const details: ApiActionMessage[] = [...leftLines, ...report.warnings, ...sideLines]
       setNotice({
         title: 'admin.layout.cardsSkippedTitle',
         message: apiMessage('admin.layout.cardsSkipped', {
@@ -259,10 +262,18 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
       return
     }
     if (report.unaddressed > 0) {
-      showCopiesLeft(report.unaddressed, prunedLines)
+      showCopiesLeft(report.unaddressed, sideLines)
       return
     }
-    if (pruned) setNotice({ title: 'admin.layout.categoriesPrunedTitle', message: pruned })
+    if (pruned) {
+      setNotice({
+        title: 'admin.layout.categoriesPrunedTitle',
+        message: pruned,
+        ...(combined === null ? {} : { details: [combined] }),
+      })
+      return
+    }
+    if (combined) setNotice({ title: 'admin.layout.linesCombinedTitle', message: combined })
   }
 
   // Up from the start of a navbar remove or move until it settles: the menu's

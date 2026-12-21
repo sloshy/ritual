@@ -379,7 +379,8 @@ What the route takes from the file rather than the request:
   "changes": [{ "action": "add", "cardName": "Sol Ring", "set": "c21", "collectorNumber": "263" }],
   "contentHash": "…",
   "continueSession": false,
-  "validateCardNames": false
+  "validateCardNames": false,
+  "pendingArt": []
 }
 ```
 
@@ -387,6 +388,7 @@ What the route takes from the file rather than the request:
 - `contentHash` is required: the hash the [load](#load-deck) returned. A file that changed since is a `409` with `conflict: true`; reload and retry. A filtered or paged load has no hash, because only a full load shows the whole list.
 - `continueSession` (optional boolean) merges this save into the previous save's changelog entry, bumping its timestamp, instead of opening a new one. The editor sets it on every save after the first within an editing session.
 - [`validateCardNames`](#validatecardnames) (optional boolean) checks every named card against the card cache.
+- `pendingArt` (optional array of integers, decks only) names the lines whose custom art the client writes right after this save. They are left out of [`linesCombined`](#linescombined), since the art on disk does not say what they are about to wear.
 
 **Validation.** Each change is decoded with the same rules the changelog and [change bundles](/admin/api/imports/#import-changes) use, before the file is read. Any failure is a `400` naming the change (`changes[2] has an invalid "set".`), and nothing is written. A decode refusal is keyed `domain.changes.problem.*`, with the change it names nested as the `subject` param (see [the message triple](/admin/api/#the-message-triple)). Two checks answer differently: a line break is refused first, keyed `admin.api.save.lineBreak` with the JSON path as `field` (see [Line breaks](#line-breaks)), and a collection change missing its printing names the card, keyed `domain.changes.collectionPrinting.add` or `.setPrinting` with a flat `name`:
 
@@ -465,6 +467,12 @@ The [save route](#save-a-list) answers with an `effects` array describing what t
 A card's `&N` id is allocated inside the save (see [Save a List](#save-a-list)), so the response is the only place a client that added a card without one can learn the id its line got. Set codes inside `printing` are lowercase.
 
 A save also re-files the list's [custom-art](/custom-art/) sidecar from the **changes**, not from the file it produced: a card the changes remove loses its art even when they re-add the same card and the new line takes the same `&N` back. To put art on a card you are adding, wait for the save to answer, then aim a [Card Art](#card-art) write at the id the effects report (following `previousCardId` where a line was renumbered). The admin editors' [add-card dialog](/admin/editors/#card-options) does this.
+
+### `linesCombined`
+
+A deck save combines [identical deck lines](/list-format/#identical-deck-lines) before it writes the file, those already there included. Each entry is `{ cardName, section, survivorId, foldedId, quantity }`: the line `foldedId` is gone and its `quantity` copies are on `survivorId`. `effects` agrees (`removed` for the folded line, `updated` for the survivor), and `contentHash` is of the combined file. A client holding edits made while the save was out re-aims the ones naming `foldedId`. Absent when nothing combined.
+
+When the deck's `.art.json` cannot be read, the lines stay apart and [`artWarnings`](#artwarnings) says so.
 
 ### `artWarnings`
 

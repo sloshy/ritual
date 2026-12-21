@@ -1,3 +1,4 @@
+import { combineDeckFile } from '../list/deck-combine-file'
 import { loadLandingArt } from '../list/landing-art'
 import * as fs from 'node:fs/promises'
 import matter from 'gray-matter'
@@ -49,6 +50,8 @@ import { reconcileListRefs } from '../list/list-refs'
 import {
   createAddChange,
   createSetCategoriesChange,
+  createSetNoteChange,
+  type AddRemoveOptions,
   type ChangeEvent,
 } from '../changes/change-event'
 import {
@@ -176,6 +179,8 @@ export type CsvImportSuccess = {
   /** Total copies imported (sum of row quantities). */
   cardCount: number
   mode: CsvImportMode
+  /** What an append combined in the deck, or why identical lines stayed apart. */
+  combineNotice?: SyncMessage
   /** The changelog written for an append; absent for create/overwrite and dry runs. */
   changelogPath?: string
   /**
@@ -641,23 +646,26 @@ function appendToDeck(
         cardId,
       })
     }
-    // One change per row (quantities merge into a single deck line).
-    changes.push(
-      createAddChange(entry.name, {
-        set: entry.set,
-        collectorNumber: entry.collectorNumber,
-        finish: entry.finish,
-        condition: entry.condition,
-        language: entry.language,
-        // Labels and tags are add-merge identity in the deck engine, so the
-        // event must describe the line the import actually wrote.
-        labels: entry.labels,
-        tags: entry.tags,
-        section: entry.section,
-        board: boardForSection(entry.section),
-        cardId,
-      }),
-    )
+    // One event per copy, as everywhere (events carry no quantity), and the note
+    // a new line starts with: replaying them has to give the line written.
+    const copy: AddRemoveOptions = {
+      set: entry.set,
+      collectorNumber: entry.collectorNumber,
+      finish: entry.finish,
+      condition: entry.condition,
+      language: entry.language,
+      // Labels and tags are add-merge identity in the deck engine, so the
+      // event must describe the line the import actually wrote.
+      labels: entry.labels,
+      tags: entry.tags,
+      section: entry.section,
+      board: boardForSection(entry.section),
+      cardId,
+    }
+    for (let i = 0; i < entry.quantity; i++) changes.push(createAddChange(entry.name, copy))
+    if (existing === undefined && entry.note !== undefined) {
+      changes.push(createSetNoteChange(entry.name, { note: entry.note, cardId }))
+    }
   }
 
   return { content: serializeDeckToMarkdown(deck, frontMatter), changes }
@@ -764,12 +772,20 @@ async function appendToList(
     ...(categories.error === undefined ? importedCategoryChanges(entries) : []),
   ])
 
+  const combine =
+    target.listType === 'deck'
+      ? await combineDeckFile(location.filePath, { joinLastEntry: true })
+      : undefined
+  const fields = importedCategoryFields(categories)
+
   return {
     filePath: location.filePath,
     cardCount: totalCards(entries),
     mode: 'append',
     changelogPath,
-    ...importedCategoryFields(categories),
+    ...fields,
+    writtenFiles: [...new Set([...fields.writtenFiles, ...(combine?.writtenFiles ?? [])])],
+    ...(combine?.notice === undefined ? {} : { combineNotice: combine.notice }),
   }
 }
 

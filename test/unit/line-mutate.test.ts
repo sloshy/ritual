@@ -1,5 +1,6 @@
+import { addToDeckText } from '../helpers/deck-add'
 import { describe, expect, test } from 'bun:test'
-import { applyDeckAddToContent, applyTargetedChangesToContent } from '../../src/list/line-mutate'
+import { applyTargetedChangesToContent, type DeckLineArt } from '../../src/list/line-mutate'
 import {
   createRemoveChange,
   createSetCommanderChange,
@@ -320,7 +321,7 @@ describe('applyTargetedChangesToContent', () => {
  * The deck-add core: the same placement and merge rules as the editor engine
  * (`deck-changes.ts`), applied line-preservingly to markdown.
  */
-describe('applyDeckAddToContent', () => {
+describe('addToDeckText', () => {
   const mainboardDeck = [
     '---',
     'name: Mainboard Deck',
@@ -335,8 +336,21 @@ describe('applyDeckAddToContent', () => {
     '',
   ].join('\n')
 
+  test('a line with a note or custom art is another card, so a plain copy starts its own line', () => {
+    const noted = '# Deck\n\n## Main\n- 1 Sol Ring {signed} &1\n'
+    expect(addToDeckText(noted, { name: 'Sol Ring' }, 2).content).toBe(
+      '# Deck\n\n## Main\n- 1 Sol Ring {signed} &1\n- 2 Sol Ring &2\n',
+    )
+    const plain = '# Deck\n\n## Main\n- 1 Sol Ring &1\n'
+    const add = (art: ReturnType<DeckLineArt>): number =>
+      addToDeckText(plain, { name: 'Sol Ring' }, 1, {}, () => art).outcome.cardId
+    expect(add(undefined)).toBe(1)
+    expect(add({ file: 'ring.png' })).toBe(2)
+    expect(add('unknown')).toBe(2)
+  })
+
   test('merges copies onto the existing line for the same card and printing', () => {
-    const { content, outcome } = applyDeckAddToContent(mainboardDeck, { name: 'Sol Ring' }, 3)
+    const { content, outcome } = addToDeckText(mainboardDeck, { name: 'Sol Ring' }, 3)
     expect(content).toContain('5 Sol Ring &2')
     expect(content).not.toContain('3 Sol Ring')
     expect(outcome).toEqual({ cardId: 2, quantity: 5, section: 'Mainboard', merged: true })
@@ -346,40 +360,26 @@ describe('applyDeckAddToContent', () => {
   // next read would take the digits as part of the card's name.
   test('a merge across the bare-digit cap writes the marked quantity', () => {
     const atCap = ['## Main', '- 999 Mountain &4', ''].join('\n')
-    const crossed = applyDeckAddToContent(atCap, { name: 'Mountain' }, 1)
+    const crossed = addToDeckText(atCap, { name: 'Mountain' }, 1)
     expect(crossed.content).toBe(['## Main', '- 1000x Mountain &4', ''].join('\n'))
     expect(crossed.outcome).toEqual({ cardId: 4, quantity: 1000, section: 'Main', merged: true })
 
-    const past = applyDeckAddToContent(crossed.content, { name: 'Mountain' }, 1)
+    const past = addToDeckText(crossed.content, { name: 'Mountain' }, 1)
     expect(past.content).toBe(['## Main', '- 1001x Mountain &4', ''].join('\n'))
     expect(past.outcome).toEqual({ cardId: 4, quantity: 1001, section: 'Main', merged: true })
   })
 
   test('a new line of 1,000 copies is written marked', () => {
     const deck = ['## Main', '- 2 Sol Ring &1', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(deck, { name: 'Island' }, 1000)
+    const { content, outcome } = addToDeckText(deck, { name: 'Island' }, 1000)
     expect(content).toBe(['## Main', '- 2 Sol Ring &1', '- 1000x Island &2', ''].join('\n'))
     expect(outcome).toEqual({ cardId: 2, quantity: 1000, section: 'Main', merged: false })
-  })
-
-  test("a merge keeps the destination line's note, which is not part of its printing", () => {
-    // Notes are outside `isSamePrinting`, so an annotated line is a valid merge
-    // target — and rebuilding it from the incoming card would silently delete
-    // text the user wrote.
-    const noted = ['## Main', '2 Sol Ring (LEA:270) {my pet card} &2', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
-      noted,
-      { name: 'Sol Ring', set: 'lea', collectorNumber: '270' },
-      1,
-    )
-    expect(content).toContain('3 Sol Ring (LEA:270) {my pet card} &2')
-    expect(outcome).toEqual({ cardId: 2, quantity: 3, section: 'Main', merged: true })
   })
 
   test('a proxy add never merges onto the line holding the real copies', () => {
     // Labels are part of what the copies *are*: folding them together would
     // either lose the `[proxy]` or hand it to cards that are not proxies.
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       mainboardDeck,
       { name: 'Sol Ring', labels: ['proxy'] },
       1,
@@ -391,7 +391,7 @@ describe('applyDeckAddToContent', () => {
 
   test('a real add never merges onto a proxy line', () => {
     const proxied = ['## Main', '2 Sol Ring (LEA:270) [proxy] &1', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       proxied,
       { name: 'Sol Ring', set: 'lea', collectorNumber: '270' },
       1,
@@ -405,7 +405,7 @@ describe('applyDeckAddToContent', () => {
     // A `[no-proxy]` copy in a deck with no default is a plain real card, and
     // an inheriting copy in a `proxy`-default deck is the `[proxy]` line's twin.
     const plain = ['## Main', '2 Sol Ring (LEA:270) &1', ''].join('\n')
-    const real = applyDeckAddToContent(
+    const real = addToDeckText(
       plain,
       { name: 'Sol Ring', set: 'lea', collectorNumber: '270', labels: ['no-proxy'] },
       1,
@@ -419,7 +419,7 @@ describe('applyDeckAddToContent', () => {
       '2 Sol Ring (LEA:270) [proxy] &1',
       '',
     ].join('\n')
-    const inherited = applyDeckAddToContent(
+    const inherited = addToDeckText(
       proxyDeck,
       { name: 'Sol Ring', set: 'lea', collectorNumber: '270' },
       1,
@@ -430,7 +430,7 @@ describe('applyDeckAddToContent', () => {
 
   test('copies with the same override do merge', () => {
     const proxied = ['## Main', '2 Sol Ring (LEA:270) [proxy] &1', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       proxied,
       { name: 'Sol Ring', set: 'lea', collectorNumber: '270', labels: ['proxy'] },
       2,
@@ -442,7 +442,7 @@ describe('applyDeckAddToContent', () => {
   test('a merge onto a line with no &N allocates one rather than reporting none', () => {
     // Reachable under --dry-run, which deliberately skips the ID backfill.
     const idLess = ['## Main', '1 Sol Ring (LEA:270)', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       idLess,
       { name: 'Sol Ring', set: 'lea', collectorNumber: '270' },
       3,
@@ -452,13 +452,11 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('refuses a copy count below one rather than reporting an unallocated id', () => {
-    expect(() => applyDeckAddToContent(mainboardDeck, { name: 'Sol Ring' }, 0)).toThrow(
-      /at least one copy/,
-    )
+    expect(() => addToDeckText(mainboardDeck, { name: 'Sol Ring' }, 0)).toThrow(/at least one copy/)
   })
 
   test('a different printing of the same card becomes its own line', () => {
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       mainboardDeck,
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263' },
       1,
@@ -469,7 +467,7 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('a new card appends at the end of the first regular section, creating no ## Main', () => {
-    const { content, outcome } = applyDeckAddToContent(mainboardDeck, { name: 'Brainstorm' }, 1)
+    const { content, outcome } = addToDeckText(mainboardDeck, { name: 'Brainstorm' }, 1)
     expect(content).not.toContain('## Main\n')
     expect(outcome.section).toBe('Mainboard')
     const lines = content.split('\n')
@@ -477,7 +475,7 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('--section places the card in a named section, created at the end when missing', () => {
-    const { content, outcome } = applyDeckAddToContent(mainboardDeck, { name: 'Brainstorm' }, 1, {
+    const { content, outcome } = addToDeckText(mainboardDeck, { name: 'Brainstorm' }, 1, {
       section: 'Maybeboard',
     })
     expect(outcome.section).toBe('Maybeboard')
@@ -489,7 +487,7 @@ describe('applyDeckAddToContent', () => {
   test('--section merges only within that section, else starts a line there', () => {
     // Sol Ring sits in the Mainboard; a Sideboard add of the same printing is
     // the Sideboard's own line, as the change reducer would place it.
-    const { content, outcome } = applyDeckAddToContent(mainboardDeck, { name: 'Sol Ring' }, 1, {
+    const { content, outcome } = addToDeckText(mainboardDeck, { name: 'Sol Ring' }, 1, {
       section: 'Sideboard',
     })
     expect(content).toContain('2 Sol Ring &2')
@@ -498,11 +496,11 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('--section names the deck’s own section, by folded name or by role', () => {
-    const folded = applyDeckAddToContent(mainboardDeck, { name: 'Pyroblast' }, 1, {
+    const folded = addToDeckText(mainboardDeck, { name: 'Pyroblast' }, 1, {
       section: 'sideboard',
     })
     expect(folded.outcome).toEqual({ cardId: 3, quantity: 2, section: 'Sideboard', merged: true })
-    const byRole = applyDeckAddToContent(mainboardDeck, { name: 'Sol Ring' }, 1, {
+    const byRole = addToDeckText(mainboardDeck, { name: 'Sol Ring' }, 1, {
       section: 'Main',
     })
     expect(byRole.outcome).toEqual({ cardId: 2, quantity: 3, section: 'Mainboard', merged: true })
@@ -510,8 +508,8 @@ describe('applyDeckAddToContent', () => {
 
   test('a --section with a line break lands under one folded heading, and a repeat add finds it', () => {
     const placement = { section: 'Maybe\nboard ' }
-    const first = applyDeckAddToContent(mainboardDeck, { name: 'Brainstorm' }, 1, placement)
-    const second = applyDeckAddToContent(first.content, { name: 'Ponder' }, 1, placement)
+    const first = addToDeckText(mainboardDeck, { name: 'Brainstorm' }, 1, placement)
+    const second = addToDeckText(first.content, { name: 'Ponder' }, 1, placement)
     expect(second.outcome.section).toBe('Maybe board')
     expect(second.content.split('\n').filter((line) => line.startsWith('## Maybe'))).toEqual([
       '## Maybe board',
@@ -519,7 +517,7 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('--commander creates the Commander section in front of the others', () => {
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       mainboardDeck,
       { name: 'Kenrith, the Returned King' },
       1,
@@ -531,7 +529,7 @@ describe('applyDeckAddToContent', () => {
   })
 
   test('annotations and the allocated id land on the new line', () => {
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       mainboardDeck,
       {
         name: 'Lightning Bolt',
@@ -548,19 +546,19 @@ describe('applyDeckAddToContent', () => {
 
   test('reuses an id freed by a removal before allocating a new one', () => {
     const gapDeck = ['## Main', '1 Mana Crypt &1', '1 Sol Ring &3', ''].join('\n')
-    const { outcome } = applyDeckAddToContent(gapDeck, { name: 'Brainstorm' }, 1)
+    const { outcome } = addToDeckText(gapDeck, { name: 'Brainstorm' }, 1)
     expect(outcome.cardId).toBe(2)
   })
 
   test('a headless deck body keeps one section instead of gaining a ## Main', () => {
     const headless = ['1 Mana Crypt &1', ''].join('\n')
-    const { content } = applyDeckAddToContent(headless, { name: 'Brainstorm' }, 1)
+    const { content } = addToDeckText(headless, { name: 'Brainstorm' }, 1)
     expect(content).not.toContain('## Main')
     expect(content).toContain('1 Mana Crypt &1\n- 1 Brainstorm &2')
   })
 
   test('leaves every other byte of the file untouched', () => {
-    const { content } = applyDeckAddToContent(proseDeck, { name: 'Brainstorm' }, 1)
+    const { content } = addToDeckText(proseDeck, { name: 'Brainstorm' }, 1)
     expect(content).toContain('Some prose the user wrote under the front matter.')
     expect(content).toContain('a note between cards')
     expect(content).toContain('1 Sol Ring {keep} &2')
@@ -599,7 +597,7 @@ describe('fenced code blocks are never mutation targets', () => {
   ].join('\n')
 
   test('an add merges onto the real line, not the fenced one', () => {
-    const { content, outcome } = applyDeckAddToContent(fencedDeck, { name: 'Sol Ring' }, 2)
+    const { content, outcome } = addToDeckText(fencedDeck, { name: 'Sol Ring' }, 2)
     expect(outcome.merged).toBe(true)
     expect(outcome.quantity).toBe(3)
     expect(outcome.section).toBe('Main')
@@ -608,7 +606,7 @@ describe('fenced code blocks are never mutation targets', () => {
   })
 
   test('an add for a card that only exists inside the fence creates a new line outside it', () => {
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       fencedDeck,
       { name: 'Black Lotus', set: 'lea', collectorNumber: '232' },
       1,
@@ -645,9 +643,7 @@ describe('fenced code blocks are never mutation targets', () => {
     // An unclosed fence runs to end of file, so the appended `## Main` + card
     // line would be prose: written and changelogged, then invisible.
     const openFenced = ['---', 'name: Open', '---', '', '```', '## Example', ''].join('\n')
-    expect(() => applyDeckAddToContent(openFenced, { name: 'Sol Ring' }, 1)).toThrow(
-      'unclosed code fence',
-    )
+    expect(() => addToDeckText(openFenced, { name: 'Sol Ring' }, 1)).toThrow('unclosed code fence')
   })
 
   test('a fenced `## Heading` is not a section a move can land in', () => {
@@ -934,7 +930,7 @@ describe('applyTargetedChangesToContent — language token', () => {
 
   test('a deck add never merges an English copy onto a [ja] line', () => {
     const deck = ['## Main', '1 Sol Ring (LTC:284) [ja] &1', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
+    const { content, outcome } = addToDeckText(
       deck,
       { name: 'Sol Ring', set: 'ltc', collectorNumber: '284' },
       1,
@@ -945,14 +941,14 @@ describe('applyTargetedChangesToContent — language token', () => {
   })
 
   test('a deck add merges a [ja] copy onto the matching [ja] line, keeping the token', () => {
-    const deck = ['## Main', '1 Sol Ring (LTC:284) [ja] {gift} &1', ''].join('\n')
-    const { content, outcome } = applyDeckAddToContent(
+    const deck = ['## Main', '1 Sol Ring (LTC:284) [ja] &1', ''].join('\n')
+    const { content, outcome } = addToDeckText(
       deck,
       { name: 'Sol Ring', set: 'ltc', collectorNumber: '284', language: 'ja' },
       1,
     )
     expect(outcome.merged).toBe(true)
-    expect(content).toContain('2 Sol Ring (LTC:284) [ja] {gift} &1')
+    expect(content).toContain('2 Sol Ring (LTC:284) [ja] &1')
   })
 
   test('set-language stamps a [ja] token at its canonical slot', () => {

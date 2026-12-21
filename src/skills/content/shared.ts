@@ -401,7 +401,7 @@ export function csvImportSection(options: CsvImportSectionOptions): string {
       `header and warns when that row looks like data. Add \`--overwrite\` to replace an existing ` +
       `${options.typeNoun}, or \`--append\` to add to one (${options.appendNote}).` +
       (options.typeNotes === undefined ? '' : ` ${options.typeNotes}`) +
-      ` Rows naming the same card and printing merge into one line (create and ` +
+      ` In a deck, rows naming the same card (printing, labels, tags and note) merge into one line (create and ` +
       `append agree), and a \`--columns\` number the file has no column for is a ` +
       `usage error (exit 2) instead of a per-row failure. Failed rows are reported ` +
       `with line numbers on stderr and the rest still import (exit code 1 on ` +

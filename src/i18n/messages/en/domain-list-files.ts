@@ -123,6 +123,13 @@ export const domainListFilesMessages = {
   'domain.list.move.sourceNotFound': 'Cannot move "{name}": source {list} not found',
   'domain.list.move.sourceCopyNotFound':
     'Cannot move "{name}" from {list}: no matching copy found there',
+  'domain.list.linesCombined': {
+    $plural: 'count',
+    one: 'Combined {count} identical line into the line above it: {names}',
+    other: 'Combined {count} identical lines into the lines above them: {names}',
+  },
+  'domain.list.linesNotCombined':
+    "Identical lines were left apart because the deck's custom art could not be read: {reason}",
   'domain.list.move.artUnfiled':
     'the custom art of "{name}" (moved from {list}) has no destination line to follow onto',
   'domain.list.move.cannotReadDeck': 'Cannot read deck file: {file}',

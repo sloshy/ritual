@@ -1,3 +1,4 @@
+import { saveCardArt } from '../../src/list/card-art'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -807,15 +808,16 @@ describe('add-card CLI (Integration)', () => {
       expect(deck).not.toContain('Lightning Bolt [')
     })
 
-    test("a merge keeps the existing line's note", async () => {
-      await writeDeckFile(dir, 'noted', {
-        name: 'Noted Deck',
-        cards: [{ quantity: 1, name: 'Sol Ring', note: 'pet card', cardId: 1 }],
+    test('a line wearing custom art is another card, so the copy starts its own line', async () => {
+      const file = await writeDeckFile(dir, 'worn', {
+        name: 'Worn Deck',
+        cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
       })
-      const result = await runCli(['add-card', '--deck', 'noted', 'Sol', 'Ring', '--exact'], dir)
+      await saveCardArt(file, new Map([[1, { file: 'ring.png' }]]))
+      const result = await runCli(['add-card', '--deck', 'worn', 'Sol', 'Ring', '--exact'], dir)
       expect(result.exitCode).toBe(0)
-      const deck = await fs.readFile(path.join(dir, 'decks', 'noted.md'), 'utf-8')
-      expect(deck).toContain('2 Sol Ring {pet card} &1')
+      const deck = await fs.readFile(file, 'utf-8')
+      expect(deck).toContain('- 1 Sol Ring &1\n- 1 Sol Ring &2')
     })
 
     test('rejects a --finish the pinned printing is not offered in', async () => {

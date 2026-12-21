@@ -29,7 +29,8 @@ const INSTRUCTIONS = `Ritual manages Magic: The Gathering decks, collections, an
 - Card targeting is exact and case-sensitive. On a single-list edit, cardId (the &N id get_list
   shows) wins when present; the cross-list batch tools need cardName and cardId to name the same
   entry and skip an item where they disagree. Either way, pair a cardId only with a cardName from
-  the same get_list snapshot (ids are recycled after removals).
+  the same get_list snapshot (ids are recycled after removals, and a deck write that combines
+  identical lines releases the folded one: follow linesCombined, foldedId to survivorId).
 - Single-list edits are all-or-nothing; the cross-list batch tools and import_change_bundle skip
   and report instead.
 - Every tool returns structuredContent against its declared outputSchema; read that, not

@@ -930,7 +930,13 @@ function landSave<TData extends FlatData | DeckData, TCardEntry>(
   const movedIds = effects.some(
     (effect) => effect.action !== 'removed' && !sentIds.has(effect.cardId),
   )
-  const result: SaveResult = { kind: 'saved', contentHash: 'hash-1', effects, prunedCategories: [] }
+  const result: SaveResult = {
+    kind: 'saved',
+    contentHash: 'hash-1',
+    linesCombined: [],
+    effects,
+    prunedCategories: [],
+  }
   const settled = settleSave(run.state, ops, ticket, result, NO_ART_FLUSH)
   expectModelInvariants(settled.state, ops)
   const rose = settled.state.renumberings > run.state.renumberings

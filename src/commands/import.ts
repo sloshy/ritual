@@ -735,6 +735,7 @@ async function runCsvImport(
     ...rowWarnings.map(csvRowWarningMessage),
     ...result.categoryNotices,
     ...(result.categoryError === undefined ? [] : [result.categoryError]),
+    ...(result.combineNotice === undefined ? [] : [result.combineNotice]),
   ]
 
   if (scripting.output === 'text') {

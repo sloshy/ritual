@@ -629,8 +629,8 @@ function arrivingCopy(change: MoveToInput, { listLabels, art }: DeckLandingOptio
 
 /**
  * Whether a `move-to` naming the line with its `cardId` brings the card that
- * line holds. When it does not, landing there would hand the copy the line's
- * note, labels or tags in place of its own (its art is the caller's to file).
+ * line holds ({@link mergesOntoCard}). When it does not, landing there would hand
+ * the copy the line's note, labels, tags or art in place of its own.
  */
 export function arrivesOnOwnCard(
   deck: DeckData,
@@ -641,7 +641,7 @@ export function arrivesOnOwnCard(
   const line = findLineById(deck.sections, change.cardId)
   return (
     line !== null &&
-    isSameDeckCard(line.card, change.cardName, arrivingCopy(change, options), options.listLabels)
+    mergesOntoCard(line.card, change.cardName, arrivingCopy(change, options), options)
   )
 }
 

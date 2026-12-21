@@ -224,6 +224,21 @@ export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
   findTags: findDeckCardTags,
   sectionsOf: (deck) => deck.sections.map((section) => section.name),
   cardCountsBySection: deckCountsBySection,
+  foldLine: (deck, { cardName, survivorId, foldedId }) => {
+    const folded = deckLineOf(deck, cardName, foldedId)
+    if (folded === undefined || deckLineOf(deck, cardName, survivorId) === undefined) return null
+    const sections = deck.sections.map((section) => ({
+      ...section,
+      cards: section.cards
+        .filter((card) => card !== folded)
+        .map((card) =>
+          card.cardId === survivorId
+            ? { ...card, quantity: card.quantity + folded.quantity }
+            : card,
+        ),
+    }))
+    return { ...deck, sections }
+  },
   renumberLine: (deck, from, to, cardName) => {
     // The last line carrying `from` under `cardName`: the later claimant of a
     // duplicated number is the one the save renumbered.

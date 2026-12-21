@@ -19,14 +19,17 @@
  * limitation, unchanged from the whole-file path this replaces.
  */
 
+import { normalizedTags } from '../card/card-tags'
+import type { Card } from '../card/card'
+import { mergesOntoCard, NO_LANDING_ART, type LandingArt } from '../changes/deck-changes'
+import { loadLandingArt } from './landing-art'
+import type { DeckLineCombine } from '../changes/deck-combine'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import {
   checkLabelsForListType,
-  effectiveLabels,
   formatLabelOverride,
   normalizedOverride,
-  sameCardLabels,
   supportsAnyLabels,
   unsupportedLabelsFor,
   unsupportedLabelsMessage,
@@ -36,7 +39,7 @@ import {
 } from '../card/card-labels'
 import { listDefaultLabelsInLines } from './flat-list-front-matter'
 import { readCardLine, type ReadCardLine } from '../card/card-line-read'
-import { sameCardTags, withCardTag, withoutCardTag, type CardTag } from '../card/card-tags'
+import { withCardTag, withoutCardTag, type CardTag } from '../card/card-tags'
 import type { LineTokens } from '../card/card-line-grammar'
 import { storedLanguage, type CardLanguage } from '../card/card-language'
 import { canonicalCardLine } from './deck-text'
@@ -57,9 +60,7 @@ import { allocateNextIdFromContent } from '../card/card-id'
 import {
   createAddChange,
   createSetCommanderChange,
-  isSamePrinting,
   printingOptionsFrom,
-  type PrintingTuple,
 } from '../changes/change-event'
 import { applyConditionUpdate, type Finish } from '../card/finish-condition'
 import { canSetFinish } from '../card/card-printing'
@@ -781,6 +782,9 @@ export type DeckAddPlacement = {
   commander?: boolean
 }
 
+/** The custom art of the deck line with this `&N`, which a merge must match. */
+export type DeckLineArt = LandingArt['onLine']
+
 /** What a deck add did, for the caller's success payload and changelog. */
 export type DeckAddOutcome = {
   /** The `&N` the card's line carries — freshly allocated, or the merged line's own. */
@@ -812,7 +816,8 @@ export function applyDeckAddToContent(
   content: string,
   card: EntryRef,
   copies: number,
-  placement: DeckAddPlacement = {},
+  placement: DeckAddPlacement,
+  artOf: DeckLineArt,
 ): DeckAddResult {
   if (!Number.isInteger(copies) || copies < 1) {
     throw new SyncMessageError(
@@ -830,12 +835,11 @@ export function applyDeckAddToContent(
       : resolveDeckSection(lines, headingName(placement.section))
 
   for (let copy = 0; copy < copies; copy++) {
-    const idx = findDeckMergeLineIndex(lines, card, cardId, listLabels, scope)
+    const idx = findDeckMergeLineIndex(lines, card, cardId, { listLabels, artOf, section: scope })
     if (idx !== -1) {
       if (copy === 0) merged = true
       // Rewrite from the line's OWN fields, not the incoming card's: a merge
-      // target may carry a `{note}` (notes are not part of `isSamePrinting`) and
-      // an `&N` the caller never had, and neither may be dropped by an add.
+      // target may carry an `&N` the caller never had, which an add must not drop.
       const existing = parseDeckLineEntry(lines[idx]!) ?? card
       cardId ??= existing.cardId ?? allocateNextIdFromContent(lines.join('\n')).nextId
       quantity = (existing.quantity ?? 1) + 1
@@ -891,7 +895,13 @@ export async function applyDeckAdd(
   placement: DeckAddPlacement = {},
 ): Promise<DeckAddOutcome & TargetedMutateResult> {
   const content = await fs.readFile(filePath, 'utf-8')
-  const { content: newContent, outcome } = applyDeckAddToContent(content, card, copies, placement)
+  const { content: newContent, outcome } = applyDeckAddToContent(
+    content,
+    card,
+    copies,
+    placement,
+    (await loadLandingArt(filePath, [])).onLine,
+  )
   await writeFileWithHash(filePath, newContent)
   const changes: CardMutationChange[] = []
   for (let copy = 0; copy < copies; copy++) {
@@ -915,12 +925,19 @@ export async function applyDeckAdd(
   return { ...outcome, writtenFiles: [filePath, hashPath(filePath), changelogPath] }
 }
 
+/** What {@link findDeckMergeLineIndex} judges lines by, and the section it looks in. */
+type DeckMergeSearch = {
+  listLabels: readonly CardLabel[] | undefined
+  artOf: DeckLineArt
+  section: DeckSectionRef | undefined
+}
+
 /**
  * The line `card`'s copies should merge onto: the `&N` line when one is known,
  * otherwise a line for the same name whose printing (set, collector number,
- * finish, condition, language) **and effective labels** are identical — the
- * editor engine's `findCardForAdd` rule, which keeps a differently-printed copy
- * as its own line. Labels are part of that identity because they are part of
+ * finish, condition, language), effective labels, tags, note and custom art are
+ * identical — the change reducer's rule (`mergesOntoCard`), which keeps any other
+ * copy on its own line. Labels are part of that identity because they are part of
  * what the copies *are*: a proxy must not disappear into the line holding the
  * real card, nor confer its `[proxy]` on a real one added beside it.
  *
@@ -932,9 +949,9 @@ function findDeckMergeLineIndex(
   lines: string[],
   card: EntryRef,
   cardId: number | undefined,
-  listLabels: readonly CardLabel[] | undefined,
-  section: DeckSectionRef | undefined,
+  { listLabels, artOf, section }: DeckMergeSearch,
 ): number {
+  const landing = { listLabels, art: { ...NO_LANDING_ART, onLine: artOf } }
   const start = frontMatterBodyStart(lines)
   const fenced = markFencedLines(lines, start)
   const headings = section === undefined ? [] : deckHeadings(lines)
@@ -953,36 +970,66 @@ function findDeckMergeLineIndex(
     // A token this file cannot re-emit is never a merge target: the rewrite
     // would delete it, and its labels cannot be compared against the incoming
     // card's. The copies get their own line instead.
-    const lineLabels = tokenLabels(read, 'deck')
-    if ('invalid' in lineLabels) continue
-    // Compared as EFFECTIVE labels against the deck's default, as the editor
-    // engine's `mergesOntoCard` does: a redundant `[proxy]` line in a
-    // `proxy`-default deck takes an inheriting proxy copy, and a `[no-proxy]`
-    // line in a deck without a default takes a plain real one.
-    if (
-      !sameCardLabels(
-        effectiveLabels(lineLabels.labels, listLabels),
-        effectiveLabels(card.labels, listLabels),
-      )
-    ) {
-      continue
-    }
-    // Tags are identity for the same reason labels are: a line's tags describe
-    // every copy on it.
-    if (!sameCardTags(tokens.tags, card.tags)) continue
-    // Language distinguishes variants like finish does — `isSamePrinting`
-    // folds a missing token to `en` on both sides, so a `[ja]` line never
-    // absorbs an English add.
-    const linePrinting: PrintingTuple = {
+    const labels = tokenLabels(read, 'deck')
+    if ('invalid' in labels) continue
+    const line: Card = {
+      quantity: 1,
+      name: tokens.name,
       set: tokens.printing?.set,
       collectorNumber: tokens.printing?.collectorNumber,
       finish: tokens.finish,
       condition: tokens.condition,
       language: tokens.language,
+      labels: labels.labels,
+      tags: normalizedTags(tokens.tags),
+      note: tokens.note,
+      cardId: tokens.cardId,
     }
-    if (isSamePrinting(linePrinting, card)) return i
+    if (mergesOntoCard(line, card.name, card, landing)) return i
   }
   return -1
+}
+
+/**
+ * The `&N`s of the deck lines whose labels token the parser refuses. A parse
+ * reads them without labels, so nothing may judge them the same card as another
+ * line, or rewrite them: either would delete the token the user wrote.
+ */
+export function refusedLabelIds(content: string): Set<number> {
+  const lines = content.split('\n')
+  const start = frontMatterBodyStart(lines)
+  const fenced = markFencedLines(lines, start)
+  const refused = new Set<number>()
+  for (let i = start; i < lines.length; i++) {
+    if (fenced[i]) continue
+    const read = readCardLine('deck', lines[i]!.trim())
+    const cardId = read?.tokens.cardId
+    if (cardId !== undefined && 'invalid' in tokenLabels(read, 'deck')) refused.add(cardId)
+  }
+  return refused
+}
+
+/**
+ * Fold each combined line of a deck's markdown into its survivor, editing only
+ * those lines: the survivor's quantity grows by the folded copies and the folded
+ * line goes, so everything the parser does not own (prose, fenced blocks, a line
+ * it cannot read) stays as written.
+ */
+export function foldDeckLinesInContent(
+  content: string,
+  combines: readonly DeckLineCombine[],
+): string {
+  let lines = content.split('\n')
+  for (const { survivorId, foldedId, folded } of combines) {
+    const survivor = findTargetLineIndex(lines, 'deck', { name: folded.name, cardId: survivorId })
+    const foldedAt = findTargetLineIndex(lines, 'deck', { name: folded.name, cardId: foldedId })
+    const entry = survivor === -1 ? undefined : parseDeckLineEntry(lines[survivor]!)
+    if (entry === undefined || foldedAt === -1) throw targetLineGone()
+    const quantity = (entry.quantity ?? 1) + folded.quantity
+    lines = replaceLineAt(lines, survivor, canonicalCardLine('deck', { ...entry, quantity }))
+    lines.splice(foldedAt, 1)
+  }
+  return lines.join('\n')
 }
 
 /**
