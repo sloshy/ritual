@@ -157,14 +157,12 @@ describe('preloadCache progress reporting', () => {
   test('rejects when the bulk metadata fetch fails instead of reporting success', async () => {
     http.mock(BULK_META_URL, () => new Response('nope', { status: 500 }))
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.preloadCache()).rejects.toThrow('Failed to fetch bulk manifest: 500')
   })
 
   test('rejects when the card bulk download fails', async () => {
     http.mock(DEFAULT_CARDS_URI, () => new Response('nope', { status: 500 }))
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.preloadCache()).rejects.toThrow('Failed to fetch bulk data: 500')
   })
 

@@ -1,6 +1,6 @@
 # The Bun that builds the binary: the one .bun-version names, which CI uses
 # (test/unit/release-contract.test.ts keeps them equal).
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 # Stage 1: Build
 # A glibc (Debian) builder, though the runtime stage is Alpine: building the

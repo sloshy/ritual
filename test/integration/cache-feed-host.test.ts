@@ -537,20 +537,26 @@ describe('cache feed host over the wire', () => {
         const feed = parseCacheFeed(await (await fetch(`${host.url}/feed.json`)).json())
         if (typeof feed === 'string') throw new Error(feed)
         const file = `/files/${feed.entries[0]!.fileName}`
+        const torrent = `/torrents/${feed.entries[0]!.infoHash}.torrent`
 
-        for (const pathname of [file, '/files/unknown.jsonl.gz']) {
+        for (const pathname of [file, torrent, '/files/unknown.jsonl.gz']) {
           const get = await ask('GET', pathname)
           expect(get.bodyBytes).toBeGreaterThan(0)
-          expect(await ask('HEAD', pathname)).toEqual({ ...get, bodyBytes: 0 })
+          const head = { ...get, bodyBytes: 0 }
+          expect(await ask('HEAD', pathname)).toEqual(head)
+          // RFC 9110: Range applies to GET only; a HEAD describes the whole file.
+          expect(await ask('HEAD', pathname, { range: 'bytes=0-1' })).toEqual(head)
         }
-        // RFC 9110: Range applies to GET only; a HEAD describes the whole file.
-        const headRange = await ask('HEAD', file, { range: 'bytes=0-1' })
-        expect(headRange).toEqual({
-          status: 200,
-          contentLength: String(feed.entries[0]!.length),
-          bodyBytes: 0,
-        })
-        expect((await ask('GET', file, { range: 'bytes=0-1' })).status).toBe(206)
+        expect((await ask('HEAD', file)).contentLength).toBe(String(feed.entries[0]!.length))
+        // The range is applied once: by the host, not again by `Bun.serve`.
+        const whole = await (await fetch(`${host.url}${file}`)).bytes()
+        const part = await fetch(`${host.url}${file}`, { headers: { range: 'bytes=5-14' } })
+        expect(part.status).toBe(206)
+        expect(part.headers.get('content-range')).toBe(`bytes 5-14/${whole.length}`)
+        expect(await part.bytes()).toEqual(whole.slice(5, 15))
+        // A listed file gone from disk is a failure for a HEAD too, not an empty file.
+        await fs.rm(path.join(dir, 'feed', 'files', feed.entries[0]!.fileName))
+        expect((await ask('HEAD', file)).status).toBe(500)
         // A name with a broken % escape is refused, not thrown.
         expect((await ask('GET', '/files/%E0%A4%A')).status).toBe(400)
       } finally {

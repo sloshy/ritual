@@ -199,7 +199,6 @@ describe('the card price loaders', () => {
     serveFailure()
     const calls: FlatSetPricesCall[] = []
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(runFlatInto(calls, 'Sol Ring')).rejects.toThrow(AdminApiError)
     expect(calls).toStrictEqual([])
   })
@@ -208,7 +207,6 @@ describe('the card price loaders', () => {
     serveFailure()
     const calls: DeckSetPricesCall[] = []
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(runDeckInto(calls, 'Sol Ring')).rejects.toThrow(AdminApiError)
     expect(calls).toStrictEqual([])
   })

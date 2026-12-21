@@ -146,7 +146,6 @@ describe('OAuthStore', () => {
       addClient('x')(draft)
       throw new Error('boom')
     })
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(failing).rejects.toThrow('boom')
     expect(store.state.clients).toEqual([])
     await store.update(NOW, addClient('y'))
@@ -159,7 +158,6 @@ describe('OAuthStore', () => {
     // A directory where the temporary file would go makes the write fail.
     await fs.chmod(path.dirname(oauthStatePath()), 0o500)
     try {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(store.update(NOW, addClient('c2'))).rejects.toThrow()
     } finally {
       await fs.chmod(path.dirname(oauthStatePath()), 0o700)
@@ -175,7 +173,6 @@ describe('OAuthStore', () => {
       addGrant(draft)
       draft.grants[0]!.resource = 'not a url'
     })
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(orphan).rejects.toBeInstanceOf(OAuthStateInvariantError)
     expect(await fs.readFile(oauthStatePath(), 'utf-8')).toBe(before)
   })
@@ -304,9 +301,7 @@ describe('OAuthStore', () => {
     await fs.writeFile(oauthStatePath(), good.replace('"c1"', '"c9"'))
     expect((await store.read()).clients.map((c) => c.clientId)).toEqual(['c9'])
     await fs.writeFile(oauthStatePath(), '{')
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(store.read()).rejects.toBeInstanceOf(OAuthStateUnavailableError)
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(store.update(NOW, addClient('c2'))).rejects.toBeInstanceOf(
       OAuthStateUnavailableError,
     )

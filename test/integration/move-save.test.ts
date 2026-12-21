@@ -1143,7 +1143,6 @@ describe('prepareOutgoingMoves', () => {
     expect(changelog).toMatch(/Moved "Brainstorm".*from Wanted list 'Wishlist'/)
 
     // appendChangelog is not idempotent, so a staging can only be committed once.
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(prepared.commit()).rejects.toThrow('single-use')
   })
 })

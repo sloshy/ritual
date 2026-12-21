@@ -125,7 +125,6 @@ describe('ScryfallClient.searchAllPages', () => {
       throw new Error('network is unreachable')
     })
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.searchAllPages('set:khm')).rejects.toThrow('network is unreachable')
   })
 })

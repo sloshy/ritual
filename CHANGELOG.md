@@ -248,6 +248,10 @@ release changes a file format or a generated file, it ships the change as a
   of them have loaded.
 - Site: a page opened in an interface language other than English appears once that language's
   dictionary has loaded, already translated. It used to appear in English and switch.
+- The `ritual` binary is built with Bun 1.5 and is smaller: about 100 MB instead of 118 MB on
+  macOS (Apple silicon).
+- The site's and the admin's styles are now compiled for browsers from early 2023 on: Chrome and
+  Edge 111, Firefox 114 and Safari 16.4 or newer. In an older browser some styling may be missing.
 
 ### Fixed
 

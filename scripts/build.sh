@@ -30,8 +30,11 @@ RELEASE_DEFINE=""
 if [ "$RITUAL_RELEASE" = "true" ]; then
   RELEASE_DEFINE="--define RITUAL_RELEASE=true"
 fi
+# `--trim` leaves the parts of Bun a program never uses (its command line) out
+# of the executable: without it Bun 1.5's runtime makes the binary 168 MB, with
+# it 100 MB (macOS arm64).
 # shellcheck disable=SC2086 # RELEASE_DEFINE is deliberately word-split.
-bun build --compile --minify --sourcemap --bytecode \
+bun build --compile --minify --sourcemap --bytecode --trim \
   --define "GIT_VERSION=\"$GIT_REF\"" \
   $RELEASE_DEFINE \
   ${RITUAL_SOURCE_URL:+--define "RITUAL_SOURCE_URL=\"$RITUAL_SOURCE_URL\""} \

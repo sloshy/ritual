@@ -71,7 +71,6 @@ describe('saveDeck (Integration)', () => {
     await withTempDir(async (dir) => {
       const deck: DeckData = { ...sampleDeck, name: '???' }
 
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(saveDeck(deck, dir)).rejects.toThrow('no characters usable in a file name')
       expect(await fs.readdir(dir)).toEqual([])
     })
@@ -81,7 +80,6 @@ describe('saveDeck (Integration)', () => {
     await withTempDir(async (dir) => {
       await Bun.write(deckPath(dir, sampleDeck.name), '# existing')
 
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(saveDeck(sampleDeck, dir)).rejects.toThrow('Import conflict')
     })
   })
@@ -113,7 +111,6 @@ describe('saveDeck (Integration)', () => {
       }
       const attempt = saveDeck(deck, dir)
       if (conflicts) {
-        // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
         await expect(attempt).rejects.toThrow("Import conflict for 'Other.md'")
       } else {
         expect(await attempt).toMatchObject({ status: 'saved', action: 'created' })
@@ -147,7 +144,6 @@ describe('saveDeck (Integration)', () => {
         const resolveConflict = async (): Promise<ConflictResolution> => resolution
 
         if (expected instanceof RegExp) {
-          // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
           await expect(saveDeck(sampleDeck, dir, { resolveConflict })).rejects.toMatchObject({
             message: expect.stringMatching(expected),
             exitCode: ExitCode.UsageError,
@@ -240,7 +236,6 @@ describe('saveDeck (Integration)', () => {
       const existing = deckPath(dir, sampleDeck.name)
       const broken = '---\nname: [broken\n---\n\n# Integration Deck\n'
       await Bun.write(existing, broken)
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(saveDeck(sampleDeck, dir, { assumeYes: true })).rejects.toThrow('cannot be read')
       expect(await Bun.file(existing).text()).toBe(broken)
     })

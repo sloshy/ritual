@@ -167,7 +167,8 @@ describe('import CSV scripted path (Integration)', () => {
       expect(quiet.stdout).toBe('')
       expect(quiet.stderr).toContain('Overwriting ToBuy.md...')
     })
-  })
+    // Six CLI runs: close to the default 5 seconds beside the rest of the suite.
+  }, 20_000)
 
   test('--overwrite of a name that only folds onto an existing list replaces that file', async () => {
     // Like the URL/text paths: `trade binder` beside `Trade Binder.md` is the

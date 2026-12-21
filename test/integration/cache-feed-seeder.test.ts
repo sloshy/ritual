@@ -34,7 +34,6 @@ function neverReady(seeder: FeedSeeder): void {
 describe('FeedSeeder', () => {
   test('sync before start is an internal error worded through the catalog', async () => {
     const seeder = new FeedSeeder({ filesDir: '/nonexistent', log: () => {} })
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(seeder.sync([])).rejects.toThrow(
       t('errors.invariant.calledBeforeSetup', { method: 'FeedSeeder.sync', setup: 'start()' }),
     )

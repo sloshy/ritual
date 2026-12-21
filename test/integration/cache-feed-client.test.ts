@@ -223,7 +223,6 @@ describe('CacheFeedClient (HTTP download path)', () => {
     const entry = feed.entries[0]!
     http.mock(entry.fileUrl, () => new Response(gzipJsonLines([{ name: 'Wrong Card' }]).slice()))
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.sync()).rejects.toThrow('does not match')
     expect(ingested).toHaveLength(0)
     expect(await Bun.file(path.join(dataDir, 'files', entry.fileName)).exists()).toBeFalse()
@@ -261,7 +260,6 @@ describe('CacheFeedClient (HTTP download path)', () => {
 
   test('a malformed feed document fails with the parser error', async () => {
     http.mock(FEED_URL, () => new Response(JSON.stringify({ version: 99 })))
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.sync()).rejects.toThrow('unsupported version')
   })
 
@@ -379,7 +377,6 @@ describe('CacheFeedClient (HTTP download path)', () => {
     await mockFeed(http, '20260705')
     const allClient = allCardsClient()
     try {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(allClient.sync()).rejects.toThrow("no 'all-cards' entry")
     } finally {
       await allClient.stop()

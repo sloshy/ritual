@@ -99,7 +99,6 @@ describe('import text file into flat lists (Integration)', () => {
     const source = await writeSource('binder.txt', '1 Arcane Signet\n')
     const deckData = await importFromTextFile(source)
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(saveFlatList(deckData, 'collection')).rejects.toThrow(/no printing.*Arcane Signet/)
     // Nothing should have been written.
     expect(await Bun.file(path.join(tmpDir, 'collections', 'binder.md')).exists()).toBeFalse()
@@ -116,7 +115,6 @@ describe('import text file into flat lists (Integration)', () => {
 
     // A conflict is the caller's to fix (pass overwrite), so it must carry the
     // usage classification the CLI turns into exit 2 — not a bare runtime error.
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(saveFlatList(deckData, 'wanted')).rejects.toMatchObject({
       message: expect.stringContaining('Import conflict'),
       code: 'usage_error',
@@ -137,7 +135,6 @@ describe('import text file into flat lists (Integration)', () => {
     const source = await writeSource('wants.txt', '# trade binder\n1 Black Lotus\n')
     const deckData = await importFromTextFile(source)
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(saveFlatList(deckData, 'wanted')).rejects.toThrow(
       "Import conflict for 'Trade Binder.md'",
     )
@@ -209,7 +206,6 @@ describe('import text file into flat lists (Integration)', () => {
     const source = await writeSource('wants.txt', '# wants.changes\n1 Black Lotus\n')
     const deckData = await importFromTextFile(source)
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(saveFlatList(deckData, 'wanted')).rejects.toMatchObject({
       message: expect.stringContaining("ends like a list's companion file"),
       code: 'usage_error',
@@ -257,7 +253,6 @@ describe('import text file into flat lists (Integration)', () => {
       expect(path.basename(outcome.filePath)).toBe(expected)
       expect(await Bun.file(outcome.filePath).exists()).toBeTrue()
     } else {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(saveFlatList(deckData, 'wanted', { resolveConflict })).rejects.toMatchObject({
         message: expect.stringMatching(expected),
         exitCode: ExitCode.UsageError,

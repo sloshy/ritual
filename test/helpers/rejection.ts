@@ -1,7 +1,6 @@
 /**
  * Capturing what a promise rejected with, for assertions on the error itself
- * rather than on `expect().rejects` (whose matcher type bun:test does not
- * expose as awaitable).
+ * rather than on `expect().rejects`, which only matches it.
  */
 
 import { expect } from 'bun:test'

@@ -66,7 +66,6 @@ describe('SignInGate', () => {
   test('a failing task does not block the next one for its key', async () => {
     const gate = new SignInGate(1, 4)
     const failing = gate.run('a', () => Promise.reject(new Error('boom')))
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(failing).rejects.toThrow('boom')
     expect(await gate.run('a', () => Promise.resolve(42))).toEqual({ ok: true, value: 42 })
   })

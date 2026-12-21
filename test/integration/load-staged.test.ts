@@ -21,7 +21,6 @@ describe('loadStagedOrThrow', () => {
       filePath,
       ['# Fenced', '', '1 Sol Ring &1', '```', 'inside', '```', ''].join('\n'),
     )
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(
       loadStagedOrThrow(
         { ref: { type: 'deck', name: 'Fenced' }, filePath },

@@ -18,9 +18,9 @@ import { t } from '../i18n/t'
 import { getErrorMessage } from '../util/errors'
 
 /**
- * No source-map option: neither `Bun.build` nor Bun's runtime loader chains a
- * map a plugin hands back (checked on Bun 1.4.5 — bundle maps and stack traces
- * both point into the compiled code either way), so emitting one buys nothing.
+ * No source-map option: no build here writes a bundle map. One that did could
+ * trace back to the authored JSX, since `Bun.build`'s `inputSourcemaps` (Bun
+ * 1.5) chains an inline map a plugin appends to its output.
  */
 export type SolidPluginOptions = {
   /** `dom` for the browser bundles, `ssr` for `bun test` (which resolves Solid's server build). */

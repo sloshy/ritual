@@ -96,7 +96,6 @@ describe('writeFileAtomic', () => {
     ])('%s', async (_label, FailingFileSystem) => {
       const fileSystem = new FailingFileSystem()
       fileSystem.files.set('/w/List.md', 'old\n')
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
       await expect(writeFileAtomic('/w/List.md', 'new\n', { fs: fileSystem })).rejects.toThrow(
         'refused',
       )
@@ -132,7 +131,6 @@ describe('renameWithRetry', () => {
     ['a Windows lock error elsewhere', ['EPERM'], 'linux'],
   ] as const)('gives up at once on %s', async (_label, codes, platform) => {
     const flaky = flakyRename([...codes])
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(renameWithRetry('/a', '/b', { rename: flaky.rename, platform })).rejects.toThrow(
       codes[0],
     )

@@ -69,7 +69,6 @@ type ThrowMatcher = string | RegExp | Error | (new (...args: never[]) => Error)
  * at runtime but the Matchers type doesn't expose a Promise.
  */
 async function expectRejection(load: Promise<unknown>, expected: ThrowMatcher): Promise<void> {
-  // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
   await expect(load).rejects.toThrow(expected)
 }
 

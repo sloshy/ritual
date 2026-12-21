@@ -70,7 +70,6 @@ describe('site publish', () => {
 
   test('a build that throws leaves the previous site published and cleans up', async () => {
     await writePrevious('old')
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(
       buildAndPublish(distDir, async (buildDir) => {
         await fs.writeFile(path.join(buildDir, 'index.html'), 'half-written')

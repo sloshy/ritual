@@ -7,7 +7,7 @@ How to set up the project for local development and contribute to the codebase.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) 1.4.5, the version `.bun-version` pins for CI and the Docker build
+- [Bun](https://bun.sh) 1.5.0, the version `.bun-version` pins for CI and the Docker build
 - Node.js 22.23.4 or newer, the minimum the docs site's Astro version accepts (CI uses Node 24)
 - A platform Solid's native JSX compiler (`@solidjs/compiler`) ships a binary for: macOS (x64 or arm64), Linux with glibc (x64 or arm64), or Windows on x64. Building the browser apps from source needs it, and its WebAssembly fallback does not run under Bun, so musl Linux (Alpine) and Windows on arm64 cannot build or run Ritual from source. The release binaries and the Docker image still run there.
 

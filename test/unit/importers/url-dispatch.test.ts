@@ -123,7 +123,6 @@ describe('withMoxfieldUserAgent', () => {
   test('removes the env var afterward when it was previously unset, even on throw', async () => {
     delete process.env.MOXFIELD_USER_AGENT
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's .rejects matcher is thenable at runtime but not in its types
     await expect(
       withMoxfieldUserAgent('inner-agent', async () => {
         throw new Error('fetch failed')

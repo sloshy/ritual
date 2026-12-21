@@ -597,7 +597,6 @@ describe('scoped session saving', () => {
     const { session } = fixture()
     expect(session.strategy.saveTarget).toBeNull()
     // Writing a changelog for "All Lists" would be nonsense — fail loudly instead.
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(saveCardSession(session.strategy, createCardSessionContext())).rejects.toThrow(
       'one open list at a time',
     )

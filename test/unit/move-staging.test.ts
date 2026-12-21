@@ -951,7 +951,6 @@ describe('applyRemoveIncomingFromStaged line matching', () => {
 describe('loadStagedOrThrow', () => {
   test('a missing list throws with the caller’s missing-file wording, naming the file', async () => {
     const filePath = scratchListPath('absent-binder.md')
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(
       loadStagedOrThrow(
         { ref: { type: 'collection', name: 'Binder' }, filePath },
@@ -965,7 +964,6 @@ describe('loadStagedOrThrow', () => {
 
   test('the remove pair words a missing deck as a removal abort', async () => {
     const filePath = scratchListPath('absent-deck.md')
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(
       loadStagedOrThrow(
         { ref: { type: 'deck', name: 'Deck' }, filePath },

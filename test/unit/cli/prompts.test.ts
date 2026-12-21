@@ -107,7 +107,6 @@ describe('ask under --no-input', () => {
   test('throws a usage error instead of prompting', async () => {
     setNoInputOverride(true)
     try {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(ask<string>({ type: 'text', message: 'Card name?' })).rejects.toThrow(
         'Input required: Card name? (prompts are disabled by --no-input / RITUAL_NO_INPUT)',
       )
@@ -202,7 +201,6 @@ describe('promptCredentials', () => {
   test('refuses without a terminal by naming the headless flags', async () => {
     setNoInputOverride(true)
     try {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(promptCredentials()).rejects.toThrow(
         'Input required: Archidekt login credentials — pass --username and --password-stdin instead',
       )
@@ -277,7 +275,6 @@ describe('askSequence', () => {
   test('refuses the first question by its own subject under --no-input', async () => {
     setNoInputOverride(true)
     try {
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(
         askSequence([
           {
@@ -333,7 +330,6 @@ describe('resolveImportPrintings', () => {
   })
 
   test('JSON output refuses the prompt even on a TTY', async () => {
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
     await expect(
       resolveImportPrintings({ flag: undefined, deckStatesPrintings: true, scripting: json }),
     ).rejects.toThrow('--sync-printings or --no-sync-printings')

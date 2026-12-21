@@ -80,7 +80,6 @@ describe('admin git', () => {
     const projectRoot = path.join(import.meta.dir, '../..')
     const config = allGitKeysEnabled()
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(
       suppressAutoCommit(async () => {
         throw new Error('boom')

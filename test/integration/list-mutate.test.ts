@@ -106,7 +106,6 @@ describe('applyChangesToCollectionFile (Integration)', () => {
         ...createRemoveChange('Sol Ring', { cardId: 2 }),
         action: 'move-from' as const,
       }
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(applyChangesToCollectionFile(filePath, [move as never])).rejects.toThrow(
         'does not handle move events',
       )
@@ -118,7 +117,6 @@ describe('applyChangesToCollectionFile (Integration)', () => {
       const original = '# Binder\n\n- Lightning Bolt (LEA:161) &1\n'
       const filePath = await writeList(dir, 'collections/Binder.md', original)
 
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(
         applyChangesToCollectionFile(filePath, [createAddChange('Sol Ring', { cardId: 2 })]),
       ).rejects.toThrow('Cannot add "Sol Ring" to a collection without set and collector number')

@@ -239,7 +239,6 @@ describe('Moxfield Importer', () => {
       fetch: async () => new Response('Not found', { status: 404, statusText: 'Not Found' }),
     }
     const client = new MoxfieldClient(http)
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(fetchMoxfieldDeck('bad-id', client)).rejects.toThrow(
       'Failed to fetch Moxfield deck',
     )

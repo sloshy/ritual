@@ -165,7 +165,7 @@ Check the setup: the same report [`ritual doctor --output json`](/commands/docto
       "id": "ritual",
       "status": "ok",
       "summary": {
-        "message": "Ritual 1.0.0 (release build, installed binary) on linux x64, Bun 1.4.5",
+        "message": "Ritual 1.0.0 (release build, installed binary) on linux x64, Bun 1.5.0",
         "messageKey": "domain.doctor.ritual.summary",
         "messageParams": {
           "version": "1.0.0",
@@ -173,7 +173,7 @@ Check the setup: the same report [`ritual doctor --output json`](/commands/docto
           "install": { "messageKey": "domain.doctor.install.binary" },
           "platform": "linux",
           "arch": "x64",
-          "bun": "1.4.5"
+          "bun": "1.5.0"
         }
       },
       "hint": null,
@@ -186,7 +186,7 @@ Check the setup: the same report [`ritual doctor --output json`](/commands/docto
     "install": "binary",
     "platform": "linux",
     "arch": "x64",
-    "bunVersion": "1.4.5",
+    "bunVersion": "1.5.0",
     "issuesUrl": "https://github.com/sloshy/ritual/issues"
   },
   "workspace": {

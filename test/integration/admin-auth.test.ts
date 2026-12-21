@@ -71,7 +71,6 @@ describe('admin auth (Integration)', () => {
   })
 
   test('createAdminUser rejects password shorter than 8 characters', async () => {
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(createAdminUser('admin', 'seven77')).rejects.toThrow(
       'Password must be at least 8 characters',
     )
@@ -84,7 +83,6 @@ describe('admin auth (Integration)', () => {
 
   test('createAdminUser rejects creating a second admin', async () => {
     await createAdminUser('admin', 'test1234')
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(createAdminUser('admin2', 'test5678')).rejects.toThrow('Admin user already exists')
   })
 
@@ -240,7 +238,6 @@ describe('admin server shutdown (Integration)', () => {
 
     await server.stop(true)
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(fetch(url)).rejects.toThrow()
   })
 })

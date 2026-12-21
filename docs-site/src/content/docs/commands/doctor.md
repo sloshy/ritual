@@ -38,7 +38,7 @@ Paths under your home folder are shown as `~/…` in the text report, so it can 
 ## Output
 
 ```text
-ok    Ritual 1.0.0 (release build, installed binary) on linux x64, Bun 1.4.5
+ok    Ritual 1.0.0 (release build, installed binary) on linux x64, Bun 1.5.0
 ok    Workspace ~/mtg: 12 decks, 2 collections, 1 wanted list
 warn  List titles and file names disagree: 1 title does not name its file
       - The deck 'Mono Red' is in 'Burn.md', but its title names 'Mono Red.md'

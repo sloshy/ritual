@@ -313,7 +313,6 @@ describe('list-lifecycle engine', () => {
         return realRename(from, to)
       })
       try {
-        // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
         await expect(renameList('collection', filePath, 'Binder')).rejects.toThrow('EIO')
       } finally {
         spy.mockRestore()

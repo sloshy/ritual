@@ -103,7 +103,6 @@ describe('session prompts under --no-input', () => {
   for (const [label, run, subject] of cases) {
     test(`${label} refuses with its subject`, async () => {
       setNoInputOverride(true)
-      // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's rejects matcher resolves at runtime but its type doesn't expose Promise.
       await expect(run()).rejects.toThrow(`Input required: ${subject} ${REASON}`)
     })
   }

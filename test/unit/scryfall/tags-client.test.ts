@@ -189,7 +189,6 @@ describe('ScryfallClient tag integration', () => {
     // if the failure reaches it — this used to be logged and swallowed.
     http.mock(ORACLE_URI, () => new Response('nope', { status: 500 }))
 
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- bun:test's expect().rejects.toThrow() resolves at runtime but the Matchers type doesn't expose Promise.
     await expect(client.refreshTags()).rejects.toThrow('Tag refresh aborted')
   })
 

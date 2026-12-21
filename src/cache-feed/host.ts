@@ -98,6 +98,22 @@ function isAllowedMethod(method: string): method is AllowedMethod {
 }
 
 /**
+ * `file` as a response. A HEAD gets the headers with no body: `Bun.serve`
+ * (since 1.5.0) applies a request's `Range` to any file body, and RFC 9110
+ * §14.2 defines it for GET only. Rejects when a HEAD names a file that is not
+ * on disk, so it is answered as a failure, as the GET is, not as an empty file.
+ */
+async function fileResponse(
+  req: Request,
+  file: Bun.BunFile,
+  headers: Record<string, string>,
+): Promise<Response> {
+  if (req.method !== 'HEAD') return new Response(file, { headers })
+  const { size } = await file.stat()
+  return new Response(null, { headers: { ...headers, 'Content-Length': String(size) } })
+}
+
+/**
  * How long a client is told to wait (`Retry-After`, seconds) before asking
  * again for a feed that is still being generated — about one bulk download.
  */
@@ -408,9 +424,7 @@ export class CacheFeedHost {
         return feedRefusal('domain.cache.feedReply.torrentNotListed', 404)
       }
       const file = Bun.file(path.join(this.torrentsDir, name))
-      return new Response(file, {
-        headers: { 'Content-Type': 'application/x-bittorrent' },
-      })
+      return fileResponse(req, file, { 'Content-Type': 'application/x-bittorrent' })
     }
 
     return feedRefusal('domain.cache.feedReply.notFound', 404)
@@ -458,8 +472,9 @@ export class CacheFeedHost {
       })
     }
 
-    return new Response(file, {
-      headers: { 'Content-Type': contentType, 'Accept-Ranges': 'bytes' },
+    return fileResponse(req, file, {
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
     })
   }
 }
