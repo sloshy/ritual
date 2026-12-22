@@ -200,7 +200,7 @@ bun run precommit     # Hook: lint/format STAGED files; build + typecheck + unit
 bun run verify        # Full: lint/format the ENTIRE repo (use before pushing / in CI)
 ```
 
-Both commands, and `bun run test`, share one orchestrator (`scripts/precommit.ts`) that runs the checks concurrently. The assets-only build runs alongside the build-independent checks (unit tests, the message catalog, format). The type check and lint, which read the build-generated modules, wait for the build.
+Both commands, and `bun run test`, share one orchestrator (`scripts/precommit.ts`) that runs the checks concurrently. The assets-only build runs alongside the build-independent checks (the message catalog, format). The type check, lint and unit tests, which read the build-generated modules, wait for the build.
 
 One build-independent check is the **message-catalog validator** (`scripts/check-locales.ts`). It validates every file in `locales/` against the English catalog: placeholders, plural categories, length budgets. It runs in all three modes, so a broken translation cannot be committed. Run it alone while working on a locale:
 

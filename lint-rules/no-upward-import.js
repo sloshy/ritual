@@ -51,7 +51,7 @@ function matchesFragment(relative, fragment) {
 }
 
 /**
- * ESLint reports absolute filenames; the layer table is written repo-relative.
+ * Lint reports absolute filenames; the layer table is written repo-relative.
  * Strip the project root so a checkout path that happens to contain a
  * `src/<layer>/` segment cannot misclassify every file beneath it. A filename
  * that is already relative (`test/unit/lint-rules/tester.ts`) is returned as-is.

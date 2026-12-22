@@ -21,10 +21,10 @@
  *
  * Scheduling: `build:assets` writes the generated assets (`src/generated/*.ts`,
  * `*.compiled.js`, `*.compiled.css`). Only checks that READ those assets must
- * wait for it — flagged with `needsBuild`: the type check, and lint, whose
- * type-aware rules resolve them. Everything else (unit tests don't touch them;
- * `bun fmt` skips every git-ignored path, which all the generated assets are)
- * runs concurrently with the build.
+ * wait for it — flagged with `needsBuild`: the type check, lint, whose
+ * type-aware rules resolve them, and the unit tests, some of which load them.
+ * Everything else (`bun fmt` skips every git-ignored path, which all the
+ * generated assets are) runs concurrently with the build.
  *
  * Speed flags: unit tests run with `--parallel` (worker-per-core), the type
  * check is `bun check` (Bun's native checker, a second or two for the whole
@@ -137,7 +137,7 @@ const LINT: Check = {
 const UNIT_TEST_CHECK: Check = {
   name: 'test:unit',
   cmd: ['bun', 'test', 'test/unit', '--parallel'],
-  needsBuild: false,
+  needsBuild: true,
   env: { RITUAL_I18N_STRICT: '1' },
   // Bun 1.4.2's `spawnSync` (possibly later versions' too) can spin a
   // `--parallel` worker forever (see `test/preload.ts`), and a spinning worker
@@ -409,7 +409,7 @@ async function main(): Promise<void> {
     console.error(`\n──── ${result.name} output ────\n${result.output}`)
   }
   if (buildResult && !buildResult.ok && dependent.length > 0) {
-    console.error('\n(skipped the type check and lint because the build failed)')
+    console.error('\n(skipped the type check, lint and unit tests because the build failed)')
   }
 
   const label: Record<Mode, string> = { full: 'verify', test: 'test', staged: 'pre-commit' }
