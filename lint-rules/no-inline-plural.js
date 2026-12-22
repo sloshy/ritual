@@ -48,7 +48,6 @@ function comparesToOne(test) {
   return isOne(test.left) || isOne(test.right)
 }
 
-/** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',

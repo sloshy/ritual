@@ -1,11 +1,9 @@
-import rule from '../../../eslint-rules/no-bare-intl-locale.js'
-import { makeRuleTester } from './tester'
-
-const ruleTester = makeRuleTester()
+import rule from '../../../lint-rules/no-bare-intl-locale.js'
+import { testRule } from './tester'
 
 const FILE = 'src/price-currency.ts'
 
-ruleTester.run('no-bare-intl-locale', rule as never, {
+testRule('no-bare-intl-locale', rule, {
   valid: [
     // Explicit tags, in every form a caller might supply one.
     {

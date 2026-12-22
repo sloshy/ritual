@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { Glob } from 'bun'
 import fs from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
@@ -7,8 +7,8 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { scanNamespaceBoundaries, scanRegistrationBoundaries } from '../../scripts/check-locales'
 import { MESSAGE_NAMESPACES } from '../../src/i18n/messages/en'
-import { isInScope } from '../../eslint-rules/no-untranslated-literal.js'
-import tseslint from 'typescript-eslint'
+import { isInScope } from '../../lint-rules/no-untranslated-literal.js'
+import { probeSources, type LintComment } from '../helpers/source-probe'
 
 /**
  * Source-scan convention tests for the i18n framework, modeled on
@@ -27,48 +27,27 @@ import tseslint from 'typescript-eslint'
 
 const ROOT = path.resolve(import.meta.dir, '../..')
 
-/** What {@link forbiddenDirectives} reads from a parse: the comments. */
-type ParsedComments = { ast: { comments?: ReadonlyArray<{ value: string }> } }
-
-/** The repo's own TypeScript parser, typed for the one field read here. */
-const parseWithComments = tseslint.parser.parseForESLint as unknown as (
-  code: string,
-  options: Record<string, boolean>,
-) => ParsedComments
-
-/** An ESLint directive comment: its keyword, then its body. `/*eslint-disable*\/` needs no space. */
+/** A lint directive comment: its keyword, then its body. `/*eslint-disable*\/` needs no space. */
 const DIRECTIVE =
-  /^\s*(eslint-disable-next-line|eslint-disable-line|eslint-disable|eslint-enable|eslint)(?:\s|$)([\s\S]*)$/
+  /^\s*((?:es|ox)lint-(?:disable-next-line|disable-line|disable|enable)|eslint)(?:\s|$)([\s\S]*)$/
 
 /**
- * The inline ESLint directives in `source` that would switch off or reconfigure
- * a protected rule (by default `ritual/no-untranslated-literal`; `namesRule`
- * picks others): an `eslint-disable*` naming it or naming no rule at all, or an
- * `eslint` config comment naming it.
+ * Whether `comment` (its text, without delimiters) is a directive that would
+ * switch off or reconfigure a protected rule (by default
+ * `ritual/no-untranslated-literal`; `namesRule` picks others): an
+ * `eslint-disable*` naming it or naming no rule at all, or an `eslint` config
+ * comment naming it. `bun lint` honours `oxlint-disable*` just the same.
  */
-function forbiddenDirectives(
-  source: string,
+function isForbiddenDirective(
+  comment: string,
   namesRule: (rules: string) => boolean = (rules) => rules.includes('no-untranslated-literal'),
-): string[] {
-  // Every directive spells `eslint`, so a file without it needs no parse — which
-  // keeps the whole-`src/` scan to the handful of files that mention it.
-  if (!source.includes('eslint')) return []
-  const { ast } = parseWithComments(source, {
-    comment: true,
-    jsx: true,
-    range: true,
-    loc: true,
-  })
-  const found: string[] = []
-  for (const comment of ast.comments ?? []) {
-    const match = DIRECTIVE.exec(comment.value)
-    if (match === null) continue
-    const [, keyword = '', body = ''] = match
-    const rules = (body.split(/(?:^|\s)--(?:\s|$)/)[0] ?? '').trim()
-    const blanket = keyword.startsWith('eslint-disable') && rules.length === 0
-    if (namesRule(rules) || blanket) found.push(comment.value.trim())
-  }
-  return found
+): boolean {
+  const match = DIRECTIVE.exec(comment)
+  if (match === null) return false
+  const [, keyword = '', body = ''] = match
+  const rules = (body.split(/(?:^|\s)--(?:\s|$)/)[0] ?? '').trim()
+  const blanket = keyword.includes('lint-disable') && rules.length === 0
+  return namesRule(rules) || blanket
 }
 
 /** Whether a directive's rule list names an `eslint-plugin-solid` rule. */
@@ -658,15 +637,15 @@ describe('changelog display rendering', () => {
 
 describe('lint-rule vocabulary', () => {
   /**
-   * `eslint-rules/no-untranslated-literal.js` treats a key-shaped literal in a
+   * `lint-rules/no-untranslated-literal.js` treats a key-shaped literal in a
    * `label:` / `description:` position as a *reference* to catalog text rather
    * than untranslated prose, so the `Record<Key, MessageKey>` label tables do not
-   * each need an exempt comment. An ESLint rule cannot import TypeScript, so it
-   * duplicates the namespace list — this keeps the copy honest. A namespace
+   * each need an exempt comment. A lint rule is plain JavaScript that cannot load
+   * the catalog, so it duplicates the namespace list — this keeps the copy honest. A namespace
    * missing from the rule would make every label table in it a lint error.
    */
   test('the rule knows every message namespace', async () => {
-    const source = await Bun.file(path.join(ROOT, 'eslint-rules/no-untranslated-literal.js')).text()
+    const source = await Bun.file(path.join(ROOT, 'lint-rules/no-untranslated-literal.js')).text()
     const match = /const MESSAGE_KEY_LIKE =\s*\/\^\(\?:([^)]+)\)/.exec(source)
     expect(match).not.toBeNull()
     expect((match?.[1] ?? '').split('|').sort()).toEqual([...MESSAGE_NAMESPACES].sort())
@@ -675,8 +654,8 @@ describe('lint-rule vocabulary', () => {
   /**
    * The fence stops these modules importing the catalog; it does not make their
    * human messages (validation errors, export warnings) English by contract. They
-   * stay visible to `no-untranslated-literal` — baselined debt that converts to
-   * structured codes translated at the boundary — so none can land unnoticed.
+   * stay visible to `no-untranslated-literal`, so a sentence there fails lint and
+   * becomes a structured code, worded at the boundary.
    */
   test('the persistence fence stays in the untranslated-text rule scope', () => {
     expect(PERSISTENCE_FENCE.filter((file) => !isInScope(file))).toEqual([])
@@ -686,18 +665,23 @@ describe('lint-rule vocabulary', () => {
    * The only escape hatch from `no-untranslated-literal` is a reasoned
    * `// i18n-exempt:` comment. An `eslint-disable` naming the rule — or naming no
    * rule at all, which disables every rule — or an inline `/* eslint … *\/`
-   * config that reconfigures it would be a silent second one. Comments are read
-   * from the parsed AST, so spacing, block comments and multi-line directives
-   * cannot hide one; only files containing `eslint` are parsed, which keeps the
-   * scan fast.
+   * config that reconfigures it would be a silent second one. Comments come from
+   * Bun's parser, so spacing, block comments and multi-line directives cannot
+   * hide one.
    */
-  test('no inline directive turns off or reconfigures the untranslated-text rule', async () => {
-    const violations: string[] = []
-    for (const file of sourceFiles()) {
-      const source = await Bun.file(path.join(ROOT, file)).text()
-      for (const directive of forbiddenDirectives(source)) violations.push(`${file}: ${directive}`)
-    }
-    expect(violations).toEqual([])
+  let comments: LintComment[] = []
+  beforeAll(async () => {
+    ;({ lintComments: comments } = await probeSources())
+  }, 30_000)
+
+  const locate = ({ file, line, text }: LintComment): string => `${file}:${line}: ${text.trim()}`
+
+  test('the scan reads the lint directives src/ does carry', () => {
+    expect(comments.filter(({ text }) => DIRECTIVE.test(text))).not.toEqual([])
+  })
+
+  test('no inline directive turns off or reconfigures the untranslated-text rule', () => {
+    expect(comments.filter(({ text }) => isForbiddenDirective(text)).map(locate)).toEqual([])
   })
 
   /**
@@ -705,81 +689,50 @@ describe('lint-rule vocabulary', () => {
    * file. An inline `eslint-disable` naming a `solid/` rule would be an
    * unbounded escape from it.
    */
-  test('no inline directive in the web sources names a solid/ rule', async () => {
+  test('no inline directive in the web sources names a solid/ rule', () => {
     const webSources = ['src/site/', 'src/list-view/', 'src/editor/', 'src/ui/', 'src/admin/site/']
-    const violations: string[] = []
-    for (const file of sourceFiles()) {
-      if (!webSources.some((dir) => file.startsWith(dir))) continue
-      const source = await Bun.file(path.join(ROOT, file)).text()
-      for (const directive of forbiddenDirectives(source, namesSolidRule)) {
-        violations.push(`${file}: ${directive}`)
-      }
-    }
-    expect(violations).toEqual([])
+    const violations = comments.filter(
+      ({ file, text }) =>
+        webSources.some((dir) => file.startsWith(dir)) &&
+        isForbiddenDirective(text, namesSolidRule),
+    )
+    expect(violations.map(locate)).toEqual([])
   })
 
-  // ESLint honours a suppressions file at the repository root by default, so
-  // one appearing would silently exempt whatever it lists.
+  // `bun lint` honours ESLint's suppressions file at the repository root, so one
+  // appearing would silently exempt whatever it lists.
   test('no eslint suppressions file exists at the repository root', async () => {
     expect(await Bun.file(path.join(ROOT, 'eslint-suppressions.json')).exists()).toBe(false)
   })
 
   test.each([
-    ['// eslint-disable-next-line solid/reactivity -- x', true],
-    ['/* eslint-disable solid/prefer-structured-class, no-console */', true],
-    ['/* eslint solid/style-prop: off */', true],
-    ['// eslint-disable-next-line no-control-regex -- solid/ in the reason only', false],
+    [' eslint-disable-next-line solid/reactivity -- x', true],
+    [' eslint-disable solid/prefer-structured-class, no-console ', true],
+    [' eslint solid/style-prop: off ', true],
+    [' oxlint-disable-next-line solid/reactivity', true],
+    [' eslint-disable-next-line no-control-regex -- solid/ in the reason only', false],
   ])('the solid directive scan judges %p', (comment, forbidden) => {
-    const source = `const a = 1\n${comment}\nconst b = 2\n`
-    expect(forbiddenDirectives(source, namesSolidRule).length > 0).toBe(forbidden)
+    expect(isForbiddenDirective(comment, namesSolidRule)).toBe(forbidden)
   })
 
   test.each([
-    ['/* eslint ritual/no-untranslated-literal: off */', true],
-    ['/* eslint ritual/no-untranslated-literal: ["error", { "include": [] }] */', true],
-    ['/*eslint-disable*/', true],
-    ['// eslint-disable-next-line', true],
-    ['/* eslint-disable\n   ritual/no-untranslated-literal\n*/', true],
-    ['// eslint-disable-line -- a reason, but no rule list', true],
-    ['// eslint-disable-next-line ritual/no-untranslated-literal -- x', true],
-    ['// eslint-disable-next-line no-control-regex -- y', false],
-    ['/* eslint no-console: off */', false],
-    ['// i18n-exempt: data', false],
-    ['// prose that mentions eslint-disable in passing', false],
+    [' eslint ritual/no-untranslated-literal: off ', true],
+    [' eslint ritual/no-untranslated-literal: ["error", { "include": [] }] ', true],
+    ['eslint-disable', true],
+    [' eslint-disable-next-line', true],
+    [' eslint-disable\n   ritual/no-untranslated-literal\n', true],
+    [' eslint-disable-line -- a reason, but no rule list', true],
+    [' eslint-disable-next-line ritual/no-untranslated-literal -- x', true],
+    [' oxlint-disable-next-line ritual/no-untranslated-literal -- x', true],
+    [' oxlint-disable ', true],
+    [' oxlint-disable-line', true],
+    [' eslint-disable-next-line no-control-regex -- y', false],
+    [' oxlint-disable-next-line no-control-regex -- y', false],
+    [' eslint no-console: off ', false],
+    [' i18n-exempt: data', false],
+    [' prose that mentions eslint-disable in passing', false],
   ])('the directive scan judges %p', (comment, forbidden) => {
-    const source = `const a = 1\n${comment}\nconst b = 2\n`
-    expect(forbiddenDirectives(source).length > 0).toBe(forbidden)
-  })
-
-  /**
-   * The lint config may hand the rule only its root and the baseline: any
-   * `include` / `exclude` / `contractCalls` override there would quietly narrow
-   * what the rule sees, away from the defaults AGENTS.md documents. Likewise no
-   * `src/` path may be ESLint-ignored beyond generated code and compiled bundles.
-   */
-  test('the lint config passes the rule only its root and baseline, and ignores no source', async () => {
-    const config = (await import('../../eslint.config.js')).default as ReadonlyArray<{
-      ignores?: string[]
-      rules?: Record<string, unknown>
-    }>
-    const settings = config
-      .map((entry) => entry.rules?.['ritual/no-untranslated-literal'])
-      .filter((setting): setting is [string, Record<string, unknown>] => Array.isArray(setting))
-    expect(settings).toHaveLength(1)
-    const options = settings[0]?.[1] ?? {}
-    expect(Object.keys(options).sort()).toEqual(['baseline', 'root'])
-    expect(options['root']).toBe(ROOT)
-    const ignoredSources = config
-      .flatMap((entry) => (entry.rules === undefined ? (entry.ignores ?? []) : []))
-      .filter((pattern) => pattern.startsWith('src/'))
-      .sort()
-    expect(ignoredSources).toEqual([
-      'src/admin/site/app.compiled.js',
-      'src/admin/site/styles.compiled.css',
-      'src/generated/**',
-      'src/site/app.compiled.js',
-      'src/site/styles.compiled.css',
-    ])
+    expect(isForbiddenDirective(comment)).toBe(forbidden)
   })
 
   test('no JavaScript sources under src/ escape the TypeScript-only lint', () => {

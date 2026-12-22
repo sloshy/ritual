@@ -172,7 +172,7 @@ ritual/
 ├── demo/               # The live demo's workspace
 ├── docs-site/          # This documentation (Starlight)
 ├── locales/            # Translations of the message catalog
-├── eslint-rules/       # The project's own lint rules
+├── lint-rules/         # The project's own lint rules
 ├── scripts/            # Build, dev, install, lint and release scripts
 ├── vendor/             # Patched third-party code
 └── .github/workflows/  # CI, release, and the docs deploy
@@ -180,7 +180,7 @@ ritual/
 
 ## Code Style
 
-This project formats with `bun fmt`, Bun's Prettier-compatible formatter, which reads `.prettierrc` and `.prettierignore` (and skips everything in `.gitignore`). The type check is `bun check`, and `bun run lint` is `bun lint`, which runs the rules in `eslint.config.js`. The `eslint` and `typescript` packages stay installed for the config itself, the tests of the project's own rules, and editors.
+This project formats with `bun fmt`, Bun's Prettier-compatible formatter, which reads `.prettierrc` and `.prettierignore` (and skips everything in `.gitignore`). The type check is `bun check`, and `bun run lint` is `bun lint`, configured in the `[lint]` section of `bunfig.toml`: Bun's default rules, a set of type-aware ones, `eslint-plugin-solid`, and the project's own rules in `lint-rules/`. A warning fails the run like an error. Neither `eslint` nor `typescript` is installed, so an editor needs its own TypeScript for type information.
 
 ```bash
 bun run format        # Format all files
@@ -189,7 +189,7 @@ bun run check-format  # Check formatting
 
 For format-on-save, point your editor at `bun fmt` or at any Prettier-compatible formatter; both read the same `.prettierrc`.
 
-The browser apps are written in Solid 2. Their conventions (where state lives, how data is read and changed, which effects are allowed) are in [`src/ui/README.md`](https://github.com/sloshy/ritual/blob/main/src/ui/README.md), and `eslint-plugin-solid`'s `v2` config checks the web sources as part of `bun run lint`, with every rule an error. There is no suppressions file: fix a reported violation at its cause. An inline `eslint-disable` comment may not name a `solid/` rule either; a unit test checks.
+The browser apps are written in Solid 2. Their conventions (where state lives, how data is read and changed, which effects are allowed) are in [`src/ui/README.md`](https://github.com/sloshy/ritual/blob/main/src/ui/README.md), and the rules of `eslint-plugin-solid`'s `v2` config check the web sources as part of `bun run lint`, with every rule an error. There is no suppressions file: fix a reported violation at its cause. An inline `eslint-disable` comment may not name a `solid/` rule either; a unit test checks.
 
 ## Pre-commit Hook
 
@@ -200,7 +200,7 @@ bun run precommit     # Hook: lint/format STAGED files; build + typecheck + unit
 bun run verify        # Full: lint/format the ENTIRE repo (use before pushing / in CI)
 ```
 
-Both commands, and `bun run test`, share one orchestrator (`scripts/precommit.ts`) that runs the checks concurrently. The assets-only build runs alongside the build-independent checks (lint, unit tests, staged-scoped format). Only the type check, which reads the build-generated modules, waits for the build.
+Both commands, and `bun run test`, share one orchestrator (`scripts/precommit.ts`) that runs the checks concurrently. The assets-only build runs alongside the build-independent checks (unit tests, the message catalog, format). The type check and lint, which read the build-generated modules, wait for the build.
 
 One build-independent check is the **message-catalog validator** (`scripts/check-locales.ts`). It validates every file in `locales/` against the English catalog: placeholders, plural categories, length budgets. It runs in all three modes, so a broken translation cannot be committed. Run it alone while working on a locale:
 
@@ -212,7 +212,7 @@ See [Localization → Contributing a locale](/localization/#contributing-a-local
 
 How the modes differ:
 
-- `bun run precommit` scopes **lint** and **format** to the staged files. The build, type check, and unit tests still run over the whole project. When no `.js`/`.ts`/`.tsx` files are staged, only the staged files' format check, the message-catalog check, and the untranslated-baseline guard run.
+- `bun run precommit` scopes **lint** and **format** to the staged files. The build, type check, and unit tests still run over the whole project. When no `.js`/`.ts`/`.tsx` files are staged, only the staged files' format check and the message-catalog check run. A change to `bunfig.toml` or `lint-rules/` lints the entire repository.
 - `bun run verify` lints and formats the entire repository. Run it before pushing to catch drift in files a commit did not touch; CI runs it on every pull request.
 
 > **Note:** the hook checks the working-tree version of staged files. If you stage only part of a file (`git add -p`), the unstaged remainder is included in lint/format. Run `bun run verify` for a whole-repo check.

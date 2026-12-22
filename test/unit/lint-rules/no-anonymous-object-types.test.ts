@@ -1,9 +1,7 @@
-import rule from '../../../eslint-rules/no-anonymous-object-types.js'
-import { makeRuleTester } from './tester'
+import rule from '../../../lint-rules/no-anonymous-object-types.js'
+import { testRule } from './tester'
 
-const ruleTester = makeRuleTester()
-
-ruleTester.run('no-anonymous-object-types', rule as never, {
+testRule('no-anonymous-object-types', rule, {
   valid: [
     // Named type alias body — allowed.
     `type Point = { x: number; y: number }`,

@@ -23,7 +23,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env.local
 
 # caches
-.eslintcache
 # Linters downloaded by scripts/tools.sh
 .tools/
 .cache

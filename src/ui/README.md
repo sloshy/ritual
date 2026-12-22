@@ -16,7 +16,7 @@ Solid 2 is not Solid 1 and it is not React. Pattern-matching from either is the 
 
 ## What checks it
 
-- **Lint**: `eslint-plugin-solid`'s `v2` config runs over the web sources as part of `bun run lint`. There is no suppressions file and no inline disable.
+- **Lint**: the rules of `eslint-plugin-solid`'s `v2` config run over the web sources as part of `bun run lint`. There is no suppressions file and no inline disable.
 - **Dev diagnostics fail the e2e suite.** The Playwright servers build the apps with Solid's development build, which prints `[CODE] message` to the console. Every spec imports `test` from `test/e2e/helpers/test.ts`, whose fixture fails a test that printed a structural diagnostic or threw an uncaught page error. Nothing is allowlisted. There is no project allowlist; only a test that provokes a code on purpose names it in its own `allowDiagnostics`. `RITUAL_E2E_DIAGNOSTICS=report bun run test:e2e` then `bun run scripts/e2e-diagnostics.ts --top 20` shows what the suite prints. Fix the cause. Never silence a code with `untrack`, `ownedWrite` or a deferred write.
 - **Reactive behaviour is tested in Playwright.** `bun test` resolves `solid-js` to its server build: effects never run and memos do not recompute. Unit tests cover the plain modules the UI is built on (the editor model, parsers, filters, sorters, fetchers, the pure halves of every store), never signals or components.
 

@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Command } from 'commander'
-import ts from 'typescript'
 import { t } from '../../src/i18n/t'
 import {
   COMMAND,
@@ -16,6 +15,7 @@ import {
   LINK,
 } from '../../src/util/cli-tokens'
 import { commandsByPath, realProgram } from '../helpers/program'
+import { probeSources } from '../helpers/source-probe'
 import { pseudoCatalog, withSyntheticLocale } from '../helpers/sync-text'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '../..')
@@ -132,44 +132,13 @@ describe('help text names flags the command accepts', () => {
  * line the program accepts: the flag declared on that command or above it.
  */
 describe('command lines pair each command with its own flags', () => {
-  type Pairing = { site: string; command: string; flags: string[] }
-
-  /** Every `commandLine` / `bareCommandLine` call in src/, with the FLAG names it passes. */
-  function pairings(): Pairing[] {
-    const found: Pairing[] = []
-    for (const file of sourceFiles('src')) {
-      const source = readFileSync(path.join(REPO_ROOT, file), 'utf8')
-      if (!source.includes('ommandLine(')) continue
-      const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-      const visit = (node: ts.Node): void => {
-        if (
-          ts.isCallExpression(node) &&
-          ts.isIdentifier(node.expression) &&
-          /^(?:bare)?[cC]ommandLine$/.test(node.expression.text)
-        ) {
-          const [first, ...rest] = node.arguments
-          const command = first?.getText(sourceFile).match(/^COMMAND\.(\w+)$/)?.[1]
-          if (command !== undefined) {
-            const flags = rest.flatMap((argument) =>
-              [...argument.getText(sourceFile).matchAll(/\bFLAG\.(\w+)/g)].map((m) => m[1] ?? ''),
-            )
-            const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
-            found.push({ site: `${file}:${line + 1}`, command, flags })
-          }
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sourceFile)
-    }
-    return found
-  }
-
-  test('every flag a command line passes is that command’s', () => {
+  test('every flag a command line passes is that command’s', async () => {
     const commands = commandsByPath(realProgram())
-    const found = pairings()
+    const { commandLines: found } = await probeSources()
     expect(found.length).toBeGreaterThan(20)
     const problems: string[] = []
-    for (const { site, command, flags } of found) {
+    for (const { file, line, command, flags } of found) {
+      const site = `${file}:${line}`
       const commandPath = (COMMAND as Record<string, readonly string[]>)[command]?.join(' ')
       const registered = commandPath === undefined ? undefined : commands.get(commandPath)
       if (registered === undefined) {
@@ -185,7 +154,7 @@ describe('command lines pair each command with its own flags', () => {
       }
     }
     expect(problems).toEqual([])
-  })
+  }, 30_000)
 })
 
 /**

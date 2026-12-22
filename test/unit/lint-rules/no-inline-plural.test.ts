@@ -1,11 +1,9 @@
-import rule from '../../../eslint-rules/no-inline-plural.js'
-import { makeRuleTester } from './tester'
-
-const ruleTester = makeRuleTester()
+import rule from '../../../lint-rules/no-inline-plural.js'
+import { testRule } from './tester'
 
 const FILE = 'src/commands/add-card.ts'
 
-ruleTester.run('no-inline-plural', rule as never, {
+testRule('no-inline-plural', rule, {
   valid: [
     // The catalog does the morphology.
     { code: `t('cli.addCard.added', { count, name, list })`, filename: FILE },

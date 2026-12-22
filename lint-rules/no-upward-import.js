@@ -54,7 +54,7 @@ function matchesFragment(relative, fragment) {
  * ESLint reports absolute filenames; the layer table is written repo-relative.
  * Strip the project root so a checkout path that happens to contain a
  * `src/<layer>/` segment cannot misclassify every file beneath it. A filename
- * that is already relative (RuleTester) is returned as-is.
+ * that is already relative (`test/unit/lint-rules/tester.ts`) is returned as-is.
  */
 function relativeToRoot(filename, root) {
   const normalizedRoot = normalizePath(root).replace(/\/+$/, '')
@@ -88,7 +88,6 @@ function resolveSpecifier(filename, specifier) {
   return path.posix.normalize(path.posix.join(path.posix.dirname(filename), specifier))
 }
 
-/** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',
@@ -103,6 +102,7 @@ export default {
       {
         type: 'object',
         properties: {
+          root: { type: 'string' },
           layers: {
             type: 'array',
             items: {
@@ -143,7 +143,7 @@ export default {
 
     const filename = relativeToRoot(
       normalizePath(context.filename ?? context.getFilename()),
-      context.cwd,
+      options.root ?? context.cwd,
     )
     const fromLayer = findLayer(filename, layers)
     // A file outside every layer is unconstrained.

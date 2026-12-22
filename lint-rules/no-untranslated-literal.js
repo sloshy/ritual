@@ -10,8 +10,8 @@
  * `.join(sep)` (through `.filter` / `.flat` / `.map`) is judged as *one* text.
  * Literal branches of `?:` / `&&` / `||` / `??` inside such a text are folded
  * in: every branch combination (up to {@link MAX_VARIANTS}) is judged, and the
- * baseline key spells the alternatives as `{a|b}` so rewording any branch
- * re-keys the entry. Nested templates fold into the outer one.
+ * report spells the alternatives as `{a|b}`. Nested templates fold into the
+ * outer one.
  *
  * **Tiers.** Each text is judged by where it lands ({@link classifyPosition}):
  *
@@ -46,15 +46,6 @@
  * module that defines them, matched through the file's imports) whose
  * commit-message argument is skipped.
  *
- * **Baseline.** `baseline` maps a repo-relative file to `{ text: count }` — the
- * untranslated text that predates this rule's widening
- * (`eslint-rules/untranslated-baseline.json`). A baselined occurrence is
- * suppressed; an occurrence beyond its count is reported; and a baselined entry
- * the file no longer contains is reported as **stale**, so converting a string
- * forces deleting its entry and the baseline only shrinks. Entries are keyed by
- * text, not line. `collect: true` reports every candidate with its baseline key
- * (for `scripts/untranslated-baseline.ts`, never the lint config).
- *
  * **Escape hatch.** A comment that *starts* with `i18n-exempt: <reason>`, on
  * its own line, exempts the next line of code; as a trailing comment it exempts
  * its own line. A text is exempt when any line it spans is. The reason is
@@ -86,7 +77,7 @@ export const DEFAULT_EXCLUDE = [
   // Skill content and skill descriptions.
   'src/skills/content/',
   'src/skills/catalog.ts',
-  // Generated code (also ESLint-ignored; listed so the baseline loader agrees).
+  // Generated code (also git-ignored, so lint never sees it).
   'src/generated/',
   // Managed generated files (the CI workflow) are workspace data.
   'src/migrate/managed-files.ts',
@@ -433,7 +424,7 @@ const EXEMPT_COMMENT = /^\s*i18n-exempt:\s*\S/
 const MESSAGE_KEY_LIKE =
   /^(?:cli|help|site|admin|ui|domain|errors)\.[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)+$/
 
-/** Stands in for a template expression in a baseline key and the text tests. */
+/** Stands in for a template expression in a reported text and the text tests. */
 const PLACEHOLDER = '${…}'
 
 /** The most branch combinations of one folded text that are judged. */
@@ -1138,7 +1129,7 @@ function classifyArgument(call, argument, ctx) {
 
 // ─── Paths ──────────────────────────────────────────────────────────────────
 
-/** Repo-relative POSIX path of the linted file, matching baseline keys. */
+/** Repo-relative POSIX path of the linted file. */
 function relativeFile(filename, root) {
   const posix = filename.replace(/\\/g, '/')
   if (!path.isAbsolute(filename)) return posix
@@ -1189,7 +1180,6 @@ function truncate(text) {
 
 // ─── Rule ───────────────────────────────────────────────────────────────────
 
-/** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'suggestion',
@@ -1199,9 +1189,6 @@ export default {
     messages: {
       untranslated:
         'Human-readable text must come from the message catalog: use t(\'<namespace>.<area>.<name>\') instead of "{{text}}". Add `// i18n-exempt: <reason>` only if this string is English by contract.',
-      stale:
-        'Stale entry in eslint-rules/untranslated-baseline.json for this file: "{{text}}" is baselined {{expected}}× but occurs {{actual}}×. Run `bun run scripts/untranslated-baseline.ts` to delete it — the baseline only shrinks.',
-      collect: '{{key}}',
     },
     schema: [
       {
@@ -1223,14 +1210,6 @@ export default {
               additionalProperties: false,
             },
           },
-          baseline: {
-            type: 'object',
-            additionalProperties: {
-              type: 'object',
-              additionalProperties: { type: 'integer', minimum: 1 },
-            },
-          },
-          collect: { type: 'boolean' },
         },
         additionalProperties: false,
       },
@@ -1241,25 +1220,8 @@ export default {
     const options = context.options[0] ?? {}
     const root = options.root ?? context.cwd
     const file = relativeFile(context.filename, root)
-    const collect = options.collect === true
-    const fileBaseline = (options.baseline ?? {})[file] ?? {}
 
-    if (!isInScope(file, options.include, options.exclude)) {
-      // An out-of-scope file can hold no debt: every entry for it is stale.
-      const stale = Object.entries(fileBaseline)
-      if (stale.length === 0) return {}
-      return {
-        Program(node) {
-          for (const [text, expected] of stale) {
-            context.report({
-              node,
-              messageId: 'stale',
-              data: { text: truncate(text), expected: String(expected), actual: '0' },
-            })
-          }
-        },
-      }
-    }
+    if (!isInScope(file, options.include, options.exclude)) return {}
 
     const sourceCode = context.sourceCode
     const exemptLines = new Set()
@@ -1292,8 +1254,11 @@ export default {
     }
 
     const ctx = { contractArguments: new Map() }
-    /** Every untranslated occurrence, in source order. */
-    const found = []
+
+    function report(node, text) {
+      const shown = truncate(text.replace(/\s+/g, ' ').trim())
+      context.report({ node, messageId: 'untranslated', data: { text: shown } })
+    }
 
     function judge(node) {
       if (foldRoot(node) !== node) return
@@ -1304,7 +1269,7 @@ export default {
       if (tier === 'sentence' && facts.catalog) tier = 'text'
       if (!folded.variants.some((variant) => isUntranslated(variant, tier))) return
       if (isExempt(node)) return
-      found.push({ node, key: folded.key.replace(/\s+/g, ' ').trim() })
+      report(node, folded.key)
     }
 
     return {
@@ -1318,7 +1283,7 @@ export default {
 
       JSXText(node) {
         if (!/[A-Za-z]/.test(node.value) || isExempt(node)) return
-        found.push({ node, key: node.value.replace(/\s+/g, ' ').trim() })
+        report(node, node.value)
       },
 
       Literal(node) {
@@ -1330,37 +1295,6 @@ export default {
       },
       CallExpression(node) {
         if (joinedArray(node) !== null) judge(node)
-      },
-
-      'Program:exit'(program) {
-        const byKey = new Map()
-        for (const occurrence of found) {
-          const list = byKey.get(occurrence.key) ?? []
-          list.push(occurrence)
-          byKey.set(occurrence.key, list)
-        }
-        if (collect) {
-          for (const [key, list] of byKey) {
-            for (const { node } of list) {
-              context.report({ node, messageId: 'collect', data: { key } })
-            }
-          }
-          return
-        }
-        for (const [key, list] of byKey) {
-          for (const { node } of list.slice(fileBaseline[key] ?? 0)) {
-            context.report({ node, messageId: 'untranslated', data: { text: truncate(key) } })
-          }
-        }
-        for (const [key, expected] of Object.entries(fileBaseline)) {
-          const actual = byKey.get(key)?.length ?? 0
-          if (actual >= expected) continue
-          context.report({
-            node: program,
-            messageId: 'stale',
-            data: { text: truncate(key), expected: String(expected), actual: String(actual) },
-          })
-        }
       },
     }
   },

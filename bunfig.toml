@@ -1,2 +1,143 @@
 [test]
 preload = ["./test/preload.ts"]
+
+# `bun lint`. Bun's default rules stay on; this section adds to them. Any
+# warning fails the run, so a rule is either on or off. There is no suppressions
+# file: a reported violation is fixed at its cause.
+[lint]
+plugins = ["./lint-rules/plugin.js", { name = "solid", specifier = "eslint-plugin-solid" }]
+maxWarnings = 0
+# A disable comment that suppresses nothing is an error, so an escape hatch
+# cannot outlive the text it was written for.
+reportUnusedDisableDirectives = "error"
+# Everything git-ignored (build output, `src/generated/`, `research/`, agent
+# worktrees) is skipped already. `test/temp/` holds scratch folders unit tests
+# create and delete while lint runs beside them.
+ignorePatterns = ["/docs-site/", "/test/temp/"]
+
+[lint.settings.solid]
+version = 2
+
+[lint.rules]
+# parseInt without a radix.
+radix = "error"
+"prefer-const" = "error"
+"no-empty" = ["error", { allowEmptyCatch = true }]
+# Bun's default skips the places a stray no-break space reaches a reader.
+"no-irregular-whitespace" = ["error", { skipComments = false, skipTemplates = false, skipJSXText = false, skipRegExps = false }]
+# The type checker only hints at unreachable code.
+"no-unreachable" = "error"
+
+# Missing return types on the module boundary. Narrower than
+# `explicit-function-return-type`, which would flag every inline arrow.
+"@typescript-eslint/explicit-module-boundary-types" = "error"
+
+# Type-aware rules, each a real bug class with few false positives. The whole
+# `typeAware` preset is deliberately not on: it reports hundreds of stylistic
+# violations.
+#
+# `no-unsafe-argument` catches commander's `.action(cb)` handing `options` over
+# as `any`.
+"@typescript-eslint/no-unsafe-argument" = "error"
+"@typescript-eslint/no-floating-promises" = "error"
+# Bun's default leaves JSX attributes out.
+"@typescript-eslint/no-misused-promises" = ["error", { checksVoidReturn = true }]
+"@typescript-eslint/await-thenable" = "error"
+"@typescript-eslint/no-base-to-string" = "error"
+"@typescript-eslint/no-unnecessary-type-assertion" = "error"
+"@typescript-eslint/prefer-promise-reject-errors" = "error"
+
+"@typescript-eslint/no-redeclare" = "error"
+# Bun's default also lets `const { a, ...rest }` leave `a` unused.
+"@typescript-eslint/no-unused-vars" = ["error", { argsIgnorePattern = "^_", varsIgnorePattern = "^_", caughtErrorsIgnorePattern = "^_", ignoreRestSiblings = false }]
+
+# Bun defaults that do not fit this codebase. `no-unassigned-vars` misreads a
+# Solid ref (`let el!: HTMLDivElement; ref={el}`), which Solid assigns through
+# the JSX prop.
+"no-unassigned-vars" = "off"
+"@typescript-eslint/no-explicit-any" = "off"
+
+# The project's own rules (`lint-rules/`), which enforce AGENTS.md. Their scope
+# and options live with them, never here: an option set here would override the
+# one `lint-rules/plugin.js` gives them.
+"ritual/no-anonymous-object-types" = "error"
+"ritual/no-untranslated-literal" = "error"
+"ritual/no-bare-intl-locale" = "error"
+"ritual/no-inline-plural" = "error"
+"ritual/no-upward-import" = "error"
+
+# The JavaScript files (`lint-rules/`, `vendor/`) carry no type annotations.
+[[lint.overrides]]
+files = ["**/*.js"]
+[lint.overrides.rules]
+"@typescript-eslint/explicit-module-boundary-types" = "off"
+"@typescript-eslint/no-unsafe-argument" = "off"
+
+# The web UIs' sources: both SPAs and the layers they are built from. The rules
+# are those of `eslint-plugin-solid`'s `v2` preset
+# (`test/unit/lint-rules/config.test.ts` keeps the two equal).
+[[lint.overrides]]
+files = [
+  "src/site/**/*.{ts,tsx}",
+  "src/list-view/**/*.{ts,tsx}",
+  "src/editor/**/*.{ts,tsx}",
+  "src/ui/**/*.{ts,tsx}",
+  "src/admin/site/**/*.{ts,tsx}",
+]
+[lint.overrides.rules]
+"solid/jsx-no-duplicate-props" = "error"
+"solid/jsx-no-undef" = "error"
+"solid/jsx-uses-vars" = "error"
+"solid/no-unassigned-vars" = "error"
+"solid/no-unknown-namespaces" = "error"
+"solid/validate-jsx-nesting" = "error"
+"solid/no-innerhtml" = "error"
+"solid/jsx-no-script-url" = "error"
+"solid/components-return-once" = "error"
+"solid/no-destructure" = "error"
+"solid/prefer-for" = "error"
+"solid/reactivity" = "error"
+"solid/event-handlers" = "error"
+"solid/imports" = "error"
+"solid/style-prop" = "error"
+"solid/no-react-specific-props" = "error"
+"solid/self-closing-comp" = "error"
+"solid/removed-api" = "error"
+"solid/no-single-arg-create-effect" = "error"
+"solid/no-store-mutation-outside-setter" = "error"
+"solid/no-write-in-pure-computation" = "error"
+"solid/no-unused-signal" = "error"
+"solid/no-accessor-as-prop" = "error"
+"solid/no-boolean-enumerated-attribute" = "error"
+"solid/prefer-structured-class" = "error"
+"solid/valid-use-server" = "error"
+"solid/require-async-server-function" = "error"
+"solid/no-invalid-server-capture" = "error"
+"solid/no-browser-globals-in-server-function" = "error"
+
+[[lint.overrides]]
+files = ["test/**/*.{ts,tsx}"]
+[lint.overrides.rules]
+# Test files don't need full module-boundary typing, and ad-hoc inline shapes
+# for mock data would drown in named types.
+"@typescript-eslint/explicit-module-boundary-types" = "off"
+"ritual/no-anonymous-object-types" = "off"
+# Tests assert on English by design (the suite pins `locale=en`), and construct
+# plural fixtures deliberately.
+"ritual/no-untranslated-literal" = "off"
+"ritual/no-inline-plural" = "off"
+# `ritual/no-bare-intl-locale` deliberately stays on: a bare `localeCompare` in
+# a test follows the host locale, the cross-machine flakiness `LOCALE_ENV` and
+# Playwright's `locale: 'en-US'` exist to prevent. A test that means to exercise
+# the bare form uses an `eslint-disable-next-line` at that line.
+
+# Every spec and helper takes `test` / `expect` from the shared module, so the
+# Solid diagnostics fixture runs for every test.
+[[lint.overrides]]
+files = ["test/e2e/**/*.{ts,tsx,mts}"]
+excludeFiles = ["test/e2e/helpers/test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", { paths = [
+  { name = "@playwright/test", importNames = ["test", "expect"], message = "Import test/expect from test/e2e/helpers/test.ts, whose fixture fails a test on Solid dev diagnostics (types may still come from '@playwright/test')." },
+  { name = "playwright/test", importNames = ["test", "expect"], message = "Import test/expect from test/e2e/helpers/test.ts, whose fixture fails a test on Solid dev diagnostics (types may still come from '@playwright/test')." },
+] }]

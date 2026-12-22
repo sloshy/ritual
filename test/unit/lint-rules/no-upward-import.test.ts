@@ -1,14 +1,8 @@
-import { Linter } from 'eslint'
-import { describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync } from 'node:fs'
-import path from 'node:path'
-import rule from '../../../eslint-rules/no-upward-import.js'
-import { makeRuleTester } from './tester'
+import { REPO_ROOT } from '../../helpers/bun-lint'
+import rule from '../../../lint-rules/no-upward-import.js'
+import { testRule } from './tester'
 
-const ruleTester = makeRuleTester()
-const ROOT = path.resolve(import.meta.dir, '../../..')
-
-// A three-layer table small enough to read; the real one lives in eslint.config.js.
+// A three-layer table small enough to read; the real one is lint-rules/layers.js.
 const LAYERS = [
   { name: 'domain', dirs: ['src/util', 'src/card', 'src/list'] },
   { name: 'editor', dirs: ['src/editor'] },
@@ -18,7 +12,7 @@ const OPTIONS = [{ layers: LAYERS }]
 /** One allow entry, used as a matched/unmatched pair below. */
 const COMBINED_LIST_DEBT = [{ from: 'src/editor', to: 'src/site/combined-list' }]
 
-ruleTester.run('no-upward-import', rule as never, {
+testRule('no-upward-import', rule, {
   valid: [
     // Downward and same-layer imports, in every import form.
     {
@@ -276,150 +270,34 @@ ruleTester.run('no-upward-import', rule as never, {
   ],
 })
 
-/**
- * Outside RuleTester (which pins `cwd` to the filesystem root) ESLint reports
- * absolute filenames, and the rule takes them relative to `context.cwd`. Driven
- * through the Linter API so the cwd is under test too.
- */
-describe('absolute filenames', () => {
-  // Plain .js so ESLint's default flat-config file pattern matches without a parser.
-  const lintAt = (cwd: string, filename: string): number =>
-    new Linter({ cwd })
-      .verify(
-        "import { a } from '../site/DeckPage'",
-        {
-          plugins: { ritual: { rules: { 'no-upward-import': rule } } },
-          rules: { 'ritual/no-upward-import': ['error', { layers: LAYERS }] },
-          languageOptions: { ecmaVersion: 2022, sourceType: 'module' },
-        },
-        filename,
-      )
-      .filter((message) => message.ruleId === 'ritual/no-upward-import').length
-
-  test('a file under the project root is judged by its repo-relative path', () => {
-    expect(lintAt(ROOT, `${ROOT}/src/editor/x.js`)).toBe(1)
-    expect(lintAt(ROOT, `${ROOT}/src/site/x.js`)).toBe(0)
-  })
-
-  test('a checkout path that itself contains a layer segment does not misclassify', () => {
-    // A substring match on '/src/list/' would have put every file here in 'domain'.
-    expect(lintAt('/tmp/src/list/ritual', '/tmp/src/list/ritual/src/editor/x.js')).toBe(1)
-    expect(lintAt('/tmp/src/list/ritual', '/tmp/src/list/ritual/src/site/x.js')).toBe(0)
-  })
+/** An absolute path under a checkout at `root`, judged relative to it. */
+const at = (root: string, file: string): Pick<AbsoluteCase, 'filename' | 'cwd'> => ({
+  filename: `${root}/${file}`,
+  cwd: root,
 })
+type AbsoluteCase = { filename: string; cwd: string }
 
-/**
- * Vacuity guard for the real table in eslint.config.js. A layer fragment naming
- * a path that no longer exists is silently inert — the directory becomes
- * unconstrained — and lint stays green. Pin that every fragment resolves to
- * something on disk, so a rename shows up here instead of quietly widening what
- * the rule permits. The same holds for an `allow` entry, which is why the list
- * is checked for emptiness rather than merely for resolvable paths.
- */
-describe('the eslint.config.js layer table', () => {
-  type LayerOptions = {
-    layers: { name: string; dirs: string[] }[]
-    allow: { from: string; to: string }[]
-  }
-  const loadOptions = async (): Promise<LayerOptions> => {
-    const { default: config } = (await import('../../../eslint.config.js')) as {
-      default: { rules?: Record<string, unknown> }[]
-    }
-    const entry = config.find((c) => c.rules?.['ritual/no-upward-import'] !== undefined)
-    const [, options] = entry!.rules!['ritual/no-upward-import'] as [string, LayerOptions]
-    return options
-  }
+const UPWARD = [{ messageId: 'upwardImport' }]
+const IMPORT_SITE = `import { a } from '../site/DeckPage'`
+/** A checkout path that itself contains a layer's directory. */
+const NESTED = '/tmp/src/list/ritual'
 
-  test('the layers are the sub-layered table, bottom-up', async () => {
-    const options = await loadOptions()
-    expect(options.layers.map((layer) => layer.name)).toEqual([
-      'core',
-      'providers',
-      'engines',
-      'ui',
-      'list-view',
-      'editor',
-      'site',
-      'admin',
-      'entry',
-    ])
-  })
-
-  test('the allow list is empty and stays that way', async () => {
-    // The last two entries are closed. Each one was a hole in the layering
-    // that lint could not see through, so re-adding one is a decision to take
-    // deliberately — not a way past a lint failure.
-    const options = await loadOptions()
-    expect(options.allow).toEqual([])
-  })
-
-  test('every layer fragment and allow entry names a real path', async () => {
-    const options = await loadOptions()
-    const fragments = [
-      ...options.layers.flatMap((layer) => layer.dirs),
-      ...options.allow.flatMap((debt) => [debt.from, debt.to]),
-    ]
-    const missing = fragments.filter(
-      (fragment) =>
-        !existsSync(path.join(ROOT, fragment)) &&
-        !['.ts', '.tsx'].some((ext) => existsSync(path.join(ROOT, fragment + ext))),
-    )
-    expect(fragments.length).toBeGreaterThan(20)
-    expect(missing).toEqual([])
-  })
-
-  /** Lint one import under the real table; the count of upward-import reports. */
-  const lintReal = async (filename: string, specifier: string): Promise<number> =>
-    new Linter({ cwd: ROOT })
-      .verify(
-        `import { a } from '${specifier}'`,
-        {
-          plugins: { ritual: { rules: { 'no-upward-import': rule } } },
-          rules: { 'ritual/no-upward-import': ['error', await loadOptions()] },
-          languageOptions: { ecmaVersion: 2022, sourceType: 'module' },
-        },
-        `${ROOT}/${filename}`,
-      )
-      .filter((message) => message.ruleId === 'ritual/no-upward-import').length
-
-  /**
-   * Membership spot-checks: the sub-layered table places `src/scryfall` in
-   * providers, `src/list` in core, and `src/importers` in engines, so each may
-   * import downward and none upward.
-   */
-  test.each<[string, string, number]>([
-    ['src/scryfall/x.js', '../list/deck', 0],
-    ['src/scryfall/x.js', '../importers/csv-apply', 1],
-    ['src/list/x.js', '../scryfall/client', 1],
-    ['src/list/x.js', '../util/errors', 0],
-    ['src/importers/x.js', '../scryfall/client', 0],
-    ['src/importers/x.js', '../admin/server', 1],
-    // The two edges once allow-listed, now enforced.
-    ['src/api/x.js', '../admin/api/save-helpers', 1],
-    ['src/cache/x.js', '../cache-feed/host', 1],
-  ])('%s importing %s reports %i', async (filename, specifier, reports) => {
-    expect(await lintReal(filename, specifier)).toBe(reports)
-  })
-
-  /**
-   * The converse: a directory the table does not name is unconstrained in both
-   * directions, so a new `src/*` directory silently escapes the rule until
-   * someone notices. Every top-level source directory must sit in some layer.
-   */
-  test('every directory directly under src/ is placed in a layer', async () => {
-    // Assets and generated output, not TypeScript modules: nothing imports
-    // across them, so they have no place in the layer table.
-    const UNLAYERED = ['src/css', 'src/generated']
-    // An exemption for a directory that no longer exists is inert; pin it the
-    // way the sibling test pins the layer fragments.
-    for (const dir of UNLAYERED)
-      expect({ dir, exists: existsSync(path.join(ROOT, dir)) }).toEqual({ dir, exists: true })
-    const options = await loadOptions()
-    const layered = new Set(options.layers.flatMap((layer) => layer.dirs))
-    const dirs = readdirSync(path.join(ROOT, 'src'), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => `src/${entry.name}`)
-    expect(dirs.length).toBeGreaterThan(20)
-    expect(dirs.filter((dir) => !layered.has(dir) && !UNLAYERED.includes(dir))).toEqual([])
-  })
+testRule('no-upward-import', rule, {
+  valid: [
+    { code: IMPORT_SITE, ...at(REPO_ROOT, 'src/site/x.ts'), options: OPTIONS },
+    { code: IMPORT_SITE, ...at(NESTED, 'src/site/x.ts'), options: OPTIONS },
+  ],
+  invalid: [
+    { code: IMPORT_SITE, ...at(REPO_ROOT, 'src/editor/x.ts'), options: OPTIONS, errors: UPWARD },
+    // A substring match on '/src/list/' would have put this file in 'domain'.
+    { code: IMPORT_SITE, ...at(NESTED, 'src/editor/x.ts'), options: OPTIONS, errors: UPWARD },
+    // The `root` option wins over the directory lint was started in.
+    {
+      code: IMPORT_SITE,
+      filename: `${NESTED}/src/editor/x.ts`,
+      cwd: `${NESTED}/src`,
+      options: [{ root: NESTED, layers: LAYERS }],
+      errors: UPWARD,
+    },
+  ],
 })

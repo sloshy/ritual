@@ -28,11 +28,9 @@
  *
  * Speed flags: unit tests run with `--parallel` (worker-per-core), the type
  * check is `bun check` (Bun's native checker, a second or two for the whole
- * project), and lint is `bun lint`, which runs `eslint.config.js` (the
- * type-aware rules, `eslint-plugin-solid` and the project's own rules included)
- * over the whole repo in under a second and 1 GB, so it needs no cache. The
- * `eslint` package stays for the rule tests, `scripts/untranslated-baseline.ts`
- * and editors.
+ * project), and lint is `bun lint`, configured in `bunfig.toml` (type-aware
+ * rules, `eslint-plugin-solid` and the project's own rules in `lint-rules/`),
+ * which covers the whole repo in under a second and so needs no cache.
  *
  * Stall guard: a check with `stallTimeoutMs` runs in its own process group; a
  * run that prints nothing for that long has the whole group killed and is
@@ -79,35 +77,9 @@ type Plan = {
 }
 
 const CODE_FILE_PATTERN = /\.(js|ts|tsx)$/
-/**
- * Files that define what lint enforces: the config, the project rules and the
- * untranslated baseline.
- */
-const LINT_DEFINITION = /^(?:eslint\.config\.js|eslint-rules\/.*)$/
-const DISPLAY_ORDER = ['build', 'typecheck', 'lint', 'locales', 'baseline', 'test:unit', 'format']
-
-/** The `ritual/no-untranslated-literal` ratchet. */
-const UNTRANSLATED_BASELINE = 'eslint-rules/untranslated-baseline.json'
-
-/**
- * The untranslated baseline only shrinks: fail when any entry's count went up
- * against `HEAD` (following renames). `RITUAL_ADMIT_UNTRANSLATED_REKEY=1`
- * allows growth for the one commit that changes the rule's heuristics. Run in
- * every mode — a hand edit to the JSON is otherwise just a data change.
- */
-function baselineGuard(staged: boolean): Check {
-  return {
-    name: 'baseline',
-    cmd: [
-      'bun',
-      'run',
-      'scripts/untranslated-baseline.ts',
-      '--guard',
-      ...(staged ? ['--staged'] : []),
-    ],
-    needsBuild: false,
-  }
-}
+/** Files that define what lint enforces: the config and the project's rules. */
+const LINT_DEFINITION = /^(?:bunfig\.toml|lint-rules\/.*)$/
+const DISPLAY_ORDER = ['build', 'typecheck', 'lint', 'locales', 'test:unit', 'format']
 
 /**
  * Message-catalog validation, blocking in all three modes. `needsBuild: false`
@@ -138,7 +110,7 @@ const TYPECHECK: Check = {
 }
 
 /**
- * Bun's native linter over `eslint.config.js`. `needsBuild`: the type-aware
+ * Bun's native linter over `bunfig.toml`. `needsBuild`: the type-aware
  * rules follow imports into the generated modules, and report errors where
  * those are missing. `--no-script` runs the linter, not package.json's `lint`.
  */
@@ -187,31 +159,15 @@ async function getStagedFiles(): Promise<string[]> {
   return out.split('\n').filter((line) => line.length > 0)
 }
 
-/**
- * Staged deletions and renames' old paths. A baselined file among them leaves
- * stranded entries the lint config refuses to load with, so the full lint runs.
- */
-async function getStagedRemovals(): Promise<string[]> {
-  const proc = Bun.spawn(['git', 'diff', '--cached', '--name-status', '-M', '--diff-filter=DR'], {
-    stdout: 'pipe',
-    stderr: 'inherit',
-  })
+/** Staged deletions, a renamed file's old path included. */
+async function getStagedDeletions(): Promise<string[]> {
+  const proc = Bun.spawn(
+    ['git', 'diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D'],
+    { stdout: 'pipe', stderr: 'inherit' },
+  )
   const out = await new Response(proc.stdout).text()
   await proc.exited
-  return out
-    .split('\n')
-    .map((line) => line.split('\t')[1])
-    .filter((file): file is string => file !== undefined && file.length > 0)
-}
-
-/** The files the working-copy baseline names (empty when it is absent or unreadable). */
-async function baselinedFiles(): Promise<Set<string>> {
-  try {
-    const parsed: unknown = JSON.parse(await Bun.file(UNTRANSLATED_BASELINE).text())
-    return new Set(typeof parsed === 'object' && parsed !== null ? Object.keys(parsed) : [])
-  } catch {
-    return new Set()
-  }
+  return out.split('\n').filter((line) => line.length > 0)
 }
 
 async function planChecks(mode: Mode): Promise<Plan> {
@@ -226,7 +182,6 @@ async function planChecks(mode: Mode): Promise<Plan> {
           TYPECHECK,
           LINT,
           LOCALES_CHECK,
-          baselineGuard(false),
           UNIT_TEST_CHECK,
           // `bun fmt` reads `.gitignore`, so the build's outputs are never in scope.
           { name: 'format', cmd: ['bun', 'fmt', '--no-script', '--check'], needsBuild: false },
@@ -236,24 +191,17 @@ async function planChecks(mode: Mode): Promise<Plan> {
     case 'test':
       return {
         runBuild: true,
-        checks: [TYPECHECK, LINT, LOCALES_CHECK, baselineGuard(false), UNIT_TEST_CHECK],
+        checks: [TYPECHECK, LINT, LOCALES_CHECK, UNIT_TEST_CHECK],
       }
 
     case 'staged': {
       const staged = await getStagedFiles()
       const codeFiles = staged.filter((file) => CODE_FILE_PATTERN.test(file))
-      // A lint-rule, lint-config or baseline edit changes what every file under
-      // `src/` may contain, so it lints all of `src/`: a hand-added baseline
-      // entry is stale (no such string) or new debt, and a tightened rule
-      // flags files nobody staged — either must fail here rather than in CI.
-      const baselined = await baselinedFiles()
-      const removed = await getStagedRemovals()
-      if (
-        staged.some((file) => LINT_DEFINITION.test(file)) ||
-        removed.some((file) => baselined.has(file))
-      ) {
-        codeFiles.push('src')
-      }
+      const deleted = await getStagedDeletions()
+      // A lint-rule or lint-config edit (or deletion) can flag files nobody staged, so it lints
+      // the whole repository: that must fail here rather than in CI.
+      const lintAll = [...staged, ...deleted].some((file) => LINT_DEFINITION.test(file))
+      const runCode = lintAll || codeFiles.length > 0
       const checks: Check[] = []
 
       if (staged.length > 0) {
@@ -269,26 +217,25 @@ async function planChecks(mode: Mode): Promise<Plan> {
         // `locales/*.json`, and validation is the whole review gate for it.
         checks.push(LOCALES_CHECK)
       }
-      if (staged.length > 0 || removed.length > 0) {
-        checks.push(baselineGuard(true))
-      }
-      if (codeFiles.length > 0) {
+      if (runCode) {
         checks.push(
-          {
-            ...LINT,
-            cmd: [
-              ...LINT.cmd,
-              '--no-warn-ignored',
-              '--no-error-on-unmatched-pattern',
-              ...codeFiles,
-            ],
-          },
+          lintAll
+            ? LINT
+            : {
+                ...LINT,
+                cmd: [
+                  ...LINT.cmd,
+                  '--no-warn-ignored',
+                  '--no-error-on-unmatched-pattern',
+                  ...codeFiles,
+                ],
+              },
           TYPECHECK,
           UNIT_TEST_CHECK,
         )
       }
 
-      return { runBuild: codeFiles.length > 0, checks }
+      return { runBuild: runCode, checks }
     }
   }
 }

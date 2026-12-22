@@ -64,7 +64,6 @@ function suppliesLocale(node) {
   return true
 }
 
-/** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',

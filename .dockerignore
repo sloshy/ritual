@@ -15,7 +15,6 @@
 .playwright-cli
 .vscode
 .idea
-.eslintcache
 .tools
 *.tsbuildinfo
 .DS_Store

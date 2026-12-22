@@ -27,7 +27,6 @@
  * access; they're deliberately out of scope.
  */
 
-/** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',

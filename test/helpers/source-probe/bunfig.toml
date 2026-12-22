@@ -1,0 +1,7 @@
+# Used by test/helpers/source-probe.ts alone, through `bun --config`.
+[lint]
+plugins = ["./plugin.js"]
+
+[lint.rules]
+"probe/command-lines" = "error"
+"probe/lint-comments" = "error"
