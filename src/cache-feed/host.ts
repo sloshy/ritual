@@ -98,26 +98,6 @@ function isAllowedMethod(method: string): method is AllowedMethod {
 }
 
 /**
- * `file` as a response. A HEAD gets the headers with no body: `Bun.serve`
- * (since 1.5.0) applies a request's `Range` to any file body, and RFC 9110
- * §14.2 defines it for GET only. Rejects when a HEAD names a file that is not
- * on disk, so it is answered as a failure, as the GET is, not as an empty file.
- *
- * Workaround for https://github.com/oven-sh/bun/issues/51630: once the pinned
- * Bun ignores `Range` on a HEAD, return `new Response(file, { headers })` for
- * both methods and drop this function.
- */
-async function fileResponse(
-  req: Request,
-  file: Bun.BunFile,
-  headers: Record<string, string>,
-): Promise<Response> {
-  if (req.method !== 'HEAD') return new Response(file, { headers })
-  const { size } = await file.stat()
-  return new Response(null, { headers: { ...headers, 'Content-Length': String(size) } })
-}
-
-/**
  * How long a client is told to wait (`Retry-After`, seconds) before asking
  * again for a feed that is still being generated — about one bulk download.
  */
@@ -427,8 +407,7 @@ export class CacheFeedHost {
       if (!this.feed?.entries.some((entry) => `${entry.infoHash}.torrent` === name)) {
         return feedRefusal('domain.cache.feedReply.torrentNotListed', 404)
       }
-      const file = Bun.file(path.join(this.torrentsDir, name))
-      return fileResponse(req, file, { 'Content-Type': 'application/x-bittorrent' })
+      return this.serveFile(req, path.join(this.torrentsDir, name), 'application/x-bittorrent')
     }
 
     return feedRefusal('domain.cache.feedReply.notFound', 404)
@@ -437,10 +416,12 @@ export class CacheFeedHost {
   /** Serve a file with single-range support — web seeds (BEP 19) require it. */
   private async serveFile(req: Request, filePath: string, contentType: string): Promise<Response> {
     const file = Bun.file(filePath)
+    // Listed but gone from disk. `Bun.serve` would answer 404 too, but only
+    // after the access log has recorded a 200, and a range would be a 416.
+    if (!(await file.exists())) return feedRefusal('domain.cache.feedReply.notFound', 404)
     const size = file.size
-    // RFC 9110 §14.2: a server ignores `Range` on any method but GET, so a
-    // HEAD answers with the whole representation's headers.
-    const range = req.method === 'GET' ? req.headers.get('range') : null
+    // A HEAD gets the status and headers of the same GET, `Range` included.
+    const range = req.headers.get('range')
 
     if (range) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
@@ -476,9 +457,8 @@ export class CacheFeedHost {
       })
     }
 
-    return fileResponse(req, file, {
-      'Content-Type': contentType,
-      'Accept-Ranges': 'bytes',
+    return new Response(file, {
+      headers: { 'Content-Type': contentType, 'Accept-Ranges': 'bytes' },
     })
   }
 }

@@ -498,13 +498,20 @@ describe('CacheFeedHost', () => {
 })
 
 describe('cache feed host over the wire', () => {
-  /** What one request got back: its status, its declared length and its body's length. */
-  type Answer = { status: number; contentLength: string | null; bodyBytes: number }
+  /** What one request got back: its status, the headers that describe the file, its body's length. */
+  type Answer = {
+    status: number
+    contentLength: string | null
+    contentRange: string | null
+    contentType: string | null
+    bodyBytes: number
+  }
 
-  test('HEAD answers GET’s headers with no body, ignores Range, and every request is logged', async () => {
+  test('HEAD answers GET’s headers with no body, Range included, and every request is logged', async () => {
     const dir = await createWorkspace({ dirs: [], config: false })
     const upstream = serveBulkUpstream()
     let log: string
+    let missingFile: string
     try {
       const host = await spawnFeedHost({
         cwd: dir,
@@ -531,6 +538,8 @@ describe('cache feed host over the wire', () => {
           return {
             status: response.status,
             contentLength: response.headers.get('content-length'),
+            contentRange: response.headers.get('content-range'),
+            contentType: response.headers.get('content-type'),
             bodyBytes: (await response.arrayBuffer()).byteLength,
           }
         }
@@ -539,24 +548,54 @@ describe('cache feed host over the wire', () => {
         const file = `/files/${feed.entries[0]!.fileName}`
         const torrent = `/torrents/${feed.entries[0]!.infoHash}.torrent`
 
+        const rangeHeaders: Record<string, string>[] = [
+          {},
+          { range: 'bytes=0-1' },
+          { range: 'bytes=99999999-' },
+          { range: 'bytes=abc-def' },
+        ]
         for (const pathname of [file, torrent, '/files/unknown.jsonl.gz']) {
-          const get = await ask('GET', pathname)
-          expect(get.bodyBytes).toBeGreaterThan(0)
-          const head = { ...get, bodyBytes: 0 }
-          expect(await ask('HEAD', pathname)).toEqual(head)
-          // RFC 9110: Range applies to GET only; a HEAD describes the whole file.
-          expect(await ask('HEAD', pathname, { range: 'bytes=0-1' })).toEqual(head)
+          // A HEAD is the same GET without its body, whatever `Range` it names.
+          for (const headers of rangeHeaders) {
+            const get = await ask('GET', pathname, headers)
+            expect(await ask('HEAD', pathname, headers)).toEqual({ ...get, bodyBytes: 0 })
+          }
         }
-        expect((await ask('HEAD', file)).contentLength).toBe(String(feed.entries[0]!.length))
+        expect(await ask('HEAD', file)).toMatchObject({
+          status: 200,
+          contentLength: String(feed.entries[0]!.length),
+          bodyBytes: 0,
+        })
+        for (const pathname of [file, torrent]) {
+          expect(await ask('HEAD', pathname, { range: 'bytes=0-1' })).toMatchObject({
+            status: 206,
+            contentLength: '2',
+            bodyBytes: 0,
+          })
+          expect((await ask('GET', pathname, { range: 'bytes=abc-def' })).status).toBe(416)
+        }
         // The range is applied once: by the host, not again by `Bun.serve`.
         const whole = await (await fetch(`${host.url}${file}`)).bytes()
         const part = await fetch(`${host.url}${file}`, { headers: { range: 'bytes=5-14' } })
         expect(part.status).toBe(206)
         expect(part.headers.get('content-range')).toBe(`bytes 5-14/${whole.length}`)
         expect(await part.bytes()).toEqual(whole.slice(5, 15))
-        // A listed file gone from disk is a failure for a HEAD too, not an empty file.
-        await fs.rm(path.join(dir, 'feed', 'files', feed.entries[0]!.fileName))
-        expect((await ask('HEAD', file)).status).toBe(500)
+        // A listed file gone from disk is not found, whatever the method or `Range`.
+        await fs.rm(path.join(dir, 'feed', file))
+        await fs.rm(path.join(dir, 'feed', torrent))
+        for (const pathname of [file, torrent]) {
+          const answer = await fetch(`${host.url}${pathname}`)
+          expect(await answer.json()).toMatchObject({
+            messageKey: 'domain.cache.feedReply.notFound',
+          })
+          for (const headers of rangeHeaders) {
+            const get = await ask('GET', pathname, headers)
+            expect(get).toMatchObject({ status: 404, contentRange: null })
+            expect(get.bodyBytes).toBeGreaterThan(0)
+            expect(await ask('HEAD', pathname, headers)).toEqual({ ...get, bodyBytes: 0 })
+          }
+        }
+        missingFile = file
         // A name with a broken % escape is refused, not thrown.
         expect((await ask('GET', '/files/%E0%A4%A')).status).toBe(400)
       } finally {
@@ -566,6 +605,7 @@ describe('cache feed host over the wire', () => {
       await upstream.stop()
       await removeWorkspace(dir)
     }
+    expect(log).toContain(`method=GET path=${missingFile} status=404 `)
     expect(log).toMatch(/^\[cache-feed\] method=HEAD path=\/files\/unknown\.jsonl\.gz status=404 /m)
     expect(log).toMatch(
       /^\[cache-feed\] method=GET path=\/files\/%E0%A4%A status=400 durationMs=\d+$/m,

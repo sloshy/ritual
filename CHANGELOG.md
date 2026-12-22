@@ -264,6 +264,11 @@ release changes a file format or a generated file, it ships the change as a
   macOS (Apple silicon).
 - The site's and the admin's styles are now compiled for browsers from early 2023 on: Chrome and
   Edge 111, Firefox 114 and Safari 16.4 or newer. In an older browser some styling may be missing.
+- Cache feed host (experimental): a `HEAD` request with a `Range` is answered like the same `GET`,
+  with a 206 or 416 and no body, as nginx and Apache do. `/files` used to ignore it. A `.torrent`
+  answers a malformed `Range` with a 416, as `/files` does. A listed file or torrent that is
+  missing from disk is a 404 with the usual JSON refusal, with or without a `Range`, and
+  `--verbose` logs it as one.
 
 ### Fixed
 

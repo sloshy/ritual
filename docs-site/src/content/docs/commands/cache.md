@@ -386,21 +386,21 @@ The cache feed is experimental: it may change or be removed in any release. Refr
 | ------------------------------ | ----------------------------------------------------------------------- |
 | `/feed.json`                   | The current feed document (see below)                                   |
 | `/files/<fileName>`            | A raw bulk artifact; supports HTTP range requests (torrent web seeding) |
-| `/torrents/<infoHash>.torrent` | The `.torrent` file for an artifact                                     |
+| `/torrents/<infoHash>.torrent` | The `.torrent` file for an artifact; supports HTTP range requests       |
 | `/health`                      | `{ status, entries, generatedAt }`                                      |
 
 A request the host refuses is answered with the same JSON body a [cache server](#the-cache-server) refuses with, `{ "success": false, "message": …, "messageKey": … }`, its `message` in English whatever the host's UI language, and `Cache-Control: no-store`. Clients act on the status:
 
-| Status | When                                                                                                      | `messageKey`                                                             |
-| ------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `400`  | A file or torrent name with a broken `%` escape                                                           | `domain.cache.feedReply.pathMalformed`                                   |
-| `404`  | A path the host does not serve, or a file or torrent the current feed does not list                       | `domain.cache.feedReply.notFound`, `…fileNotListed`, `…torrentNotListed` |
-| `405`  | A method other than `GET` or `HEAD` (the `Allow` header names both)                                       | `domain.cache.feedReply.methodNotAllowed`                                |
-| `416`  | A malformed `Range`, or one past the end of the file (`Content-Range: bytes */<length>` gives the length) | `domain.cache.feedReply.rangeNotSatisfiable`                             |
-| `503`  | `/feed.json` before the first feed is generated (`Retry-After: 60`)                                       | `domain.cache.feedReply.notGenerated`                                    |
-| `500`  | An unexpected failure (the error goes to the host's console, not the reply)                               | `domain.cache.feedReply.internalError`                                   |
+| Status | When                                                                                                             | `messageKey`                                                             |
+| ------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `400`  | A file or torrent name with a broken `%` escape                                                                  | `domain.cache.feedReply.pathMalformed`                                   |
+| `404`  | A path the host does not serve, or a file or torrent the current feed does not list or that is missing from disk | `domain.cache.feedReply.notFound`, `…fileNotListed`, `…torrentNotListed` |
+| `405`  | A method other than `GET` or `HEAD` (the `Allow` header names both)                                              | `domain.cache.feedReply.methodNotAllowed`                                |
+| `416`  | A malformed `Range`, or one past the end of the file (`Content-Range: bytes */<length>` gives the length)        | `domain.cache.feedReply.rangeNotSatisfiable`                             |
+| `503`  | `/feed.json` before the first feed is generated (`Retry-After: 60`)                                              | `domain.cache.feedReply.notGenerated`                                    |
+| `500`  | An unexpected failure (the error goes to the host's console, not the reply)                                      | `domain.cache.feedReply.internalError`                                   |
 
-`HEAD` answers with the headers `GET` would, and ignores `Range`. A `ritual cache feed fetch` (or feed-backed refresh) that a host refuses reports the host's reason in its own UI language, after the URL and the status.
+`HEAD` answers with the status and headers `GET` would, `Range` included, and no body. A `ritual cache feed fetch` (or feed-backed refresh) that a host refuses reports the host's reason in its own UI language, after the URL and the status.
 
 ### The feed document
 

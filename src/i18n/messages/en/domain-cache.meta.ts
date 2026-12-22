@@ -195,7 +195,7 @@ export const domainCacheMeta = {
     description: `${REPLY_CONTEXT} The cache server was started with --deny-http (a test mode that forbids it from downloading anything), and a price read needed a download — a price not in its cache. "Pre-populate" means fill the cache in advance. {flag} is the \`--deny-http\` flag. It is typed or matched exactly by the user, so never translate it.`,
   },
   'domain.cache.feedReply.notFound': {
-    description: `${FEED_REPLY_CONTEXT} The request was for a path the feed host does not serve at all (it serves /feed.json, /files/…, /torrents/… and /health).`,
+    description: `${FEED_REPLY_CONTEXT} The request was for a path the feed host does not serve (it serves /feed.json, /files/…, /torrents/… and /health), or for a file or torrent the feed lists but that is missing from the host’s disk.`,
   },
   'domain.cache.feedReply.fileNotListed': {
     description: `${FEED_REPLY_CONTEXT} The request asked for a file under /files/ that the current feed does not list (an unknown or superseded file).`,
