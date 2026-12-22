@@ -102,6 +102,10 @@ function isAllowedMethod(method: string): method is AllowedMethod {
  * (since 1.5.0) applies a request's `Range` to any file body, and RFC 9110
  * §14.2 defines it for GET only. Rejects when a HEAD names a file that is not
  * on disk, so it is answered as a failure, as the GET is, not as an empty file.
+ *
+ * Workaround for https://github.com/oven-sh/bun/issues/51630: once the pinned
+ * Bun ignores `Range` on a HEAD, return `new Response(file, { headers })` for
+ * both methods and drop this function.
  */
 async function fileResponse(
   req: Request,
