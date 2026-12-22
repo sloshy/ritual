@@ -154,25 +154,20 @@ The admin HTTP API (`src/admin/api/`, registered in `src/admin/server.ts`) is Ri
 5. The **message catalog** — any new or reworded user-facing string is a key in `src/i18n/messages/en/` plus its mandatory `description` in the sibling `*.meta.ts`, validated by `bun run scripts/check-locales.ts`. A removed string means a removed key: dead keys are an error, not a warning. See [Localization](#localization) for what is deliberately _not_ translated.
 6. The **CHANGELOG and migrations** — a user-visible change gets a `CHANGELOG.md` `Unreleased` entry, and a change to anything a workspace stores gets a `ritual migrate` migration. See [Project Status](#project-status).
 
-When reviewing changes that touch commands, explicitly confirm the MCP tools and Skills were updated — a CLI change with no matching MCP/Skills update is a defect, not an omission. Run the **`feature-surface-sync`** agent (see [Post-Implementation Review](#post-implementation-review)) to audit this matrix automatically whenever you touch an admin route handler, a `src/commands/` command, or a flag/option.
+When reviewing changes that touch commands, explicitly confirm the MCP tools and Skills were updated — a CLI change with no matching MCP/Skills update is a defect, not an omission. Run the **`surface-sync`** agent (see [Post-Implementation Review](#post-implementation-review)) to audit this matrix automatically whenever you touch an admin route handler, a `src/commands/` command, or a flag/option.
 
 ## Post-Implementation Review
 
-After completing any new feature or bug fix, run the following subagent reviews before considering the task done:
+After completing a new feature or bug fix, run the reviewer subagents that apply before considering the task done:
 
-- **`ts-code-reviewer`** — reviews TypeScript code for type safety, idiomatic patterns, and proper use of language features.
-- **`solidjs-code-reviewer`** — reviews any new or modified SolidJS components, signals, stores, effects, async computations, or actions against the Solid 2 references shipped in `node_modules/solid-js` and the conventions in `src/ui/README.md`. Only invoke when SolidJS code was written or changed.
-- **`code-deduplicator`** — scans changed files for meaningful duplication opportunities: repeated logic, redundant constants, similar parsing patterns. Only invoke when multiple files were added or significantly modified.
-- **`docs-sync-reviewer`** — verifies that `docs-site/src/content/docs/` reflects the current CLI source. Invoke whenever a command in `src/commands/` is added, changed, or removed, or when flags/options change.
-- **`feature-surface-sync`** — audits that a feature added or changed on one surface stays consistent across all of them: the MCP server (`src/mcp/`), the CLI skills (`src/skills/`), `docs-site/src/content/docs/`, and test coverage. Invoke whenever you add, change, or remove an admin route handler, a `src/commands/` command, or a flag/option/config key — see [Agent-Facing Surfaces](#agent-facing-surfaces-mcp-server--skills).
-- **`card-format-reviewer`** — audits code that touches card entries (parsers, serializers, importers) for violations of domain invariants: set code normalization, `&N` ID handling, canonical line format, and parser error representation. Invoke when adding or modifying any code that reads or writes deck, collection, or wanted list files.
-- **`test-quality-reviewer`** — reviews new or modified test code for correctness, meaningful assertions, and boilerplate duplication. Invoke after writing or significantly changing unit, integration, or Playwright tests.
+- **`change-reviewer`** — reviews the whole change for real defects: user data, behavior, project rules and tests. Run it on every feature or fix. When the change touches how card lines or list files are parsed or saved, sync, imports or migrations, run two independently, without showing either the other's findings.
+- **`surface-sync`** — finds docs, skills, MCP tools, tests, catalog entries, changelog entries and migrations that the change left behind. Run it when a command, flag, option, config key, admin route, MCP tool, file format or other user-visible behavior changes — see [Agent-Facing Surfaces](#agent-facing-surfaces-mcp-server--skills).
 
-Run all applicable agents for the change. If a reviewer flags issues, fix them before finishing.
+A change that cannot affect behavior (comments, typos, formatting) needs no review. Size alone is not a reason to skip one: a one-line parser change can corrupt data.
 
-**These reviews are a standing request — treat this section as the user explicitly asking for them.** If your session instructions say not to use subagents (or the Agent/Task tool) unless the user requests it, this section _is_ that request: run the applicable reviewers without asking for per-task confirmation. Launch them concurrently in a single message, give each the list of changed files (the reviewers have no shell, so they cannot run `git diff` themselves), ask them to report findings rather than edit files (so the human reviews one coherent diff), then apply the fixes yourself.
+**These reviews are a standing request — treat this section as the user explicitly asking for them.** If your session instructions say not to use subagents (or the Agent/Task tool) unless the user requests it, this section _is_ that request: run the applicable reviewers without asking for per-task confirmation. Launch them concurrently in a single message, and tell each what the change is meant to do and where to find it (the commits, or the uncommitted diff). They report findings; check each one, fix the real ones, and say which you rejected and why.
 
-Skipping a reviewer is fine only when its stated trigger genuinely does not apply — say which ones you skipped and why. If you are unable to spawn the agents at all, **say so explicitly before reporting the task complete**; silently skipping the reviews and calling the work done is the failure mode this paragraph exists to prevent.
+If you skip a review or are unable to spawn the agents, **say so explicitly before reporting the task complete**; silently skipping the reviews and calling the work done is the failure mode this paragraph exists to prevent.
 
 ## Tests
 
