@@ -113,7 +113,7 @@ For imports from the Bun or Node standard library, always use the `node:` prefix
 
 Every card entry in deck, collection, and wanted list markdown files has a persistent numeric ID suffix (`&N`). These IDs are stable across non-removal edits and only released back to a reuse pool when a card line is entirely removed.
 
-**Format**: `&` followed by a number at the end of a card line (e.g., `1 Sol Ring &5`, `- Lightning Bolt (LEA:161) &12`).
+**Format**: `&` followed by a number at the end of a card line (e.g., `- 1 Sol Ring &5`, `- Lightning Bolt (LEA:161) &12`).
 
 **Rules**:
 
@@ -128,7 +128,7 @@ Every card entry in deck, collection, and wanted list markdown files has a persi
 
 **Backfill policy**: `src/cli/program.ts`'s `preAction` hook runs `ensureCardIdsForAllLists()` before a command's action, assigning and persisting missing `&N` IDs across every list file. The backfill is **opt-in**: only commands in `COMMANDS_WITH_ID_BACKFILL` trigger it — the set and the full decision predicate (`shouldBackfillCardIds`) live in `src/commands/id-backfill.ts`, matched by the action command's leaf name. The criterion for membership is that the command writes list card lines or consumes persisted `&N` IDs (editors, one-shot card mutations, importers, syncs (`deck-sync pull`/`push` by qualified name, not the read-only `deck-sync status` or front-matter-only `deck-sync link`), `cleanup`, the site build, and the admin/MCP servers). Everything else — read-only commands, the `new`/`rename`/`delete` lifecycle, cache/config surfaces — must never rewrite card lines, so a new command defaults to _not_ backfilling. `detect-changes` is deliberately exempt even though it reads `&N`: it must see the working tree exactly as the user committed it — that holds for all three of its modes, since `--hash-only` must not stamp content the user never wrote and `--verify` must write nothing at all. Three commands are conditional: `serve` backfills only with `--build`/`--api`, `history` skips it under `--show`, and `set-list-image` backfills only when the run consumes an `&N` (`--card`, or the interactive card picker — never `--file`/`--url`/`--default`, which are front-matter-only writes). The predicate also skips the backfill whenever the invoked command was given `--dry-run`, so a dry run never writes anything. Finally, the backfill refreshes a file's `.sha256` sidecar only when the sidecar matched the file before the write (`isRitualClean` in `src/changes/content-hash.ts`) — a hand-edited file keeps its stale/absent sidecar so `detect-changes` still records the edit's changelog entries.
 
-**Undo system**: The admin and public site editors support linear undo of individual changes. Undo of a removal reclaims the original card ID. Implemented via the `useCardChanges` hook in `src/editor/` with an `UndoEntry` stack.
+**Undo system**: The admin and public site editors support linear undo of individual changes. Undo of a removal reclaims the original card ID. The `UndoEntry` stack lives in the change log (`src/editor/change-log.ts`), and the `undo` operation is in the plain editor model (`src/editor/editor-model.ts`).
 
 ## Agent-Facing Surfaces (MCP Server & Skills)
 
@@ -163,7 +163,7 @@ After completing a new feature or bug fix, run the reviewer subagents that apply
 - **`change-reviewer`** — reviews the whole change for real defects: user data, behavior, project rules and tests. Run it on every feature or fix. When the change touches how card lines or list files are parsed or saved, sync, imports or migrations, run two independently, without showing either the other's findings.
 - **`surface-sync`** — finds docs, skills, MCP tools, tests, catalog entries, changelog entries and migrations that the change left behind. Run it when a command, flag, option, config key, admin route, MCP tool, file format or other user-visible behavior changes — see [Agent-Facing Surfaces](#agent-facing-surfaces-mcp-server--skills).
 
-A change that cannot affect behavior (comments, typos, formatting) needs no review. Size alone is not a reason to skip one: a one-line parser change can corrupt data.
+A change that only fixes typos or formatting needs no review. If a change adds or rewrites what a comment or document claims, check the claim against the code; run `change-reviewer` when there are many such claims, or when the comment is a directive such as `i18n-exempt:`. Size alone is not a reason to skip one: a one-line parser change can corrupt data.
 
 **These reviews are a standing request — treat this section as the user explicitly asking for them.** If your session instructions say not to use subagents (or the Agent/Task tool) unless the user requests it, this section _is_ that request: run the applicable reviewers without asking for per-task confirmation. Launch them concurrently in a single message, and tell each what the change is meant to do and where to find it (the commits, or the uncommitted diff). They report findings; check each one, fix the real ones, and say which you rejected and why.
 

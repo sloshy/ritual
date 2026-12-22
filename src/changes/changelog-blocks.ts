@@ -19,10 +19,10 @@
  * editing operations here never corrupt or destroy the data they move around.
  * The one place events are *interpreted* is {@link combineSetsInto}: when two
  * sets merge, opposite typed events cancel (an add and a later remove of the
- * same card, set/unset-commander, add/remove-section), mirroring the live
- * changelog compaction in `editor/useCardChanges`. Surviving lines still keep
- * their exact original text — only cancelled pairs are dropped, prose line and
- * event together.
+ * same card, set/unset-commander, add/remove-tag, add/remove-section), mirroring
+ * how `recordChange` in `src/editor/change-log.ts` cancels opposite edits.
+ * Surviving lines still keep their exact original text — only cancelled pairs
+ * are dropped, prose line and event together.
  *
  * An entry with no `ritual-changes` block is a **prose-only** entry (one
  * written by hand, or before the block existed): its prose is carried

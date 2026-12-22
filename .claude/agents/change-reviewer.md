@@ -15,6 +15,8 @@ Some changes need more:
 - **Solid code:** read `node_modules/solid-js/skills/solid-2.0/SKILL.md` and `src/ui/README.md` first. This is Solid 2, which differs from both Solid 1 and React, so check any API you recommend against `node_modules/solid-js/CHEATSHEET.md` rather than memory.
 - **Tests:** read the implementation under test, and ask what wrong implementation would still pass.
 
+Check that comments and docs in or near the change are still true. A comment that misstates what the code does is a defect; its wording is not.
+
 Mention duplication only where the copies could drift apart and cause a bug, or where the change re-implements a helper the project already has.
 
 For each finding give the location, a concrete failure case (the input or state, and what goes wrong) and a fix, most severe first. Include findings you are unsure of and say what would settle them. Leave out style preferences. If the change is sound, say so plainly.
