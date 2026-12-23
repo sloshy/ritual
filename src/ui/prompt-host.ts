@@ -32,7 +32,7 @@ import {
   createContext,
   createMemo,
   createSignal,
-  onCleanup,
+  onSettled,
   useContext,
   type Accessor,
 } from 'solid-js'
@@ -151,9 +151,14 @@ export type PromptScope = {
   /**
    * Drop every request opened through {@link PromptScope.prompts} that is
    * still pending, running each one's `onDismiss`, and refuse every later one
-   * the same way. For the opener's disposal.
+   * the same way. For the opener's disposal. Writes the host.
    */
   dismiss: () => void
+  /**
+   * Refuse every later request, as {@link PromptScope.dismiss} does, leaving
+   * the pending ones alone. Writes nothing, so an `onCleanup` may call it.
+   */
+  retire: () => void
 }
 
 /** A request a scope opened, with what dropping it owes its caller. */
@@ -198,6 +203,9 @@ export function createPromptScope(host: PromptHost): PromptScope {
       close: host.close,
       closeRequest: host.closeRequest,
     },
+    retire: () => {
+      dismissed = true
+    },
     dismiss: () => {
       dismissed = true
       for (const [key, request] of opened) {
@@ -231,6 +239,7 @@ export function usePrompt<T>(key: PromptKey<T>): PromptSlot<T> {
   // the memo's `===` stops those changes from re-running this dialog.
   const pending = createMemo(() => prompts.pending(key))
   const close = (): void => prompts.close(key)
-  onCleanup(close)
+  // Closing writes the host, which an `onCleanup` may not do.
+  onSettled(() => close)
   return { pending, close }
 }

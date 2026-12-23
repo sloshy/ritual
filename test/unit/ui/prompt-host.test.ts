@@ -216,6 +216,22 @@ describe('createPromptScope', () => {
     })
   })
 
+  test('a retired scope refuses new requests and leaves the pending one to its dismissal', () => {
+    withHost((host) => {
+      const scope = createPromptScope(host)
+      const dropped: string[] = []
+      scope.prompts.open(A, { name: 'first' }, () => dropped.push('first'))
+      scope.retire()
+      scope.prompts.open(B, { name: 'late' }, () => dropped.push('late'))
+      expect(host.pending(A)).toEqual({ name: 'first' })
+      expect(host.pending(B)).toBeNull()
+      expect(dropped).toEqual(['late'])
+      scope.dismiss()
+      expect(host.pending(A)).toBeNull()
+      expect(dropped).toEqual(['late', 'first'])
+    })
+  })
+
   test('a bulk move whose scope is dismissed runs to its end, asking for nothing more', async () => {
     const host = fakePromptHost([PRINTING_PROMPT])
     const scope = createPromptScope(host)

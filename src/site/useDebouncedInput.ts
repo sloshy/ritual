@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 import type { Accessor } from 'solid-js'
 
 export type DebouncedInput = {
@@ -78,7 +78,8 @@ export function useDebouncedInput(
 
   // The timer starts in a handler, so only its teardown is registered here: a
   // commit still pending when the field goes away is flushed, not dropped.
-  onCleanup(flush)
+  // Returned from `onSettled` because the commit writes, which an `onCleanup` may not.
+  onSettled(() => flush)
 
   // The draft follows an external change; a commit still pending for the now-stale
   // draft is dropped with it.

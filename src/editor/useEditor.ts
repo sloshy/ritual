@@ -26,6 +26,7 @@ import {
   createSignal,
   isPending,
   onCleanup,
+  onSettled,
   onFlush,
   useContext,
   type Accessor,
@@ -352,8 +353,11 @@ export function useEditor<TData, TCardEntry = unknown>(
   onCleanup(() => {
     disposed = true
     disposal.abort()
-    promptScope.dismiss()
+    promptScope.retire()
   })
+  // Dismissing writes the host, which an `onCleanup` may not do. Requests are
+  // opened from handlers, so there is none to dismiss before the first settle.
+  onSettled(() => promptScope.dismiss)
 
   // Set while a transaction callback runs. The callback sees only its `tx`:
   // anything else that wrote the session meanwhile would be overwritten by the

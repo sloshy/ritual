@@ -6,7 +6,7 @@
  */
 
 import type { JSX } from '@solidjs/web'
-import { createContext, onCleanup, useContext, For, Show, type Component } from 'solid-js'
+import { createContext, onSettled, useContext, For, Show, type Component } from 'solid-js'
 import { type Finish, displayFinish } from '../../../card/finish-condition'
 import type { ScryfallCard } from '../../../scryfall/types'
 import type { CardLanguage } from '../../../card/card-language'
@@ -57,7 +57,8 @@ export type PreviewHandlers = {
 export function useCardPreviewHandlers(card: () => ScryfallCard | null): PreviewHandlers {
   const preview = useCardPreview()
   let showing = false
-  onCleanup(() => {
+  // Hiding writes the preview, which an `onCleanup` may not do.
+  onSettled(() => () => {
     if (showing) preview.hide()
   })
   return {
