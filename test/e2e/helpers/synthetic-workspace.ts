@@ -476,7 +476,10 @@ const RITUAL_CONFIG = {
     ipDenyList: [],
     userAgentAllowList: [],
     userAgentDenyList: [],
-    rateLimitEnabled: true,
+    // Every sign-in comes from 127.0.0.1 and counts as a failure until it
+    // succeeds, so the parallel sign-in tests would lock each other out. The
+    // limiter is covered by `test/integration/admin-auth.test.ts`.
+    rateLimitEnabled: false,
     rateLimitMaxAttempts: 5,
     rateLimitWindowMinutes: 5,
     // No artificial failed-login delay: nothing asserts on it, and it would
