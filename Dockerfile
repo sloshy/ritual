@@ -47,7 +47,7 @@ RUN arch="${TARGETARCH:-$(uname -m)}" && \
     BUILD_TARGET="bun-linux-$arch-musl" bun run build
 
 # Stage 2: Runtime
-FROM alpine:3.24
+FROM alpine:3.25
 
 WORKDIR /app
 
