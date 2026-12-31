@@ -81,6 +81,16 @@ describe('moveToTrash', () => {
 })
 
 describe('backUpFiles', () => {
+  test.skipIf(process.platform === 'win32')('copies what a link leads to', async () => {
+    const real = path.join(ws.dir, 'real.md')
+    const link = path.join(ws.dir, 'decks', 'Burn.md')
+    await fs.writeFile(real, 'old')
+    await fs.symlink(real, link)
+    const folder = await backUpFiles([link], 'edit-replaced', NOW)
+    await fs.writeFile(link, 'new')
+    expect(await fs.readFile(path.join(folder!, 'decks', 'Burn.md'), 'utf-8')).toBe('old')
+  })
+
   test('copies the files and folders that exist and leaves the originals', async () => {
     const file = path.join(ws.dir, 'ritual.config.json')
     await fs.writeFile(file, '{}\n')

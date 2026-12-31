@@ -18,7 +18,7 @@ type WithCardId = { cardId?: number }
 /**
  * The two sides of a diff, keyed consistently.
  *
- * `diff-cards` keys a card by its `&N` when it has one and by its composite
+ * `diff-cards` keys a card by its `&N` and name when it has one and by its composite
  * (name/set/number/finish/condition) otherwise, so a card that is ID'd on one
  * side and not the other never pairs — it reports as removed *and* added. A
  * revision committed before Ritual assigned IDs, or committed while only some

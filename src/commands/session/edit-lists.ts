@@ -54,6 +54,7 @@ import {
   NO_FILES,
   restoredPaths,
   restoreList,
+  sameSnapshot,
   snapshotList,
   type ListSnapshot,
 } from './outside-edits'
@@ -410,7 +411,7 @@ type SavedList = { list: OpenList; arrivals: MoveArrival[] }
 class MoveDeliveryError extends Error {}
 
 /** A list of the save whose file is not as its session last saw it. */
-type OutsideEdit = { list: OpenList; onDisk: string | null }
+type OutsideEdit = { list: OpenList; onDisk: ListSnapshot }
 
 /** Files a save would overwrite that something else changed while they were open. */
 class OutsideEditsError extends Error {
@@ -420,7 +421,7 @@ class OutsideEditsError extends Error {
 }
 
 /** The versions on disk the user agreed to replace. */
-type Replaceable = Map<OpenList, string | null>
+type Replaceable = Map<OpenList, ListSnapshot>
 
 /** The lists of a save that something else changed, less those the user has agreed to replace. */
 async function findOutsideEdits(
@@ -430,10 +431,11 @@ async function findOutsideEdits(
 ): Promise<OutsideEdit[]> {
   const edits: OutsideEdit[] = []
   for (const list of lists) {
-    const onDisk = await files.read(list.ref.file)
-    if (sameText(onDisk, list.snapshot.text)) continue
+    if (sameText(await files.read(list.ref.file), list.snapshot.text)) continue
+    const onDisk = await snapshotList(files, list.ref.file)
     // The answer was about the version backed up then, and no later one.
-    if (replaceable.has(list) && replaceable.get(list) === onDisk) continue
+    const agreed = replaceable.get(list)
+    if (agreed !== undefined && sameSnapshot(agreed, onDisk)) continue
     edits.push({ list, onDisk })
   }
   return edits
@@ -460,12 +462,14 @@ async function agreeToReplace(
     })
     if (choice !== 'replace') return false
   }
-  const paths = edits.flatMap(({ list }) => restoredPaths(list.ref.file))
-  const folder = await backUpFiles(paths, 'edit-replaced')
-  if (folder !== null) {
-    console.log(t('cli.edit.replacedBackup', { folder: workspaceRelative(folder) }))
+  for (const { list, onDisk } of edits) {
+    // What is copied may be newer than `onDisk`; the next look then asks again.
+    const folder = await backUpFiles(restoredPaths(list.ref.file), 'edit-replaced')
+    if (folder !== null) {
+      console.log(t('cli.edit.replacedBackup', { folder: workspaceRelative(folder) }))
+    }
+    replaceable.set(list, onDisk)
   }
-  for (const { list, onDisk } of edits) replaceable.set(list, onDisk)
   return true
 }
 

@@ -865,19 +865,33 @@ test('a list renamed only in capitalization keeps its changelog', async () => {
   expect(await fs.readdir(decks)).not.toContain(`${slug}.changes.md`)
 })
 
-test('a list renamed by hand and then edited keeps both histories', async () => {
-  repo = await setupRepo()
-  const decks = path.join(repo.dir, 'decks')
-  const log = (card: string, day: string): string =>
-    `# Changelog for X\n\n## 2026-01-${day}T00:00:00.000Z\n- Added "${card}"\n`
-  await fs.writeFile(path.join(decks, 'test-deck.changes.md'), log('Opt', '01'))
-  git(repo.dir, 'mv', 'decks/test-deck.md', 'decks/other.md')
-  commitAll(repo.dir, 'rename')
-  await fs.writeFile(path.join(decks, 'other.changes.md'), log('Shock', '02'))
-  const output = await detectChanges(repo.before, repo.dir)
-  await applyDetectedChanges(output, repo.dir, { dryRun: false, quiet: true })
-  const merged = await fs.readFile(path.join(decks, 'other.changes.md'), 'utf-8')
-  expect(merged.indexOf('Opt')).toBeGreaterThan(0)
-  expect(merged.indexOf('Shock')).toBeGreaterThan(merged.indexOf('Opt'))
-  expect(await fileExists(path.join(decks, 'test-deck.changes.md'))).toBe(false)
+describe('a list renamed by hand and then edited', () => {
+  const entry = (card: string, day: string): string =>
+    `## 2026-01-${day}T00:00:00.000Z\n- Added "${card}"\n`
+  const OLDER = `# Changelog for X\n\nBought from Bob.\n\n${entry('Opt', '01')}`
+
+  /** The histories left at the old and the new name, given one at each. */
+  async function apply(newer: string): Promise<string> {
+    repo = await setupRepo()
+    const decks = path.join(repo.dir, 'decks')
+    await fs.writeFile(path.join(decks, 'test-deck.changes.md'), OLDER)
+    git(repo.dir, 'mv', 'decks/test-deck.md', 'decks/other.md')
+    commitAll(repo.dir, 'rename')
+    await fs.writeFile(path.join(decks, 'other.changes.md'), newer)
+    const output = await detectChanges(repo.before, repo.dir)
+    await applyDetectedChanges(output, repo.dir, { dryRun: false, quiet: true })
+    expect(await fileExists(path.join(decks, 'test-deck.changes.md'))).toBe(false)
+    return fs.readFile(path.join(decks, 'other.changes.md'), 'utf-8')
+  }
+
+  test('keeps both histories, notes included', async () => {
+    expect(await apply(`# Changelog for Other\n\n${entry('Shock', '02')}`)).toBe(
+      `${OLDER}\n${entry('Shock', '02')}`,
+    )
+  })
+
+  test('does not repeat a history that was copied', async () => {
+    const copied = `${OLDER}\n${entry('Shock', '02')}`
+    expect(await apply(copied)).toBe(copied)
+  })
 })

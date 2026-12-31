@@ -11,6 +11,19 @@ import type { WantedListEntry } from '../../src/list/wanted-file'
 // ── Deck diffing ─────────────────────────────────────────────────────
 
 describe('diffDeckCards', () => {
+  test('a corrected spelling is no change of card', () => {
+    const deck = (name: string): DeckSection[] => [
+      { name: 'Main', cards: [{ quantity: 4, name, cardId: 1 }] },
+    ]
+    for (const [old, corrected] of [
+      ['sol ring', 'Sol Ring'],
+      ['Lim-Dul the Necromancer', 'Lim-Dûl the Necromancer'],
+      ['Delver of Secrets', 'Delver of Secrets // Insectile Aberration'],
+    ] as const) {
+      expect(diffDeckCards(deck(old), deck(corrected))).toEqual([])
+    }
+  })
+
   test('a card that took over the id of a removed one is an add and a remove', () => {
     const deck = (name: string): DeckSection[] => [
       { name: 'Main', cards: [{ quantity: 1, name, cardId: 1 }] },

@@ -33,7 +33,7 @@ import {
   emptyCardCategoriesRecord,
   parseCardCategoriesSidecar,
 } from '../list/card-categories-sidecar'
-import { parseChangeSets, serializeChangeSets } from '../changes/changelog-blocks'
+import { isSameFile } from '../util/same-file'
 import { appendChangelog } from '../changes/changelog-writer'
 import type { ChangeEvent } from '../changes/change-event'
 import { formatChange } from '../changes/change-message'
@@ -514,12 +514,16 @@ export async function applyDetectedChanges(
 async function moveChangelog(files: ListFiles, from: string, to: string): Promise<boolean> {
   const newer = await files.read(to)
   const older = await files.read(from)
-  if (newer === null || older === null || from.toLowerCase() === to.toLowerCase()) {
+  // Equal content may be one file under two spellings where the disk cannot say so.
+  if (newer === null || older === null || newer === older || (await isSameFile(from, to))) {
     return files.move(from, to)
   }
-  const { header, sets } = parseChangeSets(newer, '')
-  const merged = [...parseChangeSets(older, '').sets, ...sets]
-  await files.write(to, serializeChangeSets({ header, sets: merged }))
+  // Joined as text, which keeps notes and entries this version cannot read. A
+  // copied history is in the newer one already.
+  if (!newer.startsWith(older.trimEnd())) {
+    const entries = newer.replace(/^# .*(\r?\n)*/, '')
+    await files.write(to, `${older.trimEnd()}\n\n${entries}`)
+  }
   await files.remove(from)
   return true
 }

@@ -109,6 +109,8 @@ export async function backUpFiles(
     try {
       await fs.cp(source, keptPath(folder, source), {
         recursive: true,
+        // The content: a copied link would show what is written through it next.
+        dereference: true,
         errorOnExist: true,
         force: false,
       })

@@ -145,11 +145,11 @@ Each warning is a message: `message` is English whatever the CLI's language, wit
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                                                                                                                                                                              |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Cleanup ran (or previewed) successfully                                                                                                                                                                                                                              |
-| `1`  | A file could not be read or parsed (every mode, including `--dry-run`), a real run could not rewrite a file (skipped lines or a fenced block) could not save a list, or left a list unrenamed (a shared or unusable title, a failed rename), or `--check` found work |
-| `2`  | A real run needed the deck-format prompt but prompts were unavailable (see `--skip-formats`)                                                                                                                                                                         |
+| Code | Meaning                                                                                                                                                                                                                                                               |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Cleanup ran (or previewed) successfully                                                                                                                                                                                                                               |
+| `1`  | A file could not be read or parsed (every mode, including `--dry-run`), a real run could not rewrite a file (skipped lines or a fenced block), could not save a list, or left a list unrenamed (a shared or unusable title, a failed rename), or `--check` found work |
+| `2`  | A real run needed the deck-format prompt but prompts were unavailable (see `--skip-formats`)                                                                                                                                                                          |
 
 ## Examples
 

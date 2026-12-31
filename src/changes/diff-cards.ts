@@ -7,6 +7,7 @@ import {
   type CardChange,
   type CardPrintingOptions,
 } from './change-event'
+import { findMatchKey } from '../card/find-search'
 import type { Card } from '../card/card'
 import type { DeckSection } from '../list/deck'
 import { isCommanderSection } from '../list/deck-format'
@@ -47,8 +48,9 @@ function compositeKey(c: CardIdentity): string {
 }
 
 function identityKey(c: CardIdentity): string {
-  // With the name: an `&N` freed by a removal goes to the next card added.
-  if (c.cardId !== undefined) return `id:${c.cardId}|${c.name}`
+  // With the name: an `&N` freed by a removal goes to the next card added. Folded,
+  // so that a corrected spelling is no change of card.
+  if (c.cardId !== undefined) return `id:${c.cardId}|${findMatchKey(c.name)}`
   return compositeKey(c)
 }
 

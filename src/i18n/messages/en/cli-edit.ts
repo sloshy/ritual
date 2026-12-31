@@ -231,6 +231,8 @@ export const cliEditMessages = {
     'Something else changed {name} after you opened it. Saving replaces its version with yours:',
   'cli.edit.replaceChanged': 'Save my version',
   'cli.edit.replacedBackup': 'Copied the replaced version to {folder}.',
+  'cli.edit.sidecarNotRead':
+    '{file} could not be read when the list was opened, so the list cannot be put back as it was then.',
   'cli.edit.notSaved': 'Did not save {name}. Your changes are still open in the editor.',
 
   // ── Deck sessions ─────────────────────────────────────────────────────

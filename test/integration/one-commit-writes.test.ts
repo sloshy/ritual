@@ -139,6 +139,13 @@ describe('a list edited while its save is prepared keeps the edit', () => {
   })
 })
 
+test.skipIf(process.platform === 'win32')('a renamed list keeps its permissions', async () => {
+  await fs.chmod(deck, 0o600)
+  await renameList('deck', deck, 'Target')
+  const renamed = path.join(ws.dir, 'decks', 'Target.md')
+  expect((await fs.stat(renamed)).mode & 0o777).toBe(0o600)
+})
+
 test('two lists renamed to one name at once do not become one', async () => {
   const other = await writeDeckFile(ws.dir, 'elves', { name: 'Elves', cards: [] })
   const results = await Promise.allSettled(

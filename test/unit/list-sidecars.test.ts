@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
 import { directFiles } from '../helpers/direct-files'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -129,6 +129,22 @@ describe('renameListThroughTemp', () => {
     expect(await exists(path.join(testDir, 'Burn Redux.changes.md'))).toBe(true)
     expect(await exists(path.join(testDir, 'Burn Redux.art.json'))).toBe(true)
     expect((await fs.readdir(testDir)).filter((f) => f.startsWith('.ritual-rename'))).toEqual([])
+  })
+
+  test('rolls every piece back when the first leg fails part-way', async () => {
+    const from = await seedList('burn')
+    const before = (await fs.readdir(testDir)).sort()
+    const { rename } = fs
+    const locked = spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+      if (String(source).endsWith('burn.art.json')) throw new Error('locked')
+      await rename(source, target)
+    })
+    try {
+      await expect(renameListThroughTemp(from, path.join(testDir, 'BURN.md'))).rejects.toThrow()
+    } finally {
+      locked.mockRestore()
+    }
+    expect((await fs.readdir(testDir)).sort()).toEqual(before)
   })
 
   test('rolls every piece back when the second leg fails part-way', async () => {

@@ -95,17 +95,17 @@ A malformed sidecar produces a parse warning and is skipped entirely, never diff
 
 Cards are matched between old and new versions by:
 
-1. **Card ID** (`&N` suffix), when present on both sides
+1. **Card ID** (`&N` suffix) together with the card name, when both sides have IDs. A line whose `&N` now names another card is a removal and an addition; a corrected spelling (case, accents, the back face) is no change
 2. **Composite key** as a fallback: card name + set code + collector number + finish + condition
 
 ### File Operations
 
-| Git Status   | Action                                                              |
-| ------------ | ------------------------------------------------------------------- |
-| **Modified** | Diff old → new content, append changes to `.changes.md`             |
-| **Added**    | All cards treated as adds, append to `.changes.md`                  |
-| **Renamed**  | Rename the `.changes.md` file, then diff old → new for card changes |
-| **Deleted**  | Delete the corresponding `.changes.md` file                         |
+| Git Status   | Action                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| **Modified** | Diff old → new content, append changes to `.changes.md`                                                                  |
+| **Added**    | All cards treated as adds, append to `.changes.md`                                                                       |
+| **Renamed**  | Rename the `.changes.md` file (or put it in front of one the new name already has), then diff old → new for card changes |
+| **Deleted**  | Delete the corresponding `.changes.md` file                                                                              |
 
 A file that changed within the range but is **missing from the working tree** (committed, then deleted locally without committing) is skipped with a warning naming the file. The remaining files are still processed and the run exits `1`.
 

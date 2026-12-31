@@ -177,6 +177,13 @@ describe('cache lock', () => {
     await lock.release()
   })
 
+  test('a holder that was outwaited leaves the lock of its successor alone', async () => {
+    const lock = await acquireCacheLock(fs, 'slow', fastOptions())
+    writeHolder(fs, { hostname: 'some-other-host' })
+    await lock.release()
+    expect(fs.files.has(LOCK_PATH)).toBeTrue()
+  })
+
   test('withCacheLock releases the lock when the wrapped function throws', async () => {
     const error = await withCacheLock(
       fs,

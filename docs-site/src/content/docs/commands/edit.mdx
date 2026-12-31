@@ -209,10 +209,10 @@ The counts track card changes. Pending work that is not a card change (a changed
 
 A deck save also **combines identical lines**: two lines in one section that hold the same card, printing, labels, tags, note and [custom art](#custom-art) (an edit's printing or label change, or an undone removal, can leave them side by side, and a hand edit may have left some in the file already) become one, which keeps the first line's `&N`. A line with a note or art and one without hold different cards and stay apart. The save says what it combined (`Combined 1 identical line into the line above it: Sol Ring`) and records it in the changelog, the same combine [`cleanup`](/commands/cleanup/) makes. A deck whose `.art.json` cannot be read keeps such lines apart, with a warning.
 
-If a list's file changed on disk since you opened it (you edited it by hand, or another Ritual command or the web editor saved it), the save asks first:
+If a list's file changed on disk since you opened it, or last saved it in this session (you edited it by hand, or another Ritual command or the web editor saved it), the save asks first:
 
 - **Cancel (keep editing)** saves nothing and leaves your changes in the session.
-- **Save my version** puts the list, its history, custom art and categories back as they were when you opened it, then saves your changes. The replaced version is copied to `.backups/` first, history included. Other lists are left alone: a card another command moved between this list and another is not moved back there.
+- **Save my version** puts the list, its history, custom art and categories back as they were at that point, then saves your changes. The replaced version is copied to `.backups/` first, history included. Other lists are left alone: a card another command moved between this list and another is not moved back there.
 
 Saving repeatedly in one session does not create a new changelog entry per save. Later changes are folded into the list's existing entry (bumping its timestamp), so one session is one changelog entry per list.
 

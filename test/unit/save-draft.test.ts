@@ -294,10 +294,19 @@ describe('an interrupted save that changed under its recovery', () => {
   test('waits when the folder it writes to is not there', async () => {
     await interrupt()
     await fs.rename(at('decks'), at('unmounted'))
-    await expect(recoverSave()).rejects.toThrow('decks/a.md')
+    await expect(recoverSave()).rejects.toThrow('Bring the folder back')
     await fs.rename(at('unmounted'), at('decks'))
     await recoverSave()
     expect(await onDisk()).toEqual(NEW)
+  })
+
+  test('is given up once a folder that is gone is made again', async () => {
+    await interrupt()
+    await fs.rename(at('decks'), at('elsewhere'))
+    await fs.mkdir(at('decks'))
+    await recoverSave()
+    expect(await hasUnfinishedSave()).toBeFalse()
+    expect(await fs.readdir(at('decks'))).toEqual([])
   })
 
   test('remembers that a deletion was kept when finishing fails after it', async () => {
@@ -417,6 +426,23 @@ describe('the files a save replaces', () => {
     expect(await onDisk()).toEqual(OLD)
     expect(copies).toBeGreaterThan(2)
     expect(await hasUnfinishedSave()).toBeFalse()
+  })
+
+  posixOnly('one an undone save had deleted keeps its permissions', async () => {
+    await fs.writeFile(at('decks/private.md'), 'mine', { mode: 0o600 })
+    const { rename } = fs
+    spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === at('decks/z.md')) throw new Error('locked')
+      await rename(from, to)
+    })
+    const error: unknown = await saveDraft(async (files) => {
+      await files.remove(at('decks/private.md'))
+      await files.write(at('decks/z.md'), 'new')
+    }).catch((e: unknown) => e)
+    mock.restore()
+    expect(String(error)).toContain('nothing was saved')
+    expect(await fs.readFile(at('decks/private.md'), 'utf-8')).toBe('mine')
+    expect((await fs.stat(at('decks/private.md'))).mode & 0o777).toBe(0o600)
   })
 
   test('one moved keeps its exact bytes', async () => {

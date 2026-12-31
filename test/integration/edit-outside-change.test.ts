@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import prompts from 'prompts'
@@ -192,6 +192,44 @@ test('an outside edit that broke the front matter can be replaced', async () => 
   await Bun.write(fileOf('deck'), '---\nname: [\n---\n\n## Main\n\n- 1 Opt &2\n')
   expect((await save(mine, 'replace')).saved).toBe(true)
   expect(await Bun.file(fileOf('deck')).text()).toContain('Shock')
+})
+
+test('an answer covers the files beside the list too', async () => {
+  const mine = await open('deck')
+  await add(mine, 'Shock', '61')
+  await fs.appendFile(fileOf('deck'), '1 Opt &9\n')
+  // Art filed as the first answer's backup is finished: neither asked about nor copied.
+  const { cp } = fs
+  let copies = 0
+  const copying = spyOn(fs, 'cp').mockImplementation(async (from, to, options) => {
+    await cp(from, to, options).finally(async () => {
+      if (++copies === 6) await Bun.write(fileOf('deck', '.art.json'), '{"9":{"file":"late.png"}}')
+    })
+  })
+  try {
+    expect((await save(mine, 'replace', 'replace')).saved).toBe(true)
+  } finally {
+    copying.mockRestore()
+  }
+  const folders = await fs.readdir(path.join(ws.dir, '.backups'))
+  expect(folders).toHaveLength(2)
+  const kept = await Promise.all(
+    folders.map((name) =>
+      Bun.file(path.join(ws.dir, '.backups', name, 'decks', 'list.art.json')).exists(),
+    ),
+  )
+  expect(kept.sort()).toEqual([false, true])
+})
+
+test('a file that could not be read at opening stops the list from being replaced', async () => {
+  await fs.mkdir(fileOf('deck', '.art.json'))
+  const mine = await open('deck')
+  await fs.rmdir(fileOf('deck', '.art.json'))
+  await add(mine, 'Shock', '61')
+  const theirs = `${await Bun.file(fileOf('deck')).text()}1 Opt &2\n`
+  await Bun.write(fileOf('deck'), theirs)
+  expect((await save(mine, 'replace')).saved).toBe(false)
+  expect(await Bun.file(fileOf('deck')).text()).toBe(theirs)
 })
 
 test('line endings alone are not a change', async () => {

@@ -390,6 +390,10 @@ export const cliEditMeta = {
     description:
       'Printed after the user chose to replace a list that changed on disk. {folder} is the folder, relative to the workspace, holding a copy of the replaced files.',
   },
+  'cli.edit.sidecarNotRead': {
+    description:
+      'Reason a save failed, spliced after a colon: the user chose to replace a list that changed on disk, but {file} (a path in the workspace holding its history, custom art or categories) was unreadable when the editor opened the list, so its earlier content is unknown.',
+  },
   'cli.edit.notSaved': {
     description:
       'Printed when the user declined to replace a list that changed on disk, so the save did not happen. {name} is the list whose save was requested.',

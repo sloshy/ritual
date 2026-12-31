@@ -1,4 +1,6 @@
 import { LIST_SIDECAR_KINDS, listSidecarPath, type ListSidecarKind } from '../../list/list-sidecars'
+import { workspaceRelative } from '../../config/base-dir'
+import { t } from '../../i18n/t'
 import type { ListFiles, ReadFiles } from '../../save/files'
 
 /** The files a session's save works on; the primer is none of them. */
@@ -25,10 +27,21 @@ export async function snapshotList(files: ReadFiles, file: string): Promise<List
     try {
       sidecars.set(kind, await files.read(listSidecarPath[kind](file)))
     } catch {
-      // Nothing to put back then: whoever needs the file reports it.
+      // Opening a list does not need all of them; restoreList says what it misses.
     }
   }
   return { text, sidecars }
+}
+
+export function sameSnapshot(a: ListSnapshot, b: ListSnapshot): boolean {
+  return (
+    a.text === b.text &&
+    SAVED_KINDS.every(
+      (kind) =>
+        a.sidecars.has(kind) === b.sidecars.has(kind) &&
+        a.sidecars.get(kind) === b.sidecars.get(kind),
+    )
+  )
 }
 
 /** Every file {@link restoreList} may replace. */
@@ -52,7 +65,13 @@ export async function restoreList(
     await (content === null ? files.remove(target) : files.write(target, content))
   }
   await restore(file, snapshot.text)
-  for (const [kind, content] of snapshot.sidecars) {
-    await restore(listSidecarPath[kind](file), content)
+  for (const kind of SAVED_KINDS) {
+    const sidecar = listSidecarPath[kind](file)
+    const content = snapshot.sidecars.get(kind)
+    // Left as it is, the other version's art could end up on this one's cards.
+    if (content === undefined) {
+      throw new Error(t('cli.edit.sidecarNotRead', { file: workspaceRelative(sidecar) }))
+    }
+    await restore(sidecar, content)
   }
 }

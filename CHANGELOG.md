@@ -294,7 +294,7 @@ release changes a file format or a generated file, it ships the change as a
 - `ritual edit` asks before saving over a list that something else changed while it was open (a hand edit,
   another command, the web editor), where it used to replace that version without a word. Saving anyway
   copies the replaced version, history included, to `.backups/`, and puts the list back as it was when
-  you opened it before saving your changes.
+  you opened or last saved it before saving your changes.
 - `deck-sync` keeps an edit made to a deck while it was talking to Archidekt, which it used to overwrite.
   A pull with changes to apply reports that deck as failed, to be pulled again; a push records the sync and leaves the edit
   for the next push. The history editor (`ritual history`) likewise refuses to save over a history that
