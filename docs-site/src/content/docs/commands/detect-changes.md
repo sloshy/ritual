@@ -100,12 +100,12 @@ Cards are matched between old and new versions by:
 
 ### File Operations
 
-| Git Status   | Action                                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| **Modified** | Diff old → new content, append changes to `.changes.md`                                                                  |
-| **Added**    | All cards treated as adds, append to `.changes.md`                                                                       |
-| **Renamed**  | Rename the `.changes.md` file (or put it in front of one the new name already has), then diff old → new for card changes |
-| **Deleted**  | Delete the corresponding `.changes.md` file                                                                              |
+| Git Status   | Action                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **Modified** | Diff old → new content, append changes to `.changes.md`                                                                            |
+| **Added**    | All cards treated as adds, append to `.changes.md`                                                                                 |
+| **Renamed**  | Rename the `.changes.md` file (or join it, in time order, with one the new name already has), then diff old → new for card changes |
+| **Deleted**  | Delete the corresponding `.changes.md` file                                                                                        |
 
 A file that changed within the range but is **missing from the working tree** (committed, then deleted locally without committing) is skipped with a warning naming the file. The remaining files are still processed and the run exits `1`.
 

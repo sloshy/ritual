@@ -871,7 +871,7 @@ describe('a list renamed by hand and then edited', () => {
   const OLDER = `# Changelog for X\n\nBought from Bob.\n\n${entry('Opt', '01')}`
 
   /** The histories left at the old and the new name, given one at each. */
-  async function apply(newer: string): Promise<string> {
+  async function apply(newer: string, leavesOlder = false): Promise<string> {
     repo = await setupRepo()
     const decks = path.join(repo.dir, 'decks')
     await fs.writeFile(path.join(decks, 'test-deck.changes.md'), OLDER)
@@ -880,18 +880,18 @@ describe('a list renamed by hand and then edited', () => {
     await fs.writeFile(path.join(decks, 'other.changes.md'), newer)
     const output = await detectChanges(repo.before, repo.dir)
     await applyDetectedChanges(output, repo.dir, { dryRun: false, quiet: true })
-    expect(await fileExists(path.join(decks, 'test-deck.changes.md'))).toBe(false)
+    expect(await fileExists(path.join(decks, 'test-deck.changes.md'))).toBe(leavesOlder)
     return fs.readFile(path.join(decks, 'other.changes.md'), 'utf-8')
   }
 
-  test('keeps both histories, notes included', async () => {
+  test('keeps both histories, the older note included', async () => {
     expect(await apply(`# Changelog for Other\n\n${entry('Shock', '02')}`)).toBe(
-      `${OLDER}\n${entry('Shock', '02')}`,
+      `# Changelog for Other\n\nBought from Bob.\n\n${entry('Opt', '01')}\n${entry('Shock', '02')}`,
     )
   })
 
-  test('does not repeat a history that was copied', async () => {
-    const copied = `${OLDER}\n${entry('Shock', '02')}`
-    expect(await apply(copied)).toBe(copied)
+  test('leaves both where they are when one is damaged', async () => {
+    const damaged = `${entry('Shock', '02')}\n\`\`\`ritual-changes\n`
+    expect(await apply(damaged, true)).toBe(damaged)
   })
 })

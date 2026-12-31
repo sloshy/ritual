@@ -34,6 +34,7 @@ import {
   parseCardCategoriesSidecar,
 } from '../list/card-categories-sidecar'
 import { isSameFile } from '../util/same-file'
+import { joinChangelogs } from '../changes/changelog-blocks'
 import { appendChangelog } from '../changes/changelog-writer'
 import type { ChangeEvent } from '../changes/change-event'
 import { formatChange } from '../changes/change-message'
@@ -508,8 +509,9 @@ export async function applyDetectedChanges(
 }
 
 /**
- * Move a renamed list's changelog, false when it has none. A Ritual edit made
- * since the rename has started another at the new name: the two become one.
+ * Move a renamed list's changelog; false when nothing moved. A Ritual edit made
+ * since the rename has started another at the new name: the two become one, or
+ * both stay where they are when a damaged one cannot be read far enough to join.
  */
 async function moveChangelog(files: ListFiles, from: string, to: string): Promise<boolean> {
   const newer = await files.read(to)
@@ -518,12 +520,9 @@ async function moveChangelog(files: ListFiles, from: string, to: string): Promis
   if (newer === null || older === null || newer === older || (await isSameFile(from, to))) {
     return files.move(from, to)
   }
-  // Joined as text, which keeps notes and entries this version cannot read. A
-  // copied history is in the newer one already.
-  if (!newer.startsWith(older.trimEnd())) {
-    const entries = newer.replace(/^# .*(\r?\n)*/, '')
-    await files.write(to, `${older.trimEnd()}\n\n${entries}`)
-  }
+  const joined = joinChangelogs(older, newer)
+  if (joined === null) return false
+  await files.write(to, joined)
   await files.remove(from)
   return true
 }

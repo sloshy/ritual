@@ -487,3 +487,36 @@ export function combineSetsInto(
   }
   return result
 }
+
+/** A changelog cut into its text before the first entry and the text of each entry, all trimmed. */
+type ChangelogText = { header: string; entries: string[] }
+
+/** Cut a changelog up without interpreting its entries; `null` when a fence is left open. */
+function splitChangelog(content: string): ChangelogText | null {
+  const parts: string[][] = [[]]
+  const fence = createFenceTracker()
+  for (const line of content.split(/\r?\n/)) {
+    if (!fence.feed(line).opaque && isSetHeaderLine(line.trim())) parts.push([])
+    parts.at(-1)?.push(line)
+  }
+  if (fence.isOpen) return null
+  const [header = '', ...entries] = parts.map((lines) => lines.join('\n').trim())
+  return { header, entries }
+}
+
+/**
+ * Make one changelog of two, in time order, with the text of every entry and
+ * note as it was written: notes and events this version cannot read survive.
+ * What both hold is kept once. `null` when a fence left open in either makes it
+ * impossible to tell its entries apart.
+ */
+export function joinChangelogs(older: string, newer: string): string | null {
+  const [first, second] = [splitChangelog(older), splitChangelog(newer)]
+  if (first === null || second === null) return null
+  const timeOf = (entry: string): number =>
+    timestampOrder((entry.split('\n', 1)[0] ?? '').replace(/^##\s+/, '').trim())
+  const entries = [...new Set([...first.entries, ...second.entries])]
+  const notes = first.header.replace(/^# .*/, '').trim()
+  const header = second.header.includes(notes) ? second.header : `${second.header}\n\n${notes}`
+  return [header, ...entries.sort((a, b) => timeOf(a) - timeOf(b))].join('\n\n').trim() + '\n'
+}

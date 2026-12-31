@@ -93,6 +93,16 @@ export async function moveToTrash(
   return folder
 }
 
+async function isMissing(file: string): Promise<boolean> {
+  try {
+    await fs.stat(file)
+    return false
+  } catch (e) {
+    // ENOTDIR: a parent on the path is a file, so the path cannot exist either.
+    return hasErrorCode(e, 'ENOENT') || hasErrorCode(e, 'ENOTDIR')
+  }
+}
+
 /**
  * Copy those of `paths` that exist (files or whole directories) into a new
  * backup folder labelled `label`, returning the folder, or null when none of
@@ -116,8 +126,8 @@ export async function backUpFiles(
       })
       copied++
     } catch (e) {
-      // ENOTDIR: a parent on the path is a file, so the path cannot exist either.
-      if (!hasErrorCode(e, 'ENOENT') && !hasErrorCode(e, 'ENOTDIR')) throw e
+      // Also thrown for a dead link inside a folder that does exist.
+      if (!(await isMissing(source))) throw e
     }
   }
   if (copied > 0) return folder

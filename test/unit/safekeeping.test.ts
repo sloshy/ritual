@@ -81,6 +81,16 @@ describe('moveToTrash', () => {
 })
 
 describe('backUpFiles', () => {
+  test.skipIf(process.platform === 'win32')(
+    'fails rather than skip a folder it cannot copy',
+    async () => {
+      const folder = path.join(ws.dir, 'art')
+      await fs.mkdir(folder)
+      await fs.symlink(path.join(ws.dir, 'gone.png'), path.join(folder, 'dead.png'))
+      await expect(backUpFiles([folder], 'migration-3', NOW)).rejects.toThrow()
+    },
+  )
+
   test.skipIf(process.platform === 'win32')('copies what a link leads to', async () => {
     const real = path.join(ws.dir, 'real.md')
     const link = path.join(ws.dir, 'decks', 'Burn.md')

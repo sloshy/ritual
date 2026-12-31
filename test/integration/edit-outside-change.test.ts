@@ -221,6 +221,27 @@ test('an answer covers the files beside the list too', async () => {
   expect(kept.sort()).toEqual([false, true])
 })
 
+test('a list changed back after the answer keeps the files beside it', async () => {
+  const mine = await open('deck')
+  await add(mine, 'Shock', '61')
+  const opened = await Bun.file(fileOf('deck')).text()
+  await fs.appendFile(fileOf('deck'), '1 Opt &9\n')
+  const { cp } = fs
+  const copying = spyOn(fs, 'cp').mockImplementation(async (from, to, options) => {
+    await cp(from, to, options).finally(async () => {
+      await Bun.write(fileOf('deck'), opened)
+      await Bun.write(fileOf('deck', '.art.json'), '{"1":{"file":"late.png"}}')
+    })
+  })
+  try {
+    expect((await save(mine, 'replace')).saved).toBe(true)
+  } finally {
+    copying.mockRestore()
+  }
+  expect(await Bun.file(fileOf('deck')).text()).toContain('Shock')
+  expect(await Bun.file(fileOf('deck', '.art.json')).text()).toContain('late.png')
+})
+
 test('a file that could not be read at opening stops the list from being replaced', async () => {
   await fs.mkdir(fileOf('deck', '.art.json'))
   const mine = await open('deck')

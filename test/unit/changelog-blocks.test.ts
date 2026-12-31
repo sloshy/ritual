@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  joinChangelogs,
   parseChangeSets,
   serializeChangeSets,
   serializeChangeSet,
@@ -559,5 +560,41 @@ describe('editing operations', () => {
     combineSetsInto(base, 0, 1)
     expect(base).toHaveLength(2)
     expect(base[0]!.timestamp).toBe('2026-03-09T10:00:00.000Z')
+  })
+})
+
+describe('joinChangelogs', () => {
+  const entry = (card: string, day: string): string =>
+    `## 2026-01-${day}T00:00:00.000Z\n- Added "${card}"\n`
+  const log = (title: string, ...parts: string[]): string =>
+    [`# Changelog for ${title}\n`, ...parts].join('\n')
+
+  it('puts the entries in time order', () => {
+    const older = log('A', entry('Opt', '01'), entry('Shock', '05'))
+    expect(joinChangelogs(older, log('B', entry('Bolt', '02')))).toBe(
+      log('B', entry('Opt', '01'), entry('Bolt', '02'), entry('Shock', '05')),
+    )
+  })
+
+  it('keeps a copied entry once, whatever its line endings', () => {
+    const older = log('A', entry('Opt', '01')).replaceAll('\n', '\r\n')
+    const newer = log('B', entry('Opt', '01'), entry('Bolt', '02'))
+    expect(joinChangelogs(older, newer)).toBe(newer)
+  })
+
+  it('keeps the notes of both in the header, where a bullet is no change', () => {
+    const joined = joinChangelogs(
+      log('A', '- From Bob\n', entry('Opt', '01')),
+      log('B', '- Binder 3\n', entry('Bolt', '02')),
+    )
+    const { header, sets } = parseChangeSets(joined!, 'B')
+    expect(header).toContain('- From Bob')
+    expect(header).toContain('- Binder 3')
+    expect(sets.map(({ lines }) => lines)).toEqual([['- Added "Opt"'], ['- Added "Bolt"']])
+  })
+
+  it('gives up on a fence that is never closed', () => {
+    const open = log('A', '## 2026-01-01T00:00:00.000Z\n```ritual-changes\n')
+    expect(joinChangelogs(open, log('B', entry('Bolt', '02')))).toBeNull()
   })
 })

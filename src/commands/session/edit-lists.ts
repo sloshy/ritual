@@ -431,7 +431,11 @@ async function findOutsideEdits(
 ): Promise<OutsideEdit[]> {
   const edits: OutsideEdit[] = []
   for (const list of lists) {
-    if (sameText(await files.read(list.ref.file), list.snapshot.text)) continue
+    if (sameText(await files.read(list.ref.file), list.snapshot.text)) {
+      // Changed back since it was asked about: there is nothing to replace now.
+      replaceable.delete(list)
+      continue
+    }
     const onDisk = await snapshotList(files, list.ref.file)
     // The answer was about the version backed up then, and no later one.
     const agreed = replaceable.get(list)
