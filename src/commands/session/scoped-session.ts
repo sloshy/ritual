@@ -184,6 +184,8 @@ export function createScopedSession(args: ScopedSessionArgs): ScopedSession {
     // Never a move destination: moves target concrete lists, and the save path
     // resolves them against the open per-list sessions, not this aggregate.
     receiveMove: () => Promise.resolve(undefined),
+    // Nor a source: a save asks each list's own session.
+    movedArt: () => undefined,
     noteAdded: (note: string) => activeList()?.strategy.noteAdded?.(note),
 
     // Per-list session actions (target section, format, tags, default labels)

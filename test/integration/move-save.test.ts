@@ -2,8 +2,10 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import {
+  createAddChange,
   createMoveFromChange,
   createMoveToChange,
+  createRemoveChange,
   type ChangeEvent,
   type ListRef,
 } from '../../src/changes/change-event'
@@ -568,6 +570,53 @@ describe('incoming moves (move-to saved on the destination)', () => {
     // The ring's art went with it to the binder's new line.
     const binderArt = await loadCardArt(binderPath())
     expect(binderArt.ok && [...binderArt.art.values()]).toEqual([{ file: 'deck/ring.png' }])
+  })
+
+  /** The art a list holds on file, as entries. */
+  const artOf = async (listPath: string): Promise<[number, CardArtRef][]> => {
+    const loaded = await loadCardArt(listPath)
+    return loaded.ok ? [...loaded.art.entries()] : []
+  }
+
+  test('a card added on a removed card’s id does not take that card’s art along when it moves', async () => {
+    await saveCardArt(deckPath(), new Map<number, CardArtRef>([[1, { file: 'deck/ring.png' }]]))
+    const resp = await saveDeck([
+      createRemoveChange('Sol Ring', { set: 'c19', collectorNumber: '221', cardId: 1 }),
+      createAddChange('Brainstorm', {
+        set: 'ice',
+        collectorNumber: '61',
+        cardId: 1,
+        section: 'Main',
+      }),
+      createMoveFromChange('Brainstorm', {
+        set: 'ice',
+        collectorNumber: '61',
+        cardId: 1,
+        to: BINDER,
+      }),
+    ])
+    expect(resp.status).toBe(200)
+    expect(await fs.readFile(binderPath(), 'utf-8')).toContain('- Brainstorm (ICE:61) &2')
+    expect(await artOf(binderPath())).toEqual([])
+    expect(await artOf(deckPath())).toEqual([])
+  })
+
+  test('a copy that arrives and moves on in one save keeps its art, leaving none behind', async () => {
+    await saveCardArt(
+      binderPath(),
+      new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
+    )
+    const bolt = { set: 'lea', collectorNumber: '161', cardId: 2 }
+    const resp = await saveDeck([
+      createMoveToChange('Lightning Bolt', { ...bolt, sourceCardId: 1, from: BINDER }),
+      createMoveFromChange('Lightning Bolt', { ...bolt, to: WISHLIST }),
+    ])
+    expect(resp.status).toBe(200)
+    expect(await fs.readFile(wishlistPath(), 'utf-8')).toContain('Lightning Bolt (LEA:161) &2')
+    expect(await artOf(wishlistPath())).toEqual([[2, { file: 'proxies/bolt.png' }]])
+    // Left under the freed `&2`, the next card added to the deck would wear it.
+    expect(await artOf(deckPath())).toEqual([])
+    expect(await artOf(binderPath())).toEqual([])
   })
 
   test('the save route carries a moved copy’s override and note both ways', async () => {

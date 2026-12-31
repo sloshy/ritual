@@ -247,3 +247,79 @@ describe('the list’s cover and the editor’s art edits', () => {
     },
   )
 })
+
+/**
+ * A moved card takes the art it shows in the session, which the file on disk may
+ * not have yet, or may have under a number that used to be another card's.
+ */
+describe('art of a card moved to another list before the save', () => {
+  const BOLT_ART: CardArtRef = { file: 'alters/bolt.png' }
+  const NEW_ART = { url: 'https://example.test/new.png' }
+
+  type MoveCase = {
+    what: string
+    prepare: (binder: OpenList) => Promise<void>
+    arrives: CardArtRef[]
+  }
+
+  /** Run one row of the entry's edit menu, answering its prompts. */
+  const act = async (list: OpenList, ...answers: unknown[]): Promise<void> => {
+    prompts.inject(answers)
+    await list.strategy.editEntry(list.ctx, 1)
+  }
+
+  /** Remove the bolt and add a card that takes its `&1`. */
+  const replaceBolt = async (binder: OpenList): Promise<void> => {
+    await act(binder, 'remove', true)
+    const added = createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 1 })
+    binder.strategy.applyChange(added)
+    binder.ctx.sessionChanges.push(added)
+  }
+
+  const CASES: MoveCase[] = [
+    { what: 'the art on file', prepare: async () => {}, arrives: [BOLT_ART] },
+    {
+      what: 'art set this session',
+      prepare: (binder) => act(binder, 'art', 'url', NEW_ART.url),
+      arrives: [NEW_ART],
+    },
+    { what: 'no art once cleared', prepare: (binder) => act(binder, 'art', 'clear'), arrives: [] },
+    { what: 'no art from a removed card’s id', prepare: replaceBolt, arrives: [] },
+    {
+      what: 'its own art on a removed card’s id',
+      prepare: async (binder) => {
+        await replaceBolt(binder)
+        await act(binder, 'art', 'url', NEW_ART.url)
+      },
+      arrives: [NEW_ART],
+    },
+  ]
+
+  for (const destination of ['closed', 'open'] as const) {
+    test.each(CASES)(`takes $what to a list that is ${destination}`, async (moveCase) => {
+      await saveCardArt(binderFile(), new Map([[1, BOLT_ART]]))
+      const target = {
+        type: 'deck' as const,
+        name: 'My Deck',
+        file: deckFile(),
+      }
+      const binder = await openListSession(
+        { type: 'collection', name: 'Binder', file: binderFile() },
+        sessionConfig,
+        true,
+        async () => [target],
+      )
+      const open = [binder]
+      if (destination === 'open') open.push(await openList('deck', 'My Deck', 'decks/my-deck.md'))
+
+      await moveCase.prepare(binder)
+      await act(binder, 'move-list', target)
+      expect(await saveOpenList(binder, () => open)).toBe(true)
+
+      const arrived = await loadCardArt(deckFile())
+      expect(arrived.ok && [...arrived.art.values()]).toEqual(moveCase.arrives)
+      const left = await loadCardArt(binderFile())
+      expect(left.ok && left.art.size).toBe(0)
+    })
+  }
+})

@@ -20,6 +20,7 @@ export function noopCardSessionStrategy(
     updateConfig: async () => [],
     applyChange: () => {},
     receiveMove: () => Promise.resolve(undefined),
+    movedArt: () => undefined,
     persist: async () => {},
     hasUnsavedChanges: () => false,
     sessionSaved: () => {},

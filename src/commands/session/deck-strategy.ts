@@ -354,6 +354,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       if (adopts && art !== undefined && art !== 'unknown') noteArtArrival(state.art, landed, art)
       return landed
     },
+    movedArt: (move) => state.art.moved.get(move.id),
     persist: async (ctx: CardSessionContext): Promise<void> => {
       // Planned before the write and adopted only after it, so a failed write
       // leaves the session as it was.

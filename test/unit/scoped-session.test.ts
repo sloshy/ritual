@@ -108,6 +108,7 @@ function fakeList(ref: UnifiedListRef, entries: EditableEntryItem[], changes: st
     updateConfig: async () => [],
     applyChange: (change) => calls.applied.push(change),
     receiveMove: () => Promise.resolve(undefined),
+    movedArt: () => undefined,
     persist: async () => {},
     hasUnsavedChanges: () => dirty,
     sessionSaved: () => {

@@ -5,7 +5,9 @@ import {
   type CardArtReconcileResult,
   type CardArtRef,
 } from '../../list/card-art'
+import type { ChangeEvent } from '../../changes/change-event'
 import type { LandingArt, WornArt } from '../../changes/deck-changes'
+import type { MovedArt } from '../../list/move-prepare'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { reconcileListRefs } from '../../list/list-refs'
@@ -60,6 +62,13 @@ export type SessionArtChanges = {
    */
   edited: Map<number, CardArtRef | null>
   /**
+   * What each card moved to another list wore, by the `id` of its `move-from`
+   * event, where the session knows better than the file ({@link MovedArt}). The
+   * save hands it to the destination. An undone move's entry is left behind: its
+   * event is never saved, so nothing asks for it.
+   */
+  moved: Map<string, MovedArt>
+  /**
    * The sidecar as it is on disk, read at most once per save cycle by
    * {@link currentSessionArt} and dropped again when the session writes. Null
    * before the first read — a session that never touches art never reads it.
@@ -73,6 +82,7 @@ export function createSessionArtChanges(): SessionArtChanges {
     removed: new Set(),
     added: new Map(),
     edited: new Map(),
+    moved: new Map(),
     baseline: null,
   }
 }
@@ -110,6 +120,26 @@ export function noteArtLineRemoved(art: SessionArtChanges, cardId: number): Depa
   art.added.delete(cardId)
   art.edited.delete(cardId)
   art.removed.add(cardId)
+  return departed
+}
+
+/**
+ * Record that a line moved to another list, as the `move-from` events `moves`
+ * (one per copy). Like {@link noteArtLineRemoved}, plus what the card wore: the
+ * sidecar on disk cannot say that for art staged this session, nor for a line on
+ * a number an earlier one left, whose art the file still holds.
+ */
+export function noteArtLineMoved(
+  art: SessionArtChanges,
+  cardId: number,
+  moves: readonly ChangeEvent[],
+): DepartedArt {
+  const departed = noteArtLineRemoved(art, cardId)
+  const known = departed.edited !== undefined || departed.added !== undefined || departed.removed
+  if (known) {
+    const worn = departed.edited ? (departed.edited.ref ?? undefined) : departed.added
+    for (const move of moves) art.moved.set(move.id, { worn })
+  }
   return departed
 }
 
@@ -263,6 +293,7 @@ export async function commitSessionArt(
   // answering for a file another surface (`set-card --art`, the admin route)
   // may have rewritten in the meantime.
   art.baseline = null
+  art.moved.clear()
   if (art.removed.size === 0 && art.added.size === 0 && art.edited.size === 0) {
     return { ok: true, changed: false }
   }

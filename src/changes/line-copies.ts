@@ -76,7 +76,7 @@ export type ReplayLineCopiesOptions = {
  * one again never empties, while a line removed and re-added under the id the
  * pool handed straight back *does* empty in between. Changes with no `cardId`
  * say nothing about any line and are skipped. The one ledger behind
- * {@link removedArtCardIds} and the move writer's `freshMoveToChangeIds`.
+ * {@link removedArtCardIds} and the move writer's `lineHolders`.
  */
 export function replayLineCopies(
   changes: readonly ChangeEvent[],

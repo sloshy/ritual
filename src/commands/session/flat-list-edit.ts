@@ -72,7 +72,7 @@ import {
   type MoveDestination,
   type MoveTargetsProvider,
 } from './edit-move'
-import { noteArtLineRemoved, noteArtLineRestored } from './art'
+import { noteArtLineMoved, noteArtLineRemoved, noteArtLineRestored } from './art'
 import { foldCategoryCardName } from '../../card/card-categories'
 import { editCategories } from './edit-categories'
 import { hasSpecificPrinting } from '../../card/card-printing'
@@ -320,7 +320,7 @@ export function performFlatListMove<E extends EditableFlatListEntry>(
   if (sessionIdx !== -1) list.sessionAdds.splice(sessionIdx, 1)
   // The card is leaving this list, so its art leaves too. The destination side
   // adopts it at save time, where the id it lands on is known.
-  const departedArt = noteArtLineRemoved(list.session.art, cardId)
+  const departedArt = noteArtLineMoved(list.session.art, cardId, [moveEvent])
 
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: true,
@@ -476,6 +476,7 @@ export type FlatListDelegates = Pick<
   CardSessionStrategy,
   | 'applyChange'
   | 'receiveMove'
+  | 'movedArt'
   | 'persist'
   | 'hasUnsavedChanges'
   | 'sessionSaved'
@@ -505,6 +506,7 @@ export function flatListDelegates<E extends EditableFlatListEntry>(
     applyChange: (change: ChangeEvent) => applyFlatListChange(session, change),
     receiveMove: async (change, art) =>
       receiveFlatListMove(session, change, list.listLabels(), art),
+    movedArt: (move) => session.art.moved.get(move.id),
     persist: () => persistFlatListSession(session),
     hasUnsavedChanges: () => session.dirty,
     sessionSaved: () => resetFlatListSessionTracking(list),

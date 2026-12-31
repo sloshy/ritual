@@ -29,6 +29,7 @@ import {
 } from './edit-move'
 import { sameLabelOverride, type CardLabel, type LabelOverride } from '../../card/card-labels'
 import {
+  noteArtLineMoved,
   noteArtLineRemoved,
   noteArtLineRestored,
   noteArtRepack,
@@ -646,9 +647,6 @@ export function performDeckLineMove(
   state.sessionAdds = state.sessionAdds.filter((record) => record.cardId !== cardId)
   state.sessionLineIds = state.sessionLineIds.filter((id) => id !== cardId)
   state.pendingMoveIds = [...state.pendingMoveIds, cardId]
-  // The line is leaving this deck, so its custom art leaves too. The destination
-  // side adopts it at save time, where the id it lands on is known.
-  const departedArt = noteArtLineRemoved(state.art, cardId)
 
   const moveEvents: ChangeEvent[] = []
   for (let i = 0; i < snapshot.quantity; i++) {
@@ -670,6 +668,10 @@ export function performDeckLineMove(
       ),
     )
   }
+
+  // The line is leaving this deck, so its custom art leaves too. The destination
+  // side adopts it at save time, where the id it lands on is known.
+  const departedArt = noteArtLineMoved(state.art, cardId, moveEvents)
 
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: true,

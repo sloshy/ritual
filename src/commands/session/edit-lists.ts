@@ -422,8 +422,8 @@ export async function saveOpenList(
     }
   }
 
-  // The departing cards' custom art, for the deliveries into open sessions
-  // below. Read from each source before that source is saved — a save re-files
+  // The departing cards' custom art on file, for the deliveries into open sessions
+  // below, where the source session has not staged other art. Read from each source before that source is saved — a save re-files
   // its own sidecar against the ids its removals freed, and by then the
   // departed card's entry is gone. Keyed by file path, so a list whose display
   // name differs from its slug still finds its art.
@@ -443,6 +443,7 @@ export async function saveOpenList(
         sourceRef: plan.sourceRef,
         sourceFile: plan.source.ref.file,
         changes: plan.offline,
+        movedArt: plan.source.strategy.movedArt,
       })),
     )
   } catch (error) {
@@ -469,7 +470,8 @@ export async function saveOpenList(
     for (const plan of plans) {
       for (const { dest, move } of plan.openDest) {
         const moveTo = mirrorMoveTo(move, plan.sourceRef)
-        const art = await sourceArt.worn(plan.source.ref.file, move.cardId)
+        const known = plan.source.strategy.movedArt(move)
+        const art = known ? known.worn : await sourceArt.worn(plan.source.ref.file, move.cardId)
         const cardId = await dest.strategy.receiveMove(moveTo, art)
         dest.ctx.sessionChanges.push({ ...moveTo, cardId })
       }

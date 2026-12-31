@@ -24,7 +24,12 @@ import {
   type PrintingTuple,
 } from '../changes/change-event'
 import type { WornArt } from '../changes/deck-changes'
-import { createCardArtCache, type CardArtMap, type CardArtReconcileFailure } from './card-art'
+import {
+  createCardArtCache,
+  type CardArtMap,
+  type CardArtReconcileFailure,
+  type CardArtRef,
+} from './card-art'
 import { artReconcileFor, commitArtReconciles, type ArtReconcile } from './move-commit'
 import { loadAllLists, type ListEntry } from './list-info'
 import { carriedLabels } from '../card/card-labels'
@@ -45,11 +50,20 @@ import {
 } from './move-staging'
 import { replayLineCopies, type LineQuantities } from '../changes/line-copies'
 
+/** The list a save is writing, as its cross-list moves know it. */
+type SavedList = {
+  ref: ListRef
+  file: string
+  holders: LineHolders
+  /** {@link MoveBatch.movedArt}. */
+  movedArt?: MoveBatch['movedArt']
+}
+
 /**
- * The list a save is writing, as its cross-list moves know it, plus which of
- * its `move-to` changes landed on an empty `&N` (see {@link freshMoveToChangeIds}).
+ * The custom art a departing copy wore as the save's caller knows it, `undefined`
+ * inside meaning none. Wrapped, so "wore nothing" and "ask the sidecar" differ.
  */
-type SavedList = { ref: ListRef; file: string; freshMoveTos: ReadonlySet<string> }
+export type MovedArt = { worn: CardArtRef | undefined }
 
 /**
  * A move-from event paired with the list it leaves — the ref its move-to
@@ -140,24 +154,47 @@ function arrivingFrom(
 }
 
 /**
- * The ids of the `move-to` changes in a save whose destination line held no
- * copy when they landed — a brand-new `&N`, or one this same stack had drained
- * and the pool handed straight back — as opposed to a copy that merged onto a
- * line still standing. Replayed in order against the on-disk copy counts, the
- * same way `removedArtCardIds` tells a decrement from a removal. What decides
- * whether the arriving copy's custom art may take the line: a standing line
- * keeps its own art (the rule `adoptedCardId` states for the outgoing side);
- * an emptied or new one adopts the incoming reference.
+ * Who a save's changes put on an `&N`: the id of the `move-to` that brought the
+ * card there, or `null` for a card added there, or nobody. An `&N` with no
+ * holder still has the line the file had, if any.
  */
-function freshMoveToChangeIds(
+type LineHolder = string | null
+
+/** The lines a save's changes started, for deciding whose art a number stands for. */
+type LineHolders = {
+  /** Per `move-from` change id: who held the line it left, when not the file's own line. */
+  departing: Map<string, LineHolder>
+  /** Per `&N`: who holds it once every change is applied, when not the file's own line. */
+  final: Map<number, LineHolder>
+}
+
+/**
+ * Replay a save's copies in order against the on-disk counts to tell the lines
+ * it started from the ones that were there. A copy that merges onto a standing
+ * line changes no holder, so the line keeps its own art (the rule
+ * `adoptedCardId` states for the outgoing side); one landing on an emptied or
+ * new `&N` holds it, and the sidecar's entry there is not its own.
+ *
+ * Without a baseline the copies on a line are unknown, so no departure is judged.
+ */
+function lineHolders(
   changes: readonly ChangeEvent[],
-  baseline: LineQuantities,
-): Set<string> {
-  const fresh = new Set<string>()
-  for (const step of replayLineCopies(changes, baseline, { unknownIdHolds: 0 })) {
-    if (step.change.action === 'move-to' && step.before <= 0) fresh.add(step.change.id)
+  baseline: LineQuantities | undefined,
+): LineHolders {
+  const departing = new Map<string, LineHolder>()
+  const final = new Map<number, LineHolder>()
+  if (baseline === undefined) return { departing, final }
+  for (const { change, cardId, before, after } of replayLineCopies(changes, baseline, {
+    unknownIdHolds: 0,
+  })) {
+    const holder = final.get(cardId)
+    if (change.action === 'move-from' && holder !== undefined) departing.set(change.id, holder)
+    if (after <= 0) final.set(cardId, null)
+    else if (after > before && before <= 0) {
+      final.set(cardId, change.action === 'move-to' ? change.id : null)
+    }
   }
-  return fresh
+  return { departing, final }
 }
 
 /** What the other side of a save's moves reports back, beyond the files it wrote. */
@@ -232,6 +269,11 @@ export type MoveBatch = {
    * callers whose batches carry no `move-to` (the CLI editor's outgoing path).
    */
   baseline?: LineQuantities
+  /**
+   * What a departing copy wore, for a caller holding art it has not saved yet
+   * (the CLI editor). `undefined` for a copy leaves it to the list's sidecar.
+   */
+  movedArt?: (move: MoveFromChange) => MovedArt | undefined
 }
 
 /** A {@link MoveBatch} whose `move-from` changes alone are committed — the CLI editor's closed-destination path. */
@@ -239,6 +281,7 @@ export type OutgoingMoveBatch = {
   sourceRef: ListRef
   sourceFile: string
   changes: readonly ChangeEvent[]
+  movedArt?: MoveBatch['movedArt']
 }
 
 /**
@@ -257,8 +300,6 @@ export type PreparedMoves = {
 export type PreparedOutgoingMoves = {
   commit: () => Promise<OutgoingMovesResult>
 }
-
-const NO_BASELINE: LineQuantities = new Map()
 
 /**
  * Stage the other side of a save's cross-list moves, both directions at once:
@@ -288,7 +329,7 @@ const NO_BASELINE: LineQuantities = new Map()
  * source line's reference is dropped from the source sidecar once no copy is
  * left on that id, and handed back (`adoptedArt`) for the saved list's tail to
  * file under the event's own `cardId` — when that copy landed on an empty id
- * (see {@link freshMoveToChangeIds}); a copy that merged onto a standing line
+ * (see {@link lineHolders}); a copy that merged onto a standing line
  * leaves that line's art alone, the rule `adoptedCardId` states for the
  * outgoing side.
  *
@@ -301,11 +342,12 @@ export async function prepareCrossListMoves(
 ): Promise<PreparedMoves> {
   const outgoing: Outgoing[] = []
   const incoming: Incoming[] = []
-  for (const { ref, file, changes, baseline } of batches) {
+  for (const { ref, file, changes, baseline, movedArt } of batches) {
     const saved: SavedList = {
       ref,
       file,
-      freshMoveTos: freshMoveToChangeIds(changes, baseline ?? NO_BASELINE),
+      holders: lineHolders(changes, baseline),
+      movedArt,
     }
     for (const change of changes) {
       if (change.action === 'move-from') outgoing.push({ move: change, source: saved })
@@ -451,41 +493,23 @@ export async function prepareCrossListMoves(
     }
   }
 
-  // APPLY: in-memory adds (a bad add — e.g. a printing-less card into a collection — throws here).
   const artByFile = new Map<string, ArtReconcile>()
   // Read here, in the staging phase: a saved list's own save re-files its
   // sidecar against the ids its removal freed, and by then the departed entry
   // is gone. Other lists' sidecars are read before their own write below.
   const art = createCardArtCache()
-  // The destination line each departing copy landed on, by event id: the
-  // `&N` its mirrored `move-to` changelog line carries (the line's own id,
-  // merged-onto or fresh — `adoptedCardId` is the stricter art rule).
-  const landedOn = new Map<string, number>()
-  for (const { listEntry, outgoing: departures, file } of prepared) {
-    for (const { move, source } of departures) {
-      const worn = await art.worn(source.file, move.cardId)
-      const added = applyAddToStaged(
-        file,
-        arrivingFrom(move.cardName, { ...move, ...movedCopyOf(move), art: worn }, source.ref.type),
-        listEntry.ref.type,
-      )
-      if (added.cardId !== undefined) landedOn.set(move.id, added.cardId)
-      const adopted = adoptedCardId(added)
-      if (adopted === undefined) continue
-      const ref = await art.lookup(source.file, move.cardId)
-      if (ref === undefined) continue
-      artReconcileFor(artByFile, listEntry.filePath).added.set(adopted, ref)
-    }
-  }
 
   // ART (incoming): the departed copy's reference leaves the source sidecar
   // once its line is gone — left there, the next card to take that `&N` would
-  // wear it — and is handed to the saved destination's tail to file on the
-  // arriving line. When it cannot land (no destination id on the event) the
-  // loss is reported, never swallowed: `unfiled` joins the commit's
+  // wear it — and goes to whoever has the copy when the save is done: the saved
+  // destination's tail, to file on the arriving line, or the list the copy was
+  // moved on to in this same save. When it cannot land (no destination id on the
+  // event) the loss is reported, never swallowed: `unfiled` joins the commit's
   // `artFailures` so the save says so.
   const unfiled: CardArtReconcileFailure[] = []
   const adoptedArt = new Map<string, CardArtMap>()
+  // The art each arriving copy brought, by its `move-to` event id.
+  const arrivalArt = new Map<string, CardArtRef>()
   for (const { listEntry } of prepared) {
     const stage = incomingByFile.get(listEntry.filePath)
     if (stage === undefined) continue
@@ -509,15 +533,49 @@ export async function prepareCrossListMoves(
         })
         continue
       }
-      // A copy that merged onto a standing destination line leaves that
-      // line's own art alone.
-      if (!dest.freshMoveTos.has(move.id)) continue
+      arrivalArt.set(move.id, ref)
+      // Only a copy that started its line and is still on it: one that merged
+      // onto a standing line leaves that line's own art alone.
+      if (dest.holders.final.get(move.cardId) !== move.id) continue
       let forDest = adoptedArt.get(dest.file)
       if (!forDest) {
         forDest = new Map()
         adoptedArt.set(dest.file, forDest)
       }
       forDest.set(move.cardId, ref)
+    }
+  }
+
+  /**
+   * The art a copy leaving a saved list wears: what the caller staged, else what
+   * the card that holds its line brought, else what the list's sidecar has.
+   */
+  const departingArt = async (move: MoveFromChange, source: SavedList): Promise<WornArt> => {
+    const staged = source.movedArt?.(move)
+    if (staged !== undefined) return staged.worn
+    const holder = source.holders.departing.get(move.id)
+    if (holder === undefined) return art.worn(source.file, move.cardId)
+    return holder === null ? undefined : arrivalArt.get(holder)
+  }
+
+  // APPLY: in-memory adds (a bad add — e.g. a printing-less card into a collection — throws here).
+  // The destination line each departing copy landed on, by event id: the
+  // `&N` its mirrored `move-to` changelog line carries (the line's own id,
+  // merged-onto or fresh — `adoptedCardId` is the stricter art rule).
+  const landedOn = new Map<string, number>()
+  for (const { listEntry, outgoing: departures, file } of prepared) {
+    for (const { move, source } of departures) {
+      const worn = await departingArt(move, source)
+      const added = applyAddToStaged(
+        file,
+        arrivingFrom(move.cardName, { ...move, ...movedCopyOf(move), art: worn }, source.ref.type),
+        listEntry.ref.type,
+      )
+      if (added.cardId !== undefined) landedOn.set(move.id, added.cardId)
+      const adopted = adoptedCardId(added)
+      if (adopted === undefined) continue
+      if (worn === undefined || worn === 'unknown') continue
+      artReconcileFor(artByFile, listEntry.filePath).added.set(adopted, worn)
     }
   }
 
@@ -605,9 +663,10 @@ export async function prepareOutgoingMoves(
   batches: readonly OutgoingMoveBatch[],
 ): Promise<PreparedOutgoingMoves> {
   const prepared = await prepareCrossListMoves(
-    batches.map(({ sourceRef, sourceFile, changes }): MoveBatch => ({
+    batches.map(({ sourceRef, sourceFile, changes, movedArt }): MoveBatch => ({
       ref: sourceRef,
       file: sourceFile,
+      movedArt,
       changes: changes.filter((c) => c.action === 'move-from'),
     })),
   )

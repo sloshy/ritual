@@ -1,5 +1,6 @@
 import type { ScryfallCard } from '../../scryfall/types'
-import type { ChangeEvent, MoveToChange } from '../../changes/change-event'
+import type { ChangeEvent, MoveFromChange, MoveToChange } from '../../changes/change-event'
+import type { MovedArt } from '../../list/move-prepare'
 import type { WornArt } from '../../changes/deck-changes'
 import type { SessionConfig } from './config'
 import type { MenuChoice, MenuSentinel } from './menu'
@@ -183,6 +184,12 @@ export type CardSessionStrategy = {
    * Answers the `&N` of the line the copy is on now, for the changelog.
    */
   receiveMove: (change: MoveToChange, art: WornArt) => Promise<number | undefined>
+  /**
+   * What the card that left in `move` wore, when this session knows better than
+   * the list's sidecar: its art was set, cleared or brought here this session,
+   * or it had taken a removed card's `&N`. `undefined` leaves it to the sidecar.
+   */
+  movedArt: (move: MoveFromChange) => MovedArt | undefined
   /**
    * Write the in-memory list model to the list file. Changelog events the write
    * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,
