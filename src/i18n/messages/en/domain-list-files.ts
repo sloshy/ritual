@@ -186,4 +186,16 @@ export const domainListFilesMessages = {
     'Name at least one deck section to count, or leave the sections out to count them all.',
   'domain.list.summary.listsEmpty':
     'Name at least one list, or leave the lists out to summarize them all.',
+
+  // ── saves ─────────────────────────────────────────────────────────────
+  'domain.list.save.changedOnDisk':
+    '{file} changed on disk while this save was being prepared. Nothing was saved; try again.',
+  'domain.list.save.lockTimedOut':
+    'Another Ritual process (pid {pid} on {hostname}) has been saving for {timeout}. If none is running, delete .journal/lock and try again.',
+  'domain.list.save.journalUnreadable':
+    'An earlier save was cut off, and its record {file} cannot be read. Check your lists, then delete that file.',
+  'domain.list.save.recoveryConflict':
+    'An earlier save was cut off, and these files were edited since: {files}. Run any ritual command in a terminal to choose which version to keep.',
+  'domain.list.save.unfinished':
+    'An earlier save was cut off before its files were all in place. Run {command} to finish it, then try again.',
 } as const satisfies MessageCatalogShape

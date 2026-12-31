@@ -221,4 +221,26 @@ export const domainListFilesMeta = {
   'domain.list.summary.sortNeedsPricing': {
     description: `${SUMMARY} Refusal: the user asked to order the lists by their price value without choosing a store (such as TCGplayer or Card Kingdom) to price them at.`,
   },
+
+  // ── saves ─────────────────────────────────────────────────────────────
+  'domain.list.save.changedOnDisk': {
+    description:
+      'Refusal: a list file was changed by something else between Ritual reading it and saving. {file} is its path in the workspace.',
+  },
+  'domain.list.save.lockTimedOut': {
+    description:
+      'Gave up waiting for another Ritual process to finish saving. {pid} is its process id, {hostname} its machine, {timeout} a rendered duration such as "30 seconds". .journal/lock is a literal path.',
+  },
+  'domain.list.save.journalUnreadable': {
+    description:
+      'The record of an interrupted save, {file} (a path in the workspace), is damaged, so Ritual cannot complete that save by itself.',
+  },
+  'domain.list.save.recoveryConflict': {
+    description:
+      'Ritual cannot complete an interrupted save without asking, because {files} (comma-separated paths) were edited by hand since. "ritual" is the command name.',
+  },
+  'domain.list.save.unfinished': {
+    description:
+      'Refusal by a command that promises to write nothing (a dry run or detect-changes) while an interrupted save is waiting to be completed. {command} is a literal command line such as "ritual lists".',
+  },
 } as const satisfies MetaFor<typeof domainListFilesMessages>

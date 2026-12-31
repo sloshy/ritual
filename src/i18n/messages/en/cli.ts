@@ -54,6 +54,7 @@ export const cliMessages = {
   'cli.prompt.subject.categoryName': 'the new category name',
   'cli.prompt.subject.categoryOrderText': 'the category order',
   'cli.prompt.subject.sessionChange': 'a pending change to act on',
+  'cli.prompt.subject.saveConflict': 'which version of an edited file to keep',
   'cli.prompt.subject.changeAction': 'what to do with the pending change',
   'cli.prompt.subject.sessionCard': 'a card to add, or a menu option',
   'cli.prompt.subject.listToEdit': 'a list to edit',

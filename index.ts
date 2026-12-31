@@ -6,6 +6,7 @@ setupGlobalFetch()
 import { CommanderError } from 'commander'
 import { COMMAND_GROUPS } from './src/commands/registry'
 import { shouldBackfillCardIds } from './src/commands/id-backfill'
+import { finishInterruptedSave } from './src/commands/finish-save'
 import { checkWorkspaceMigrations } from './src/commands/migrate-check'
 import { createUpdateNotice } from './src/commands/update-notice'
 import { createSidecarNotice } from './src/commands/sidecar-notice'
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
   const program = buildProgram({
     groups: COMMAND_GROUPS,
     backfill: shouldBackfillCardIds,
+    finishSave: finishInterruptedSave,
     workspaceCheck: checkWorkspaceMigrations,
     updateNotice,
     sidecarNotice: createSidecarNotice(),

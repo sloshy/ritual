@@ -238,6 +238,10 @@ export const cliMeta = {
     description:
       'Noun phrase naming what the View Session Changes picker wanted, spliced into the --no-input refusal frame.',
   },
+  'cli.prompt.subject.saveConflict': {
+    description:
+      'Noun phrase naming what the interrupted-save prompt wanted (keep the file as edited, or the version from the save), spliced into the --no-input refusal frame.',
+  },
   'cli.prompt.subject.changeAction': {
     description:
       'Noun phrase naming what the per-change action menu wanted, spliced into the --no-input refusal frame.',

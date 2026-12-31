@@ -1,4 +1,4 @@
-import * as fs from 'node:fs/promises'
+import fs from 'node:fs/promises'
 import { hasErrorCode } from './errno'
 import type { PriceCurrency } from '../pricing/price-currency'
 

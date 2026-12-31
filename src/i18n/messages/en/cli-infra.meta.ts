@@ -508,6 +508,35 @@ export const cliInfraMeta = {
       'Another Ritual process holds the cache lock, so this one waits. {operation} is what the other process is doing, recorded in English by it; {pid} is its process id; {timeout} is a rendered duration such as "5 minutes".',
   },
 
+  // ── saves ─────────────────────────────────────────────────────────────
+  'cli.save.recovered': {
+    description:
+      'Printed when Ritual completes an earlier save that a crash or disk error interrupted after it was recorded. {count} is how many files that save changed.',
+  },
+  'cli.save.deferred': {
+    description:
+      'A save was recorded but some of its files could not be replaced (for example a full disk or a locked file). {error} is the system error. "ritual" is the command name.',
+  },
+  'cli.save.contentLost': {
+    description:
+      'While completing an interrupted save, the temporary file holding the new content of {file} was missing, so that file keeps its old content.',
+  },
+  'cli.save.breakingStaleLock': {
+    description:
+      'A lock file showed another Ritual process saving, but that process no longer exists, so this one continues.',
+  },
+  'cli.save.conflictPrompt': {
+    description:
+      'Prompt while completing an interrupted save: {file} was edited by hand since. The user picks which version to keep; the other is copied into the .backups/ folder, whose name is literal.',
+  },
+  'cli.save.conflictKeepEdited': {
+    description: 'Choice in the interrupted-save prompt: keep the file as it is on disk now.',
+  },
+  'cli.save.conflictKeepSaved': {
+    description:
+      'Choice in the interrupted-save prompt: replace the file with the version the interrupted save was writing.',
+  },
+
   // ── cache store ───────────────────────────────────────────────────────
   'cli.cacheStore.oldSchemaReset': {
     description:

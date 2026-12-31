@@ -415,6 +415,9 @@ describe('generateGitignoreEntries', () => {
       // What `delete` and `migrate` keep a copy of, never meant for the repository.
       '.trash/',
       '.backups/',
+      // The record of a save being put in place, and its staged files.
+      '.journal/',
+      '*.ritual-save-*',
       'all-cards.md',
       // Build scratch directories: every build makes one beside its output, and
       // an interrupted build leaves it there.

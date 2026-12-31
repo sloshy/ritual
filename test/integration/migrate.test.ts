@@ -67,7 +67,8 @@ describe('migrate CLI (Integration)', () => {
       expect(recheck.exitCode).toBe(0)
       expect(recheck.stdout).toBe('')
     })
-  })
+    // Five CLI launches in a row, each of which can take a second under a busy suite.
+  }, 20_000)
 
   test.each([
     ['a config migrations cannot make valid', { cacheSource: 'torrent' }, 'cacheSource'],

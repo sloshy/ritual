@@ -26,6 +26,8 @@ import {
   GITHUB_RELEASES_DOWNLOAD,
 } from '../update/release-source'
 import { writeFileAtomic } from '../util/atomic-write'
+import { STAGED_FILES_PATTERN } from '../save/draft'
+import { JOURNAL_DIR } from '../save/journal'
 import { BACKUPS_DIR, TRASH_DIR } from '../util/safekeeping'
 import { ENV_VAR } from '../util/cli-tokens'
 import { LOGINS_DIR } from '../auth/logins-dir'
@@ -272,6 +274,8 @@ export function generateGitignoreEntries(config?: InitSiteConfig): string {
     `${LOGINS_DIR}/`,
     `${TRASH_DIR}/`,
     `${BACKUPS_DIR}/`,
+    `${JOURNAL_DIR}/`,
+    STAGED_FILES_PATTERN,
     'all-cards.md',
     '.dist-build-*',
     '.dist-old-*',

@@ -239,6 +239,24 @@ export const cliInfraMessages = {
   'cli.cacheLock.waiting':
     'Cache is locked by "{operation}" (pid {pid}). Waiting up to {timeout} for it to finish...',
 
+  // ── saves ─────────────────────────────────────────────────────────────
+  //
+  // Finishing a save that was cut off while its files were put in place.
+  'cli.save.recovered': {
+    $plural: 'count',
+    one: 'Finished a save that was cut off ({count} file).',
+    other: 'Finished a save that was cut off ({count} files).',
+  },
+  'cli.save.deferred':
+    'The save is recorded, but some files are not in place yet: {error}. The next ritual command will finish it.',
+  'cli.save.contentLost':
+    'A save that was cut off could not finish {file}: its new content is gone. The file is as it was before that save.',
+  'cli.save.breakingStaleLock': 'Taking over a save lock left by a process that is gone.',
+  'cli.save.conflictPrompt':
+    '{file} was edited after a save that was cut off. Which version should be kept? The other goes to .backups/.',
+  'cli.save.conflictKeepEdited': 'The file as it is now',
+  'cli.save.conflictKeepSaved': 'The version from the save',
+
   // ── cache store ───────────────────────────────────────────────────────
   //
   // The local card cache's own housekeeping, printed by the CLI and in the

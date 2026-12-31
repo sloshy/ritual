@@ -74,6 +74,12 @@ export type BuildProgramOptions = {
   /** Whether the root preAction hook should run the card-ID backfill for this invocation. */
   backfill: (actionCommand: Command) => boolean
   /**
+   * Finishing a save an earlier run left unfinished, before anything reads the
+   * lists. The CLI passes `finishInterruptedSave`. Omitted in tests that build a
+   * tree without it.
+   */
+  finishSave?: (actionCommand: Command) => Promise<void>
+  /**
    * The pending-migration check, run before the config load: it offers to
    * migrate, or prints a one-line notice, and never fails the command. The CLI
    * passes `checkWorkspaceMigrations`; it decides its own exemptions.
@@ -644,6 +650,10 @@ async function prepareAction(build: BuildProgramOptions, actionCommand: Command)
   setNoInputOverride(
     resolveNoInput(options.input === false ? true : undefined, process.env[ENV_VAR.noInput]),
   )
+
+  // First of all that reads the workspace: until an interrupted save is
+  // finished, its lists hold part of it.
+  await build.finishSave?.(actionCommand)
 
   // Needs the base dir (whose config it reads) and the no-input state (whether
   // it may prompt), and must precede the config load: a yes migrates the file

@@ -11,3 +11,5 @@ all-cards.md
 .dist-old-*
 # Ritual binary downloaded by the deploy workflow
 /ritual
+.journal/
+*.ritual-save-*
