@@ -149,7 +149,7 @@ export const domainSyncMessages = {
     'Printings not synced for "{card}": the local file and Archidekt hold different printings of it. Re-run with {flag} to reconcile them.',
   'domain.sync.categoriesUnreadable': 'Could not read the categories file: {error}',
   'domain.sync.categoriesWriteFailed':
-    'Synced the cards, but could not write the categories file: {error}',
+    'Synced the cards, but left the categories file alone: {error}',
   'domain.sync.categoriesRefused': {
     $plural: 'count',
     one: 'Skipped an Archidekt category Ritual cannot store ({rule}): {names}',
@@ -182,6 +182,8 @@ export const domainSyncMessages = {
     one: 'Pushed {count} card change to Archidekt.',
     other: 'Pushed {count} card changes to Archidekt.',
   },
+  'domain.sync.pushedNotRecorded':
+    'Archidekt has the changes, but the deck file could not be updated: {error}',
   'domain.sync.pushFailed': 'Failed to push changes: {error}',
   'domain.sync.updatedLastSynced': 'Updated lastSynced.',
 

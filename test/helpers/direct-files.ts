@@ -12,4 +12,9 @@ export const directFiles: ListFiles = {
   remove: async (filePath) => {
     await fs.rm(filePath, { force: true })
   },
+  move: async (from, to) => {
+    if ((await diskFiles.read(from)) === null) return false
+    await fs.rename(from, to)
+    return true
+  },
 }

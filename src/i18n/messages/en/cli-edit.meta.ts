@@ -378,6 +378,22 @@ export const cliEditMeta = {
       'Saving a list in the interactive editor failed, for example because a file could not be written. A save is all or nothing, so every file is as it was and the user can try again. {name} is the list; {error} is an already-rendered message spliced after the colon.',
   },
 
+  'cli.edit.changedOnDisk': {
+    description:
+      'Prompt heading when saving a list in the interactive editor finds that the list file was changed outside the editor since it was opened (by hand, or by another Ritual command or the web editor). The choices are to save anyway or to cancel. {name} is the list.',
+  },
+  'cli.edit.replaceChanged': {
+    description:
+      'Menu choice that saves the list as it is in the editor, replacing the version changed on disk.',
+  },
+  'cli.edit.replacedBackup': {
+    description:
+      'Printed after the user chose to replace a list that changed on disk. {folder} is the folder, relative to the workspace, holding a copy of the replaced files.',
+  },
+  'cli.edit.notSaved': {
+    description:
+      'Printed when the user declined to replace a list that changed on disk, so the save did not happen. {name} is the list whose save was requested.',
+  },
   'cli.deck.promptFormat': { description: 'Prompt heading for the deck-format picker.' },
   'cli.deck.formatNotSet': {
     description:
@@ -780,6 +796,10 @@ export const cliEditMeta = {
   },
   'cli.history.noChangesToSave': {
     description: 'Exiting the history editor with nothing to write.',
+  },
+  'cli.history.notSaved': {
+    description:
+      'Printed by the interactive history editor when saving fails, for example because the file changed on disk meanwhile. The editor stays open. {error} is an already-rendered message spliced after the colon.',
   },
   'cli.history.saved': {
     description:

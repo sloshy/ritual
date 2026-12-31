@@ -70,7 +70,7 @@ type DeckImportResult = PrefixedMessage<'error'> & {
   filePath?: string
   /**
    * Non-fatal notes about the deck's categories (names Ritual refused, a
-   * categories file that could not be written); absent when there are none.
+   * categories file that could not be read); absent when there are none.
    * Messages: English `message`, plus `messageKey` / `messageParams`.
    */
   advisories?: SyncMessage[]

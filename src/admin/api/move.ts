@@ -221,12 +221,10 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
     const findDest = (type: ListType, slug: string): ListEntry | undefined =>
       lists.find((l) => l.ref.type === type && slugByPath.get(l.filePath) === slug)
 
-    let skipped = 0
     for (const m of body.moves) {
       const resolved = resolveNamedCard(state, internalByClient, m.cardKey, m.name)
       const dest = findDest(m.toListType, m.toSlug)
       if (!resolved || !dest) {
-        skipped++
         continue
       }
       applyMoveOverrides(resolved.vc, m)
@@ -256,7 +254,7 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       success: true,
       moved,
       requested: body.moves.length,
-      skipped,
+      skipped: body.moves.length - moved,
       warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
@@ -358,15 +356,10 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
     // Reconstruct the same physical-card keys the load endpoint produced.
     const internalByClient = indexPhysicalCards(physical, slugByPath)
 
-    let skipped = 0
     for (const r of body.removes) {
       const clientKey = moveCardKey(r.listType, r.listSlug, r.cardId, r.name, r.copyIndex)
       const resolved = resolveNamedCard(state, internalByClient, clientKey, r.name)
-      // `applyVirtualRemove` refuses only a key the state lacks, which a
-      // resolved card rules out; counted as a skip all the same.
-      if (!resolved || !applyVirtualRemove(state, resolved.internalKey)) {
-        skipped++
-      }
+      if (resolved) applyVirtualRemove(state, resolved.internalKey)
     }
 
     const { removed, writtenFiles, prunedCategories, linesCombined, leftApart } =
@@ -384,7 +377,7 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       success: true,
       removed,
       requested: body.removes.length,
-      skipped,
+      skipped: body.removes.length - removed,
       warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
@@ -491,7 +484,6 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
     const findDest = (type: ListType, slug: string): ListEntry | undefined =>
       lists.find((l) => l.ref.type === type && slugByPath.get(l.filePath) === slug)
 
-    let skipped = 0
     for (const m of body.moves) {
       const resolved = resolveNamedCard(
         state,
@@ -501,12 +493,10 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       )
       const dest = findDest(m.toListType, m.toSlug)
       if (!resolved || !dest) {
-        skipped++
         continue
       }
       // Don't move a card onto the list it already lives in.
       if (resolved.vc.currentList.filePath === dest.filePath) {
-        skipped++
         continue
       }
       applyMoveOverrides(resolved.vc, m)
@@ -528,7 +518,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       success: true,
       moved,
       requested: body.moves.length,
-      skipped,
+      skipped: body.moves.length - moved,
       warnings: [...warnings, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),

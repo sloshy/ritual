@@ -94,8 +94,8 @@ export type DeckSyncCardCategories = {
  * One card change a sync applied to a deck (or would have, on a dry run),
  * after the `only` filter — the structured form of the per-card lines the run
  * logs under its `Changes:` summary. Lists what went through; when a push
- * itself failed (nothing was sent), what it attempted — the deck's `reason`
- * says so.
+ * itself failed (nothing was sent), what it attempted; when only the deck file
+ * could not be updated, what was sent. The deck's `reason` says which.
  */
 export type DeckSyncCardChange =
   | DeckSyncCardAdded
@@ -145,7 +145,8 @@ export type DeckSyncDeckResult = SyncItemResultBase & {
    * changes, board moves, printing changes and category changes. It lists what
    * went through (a push leaves out what its plan could not send, or did not
    * need to); when the push itself failed (nothing was sent), what it
-   * attempted — `reason` says so. Present only when there is at least one.
+   * attempted; when only the deck file could not be updated, what was sent.
+   * `reason` says which. Present only when there is at least one.
    * The log's per-card `detail` lines are rendered from this list.
    */
   changes?: DeckSyncCardChange[]
@@ -313,6 +314,8 @@ export type SyncableDeck = {
 
 export type DeckTarget = {
   filePath: string
+  /** The file as the run read it, which its saves check is still there. */
+  text: string
   frontMatter: DeckFrontMatter
   deck: DeckData
   sourceId: string

@@ -93,7 +93,7 @@ const NO_TARGETS: readonly api.ListIndexItem[] = []
  * rendered in the JSX (see `ApiActionMessage`), so a language switch relabels
  * the result already on screen. `warnings` is the route's non-fatal news on its
  * own channel (a category value the grammar refused, a category value that
- * named a board, a categories sidecar that could not be written), held as the
+ * named a board, a categories sidecar that could not be read), held as the
  * route's messages like a row's `reason`.
  */
 type CsvOutcome = {

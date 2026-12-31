@@ -56,11 +56,7 @@ export async function moveListSidecars(
   for (const kind of LIST_SIDECAR_KINDS) {
     if (kind === 'hash') continue
     const move = { from: listSidecarPath[kind](oldPath), to: listSidecarPath[kind](newPath) }
-    const content = await files.read(move.from)
-    if (content === null) continue
-    await files.write(move.to, content)
-    await files.remove(move.from)
-    moves.push(move)
+    if (await files.move(move.from, move.to)) moves.push(move)
   }
   return moves
 }

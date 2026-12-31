@@ -10,7 +10,6 @@ import path from 'node:path'
  */
 const WRITES_OTHER_FILES: Readonly<Record<string, string>> = {
   'src/list/list-sidecars.ts': 'a case-only rename, which moves the files through a temporary name',
-  'src/commands/detect-changes.ts': 'the temporary copies git diffs',
   'src/commands/export-wizard.ts': 'the export the user asked for',
   'src/commands/init-site.ts': 'generated site files',
   'src/commands/admin.ts': 'the built admin site',

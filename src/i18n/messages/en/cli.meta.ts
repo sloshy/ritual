@@ -29,6 +29,10 @@ export const cliMeta = {
     description:
       '`ritual cleanup` could not parse some list files and left them alone. Note the verb agreement between the forms.',
   },
+  'cli.cleanup.notSavedFiles': {
+    description:
+      '`ritual cleanup` could not write the cleaned-up version of some list files, which are unchanged. Note the verb agreement between the forms.',
+  },
   'cli.cleanup.decksNeedFormat': {
     description:
       '`ritual cleanup` found decks with no declared format and could not ask (no terminal). {flag} is the `--skip-formats` flag. It is typed or matched exactly by the user, so never translate it.',
@@ -241,6 +245,10 @@ export const cliMeta = {
   'cli.prompt.subject.saveConflict': {
     description:
       'Noun phrase naming what the interrupted-save prompt wanted (keep the file as edited, or the version from the save), spliced into the --no-input refusal frame.',
+  },
+  'cli.prompt.subject.replaceChangedList': {
+    description:
+      'Noun phrase naming what the editor wanted when a list it is saving was changed by something else, spliced into the --no-input refusal frame.',
   },
   'cli.prompt.subject.changeAction': {
     description:

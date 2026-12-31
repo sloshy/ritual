@@ -120,9 +120,9 @@ If `ritual.config.json` changes between planning and applying (another process w
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Updates applied, nothing pending, no config file, or a `--dry-run`                                                                 |
-| `1`  | The workspace was updated by a newer Ritual, the migrated config would be invalid, the config changed mid-run, or a write failed   |
-| `2`  | The prompt was declined, applying needed `--yes` when prompts were unavailable, or `--check` was combined with `--yes`/`--dry-run` |
-| `4`  | `--check` found pending updates                                                                                                    |
+| Code | Meaning                                                                                                                                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | Updates applied, nothing pending, no config file, or a `--dry-run`                                                                                                                                           |
+| `1`  | The workspace was updated by a newer Ritual, the migrated config would be invalid, the config changed mid-run, a write failed, or a [save is unfinished](/reference/troubleshooting/#a-save-was-interrupted) |
+| `2`  | The prompt was declined, applying needed `--yes` when prompts were unavailable, or `--check` was combined with `--yes`/`--dry-run`                                                                           |
+| `4`  | `--check` found pending updates                                                                                                                                                                              |

@@ -49,7 +49,7 @@ export function moxfieldDeckCategories(
 
 /**
  * The advisories a deck import's categories produced: the source's category
- * names Ritual refused, and a categories file that could not be written. Not
+ * names Ritual refused, and a categories file that could not be read. Not
  * loss of cards — the deck imported — so they ride the non-fatal `advisories`
  * channel every import surface already reports. Messages (English plus key),
  * like the CSV importer's category notices; each refused name is quoted as a

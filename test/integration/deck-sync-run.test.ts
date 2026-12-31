@@ -1,7 +1,8 @@
 import prompts from 'prompts'
 import { stubTty } from '../test-utils'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs/promises'
+import { appendFileSync } from 'node:fs'
 import path from 'node:path'
 import { registerDeckSyncCommand } from '../../src/commands/deck-sync'
 import { MemoryLogger, resetLogger, setLogger } from '../../src/util/logger'
@@ -1807,4 +1808,55 @@ describe('deck-sync remove-everything guard (Integration)', () => {
       expect.objectContaining({ action: 'remove', deckRelationId: 11 }),
     ])
   })
+})
+
+describe('a deck edited while the sync is on the network', () => {
+  const REMOTE = '2026-08-01T00:00:00.000Z'
+
+  /** Run a sync during whose first deck fetch a line is added to the local deck. */
+  async function syncWithEdit(direction: 'pull' | 'push'): Promise<number> {
+    const file = await writeLinkedDeck(TWO_SOL_RINGS, { sourceUpdatedAt: REMOTE })
+    const routes = pushRoutes(REMOTE)
+    let edited = false
+    stubFetch({
+      ...routes,
+      [DECK_URL]: () => {
+        if (!edited) appendFileSync(file, '1 Black Lotus &9\n')
+        edited = true
+        return Response.json(remoteDeck(REMOTE))
+      },
+    })
+    return runDeckSync([direction])
+  }
+
+  test('a pull fails that deck and keeps the edit', async () => {
+    expect(await syncWithEdit('pull')).toBe(1)
+    expect(logged()).toContain('changed on disk')
+    expect(await readDeck()).toContain('Black Lotus')
+  })
+
+  test('a push records the sync and keeps the edit', async () => {
+    expect(await syncWithEdit('push')).toBe(0)
+    expect(pushedToArchidekt()).toBe(true)
+    const deck = await readDeck()
+    expect(deck).toContain('Black Lotus')
+    expect(deck).toContain('lastSynced:')
+  })
+})
+
+test('a push whose deck file cannot be saved says the changes were sent', async () => {
+  await writeLinkedDeck(TWO_SOL_RINGS, { sourceUpdatedAt: '2026-08-01T00:00:00.000Z' })
+  stubFetch(pushRoutes('2026-08-01T00:00:00.000Z'))
+  const { rename } = fs
+  const locked = spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (String(to).endsWith('winota-stax.md')) throw new Error('locked')
+    await rename(from, to)
+  })
+  try {
+    expect(await runDeckSync(['push'])).toBe(1)
+  } finally {
+    locked.mockRestore()
+  }
+  expect(pushedToArchidekt()).toBe(true)
+  expect(logged()).toContain('Archidekt has the changes')
 })

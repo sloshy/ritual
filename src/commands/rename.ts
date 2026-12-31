@@ -19,7 +19,6 @@ type RenameResult = ListInfo & {
   newFilePath: string
   /** Where it lived before, so a script can follow the move without rebuilding it. */
   oldFilePath: string
-  /** What the rename could not finish though the list is renamed; usually empty. */
 }
 
 export function registerRenameCommand(program: Command): void {

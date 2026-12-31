@@ -48,7 +48,10 @@ export type FileLockOptions = {
   pollIntervalMs: number
   /** Age past which a lock is considered stale even when liveness is unknowable. */
   staleMaxAgeMs: number
-  /** The same for a holder on another host, when that should be shorter. */
+  /**
+   * How long a lock from another host may be waited for before it is broken. Timed
+   * here, not from its `createdAt`: the hosts' clocks need not agree.
+   */
   foreignStaleMaxAgeMs?: number
   /** Record {@link FileLockInfo.instance}. */
   markInstance?: boolean
@@ -97,8 +100,6 @@ function defaultIsPidAlive(pid: number): boolean {
   }
 }
 
-type StaleAges = Pick<FileLockOptions, 'staleMaxAgeMs' | 'foreignStaleMaxAgeMs'>
-
 /** How long a malformed lock must stay as it is before it is broken. */
 const MALFORMED_GRACE_MS = 1000
 
@@ -109,15 +110,14 @@ const MALFORMED_GRACE_MS = 1000
 function isLockStale(
   info: FileLockInfo,
   isPidAlive: (pid: number) => boolean,
-  { staleMaxAgeMs, foreignStaleMaxAgeMs = staleMaxAgeMs }: StaleAges,
+  staleMaxAgeMs: number,
 ): boolean {
   if (info.hostname === os.hostname()) {
     if (!isPidAlive(info.pid)) return true
     const wasThisPid = info.pid === process.pid && info.instance !== undefined
     if (wasThisPid && info.instance !== INSTANCE) return true
-    return Date.now() - info.createdAt > staleMaxAgeMs
   }
-  return Date.now() - info.createdAt > foreignStaleMaxAgeMs
+  return Date.now() - info.createdAt > staleMaxAgeMs
 }
 
 /**
@@ -141,6 +141,8 @@ export async function acquireFileLock(
   // same after a grace period, however short the poll.
   let malformedSeen: string | null = null
   let malformedFor = 0
+  let foreignSeen: string | null = null
+  let foreignSince = 0
 
   while (true) {
     const info: FileLockInfo = {
@@ -174,8 +176,19 @@ export async function acquireFileLock(
       }
     }
     malformedSeen = null
+    if (foreignSeen !== raw) foreignSince = Date.now()
+    foreignSeen = raw
+    const outwaited =
+      typeof parsed !== 'string' &&
+      parsed.hostname !== os.hostname() &&
+      options.foreignStaleMaxAgeMs !== undefined &&
+      Date.now() - foreignSince >= options.foreignStaleMaxAgeMs
 
-    if (typeof parsed === 'string' || isLockStale(parsed, isPidAlive, options)) {
+    if (
+      typeof parsed === 'string' ||
+      outwaited ||
+      isLockStale(parsed, isPidAlive, options.staleMaxAgeMs)
+    ) {
       if (await breakLock(fs, lockPath, raw)) {
         options.onBreak(typeof parsed === 'string' ? { problem: parsed } : { holder: parsed })
       }

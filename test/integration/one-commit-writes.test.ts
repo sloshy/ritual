@@ -6,6 +6,8 @@ import { saveCardEdit } from '../../src/commands/save-card-edit'
 import { createRemoveChange } from '../../src/changes/change-event'
 import { applyCsvImport } from '../../src/importers/csv-apply'
 import { applyTargetedChanges } from '../../src/list/line-mutate'
+import { renameList } from '../../src/list/list-lifecycle'
+import { saveDraft } from '../../src/save/draft'
 import { listSidecarPath } from '../../src/list/list-sidecars'
 import {
   bindWorkspace,
@@ -97,9 +99,51 @@ describe('a write that cannot be finished changes nothing', () => {
     await fs.appendFile(deck, '1 Ponder\n')
     await expectNothingWritten(deck, async () => {
       const [result] = await cleanupAllLists({ chooseFormat: async () => 'commander' })
-      expect(result).toMatchObject({ rewritten: false, unreadable: true })
+      expect(result).toMatchObject({ rewritten: false, notSaved: true })
       expect(result?.linesCombined).toBeUndefined()
       expect(JSON.stringify(result?.warnings)).toContain('cli.cleanup.couldNotSave')
     })
   })
+})
+
+describe('a list edited while its save is prepared keeps the edit', () => {
+  /** Add a line to the deck as the save takes its lock: after every read outside it. */
+  function editDuringSave(): void {
+    const { mkdir } = fs
+    let edited = false
+    const editing = async (...args: unknown[]): Promise<unknown> => {
+      if (!edited && String(args[0]).endsWith('.journal')) {
+        edited = true
+        await fs.appendFile(deck, '1 Black Lotus &9\n')
+      }
+      return (mkdir as (...args: unknown[]) => Promise<unknown>).apply(fs, args)
+    }
+    spyOn(fs, 'mkdir').mockImplementation(editing as never)
+  }
+
+  test('rename that keeps the file', async () => {
+    editDuringSave()
+    await expect(renameList('deck', deck, 'BURN')).rejects.toThrow('changed on disk')
+    mock.restore()
+    expect(await fs.readFile(deck, 'utf-8')).toContain('Black Lotus')
+  })
+
+  test('cleanup', async () => {
+    await fs.appendFile(deck, '\n\n1 Ponder\n')
+    editDuringSave()
+    const [result] = await cleanupAllLists({ chooseFormat: async () => 'commander' })
+    mock.restore()
+    expect(result).toMatchObject({ notSaved: true })
+    expect(await fs.readFile(deck, 'utf-8')).toContain('Black Lotus')
+  })
+})
+
+test('a one-shot edit refuses when its card id went to another card', async () => {
+  const change = createRemoveChange('Opt', { cardId: 1 })
+  const target = { name: 'Opt', cardId: 1 }
+  const before = await fs.readFile(deck, 'utf-8')
+  await expect(
+    saveDraft((files) => applyTargetedChanges(files, 'deck', deck, target, [change])),
+  ).rejects.toThrow()
+  expect(await fs.readFile(deck, 'utf-8')).toBe(before)
 })

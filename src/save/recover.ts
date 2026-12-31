@@ -15,7 +15,7 @@ import { getErrorMessage } from '../util/errors'
 import { getLogger } from '../util/logger'
 import { backUpFiles } from '../util/safekeeping'
 import { syncDirectory, writeDurably } from './durable'
-import { diskFiles } from './files'
+import { readBytes } from './files'
 import {
   contentDigest,
   readJournal,
@@ -54,8 +54,11 @@ async function entryState(entry: JournalEntry, current: string | null): Promise<
     if (current === null) return 'done'
     return current === entry.before ? 'waiting' : 'edited'
   }
-  const staged = (await diskFiles.read(entry.temp)) !== null
+  const staged = (await readBytes(entry.temp)) !== null
   if (!staged) {
+    // A save creates the folders it writes to, so one that is missing is a drive
+    // or mount that is not there now: nothing can be told until it is back.
+    await requireFolder(entry)
     // The staged file is used up by the rename, so whatever the target holds now
     // came later. But when it holds the old content, or nothing, the staged file
     // was deleted by someone else (or the journal's paths lead nowhere), and the
@@ -67,11 +70,19 @@ async function entryState(entry: JournalEntry, current: string | null): Promise<
   return current === entry.before || entry.inPlace === true ? 'waiting' : 'edited'
 }
 
+async function requireFolder(entry: JournalEntry): Promise<void> {
+  try {
+    await fs.access(path.dirname(entry.target))
+  } catch (error) {
+    throw new PlacementError(entry, error)
+  }
+}
+
 /** Copy the staged content into a target that cannot be renamed over, marked so a cut-off copy is redone. */
 async function copyInPlace(entry: JournalEntry, temp: string, all: JournalEntry[]): Promise<void> {
   entry.inPlace = true
   await writeJournal(all)
-  await writeDurably(entry.target, await fs.readFile(temp, 'utf-8'))
+  await writeDurably(entry.target, await fs.readFile(temp))
   await fs.unlink(temp)
 }
 
@@ -89,18 +100,27 @@ async function putInPlace(entry: JournalEntry, all: JournalEntry[]): Promise<voi
   }
 }
 
-/** Settle a file edited since the save, keeping the version not chosen in `.backups/`. */
-async function settleEdited(entry: JournalEntry, choice: ConflictChoice): Promise<boolean> {
-  const label = 'save-conflict'
-  if (choice === 'saved') {
-    await backUpFiles([entry.target], label)
-    return true
-  }
-  if (entry.temp !== null) {
-    await backUpFiles([entry.temp], label)
-    await fs.rm(entry.temp, { force: true })
-  }
-  return false
+/**
+ * Settle the files edited since the save, keeping the versions not chosen in
+ * `.backups/`. Returns the entries the save still has: one whose edit was kept
+ * leaves the journal before its staged file goes, or a later run would take the
+ * save's content for lost.
+ */
+async function settleEdited(
+  entries: JournalEntry[],
+  answered: readonly AnsweredEdit[],
+): Promise<JournalEntry[]> {
+  const kept = answered.filter(({ choice }) => choice === 'edited').map(({ entry }) => entry)
+  const staged = kept.flatMap(({ temp }) => (temp === null ? [] : [temp]))
+  const replaced = answered.flatMap(({ entry, choice }) =>
+    choice === 'saved' ? [entry.target] : [],
+  )
+  await backUpFiles([...replaced, ...staged], 'save-conflict')
+  if (kept.length === 0) return entries
+  const remaining = entries.filter((entry) => !kept.includes(entry))
+  await writeJournal(remaining)
+  for (const temp of staged) await fs.rm(temp, { force: true })
+  return remaining
 }
 
 /** A file of a save that could not be put in place, and why. */
@@ -161,7 +181,7 @@ export async function finishEntries(
   const answered: AnsweredEdit[] = []
   const torn: string[] = []
   for (const entry of entries) {
-    const current = contentDigest(await diskFiles.read(entry.target))
+    const current = contentDigest(await readBytes(entry.target))
     const state = await entryState(entry, current)
     if (state === 'waiting') pending.push(entry)
     if (state === 'lost') lost.push(entry)
@@ -176,12 +196,11 @@ export async function finishEntries(
   if (lost.length > 0) throw new LostContentError(lost)
   if (undecided.size > 0) throw new UndecidedEdits(undecided)
   if (torn.length > 0) await backUpFiles(torn, 'save-conflict')
-  for (const { entry, choice } of answered) {
-    if (await settleEdited(entry, choice)) pending.push(entry)
-  }
+  const remaining = answered.length === 0 ? entries : await settleEdited(entries, answered)
+  for (const { entry, choice } of answered) if (choice === 'saved') pending.push(entry)
   for (const entry of pending) {
     try {
-      await putInPlace(entry, entries)
+      await putInPlace(entry, remaining)
     } catch (error) {
       throw new PlacementError(entry, error)
     }

@@ -18,11 +18,12 @@ import { workspaceRelative } from '../config/base-dir'
 import { t } from '../i18n/t'
 import { hasErrorCode } from '../util/errno'
 import { getErrorMessage } from '../util/errors'
+import { isSameFile } from '../util/same-file'
 import { getLogger } from '../util/logger'
 import { errorParam, syncMessage, SyncMessageError } from '../sync/message'
 import { SaveConflictError } from './conflict'
 import { writeDurably } from './durable'
-import { diskFiles, type ListFiles } from './files'
+import { decodeText, readBytes, withoutBom, type ListFiles, type ReadFiles } from './files'
 import {
   contentDigest,
   journalDir,
@@ -45,7 +46,7 @@ const STAGED_MARK = '.ritual-save-'
 export const STAGED_FILES_PATTERN = `*${STAGED_MARK}*`
 
 /** `null` content is a file that is not there, or is to be deleted. */
-type FileContents = Map<string, string | null>
+type FileContents = Map<string, Buffer | null>
 
 /** The file a write to `filePath` lands in: a symlink's target, or `filePath` itself. */
 async function resolveTarget(filePath: string): Promise<string> {
@@ -102,19 +103,28 @@ async function isOlderThan(file: string, age: number): Promise<boolean> {
 }
 
 /** One file a save changes; `null` is no file, before or after. */
-type FileEdit = { filePath: string; before: string | null; after: string | null }
+type FileEdit = {
+  filePath: string
+  before: Buffer | null
+  after: Buffer | null
+  /** The file a move took the content from, whose permissions it keeps. */
+  movedFrom?: string
+}
 
 /** Write one file's new content beside its target, ready to be renamed over it. */
 async function stageFile({
   filePath,
   before: old,
   after: content,
+  movedFrom,
 }: FileEdit): Promise<JournalEntry> {
   const before = contentDigest(old)
   // A deletion takes the link itself, as `unlink` does.
   if (content === null) return { target: filePath, temp: null, before, after: null }
   const target = await resolveTarget(filePath)
-  const mode = await existingMode(target)
+  const mode =
+    (await existingMode(target)) ??
+    (movedFrom === undefined ? undefined : await existingMode(movedFrom))
   const temp = `${target}${ownMark()}${randomUUID().slice(0, 8)}`
   await writeDurably(temp, content, mode)
   return { target, temp, before, after: contentDigest(content) }
@@ -188,12 +198,13 @@ async function finishOrUndo(entries: JournalEntry[], edits: readonly FileEdit[])
 async function undo(entries: readonly JournalEntry[], edits: readonly FileEdit[]): Promise<void> {
   const back: FileEdit[] = []
   for (const [index, entry] of entries.entries()) {
-    const { before, after } = edits[index]!
-    const current = await diskFiles.read(entry.target)
+    const { before } = edits[index]!
+    const current = await readBytes(entry.target)
     // Anything else in the file is someone's edit, or a file the save never reached.
     const written = contentDigest(current) === entry.after || entry.inPlace === true
-    if (written && current !== before) {
-      back.push({ filePath: entry.target, before: after, after: before })
+    if (written && !sameBytes(current, before)) {
+      // What is there now, which a copy that was cut off leaves unlike either version.
+      back.push({ filePath: entry.target, before: current, after: before })
     }
   }
   if (back.length === 0) await removeJournal()
@@ -211,59 +222,124 @@ async function undo(entries: readonly JournalEntry[], edits: readonly FileEdit[]
   await discardStaged(entries)
 }
 
+function sameBytes(a: Buffer | null, b: Buffer | null): boolean {
+  return a === null || b === null ? a === b : a.equals(b)
+}
+
+type Respelling = { from: string; to: string }
+
+/** The files a save removes under one spelling and writes under another that names the same file. */
+async function findRespelled(writes: FileContents): Promise<Respelling[]> {
+  const written = new Map<string, string>()
+  for (const [file, content] of writes) if (content !== null) written.set(foldPath(file), file)
+  const respelled: Respelling[] = []
+  for (const [from, content] of writes) {
+    const to = written.get(foldPath(from))
+    if (content !== null || to === undefined) continue
+    if (await isSameFile(from, to)) respelled.push({ from, to })
+  }
+  return respelled
+}
+
+function foldPath(file: string): string {
+  return file.normalize('NFC').toLowerCase()
+}
+
+/**
+ * Fail as a changed file does when `filePath` no longer holds `expected`, which
+ * is what the content about to be written was made from outside this save;
+ * `null` is no file.
+ */
+export async function expectUnchanged(
+  files: ReadFiles,
+  filePath: string,
+  expected: string | null,
+): Promise<void> {
+  const known = expected === null ? null : withoutBom(expected)
+  if ((await files.read(filePath)) !== known) {
+    throw new SaveConflictError(workspaceRelative(filePath))
+  }
+}
+
 /** Commit what a draft read and wrote. */
-async function commit(reads: FileContents, writes: FileContents): Promise<void> {
+async function commit({ reads, writes, movedFrom }: Draft): Promise<void> {
   if (writes.size === 0) return
   await withSaveLock(async () => {
     await recoverHoldingLock()
-    const edits: FileEdit[] = []
+    let edits: FileEdit[] = []
     for (const filePath of new Set([...reads.keys(), ...writes.keys()])) {
-      const before = await diskFiles.read(filePath)
+      const before = await readBytes(filePath)
       const seen = reads.get(filePath)
-      if (seen !== undefined && before !== seen)
+      if (seen !== undefined && !sameBytes(before, seen))
         throw new SaveConflictError(workspaceRelative(filePath))
       const after = writes.get(filePath)
-      if (after !== undefined && after !== before) edits.push({ filePath, before, after })
+      if (after !== undefined && !sameBytes(after, before)) {
+        edits.push({ filePath, before, after, movedFrom: movedFrom.get(filePath) })
+      }
     }
-    if (edits.length === 0) return
-    const entries = await stageFiles(edits)
-    try {
-      await writeJournal(entries)
-    } catch (error) {
-      await discardStaged(entries)
-      throw error
+    // On a file system that ignores case, removing the old spelling of a file the
+    // save also writes would remove the file.
+    const respelled = await findRespelled(writes)
+    const gone = new Set(respelled.map(({ from }) => from))
+    edits = edits.filter(({ filePath }) => !gone.has(filePath))
+    if (edits.length > 0) {
+      const entries = await stageFiles(edits)
+      try {
+        await writeJournal(entries)
+      } catch (error) {
+        await discardStaged(entries)
+        throw error
+      }
+      await finishOrUndo(entries, edits)
     }
-    await finishOrUndo(entries, edits)
+    // The content is in place under either spelling, so this is only cosmetic.
+    for (const { from, to } of respelled) await fs.rename(from, to).catch(() => undefined)
   })
 }
 
 /** A save being prepared: the files its steps work on, and what they did. */
-type Draft = { files: ListFiles; reads: FileContents; writes: FileContents }
+type Draft = {
+  files: ListFiles
+  reads: FileContents
+  writes: FileContents
+  /** Where a moved file came from, by its new path. */
+  movedFrom: Map<string, string>
+}
 
 function openDraft(): Draft {
   const reads: FileContents = new Map()
   const writes: FileContents = new Map()
+  const movedFrom = new Map<string, string>()
+  const contentOf = async (filePath: string): Promise<Buffer | null> => {
+    const file = path.resolve(filePath)
+    const written = writes.get(file)
+    if (written !== undefined) return written
+    // Read from disk once: every step works from the same state, which is the
+    // one the commit then checks is still there.
+    const known = reads.get(file)
+    if (known !== undefined) return known
+    const content = await readBytes(file)
+    reads.set(file, content)
+    return content
+  }
   const files: ListFiles = {
-    read: async (filePath) => {
-      const file = path.resolve(filePath)
-      const written = writes.get(file)
-      if (written !== undefined) return written
-      // Read from disk once: every step works from the same state, which is the
-      // one the commit then checks is still there.
-      const known = reads.get(file)
-      if (known !== undefined) return known
-      const content = await diskFiles.read(file)
-      reads.set(file, content)
-      return content
-    },
+    read: async (filePath) => decodeText(await contentOf(filePath)),
     write: async (filePath, content) => {
-      writes.set(path.resolve(filePath), content)
+      writes.set(path.resolve(filePath), Buffer.from(content))
     },
     remove: async (filePath) => {
       writes.set(path.resolve(filePath), null)
     },
+    move: async (from, to) => {
+      const content = await contentOf(from)
+      if (content === null) return false
+      writes.set(path.resolve(from), null)
+      writes.set(path.resolve(to), content)
+      movedFrom.set(path.resolve(to), path.resolve(from))
+      return true
+    },
   }
-  return { files, reads, writes }
+  return { files, reads, writes, movedFrom }
 }
 
 /**
@@ -277,9 +353,9 @@ function openDraft(): Draft {
  */
 export async function saveDraft<T>(steps: (files: ListFiles) => Promise<T>): Promise<T> {
   await recoverSave()
-  const { files, reads, writes } = openDraft()
-  const result = await steps(files)
-  await commit(reads, writes)
+  const draft = openDraft()
+  const result = await steps(draft.files)
+  await commit(draft)
   return result
 }
 

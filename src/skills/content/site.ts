@@ -53,7 +53,7 @@ deploy workflow, \`.gitignore\` entries, and every installed Ritual agent skill,
 which is overwritten). \`ritual migrate\` does both:
 
 \`\`\`bash
-ritual migrate --check     # exit 4 when updates are pending, 0 when current; writes nothing
+ritual migrate --check     # exit 4 when updates are pending, 0 when current, 1 on an unfinished save; writes nothing
 ritual migrate --dry-run   # print the plan; writes nothing, exits 0
 ritual migrate --yes       # apply without the confirmation prompt
 \`\`\`

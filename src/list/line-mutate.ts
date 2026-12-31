@@ -53,6 +53,7 @@ import { DEFAULT_SECTION } from './deck'
 import { hashPath, writeFileWithHash } from '../changes/content-hash'
 import { commitCategoryChanges } from './card-categories-sidecar'
 import { reconcileListRefs } from './list-refs'
+import { findMatchKey } from '../card/find-search'
 import { endsInsideOpenFence, frontMatterBodyStart, markFencedLines } from './markdown-fence'
 import { appendChangelog } from '../changes/changelog-writer'
 import { allocateNextIdFromContent } from '../card/card-id'
@@ -97,10 +98,9 @@ export type TargetedMutateResult = {
  * batch. Changes apply in order, so a `set-printing` followed by a
  * `set-section` rewrites the line and then moves the rewritten line.
  *
- * `dryRun` runs everything up to the first write and then stops. It is not a
- * shortcut past the apply: some refusals (a foil finish on a line that names no
- * printing) are raised by the apply itself, and a preview that skipped it would
- * report an edit the real run rejects.
+ * A dry run is the same call over `previewDraft`: some refusals (a foil finish on
+ * a line that names no printing) are raised by the apply itself, and a preview
+ * that skipped it would report an edit the real run rejects.
  */
 export async function applyTargetedChanges(
   files: ListFiles,
@@ -411,7 +411,11 @@ function isMatchingLine(type: ListType, trimmedLine: string, target: EntryRef): 
   if (!read) return false
   const { name, printing, cardId } = read.tokens
 
-  if (target.cardId !== undefined) return cardId === target.cardId
+  // A freed `&N` goes to the next card added, so in a list that changed since the
+  // target was picked it can be another card's.
+  if (target.cardId !== undefined) {
+    return cardId === target.cardId && findMatchKey(name) === findMatchKey(target.name)
+  }
 
   // Fall back to structural match. Names must match exactly; set/collectorNumber
   // narrow further when both target and line carry them.

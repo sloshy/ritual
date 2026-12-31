@@ -51,6 +51,8 @@ A file cleanup cannot read at all (broken YAML front matter, bad permissions) is
 
 Its per-file JSON result carries `"unreadable": true`.
 
+A list whose cleanup cannot be saved (a locked or read-only file) is left as it was and reported the same way, with `"notSaved": true` in its JSON result. The run goes on with the other lists and exits 1.
+
 Two further cases are reported without holding anything back:
 
 - A collection or wanted-list line that carries a quantity (`- 4 Sol Ring (C21:240)`) reads as that many copies. Cleanup reports it (`Read 4 copies: a collection holds one line per copy, so this line becomes 4 lines on the next save.`) and the rewrite expands it. See [Deck-Style Quantity Prefixes](/commands/collection-sync/#deck-style-quantity-prefixes).

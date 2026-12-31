@@ -90,6 +90,12 @@ describe('classifySidecarWithHash', () => {
 })
 
 describe('isHashCurrent', () => {
+  it('a hash 1.0.0 took over a byte order mark still matches', () => {
+    const old = new Bun.CryptoHasher('sha256').update('\uFEFF# List\n').digest('hex')
+    expect(isHashCurrent('# List\n', old)).toBe(true)
+    expect(isHashCurrent('# Other\n', old)).toBe(false)
+  })
+
   // The three-state matrix is pinned by classifySidecar above; this only pins
   // that isHashCurrent means "clean".
   it('is true exactly when the sidecar classifies as clean', () => {

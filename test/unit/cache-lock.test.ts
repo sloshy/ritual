@@ -10,6 +10,7 @@ import {
 } from '../../src/cache/lock'
 import { MemoryFileSystemClient, MemoryLogger, resetLogger, setLogger } from '../test-utils'
 import { keyedMessage } from '../helpers/api-message'
+import { acquireFileLock } from '../../src/util/file-lock'
 import { foreignLocales, withSyntheticLocaleAsync } from '../helpers/sync-text'
 import type { LocaleCatalog } from '../../src/i18n/types'
 
@@ -156,6 +157,24 @@ describe('cache lock', () => {
       fastOptions({ timeoutMs: 40, isPidAlive: () => false }),
     ).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CacheLockTimeoutError)
+  })
+
+  test('breaks a lock from another host once it was waited for, whatever its clock says', async () => {
+    writeHolder(fs, { hostname: 'some-other-host', createdAt: Date.now() - 5000 })
+    const lockOptions = {
+      lockPath: LOCK_PATH,
+      operation: 'next',
+      timeoutMs: 1000,
+      pollIntervalMs: 5,
+      staleMaxAgeMs: 60_000,
+      onBreak: () => {},
+      onWait: () => {},
+      timeoutError: () => new Error('timed out'),
+    }
+    const start = Date.now()
+    const lock = await acquireFileLock(fs, { ...lockOptions, foreignStaleMaxAgeMs: 50 })
+    expect(Date.now() - start).toBeGreaterThanOrEqual(50)
+    await lock.release()
   })
 
   test('withCacheLock releases the lock when the wrapped function throws', async () => {

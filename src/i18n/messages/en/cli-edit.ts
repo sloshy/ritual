@@ -227,6 +227,11 @@ export const cliEditMessages = {
   'cli.edit.savedMoveDest': 'Saved {name} (received moved cards).',
   'cli.edit.moveCommitFailed': 'Could not deliver moved cards, so {name} was left unsaved: {error}',
   'cli.edit.saveFailed': 'Could not save {name}, so no file was changed: {error}',
+  'cli.edit.changedOnDisk':
+    'Something else changed {name} after you opened it. Saving replaces its version with yours:',
+  'cli.edit.replaceChanged': 'Save my version',
+  'cli.edit.replacedBackup': 'Copied the replaced version to {folder}.',
+  'cli.edit.notSaved': 'Did not save {name}. Your changes are still open in the editor.',
 
   // ── Deck sessions ─────────────────────────────────────────────────────
   'cli.deck.promptFormat': 'Deck format:',
@@ -391,6 +396,7 @@ export const cliEditMessages = {
   'cli.history.promptDonePreview': 'Done previewing?',
   'cli.history.backToMenu': 'Back to menu',
   'cli.history.noChangesToSave': 'No changes to save.',
+  'cli.history.notSaved': 'Could not save the history, so nothing was changed: {error}',
   'cli.history.saved': {
     $plural: 'count',
     one: 'Saved {count} change set to {file}',

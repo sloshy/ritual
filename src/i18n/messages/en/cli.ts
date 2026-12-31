@@ -55,6 +55,7 @@ export const cliMessages = {
   'cli.prompt.subject.categoryOrderText': 'the category order',
   'cli.prompt.subject.sessionChange': 'a pending change to act on',
   'cli.prompt.subject.saveConflict': 'which version of an edited file to keep',
+  'cli.prompt.subject.replaceChangedList': 'whether to replace a list that changed on disk',
   'cli.prompt.subject.changeAction': 'what to do with the pending change',
   'cli.prompt.subject.sessionCard': 'a card to add, or a menu option',
   'cli.prompt.subject.listToEdit': 'a list to edit',
@@ -239,6 +240,11 @@ export const cliMessages = {
     $plural: 'count',
     one: '{count} file could not be read and was skipped (see the warnings above).',
     other: '{count} files could not be read and were skipped (see the warnings above).',
+  },
+  'cli.cleanup.notSavedFiles': {
+    $plural: 'count',
+    one: '{count} file could not be saved and is as it was (see the warnings above).',
+    other: '{count} files could not be saved and are as they were (see the warnings above).',
   },
   'cli.cleanup.decksNeedFormat': {
     $plural: 'count',

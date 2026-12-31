@@ -32,7 +32,7 @@ import {
   normalizeScriptingOptions,
   type ScriptingOptions,
 } from '../cli/output'
-import { ExitCode } from '../util/errors'
+import { ExitCode, getErrorMessage } from '../util/errors'
 import { ask, promptExitMenu } from '../cli/prompts'
 import { inputRequiredError, promptsUnavailable, requireInteractive } from '../util/no-input'
 import { fail, runCommandAction } from '../cli/action'
@@ -40,7 +40,7 @@ import { parsePositiveInteger } from '../util/parse-number'
 import { t, type MessageRef } from '../i18n/t'
 import { formatDateTimeOr } from '../ui/format'
 import { choiceSearchAliases, type SearchableChoice } from '../cli/menu-search'
-import { saveDraft } from '../save/draft'
+import { expectUnchanged, saveDraft } from '../save/draft'
 import { renderSyncMessage } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
 
@@ -327,7 +327,7 @@ async function runHistoryEditor(location: ListLocation): Promise<void> {
     const selection = choice ?? '__exit__'
 
     if (selection === '__exit__') {
-      const done = await handleExit(state, changesPath)
+      const done = await handleExit(state, changesPath, content)
       if (done) return
       continue
     }
@@ -536,7 +536,11 @@ async function handlePreview(state: EditorState): Promise<void> {
 }
 
 /** Returns true when the editor should exit (saved or discarded), false to keep editing. */
-async function handleExit(state: EditorState, changesPath: string): Promise<boolean> {
+async function handleExit(
+  state: EditorState,
+  changesPath: string,
+  original: string,
+): Promise<boolean> {
   if (!hasUnsavedChanges(state)) {
     console.log(t('cli.history.noChangesToSave'))
     return true
@@ -546,7 +550,15 @@ async function handleExit(state: EditorState, changesPath: string): Promise<bool
 
   if (choice === 'save') {
     const content = serializeChangeSets({ header: state.header, sets: state.sets })
-    await saveDraft((files) => files.write(changesPath, content))
+    try {
+      await saveDraft(async (files) => {
+        await expectUnchanged(files, changesPath, original)
+        await files.write(changesPath, content)
+      })
+    } catch (error) {
+      console.error(t('cli.history.notSaved', { error: getErrorMessage(error) }))
+      return false
+    }
     console.log(t('cli.history.saved', { count: state.sets.length, file: changesPath }))
     return true
   }

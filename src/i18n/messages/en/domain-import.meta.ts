@@ -205,7 +205,7 @@ export const domainImportMeta = {
   },
   'domain.import.categoriesNotSaved': {
     description:
-      'A note after importing a deck: the deck was saved, but the file holding its categories (a card’s roles in a deck) could not be written. {error} is why, already worded.',
+      'A note after importing a deck: the deck was saved, but the file holding its categories (a card’s roles in a deck) was left alone because its current content could not be read. {error} is why, already worded.',
   },
   'domain.import.fileNotFound': {
     description:

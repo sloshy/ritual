@@ -33,7 +33,7 @@ export type JournalEntry = {
   inPlace?: true
 }
 
-export function contentDigest(content: string | null): string | null {
+export function contentDigest(content: string | Uint8Array | null): string | null {
   if (content === null) return null
   return new Bun.CryptoHasher('sha256').update(content).digest('hex')
 }

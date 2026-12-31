@@ -1,4 +1,3 @@
-import { rewriteBlockingMessages } from '../list/unreadable-content'
 import {
   nestSync,
   renderSyncMessage,
@@ -26,7 +25,7 @@ import {
   type FileChange,
   type ListKind,
 } from '../changes/git-diff'
-import { diffDeckCards, diffCollectionEntries, diffWantedEntries } from '../changes/diff-cards'
+import { diffListText } from '../list/list-text-diff'
 import { diffCardCategories } from '../changes/diff-categories'
 import {
   type CardCategoriesRecord,
@@ -34,9 +33,6 @@ import {
   emptyCardCategoriesRecord,
   parseCardCategoriesSidecar,
 } from '../list/card-categories-sidecar'
-import { loadDeckFile } from '../importers/text-file'
-import { parseCollectionFile } from '../list/collection-file'
-import { parseWantedListFile } from '../list/wanted-file'
 import { appendChangelog } from '../changes/changelog-writer'
 import type { ChangeEvent } from '../changes/change-event'
 import { formatChange } from '../changes/change-message'
@@ -53,7 +49,6 @@ import {
 import { listLocations } from '../list/resolve-list'
 import { getErrorMessage, hasErrorCode, ExitCode } from '../util/errors'
 import { assertNever } from '../util/assert-never'
-import type { DeckSection } from '../list/deck'
 import { addDryRunOption, addScriptingOptions } from '../cli/options'
 import {
   emitOutput,
@@ -63,7 +58,7 @@ import {
 } from '../cli/output'
 import { failWith, failWithMessage, runCommandAction } from '../cli/action'
 import { COMMAND, FILE, FLAG, commandLine } from '../util/cli-tokens'
-import { previewDraft, saveDraft } from '../save/draft'
+import { expectUnchanged, previewDraft, saveDraft } from '../save/draft'
 import { diskFiles, readExisting, type ListFiles } from '../save/files'
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -145,6 +140,8 @@ export function hasSkippedFiles(warnings: readonly DetectWarning[]): boolean {
 type DetectChangesOutput = {
   results: DetectResult[]
   renames: Map<string, string>
+  /** What the diffed files held, by repo-relative path; `null` is no file. */
+  read: Map<string, string | null>
   /** Per-file problems that did not stop the run. See {@link DetectWarning}. */
   warnings: DetectWarning[]
 }
@@ -222,134 +219,15 @@ function entityNameFromContent(content: string, fallbackPath: string): string {
   return parseTitleFromContent(content) ?? path.basename(fallbackPath, '.md')
 }
 
-// ── `&N` alignment ───────────────────────────────────────────────────
-
-type WithCardId = { cardId?: number }
-
-/**
- * The two sides of a diff, keyed consistently.
- *
- * `diff-cards` keys a card by its `&N` when it has one and by its composite
- * (name/set/number/finish/condition) otherwise, so a card that is ID'd on one
- * side and not the other never pairs — it reports as removed *and* added. A
- * revision committed before Ritual assigned IDs, or committed while only some
- * lines had them (normal now that the backfill is opt-in), is exactly that
- * case. Whenever the old side is not *fully* ID'd, drop IDs from both sides so
- * every card pairs by composite key. The change events for such a file then
- * carry no `&N`: the IDs the backfill assigned have no old-side counterpart to
- * be matched against, so inventing pairings would be worse.
- */
-type AlignedEntries<T> = { old: T[]; current: T[] }
-
-function withoutIds<T extends WithCardId>(entries: readonly T[]): T[] {
-  return entries.map((entry) => ({ ...entry, cardId: undefined }))
-}
-
-function alignEntryIds<T extends WithCardId>(
-  oldEntries: readonly T[],
-  newEntries: readonly T[],
-): AlignedEntries<T> {
-  if (oldEntries.every((entry) => entry.cardId !== undefined)) {
-    return { old: [...oldEntries], current: [...newEntries] }
-  }
-  return { old: withoutIds(oldEntries), current: withoutIds(newEntries) }
-}
-
-/** {@link alignEntryIds} over deck sections, whose cards are one level down. */
-function alignSectionIds(
-  oldSections: readonly DeckSection[],
-  newSections: readonly DeckSection[],
-): AlignedEntries<DeckSection> {
-  const flatten = (sections: readonly DeckSection[]): WithCardId[] =>
-    sections.flatMap((section) => section.cards)
-  if (flatten(oldSections).every((card) => card.cardId !== undefined)) {
-    return { old: [...oldSections], current: [...newSections] }
-  }
-  const strip = (sections: readonly DeckSection[]): DeckSection[] =>
-    sections.map((section) => ({ ...section, cards: withoutIds(section.cards) }))
-  return { old: strip(oldSections), current: strip(newSections) }
-}
-
-// ── Per-file diffing ─────────────────────────────────────────────────
-
-/** Collects a parser warning against the revision it came from. */
-type ReportParseWarning = (revision: DetectRevision, warning: SyncMessage) => void
-
-function diffCollection(
-  oldContent: string | null,
-  newContent: string,
-  report: ReportParseWarning,
-): ChangeEvent[] {
-  const newParsed = parseCollectionFile(newContent)
-  for (const w of rewriteBlockingMessages(newParsed)) report('working-tree', w)
-
-  if (!oldContent) {
-    return diffCollectionEntries([], newParsed.entries)
-  }
-
-  const oldParsed = parseCollectionFile(oldContent)
-  for (const w of rewriteBlockingMessages(oldParsed)) report('committed', w)
-
-  const aligned = alignEntryIds(oldParsed.entries, newParsed.entries)
-  return diffCollectionEntries(aligned.old, aligned.current)
-}
-
-function diffWanted(
-  oldContent: string | null,
-  newContent: string,
-  report: ReportParseWarning,
-): ChangeEvent[] {
-  const newParsed = parseWantedListFile(newContent)
-  for (const w of rewriteBlockingMessages(newParsed)) report('working-tree', w)
-
-  if (!oldContent) {
-    return diffWantedEntries([], newParsed.entries)
-  }
-
-  const oldParsed = parseWantedListFile(oldContent)
-  for (const w of rewriteBlockingMessages(oldParsed)) report('committed', w)
-
-  const aligned = alignEntryIds(oldParsed.entries, newParsed.entries)
-  return diffWantedEntries(aligned.old, aligned.current)
-}
-
 // ── Main logic ───────────────────────────────────────────────────────
 
 export async function detectChanges(commit: string, cwd: string): Promise<DetectChangesOutput> {
   const fileChanges = getChangedFiles(commit, cwd)
   const results: DetectResult[] = []
   const renames = new Map<string, string>()
+  const read = new Map<string, string | null>()
   const warnings: DetectWarning[] = []
 
-  const tempDir = path.join(cwd, '.git', `ritual-tmp-${Date.now()}`)
-  let tempFileCounter = 0
-
-  async function diffDeck(
-    oldContent: string | null,
-    newContent: string,
-    report: ReportParseWarning,
-  ): Promise<ChangeEvent[]> {
-    const suffix = tempFileCounter++
-    const newTmp = path.join(tempDir, `new-deck-${suffix}.md`)
-    await fs.writeFile(newTmp, newContent)
-    // loadDeckFile, not importFromTextFile: a line the deck parser could not
-    // read must be reported, since the sidecar refresh below will otherwise
-    // declare it recorded forever.
-    const newDeck = await loadDeckFile(diskFiles, newTmp)
-    for (const w of rewriteBlockingMessages(newDeck)) report('working-tree', w)
-
-    if (!oldContent) {
-      return diffDeckCards([], newDeck.deck.sections)
-    }
-
-    const oldTmp = path.join(tempDir, `old-deck-${suffix}.md`)
-    await fs.writeFile(oldTmp, oldContent)
-    const oldDeck = await loadDeckFile(diskFiles, oldTmp)
-    for (const w of rewriteBlockingMessages(oldDeck)) report('committed', w)
-
-    const aligned = alignSectionIds(oldDeck.deck.sections, newDeck.deck.sections)
-    return diffDeckCards(aligned.old, aligned.current)
-  }
   /** A file that changed in the range but is gone from the working tree. */
   const pushMissingFileWarning = (filePath: string): void => {
     warnings.push({
@@ -383,178 +261,163 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
     })
   }
 
-  await fs.mkdir(tempDir, { recursive: true })
+  for (const fc of fileChanges) {
+    const kind = classifyFile(fc.path) ?? classifyFile(fc.oldPath)
+    if (!kind) continue
 
-  try {
-    for (const fc of fileChanges) {
-      const kind = classifyFile(fc.path) ?? classifyFile(fc.oldPath)
-      if (!kind) continue
+    // Track renames for .changes.md handling
+    if (fc.status === 'R' && fc.oldPath !== fc.path) {
+      renames.set(fc.oldPath, fc.path)
+    }
 
-      // Track renames for .changes.md handling
-      if (fc.status === 'R' && fc.oldPath !== fc.path) {
-        renames.set(fc.oldPath, fc.path)
-      }
+    if (fc.status === 'D') {
+      results.push({
+        file: fc.oldPath,
+        kind,
+        status: 'D',
+        changes: [],
+        ritualClean: false,
+        listFileDiffed: true,
+      })
+      continue
+    }
 
-      if (fc.status === 'D') {
-        results.push({
-          file: fc.oldPath,
-          kind,
-          status: 'D',
-          changes: [],
-          ritualClean: false,
-          listFileDiffed: true,
-        })
-        continue
-      }
+    const newPath = path.join(cwd, fc.path)
+    // A file can change within the range and still be absent from the working
+    // tree (deleted locally without committing). That is a per-file problem,
+    // not a reason to abandon every other file's changelog.
+    let newContent: string
+    try {
+      newContent = await fs.readFile(newPath, 'utf-8')
+    } catch (error) {
+      if (!hasErrorCode(error, 'ENOENT')) throw error
+      pushMissingFileWarning(fc.path)
+      continue
+    }
 
-      const newPath = path.join(cwd, fc.path)
-      // A file can change within the range and still be absent from the working
-      // tree (deleted locally without committing). That is a per-file problem,
-      // not a reason to abandon every other file's changelog.
-      let newContent: string
+    // Hash-aware skip: when the file content matches its committed `.sha256`
+    // sidecar, Ritual itself last wrote this exact state and already recorded
+    // the corresponding changelog entries locally. Re-diffing would
+    // double-record those changes, so skip detection for this file.
+    if (await isRitualClean(diskFiles, newPath, newContent)) {
+      results.push({
+        file: fc.path,
+        kind,
+        status: fc.status,
+        changes: [],
+        ritualClean: true,
+        listFileDiffed: true,
+      })
+      continue
+    }
+
+    const oldContent = fc.status === 'A' ? null : getFileAtCommit(commit, fc.oldPath, cwd)
+    read.set(fc.path, newContent)
+    const changes = diffListText(
+      kind,
+      { old: oldContent, current: newContent },
+      (version, warning) => {
+        pushParseWarning(fc, version === 'old' ? 'committed' : 'working-tree', warning)
+      },
+    )
+
+    results.push({
+      file: fc.path,
+      kind,
+      status: fc.status,
+      changes,
+      ritualClean: false,
+      listFileDiffed: true,
+    })
+  }
+
+  // Second pass, over the same `fileChanges`: the `.categories.json` sidecars.
+  // They carry their own `.sha256` and their own changelog events, but no
+  // changelog of their own — the events land on the list's `.changes.md`,
+  // which the first pass has already created a result for when the list file
+  // changed too. The `.md` loop above skipped these rows (`classifyFile`
+  // returns null for a `.json`).
+  for (const fc of fileChanges) {
+    const kind = classifyCategoriesFile(fc.path) ?? classifyCategoriesFile(fc.oldPath)
+    if (!kind) continue
+    const listFile = listFileForCategoriesPath(fc.path)
+
+    // The list itself is going away in this range: there is no changelog left
+    // to append to, so the sidecar's disappearance is not a gesture to record.
+    const listDeleted =
+      fileChanges.some((other) => other.status === 'D' && other.path === listFile) ||
+      results.some((result) => result.status === 'D' && result.file === listFile)
+    if (listDeleted) continue
+
+    const sidecarAbsPath = path.join(cwd, fc.path)
+    let afterContent: string | null = null
+    if (fc.status === 'D') {
+      // A deleted sidecar has no content to hash, so the ordinary
+      // ritual-clean skip cannot fire. Its `.sha256` is the stand-in: while
+      // one is still there, Ritual has an unreconciled record of the file, so
+      // the clearing events are news. `applyDetectedChanges` removes it once
+      // they are written, which is what makes a repeat run a no-op.
+      if ((await loadHash(diskFiles, sidecarAbsPath)) === null) continue
+    } else {
       try {
-        newContent = await fs.readFile(newPath, 'utf-8')
+        afterContent = await fs.readFile(sidecarAbsPath, 'utf-8')
       } catch (error) {
         if (!hasErrorCode(error, 'ENOENT')) throw error
         pushMissingFileWarning(fc.path)
         continue
       }
+      // Hash-aware skip, exactly as for the list file: Ritual itself last
+      // wrote this exact sidecar and already recorded its events.
+      if (await isRitualClean(diskFiles, sidecarAbsPath, afterContent)) continue
+    }
 
-      // Hash-aware skip: when the file content matches its committed `.sha256`
-      // sidecar, Ritual itself last wrote this exact state and already recorded
-      // the corresponding changelog entries locally. Re-diffing would
-      // double-record those changes, so skip detection for this file.
-      if (await isRitualClean(diskFiles, newPath, newContent)) {
-        results.push({
-          file: fc.path,
-          kind,
-          status: fc.status,
-          changes: [],
-          ritualClean: true,
-          listFileDiffed: true,
-        })
-        continue
-      }
+    // A deleted sidecar means "clear every category", so the committed side is
+    // diffed against the empty record. `A` has no committed revision at all.
+    const beforeContent = fc.status === 'A' ? null : getFileAtCommit(commit, fc.oldPath, cwd)
 
-      const oldContent = fc.status === 'A' ? null : getFileAtCommit(commit, fc.oldPath, cwd)
-      const report: ReportParseWarning = (revision, warning) => {
-        pushParseWarning(fc, revision, warning)
-      }
+    const parseSide = (
+      content: string | null,
+      revision: DetectRevision,
+    ): CardCategoriesRecord | null => {
+      if (content === null) return emptyCardCategoriesRecord()
+      // No `knownCardNames`: detect-changes must not consult the list's
+      // contents to decide what the user wrote.
+      const parsed = parseCardCategoriesSidecar(content)
+      if (parsed.ok) return parsed.categories
+      pushParseWarning(fc, revision, parsed.message)
+      return null
+    }
+    const before = parseSide(beforeContent, 'committed')
+    const after = parseSide(afterContent, 'working-tree')
+    // A file that could not be parsed is skipped entirely — never diffed
+    // partially, which would record a fiction.
+    if (before === null || after === null) continue
 
-      let changes: ChangeEvent[]
-      switch (kind) {
-        case 'deck':
-          changes = await diffDeck(oldContent, newContent, report)
-          break
-        case 'collection':
-          changes = diffCollection(oldContent, newContent, report)
-          break
-        case 'wanted':
-          changes = diffWanted(oldContent, newContent, report)
-          break
-        default:
-          assertNever(kind)
-      }
+    read.set(fc.path, afterContent)
+    const changes = diffCardCategories(before, after)
+    if (changes.length === 0) continue
 
+    const existing = results.find((result) => result.file === listFile)
+    if (existing === undefined) {
       results.push({
-        file: fc.path,
+        file: listFile,
         kind,
-        status: fc.status,
+        status: 'M',
         changes,
         ritualClean: false,
-        listFileDiffed: true,
+        // The list `.md` was not in this range at all: only its sidecar
+        // changed, so the `.md` must not be stamped from this result.
+        listFileDiffed: false,
+        categoriesFile: fc.path,
       })
+    } else {
+      existing.changes = [...existing.changes, ...changes]
+      existing.ritualClean = false
+      existing.categoriesFile = fc.path
     }
-
-    // Second pass, over the same `fileChanges`: the `.categories.json` sidecars.
-    // They carry their own `.sha256` and their own changelog events, but no
-    // changelog of their own — the events land on the list's `.changes.md`,
-    // which the first pass has already created a result for when the list file
-    // changed too. The `.md` loop above skipped these rows (`classifyFile`
-    // returns null for a `.json`).
-    for (const fc of fileChanges) {
-      const kind = classifyCategoriesFile(fc.path) ?? classifyCategoriesFile(fc.oldPath)
-      if (!kind) continue
-      const listFile = listFileForCategoriesPath(fc.path)
-
-      // The list itself is going away in this range: there is no changelog left
-      // to append to, so the sidecar's disappearance is not a gesture to record.
-      const listDeleted =
-        fileChanges.some((other) => other.status === 'D' && other.path === listFile) ||
-        results.some((result) => result.status === 'D' && result.file === listFile)
-      if (listDeleted) continue
-
-      const sidecarAbsPath = path.join(cwd, fc.path)
-      let afterContent: string | null = null
-      if (fc.status === 'D') {
-        // A deleted sidecar has no content to hash, so the ordinary
-        // ritual-clean skip cannot fire. Its `.sha256` is the stand-in: while
-        // one is still there, Ritual has an unreconciled record of the file, so
-        // the clearing events are news. `applyDetectedChanges` removes it once
-        // they are written, which is what makes a repeat run a no-op.
-        if ((await loadHash(diskFiles, sidecarAbsPath)) === null) continue
-      } else {
-        try {
-          afterContent = await fs.readFile(sidecarAbsPath, 'utf-8')
-        } catch (error) {
-          if (!hasErrorCode(error, 'ENOENT')) throw error
-          pushMissingFileWarning(fc.path)
-          continue
-        }
-        // Hash-aware skip, exactly as for the list file: Ritual itself last
-        // wrote this exact sidecar and already recorded its events.
-        if (await isRitualClean(diskFiles, sidecarAbsPath, afterContent)) continue
-      }
-
-      // A deleted sidecar means "clear every category", so the committed side is
-      // diffed against the empty record. `A` has no committed revision at all.
-      const beforeContent = fc.status === 'A' ? null : getFileAtCommit(commit, fc.oldPath, cwd)
-
-      const parseSide = (
-        content: string | null,
-        revision: DetectRevision,
-      ): CardCategoriesRecord | null => {
-        if (content === null) return emptyCardCategoriesRecord()
-        // No `knownCardNames`: detect-changes must not consult the list's
-        // contents to decide what the user wrote.
-        const parsed = parseCardCategoriesSidecar(content)
-        if (parsed.ok) return parsed.categories
-        pushParseWarning(fc, revision, parsed.message)
-        return null
-      }
-      const before = parseSide(beforeContent, 'committed')
-      const after = parseSide(afterContent, 'working-tree')
-      // A file that could not be parsed is skipped entirely — never diffed
-      // partially, which would record a fiction.
-      if (before === null || after === null) continue
-
-      const changes = diffCardCategories(before, after)
-      if (changes.length === 0) continue
-
-      const existing = results.find((result) => result.file === listFile)
-      if (existing === undefined) {
-        results.push({
-          file: listFile,
-          kind,
-          status: 'M',
-          changes,
-          ritualClean: false,
-          // The list `.md` was not in this range at all: only its sidecar
-          // changed, so the `.md` must not be stamped from this result.
-          listFileDiffed: false,
-          categoriesFile: fc.path,
-        })
-      } else {
-        existing.changes = [...existing.changes, ...changes]
-        existing.ritualClean = false
-        existing.categoriesFile = fc.path
-      }
-    }
-  } finally {
-    await fs.rm(tempDir, { recursive: true, force: true })
   }
 
-  return { results, renames, warnings }
+  return { results, renames, read, warnings }
 }
 
 // ── Applying detected changes ────────────────────────────────────────
@@ -594,10 +457,7 @@ export async function applyDetectedChanges(
     // First pass: changelogs follow their renamed lists.
     for (const [oldPath, newPath] of renames) {
       const paths = { from: changesPath(oldPath), to: changesPath(newPath) }
-      const history = await files.read(path.join(cwd, paths.from))
-      if (history === null) continue
-      await files.write(path.join(cwd, paths.to), history)
-      await files.remove(path.join(cwd, paths.from))
+      if (!(await files.move(path.join(cwd, paths.from), path.join(cwd, paths.to)))) continue
       log(`  ${t(dryRun ? 'cli.detectChanges.wouldRename' : 'cli.detectChanges.renamed', paths)}`)
     }
 
@@ -635,7 +495,7 @@ export async function applyDetectedChanges(
         log(`    ${formatChange(change)}`)
       }
       updated++
-      await recordListChanges(files, filePath, result, cwd)
+      await recordListChanges(files, filePath, result, output)
     }
     return updated
   }
@@ -650,8 +510,11 @@ async function recordListChanges(
   files: ListFiles,
   filePath: string,
   result: DetectResult,
-  cwd: string,
+  { read }: DetectChangesOutput,
 ): Promise<void> {
+  // Stamped as recorded below, so only what was diffed may be in them.
+  const diffed = read.get(result.file)
+  if (diffed !== undefined) await expectUnchanged(files, filePath, diffed)
   const content = await readExisting(files, filePath)
   await appendChangelog(
     files,
@@ -674,7 +537,8 @@ async function recordListChanges(
   // its stale `.sha256` instead, which is what keeps the clearing events
   // from being recorded twice.
   if (result.categoriesFile === undefined) return
-  const sidecarPath = path.join(cwd, result.categoriesFile)
+  const sidecarPath = categoriesSidecarPath(filePath)
+  await expectUnchanged(files, sidecarPath, read.get(result.categoriesFile) ?? null)
   const sidecar = await files.read(sidecarPath)
   if (sidecar === null) await files.remove(hashPath(sidecarPath))
   else await saveHash(files, sidecarPath, computeHash(sidecar))

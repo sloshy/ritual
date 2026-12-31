@@ -672,7 +672,7 @@ export const adminApiMeta = {
   },
   'admin.api.importDeck.categoryNotesNote': {
     description:
-      'Note appended to admin.api.importDeck.imported for a URL import: notices about the source deck’s card categories (names that were refused, or a categories file that could not be written). **Keep the leading " — "**.',
+      'Note appended to admin.api.importDeck.imported for a URL import: notices about the source deck’s card categories (names that were refused, or a categories file that could not be read). **Keep the leading " — "**.',
   },
   'admin.api.importDeck.misreadNote': {
     description:

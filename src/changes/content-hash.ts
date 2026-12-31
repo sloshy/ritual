@@ -26,6 +26,12 @@ export function computeHash(content: string): string {
   return hasher.digest('hex')
 }
 
+/** The hash of `content` with a byte order mark in front. */
+function markedHash(content: string): string {
+  const marked = `\uFEFF${withLfEndings(withoutBom(content))}`
+  return new Bun.CryptoHasher('sha256').update(marked).digest('hex')
+}
+
 function withLfEndings(content: string): string {
   return content.replaceAll('\r\n', '\n')
 }
@@ -74,7 +80,9 @@ export function classifySidecarWithHash(
 ): SidecarClassification {
   const hash = computeHash(content)
   if (storedHash === null) return { state: 'missing', hash }
-  return { state: storedHash === hash ? 'clean' : 'diverged', hash }
+  // Ritual 1.0.0 hashed the mark along with the rest.
+  const clean = storedHash === hash || storedHash === markedHash(content)
+  return { state: clean ? 'clean' : 'diverged', hash }
 }
 
 /** Classify `content` against the hash read from its sidecar. Pure. */

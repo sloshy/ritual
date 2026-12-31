@@ -151,7 +151,7 @@ Archidekt's categories and Moxfield's tags are what Ritual calls [categories](/c
 - **Moxfield** tags carry no board meaning, so every tag on a card the deck holds becomes a category.
 - **MTGGoldfish** has no categories, and its imports leave the categories file alone.
 - **Overwrite**: importing over an existing deck from Archidekt or Moxfield replaces the categories file, leaving exactly the source's categories; a card the source leaves untagged loses any it had.
-- A category name Ritual cannot store (one holding a comma or a control character) is skipped and reported as an advisory (on stderr, and in the JSON `advisories` array). So is a categories file that could not be written; the deck itself still imports.
+- A category name Ritual cannot store (one holding a comma or a control character) is skipped and reported as an advisory (on stderr, and in the JSON `advisories` array). So is a categories file that could not be read; the deck itself still imports.
 
 `--dry-run` reports the categories file it would write without writing it. [`import-account`](/commands/import-account/), the admin Import Deck page, and the MCP `import_deck` tool import categories the same way.
 
@@ -249,7 +249,7 @@ A CSV import emits a different result:
 - `imported` counts copies written. `failures` lists rejected rows by CSV line number. Each `reason` is English (several reasons joined with `; `), with `reasonKey`/`reasonParams` beside it; several reasons nest as a list under `reasonParams.reasons`.
 - `mode` is the resolved `create`/`overwrite`/`append`.
 - `replacesExisting` is `true` when the import replaced (or, under `--dry-run`, would replace) an existing list.
-- `advisories` carries non-fatal notices about rows that did import: category values the grammar refused, category values that named a board and became the row's section, a categories sidecar that could not be written, and any [identical deck lines](/list-format/#identical-deck-lines) an append combined. Each is a message object, as on a text import. In text mode these print on stderr as `Warning: ...` (even under `--quiet`). They never change the exit code.
+- `advisories` carries non-fatal notices about rows that did import: category values the grammar refused, category values that named a board and became the row's section, a categories sidecar that could not be read, and any [identical deck lines](/list-format/#identical-deck-lines) an append combined. Each is a message object, as on a text import. In text mode these print on stderr as `Warning: ...` (even under `--quiet`). They never change the exit code.
 - A CSV import has no `warnings` key. On a URL or text-file import that key means content was lost, which exits `1`.
 
 Errors are emitted on stderr as `{ "error": { "code", "message" } }` in JSON modes, with `messageKey`/`messageParams` when the refusal has a catalog entry (a bad `--columns` spec, an unparseable CSV, an unsupported URL, or a deck service answering an error: `cli.import.failed`, whose `reason` is the service's failure, such as `Failed to fetch Archidekt deck 123456 (HTTP 404): Not found.` for an Archidekt deck that does not exist or is private). A partial failure still exits `1` even though the output was printed.

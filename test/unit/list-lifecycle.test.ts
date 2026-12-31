@@ -85,6 +85,15 @@ describe('list-lifecycle engine', () => {
     await ws.dispose()
   })
 
+  test('a list that starts with a byte order mark is renamed, title and all', async () => {
+    const file = path.join(collectionsDir, 'spares.md')
+    await fs.writeFile(file, '\uFEFF# Spares\n\n- Sol Ring (C19:221) &1\n')
+    const kept = unwrap(await renameList('collection', file, 'Binder'))
+    expect(await fs.readFile(kept.newFilePath, 'utf-8')).toBe(
+      '# Binder\n\n- Sol Ring (C19:221) &1\n',
+    )
+  })
+
   describe('createList', () => {
     test('creates a deck file with front matter, Main section, and hash sidecar', async () => {
       const result = unwrap<CreateListSuccess>(await createList('deck', 'My Deck', 'modern'))

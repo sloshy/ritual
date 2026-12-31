@@ -261,7 +261,7 @@ export const domainSyncMeta = {
   },
   'domain.sync.categoriesWriteFailed': {
     description:
-      'Why a deck pull is reported as failed even though its cards were written: the card-categories sidecar file could not be saved. {error} is the underlying error message.',
+      'Why a deck pull is reported as failed even though its cards were written: the card-categories sidecar file was left alone because its current content could not be read. {error} is the underlying error message.',
   },
   'domain.sync.categoriesRefused': {
     description: `${LOG_CONTEXT} Warning: some category names on the Archidekt deck break Ritual's naming rule, so they were not pulled. {count} is how many — in some languages the "one" form also covers other numbers (21, 31…), so keep {count} in every form rather than writing the word for one. {rule} is the naming rule itself (domain.card.category.shapeRule), rendered separately; {names} is the quoted names, which ${LIST_CONTEXT}`,
@@ -302,6 +302,10 @@ export const domainSyncMeta = {
   },
   'domain.sync.pushedCardChanges': {
     description: `${LOG_CONTEXT} A deck push sent its card changes to the Archidekt deck. {count} is the number of card changes sent.`,
+  },
+  'domain.sync.pushedNotRecorded': {
+    description:
+      'Why a deck push is reported as failed although Archidekt received the changes: the deck file could not be saved with the time of the sync. {error} is an already-rendered message spliced after the colon.',
   },
   'domain.sync.pushFailed': {
     description:

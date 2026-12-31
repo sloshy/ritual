@@ -25,6 +25,8 @@ export interface ListFiles extends ReadFiles {
   write(filePath: string, content: string): Promise<void>
   /** Delete a file; one that is not there is left at that. */
   remove(filePath: string): Promise<void>
+  /** Move a file as it is, whatever its encoding. False when there is no such file. */
+  move(from: string, to: string): Promise<boolean>
 }
 
 /** Read a file that must exist, failing as the file system does when it does not. */
@@ -41,14 +43,22 @@ export function withoutBom(content: string): string {
   return content.startsWith('\uFEFF') ? content.slice(1) : content
 }
 
+/** A file's exact content, or `null` when there is no such file. */
+export async function readBytes(filePath: string): Promise<Buffer | null> {
+  try {
+    return await fs.readFile(filePath)
+  } catch (error) {
+    if (hasErrorCode(error, 'ENOENT')) return null
+    throw error
+  }
+}
+
+/** File content as the steps of a save see it. */
+export function decodeText(content: Buffer | null): string | null {
+  return content === null ? null : withoutBom(content.toString('utf-8'))
+}
+
 /** The files as they are on disk. */
 export const diskFiles: ReadFiles = {
-  read: async (filePath) => {
-    try {
-      return withoutBom(await fs.readFile(filePath, 'utf-8'))
-    } catch (error) {
-      if (hasErrorCode(error, 'ENOENT')) return null
-      throw error
-    }
-  },
+  read: async (filePath) => decodeText(await readBytes(filePath)),
 }

@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { setBaseDir } from '../../src/config/base-dir'
 import { SaveConflictError } from '../../src/save/conflict'
-import { saveDraft } from '../../src/save/draft'
+import { expectUnchanged, saveDraft } from '../../src/save/draft'
 import type { ListFiles } from '../../src/save/files'
 import { journalPath, parseJournal } from '../../src/save/journal'
 import { hasUnfinishedSave, recoverSave } from '../../src/save/recover'
@@ -291,6 +291,30 @@ describe('an interrupted save that changed under its recovery', () => {
     expect((await onDisk())['decks/a.md']).toBe('second edit')
   })
 
+  test('waits when the folder it writes to is not there', async () => {
+    await interrupt()
+    await fs.rename(at('decks'), at('unmounted'))
+    await expect(recoverSave()).rejects.toThrow('decks/a.md')
+    await fs.rename(at('unmounted'), at('decks'))
+    await recoverSave()
+    expect(await onDisk()).toEqual(NEW)
+  })
+
+  test('remembers that a deletion was kept when finishing fails after it', async () => {
+    await interrupt()
+    await fs.rm(at('decks/a.md'))
+    const { rename } = fs
+    spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === at('decks/new.md')) throw new Error('locked')
+      await rename(from, to)
+    })
+    await recoverSave(async () => 'edited').catch(() => undefined)
+    mock.restore()
+    expect(await hasUnfinishedSave()).toBeTrue()
+    await recoverSave()
+    expect(await onDisk()).toEqual({ ...NEW, 'decks/a.md': null })
+  })
+
   test('is given up, touching nothing, when part of its new content is gone', async () => {
     await interrupt()
     const staged = (await fs.readdir(at('decks'))).find((name) => name.startsWith('a.md.'))
@@ -367,6 +391,60 @@ describe('the files a save replaces', () => {
     await saveDraft(save)
     expect(await onDisk()).toEqual(NEW)
     expect(await leftovers()).toEqual([])
+  })
+
+  posixOnly('one whose copy in place is cut off gets its old content back', async () => {
+    await put(OLD)
+    const { rename, open } = fs
+    spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === at('decks/a.md')) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      await rename(from, to)
+    })
+    let copies = 0
+    spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode)
+      // Both tries of the save's own copy; the undo's goes through.
+      if (String(file) !== at('decks/a.md') || ++copies > 2) return handle
+      spyOn(handle, 'writeFile').mockImplementation(async () => {
+        await handle.write('a n')
+        throw new Error('disk full')
+      })
+      return handle
+    })
+    const error: unknown = await saveDraft(save).catch((e: unknown) => e)
+    mock.restore()
+    expect(String(error)).toContain('nothing was saved')
+    expect(await onDisk()).toEqual(OLD)
+    expect(copies).toBeGreaterThan(2)
+    expect(await hasUnfinishedSave()).toBeFalse()
+  })
+
+  test('one moved keeps its exact bytes', async () => {
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9])
+    await fs.writeFile(at('decks/from.txt'), latin1, { mode: 0o600 })
+    await saveDraft((files) => files.move(at('decks/from.txt'), at('decks/to.txt')))
+    expect(await fs.readFile(at('decks/to.txt'))).toEqual(latin1)
+    expect(await Bun.file(at('decks/from.txt')).exists()).toBeFalse()
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(at('decks/to.txt'))).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  test('one moved to another spelling of its name is not lost', async () => {
+    await fs.writeFile(at('decks/name.md'), 'content')
+    await saveDraft((files) => files.move(at('decks/name.md'), at('decks/Name.md')))
+    expect(await fs.readdir(at('decks'))).toEqual(['Name.md'])
+    expect(await fs.readFile(at('decks/Name.md'), 'utf-8')).toBe('content')
+  })
+
+  test('one that is not what the new content was made from fails the save', async () => {
+    await put(OLD)
+    const write = async (files: ListFiles): Promise<void> => {
+      await expectUnchanged(files, at('decks/a.md'), 'an earlier version')
+      await files.write(at('decks/a.md'), 'made from it')
+    }
+    await expect(saveDraft(write)).rejects.toThrow(SaveConflictError)
+    expect(await onDisk()).toEqual(OLD)
   })
 
   test('one that already holds the new content is not rewritten', async () => {

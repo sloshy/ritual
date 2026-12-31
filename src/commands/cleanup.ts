@@ -1,5 +1,4 @@
 import { Command, Option } from 'commander'
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getBaseDir } from '../config/base-dir'
 import { isRitualClean, sameFileContent, writeListFile } from '../changes/content-hash'
@@ -86,8 +85,8 @@ import {
   type SyncMessage,
 } from '../sync/message'
 import { COMMAND, FLAG, commandLine } from '../util/cli-tokens'
-import { saveDraft } from '../save/draft'
-import { diskFiles, type ListFiles } from '../save/files'
+import { expectUnchanged, saveDraft } from '../save/draft'
+import { diskFiles, readExisting, type ListFiles } from '../save/files'
 
 /**
  * The `ritual cleanup` command: one pass over every deck, collection, and wanted
@@ -192,11 +191,13 @@ export type CleanupResult = {
   rewriteBlocked?: boolean
   /**
    * True when the file could not be read or parsed at all (broken YAML front
-   * matter, an unreadable file), or its cleanup could not be saved. Nothing is rewritten or renamed for it, the
+   * matter, an unreadable file). Nothing is rewritten or renamed for it, the
    * reason is in `warnings`, and the run reports failure — but every other list
    * is still cleaned up, which is the whole point of a per-file failure.
    */
   unreadable?: boolean
+  /** True when the cleanup could not be saved: the file is as it was, and `warnings` says why. */
+  notSaved?: boolean
   /**
    * Card names, as the file spelled them, whose lines were (or would be) renamed
    * to the card's folded name ({@link foldRepeatedFaceNames}). Absent when no
@@ -233,6 +234,7 @@ export type CleanupResult = {
 export function hasCleanupActions(result: CleanupResult): boolean {
   return (
     result.unreadable === true ||
+    result.notSaved === true ||
     result.rewritten ||
     result.renamedTo !== undefined ||
     result.formatSet !== undefined ||
@@ -318,7 +320,7 @@ type ParsedDeckDocument = {
 }
 
 async function readDeckDocument(location: ListLocation): Promise<ParsedDeckDocument> {
-  const original = await fs.readFile(location.filePath, 'utf-8')
+  const original = await readExisting(diskFiles, location.filePath)
   // Parsed directly (not via `loadDeck`) for the skipped-line warnings, which
   // gate the rewrite below — a re-emit would drop what the parser skipped.
   const parsedDeck = parseDeckText(original, location.name)
@@ -715,6 +717,7 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
 
   try {
     await saveDraft(async (files) => {
+      await expectUnchanged(files, location.filePath, document.original)
       if (result.rewritten) {
         // Refresh the `.sha256` only when it matched the file before cleanup ran.
         // Stamping a file that holds unrecorded hand edits would make detect-changes
@@ -748,7 +751,7 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
     // Nothing of this file was written, so nothing it would have done is claimed.
     const { listType, filePath, name } = result
     const failed: CleanupResult = { listType, filePath, name, rewritten: false, warnings: [] }
-    failed.unreadable = true
+    failed.notSaved = true
     failed.warnings.push(syncMessage('cli.cleanup.couldNotSave', { reason: errorParam(error) }))
     return { result: failed, location, renameOptions: {} }
   }
@@ -1122,6 +1125,8 @@ async function runCleanup(
         if (unreadable > 0) {
           console.error(t('cli.cleanup.unreadableFiles', { count: unreadable }))
         }
+        const notSaved = reported.filter((result) => result.notSaved).length
+        if (notSaved > 0) console.error(t('cli.cleanup.notSavedFiles', { count: notSaved }))
         // Only decks left without a format count here — a file that was skipped
         // or merely warned about is not a deck waiting on an answer.
         const formatOnly = reported.filter((result) => result.missingFormat === true).length
@@ -1155,21 +1160,21 @@ async function runCleanup(
       result.titleUnusable === true ||
       result.renameFailed === true,
   )
-  // A file cleanup could not read at all fails every mode, including --dry-run:
+  // A file cleanup could not read, or save, fails every mode, including --dry-run:
   // the workspace is not clean and no run of this command can make it so.
-  const unreadable = results.some((result) => result.unreadable)
+  const failed = results.some((result) => result.unreadable || result.notSaved)
   if (check) {
     // `--check` is for hooks/CI: fail when a real run would change any file,
     // or when a file cannot be brought to canonical form (blocked rewrite, or a
     // parse failure — the messages above say which).
-    if (results.some(wouldChangeFile) || blocked || nameClash || unreadable) {
+    if (results.some(wouldChangeFile) || blocked || nameClash || failed) {
       process.exitCode = ExitCode.RuntimeError
     }
     return
   }
   // A real run that had to leave a file un-rewritten because its parse skipped
   // lines did not fully clean the workspace — surface that in the exit code.
-  if (unreadable || (!dryRun && (blocked || nameClash))) {
+  if (failed || (!dryRun && (blocked || nameClash))) {
     process.exitCode = ExitCode.RuntimeError
   }
 }

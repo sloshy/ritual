@@ -1062,7 +1062,8 @@ export const cliCardsMeta = {
       'Per-file warning: writing the cleaned-up file failed, and the file is as it was. {reason} is the error.',
   },
   'cli.cleanup.skipped': {
-    description: 'Per-file warning following the one above: nothing was changed for this file.',
+    description:
+      'Per-file warning following cli.cleanup.couldNotRead: nothing was changed for this file.',
   },
   'cli.cleanup.renameTaken': {
     description:

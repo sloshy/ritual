@@ -283,18 +283,29 @@ release changes a file format or a generated file, it ships the change as a
   names it and changes nothing.
 - If Ritual itself is stopped in the middle of a save, the next command finishes it first. When one of
   its files was edited by hand since, Ritual asks which version to keep; without a terminal the command
-  stops with exit code `1` and names the file. `--dry-run`, `migrate --check` and `detect-changes` write
+  stops with exit code `1` and names the file. When part of the save itself is gone, Ritual gives it up,
+  puts what is left in `.backups/` and names the files to check. `--dry-run`, `migrate --check` and `detect-changes` write
   nothing, so they stop too until `ritual lists` has finished the save. Ritual keeps track of a save in a
   `.journal/` folder in the workspace, so the generated `.gitignore` has two new entries: answer yes when
   Ritual offers `ritual migrate`, or run it. In Docker, mount `./.journal` to `/app/.journal`.
 - A list that another program changes while a save of it is being prepared is no longer overwritten: the
   save works from the new file, or is refused (over HTTP a `409` with `conflict: true`, keyed
   `domain.list.save.changedOnDisk`).
+- `ritual edit` asks before saving over a list that something else changed while it was open (a hand edit,
+  another command, the web editor), where it used to replace that version without a word. Saving anyway
+  copies the replaced version to `.backups/`, and records in the history that its changes were taken out.
+- `deck-sync` keeps an edit made to a deck while it was talking to Archidekt, which it used to overwrite.
+  A pull reports that deck as failed, to be pulled again; a push records the sync and leaves the edit
+  for the next push. The history editor (`ritual history`) likewise refuses to save over a history that
+  changed while it was open.
+- `remove-card`, `set-card` and `note` no longer edit a different card when the list changed while they
+  waited for an answer and the card's `&N` had gone to another card.
 - `ritual move` no longer removes a different card when the list changed while the move was being put
   together and the card's `&N` had gone to another card: that move is skipped.
 - `PUT /api/art` can no longer file art under an `&N` that goes to another card at the same moment.
-- A deck pulled with `deck-sync` that cannot be saved is reported as failed, and the run goes on with the
-  other decks. `ritual cleanup` does the same for a list it cannot save.
+- A deck `deck-sync` cannot save is reported as failed, and the run goes on with the other decks; a push
+  says when Archidekt already has the changes. `ritual cleanup` goes on past a list it cannot save too,
+  with `notSaved: true` in its JSON result.
 - A list file that starts with a byte order mark (some Windows editors add one) is read without it, so
   its front matter and title are recognized everywhere a list is saved.
 - `deck-sync pull`: the changelog names the lines that gave up copies. For a card on several lines the

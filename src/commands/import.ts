@@ -901,7 +901,7 @@ export function registerImportCommand(program: Command): void {
           categories: result.categories,
         })
         // What the source's categories came to — names Ritual refused, a
-        // categories file that could not be written — is news, never loss.
+        // categories file that could not be read — is news, never loss.
         const advisories =
           outcome.status === 'saved'
             ? [

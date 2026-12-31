@@ -10,14 +10,21 @@
  * receive the touched file paths and commit them themselves.
  */
 
-import fs from 'node:fs/promises'
 import path from 'node:path'
-import { hashPath, isRitualClean, writeFileWithHash, writeListFile } from '../changes/content-hash'
+import {
+  hashPath,
+  isRitualClean,
+  loadHash,
+  saveHash,
+  writeFileWithHash,
+  writeListFile,
+} from '../changes/content-hash'
 import { newDeckMarkdown } from './deck-file'
 import { invalidDeckFormatMessage, parseDeckFormat } from './deck-format'
 import { findFoldedListFile, listFileSlug, listSlug, sanitizeListFileName } from './list-file-name'
 import {
   LIST_SIDECAR_KINDS,
+  type KindedSidecarMove,
   listSidecarPath,
   moveListSidecars,
   renameListThroughTemp,
@@ -32,10 +39,8 @@ import { titleHeading } from './heading'
 import { singleLineText } from '../util/single-line'
 import { moveToTrash } from '../util/safekeeping'
 import { syncMessage, type SyncMessage } from '../sync/message'
-import { workspaceRelative } from '../config/base-dir'
-import { SaveConflictError } from '../save/conflict'
-import { saveDraft } from '../save/draft'
-import { diskFiles, readExisting } from '../save/files'
+import { expectUnchanged, saveDraft } from '../save/draft'
+import { diskFiles, readExisting, type ListFiles } from '../save/files'
 
 /**
  * Structured failure of a lifecycle operation. `message` is English plus its
@@ -186,7 +191,7 @@ function notFoundError(type: ListType, filePath: string): ListLifecycleError {
  * slug. The same read for all three list types.
  */
 export async function listDisplayName(_type: ListType, filePath: string): Promise<string> {
-  return listDisplayNameFromContent(await fs.readFile(filePath, 'utf-8'), filePath)
+  return listDisplayNameFromContent(await readExisting(diskFiles, filePath), filePath)
 }
 
 /**
@@ -315,7 +320,10 @@ export async function createList(
     return collisionError(type, slug, { name: slug, filePath })
   }
 
-  await saveDraft((files) => writeFileWithHash(files, filePath, content))
+  await saveDraft(async (files) => {
+    await expectUnchanged(files, filePath, null)
+    await writeFileWithHash(files, filePath, content)
+  })
   return { slug, filePath, touchedFiles: [filePath, hashPath(filePath)] }
 }
 
@@ -411,7 +419,7 @@ export async function renameList(
   if (isListLifecycleError(plan)) return plan
   const { newSlug, newName: trimmedName, newFilePath, isSelfDestination } = plan
 
-  const existingContent = await fs.readFile(filePath, 'utf-8')
+  const existingContent = await readExisting(diskFiles, filePath)
   const oldName = listDisplayNameFromContent(existingContent, filePath)
   const updatedContent = replaceFirstH1(existingContent, trimmedName)
 
@@ -425,22 +433,37 @@ export async function renameList(
   // neither present nor tracked.
   const hadHash = await Bun.file(hashPath(filePath)).exists()
   const touchedFiles: string[] = [filePath]
+  /** Save over the list as it was read above, and no other version of it. */
+  const save = <T>(steps: (files: ListFiles) => Promise<T>): Promise<T> =>
+    saveDraft(async (files) => {
+      await expectUnchanged(files, filePath, existingContent)
+      return steps(files)
+    })
   if (newFilePath === filePath) {
     // Same slug — just update the display name in the file.
-    await saveDraft((files) => writeListFile(files, filePath, updatedContent, wasRitualClean))
+    await save((files) => writeListFile(files, filePath, updatedContent, wasRitualClean))
     if (wasRitualClean) touchedFiles.push(hashPath(filePath))
   } else if (isSelfDestination) {
     // Same file, different spelling: rename it (and every sidecar) through a
     // temporary name, since a direct rename would be a no-op on the file system
     // that produced this case.
-    const moves = await renameListThroughTemp(filePath, newFilePath)
-    await saveDraft(async (files) => {
-      await writeListFile(files, newFilePath, updatedContent, wasRitualClean)
-      // The stale hash rode along with the file. Drop it, exactly as the
-      // cross-name branch does — one rename must not leave two different
-      // on-disk outcomes.
-      if (!wasRitualClean) await files.remove(hashPath(newFilePath))
+    const staleHash = wasRitualClean ? null : await loadHash(diskFiles, filePath)
+    await save(async (files) => {
+      await writeListFile(files, filePath, updatedContent, wasRitualClean)
+      // A stale hash is dropped, exactly as the cross-name branch does: one
+      // rename must not leave two different on-disk outcomes.
+      if (!wasRitualClean) await files.remove(hashPath(filePath))
     })
+    let moves: KindedSidecarMove[]
+    try {
+      moves = await renameListThroughTemp(filePath, newFilePath)
+    } catch (error) {
+      await saveDraft(async (files) => {
+        await writeListFile(files, filePath, existingContent, wasRitualClean)
+        if (staleHash !== null) await saveHash(files, filePath, staleHash)
+      }).catch(() => undefined)
+      throw error
+    }
     touchedFiles.push(newFilePath)
     if (hadHash) touchedFiles.push(hashPath(filePath))
     if (wasRitualClean) touchedFiles.push(hashPath(newFilePath))
@@ -451,10 +474,7 @@ export async function renameList(
     }
   } else {
     // One commit: the list and its companions are all at the new name or all at the old one.
-    const moves = await saveDraft(async (files) => {
-      if ((await readExisting(files, filePath)) !== existingContent) {
-        throw new SaveConflictError(workspaceRelative(filePath))
-      }
+    const moves = await save(async (files) => {
       await writeListFile(files, newFilePath, updatedContent, wasRitualClean)
       await files.remove(filePath)
       await files.remove(hashPath(filePath))

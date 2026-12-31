@@ -1055,7 +1055,7 @@ export const IMPORT_DECK_OUTPUT: JsonSchemaType = obj(
     ),
     advisories: arr(
       SYNC_MESSAGE,
-      'Non-fatal notices about content that WAS imported: for text, e.g. a card name still carrying a printing token, or an empty Maybeboard/Tokens section the write drops; for a URL import, source category names Ritual refused or a categories file that could not be written. Messages, like `warnings`.',
+      'Non-fatal notices about content that WAS imported: for text, e.g. a card name still carrying a printing token, or an empty Maybeboard/Tokens section the write drops; for a URL import, source category names Ritual refused or a categories file that could not be read. Messages, like `warnings`.',
     ),
     syncPrintings: bool(
       'Whether the written deck kept the exact printings the source listed. Always true for a text import, whose printings are the pasted lines’ own.',
@@ -1467,8 +1467,8 @@ const DECK_SYNC_DECK_RESULT_PROPS = {
     DECK_SYNC_CARD_CHANGE,
     'Every card change the run applied (or would have, on a dry run), narrowed by `only`, ' +
       'in summary order: added, removed, quantity, move, printing, categories. Lists what ' +
-      'went through; when the push itself failed (nothing was sent), what it attempted — ' +
-      '`reason` says so. ' +
+      'went through; when the push itself failed (nothing was sent), what it attempted, and ' +
+      'when only the deck file could not be updated, what was sent — `reason` says which. ' +
       'Present only when there is at least one.',
   ),
 } as const satisfies Record<keyof DeckSyncDeckResult, JsonSchemaType>

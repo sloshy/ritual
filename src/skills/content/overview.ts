@@ -475,7 +475,8 @@ their categories following, identical deck lines combined), file names that matc
 change, for hooks and CI; \`--skip-formats\` to never prompt for deck formats,
 leaving formatless decks untouched and reported). A file it cannot read or parse
 is named, skipped, and reported with \`unreadable: true\` while its siblings are
-still cleaned. That exits 1 in **every** mode, including \`--dry-run\`. Under
+still cleaned; one whose cleanup cannot be saved is left as it was with
+\`notSaved: true\`. Either exits 1 in **every** mode, including \`--dry-run\`. Under
 \`--no-input\`, a real run that needs the deck-format prompt is a usage error
 (exit 2), not an unreadable file; pass \`--skip-formats\` to avoid the prompt.
 
@@ -547,7 +548,9 @@ a file was edited by hand since, a run without a terminal exits 1 and names it: 
 the user to run \`ritual lists\` in a terminal and choose which version to
 keep (the other goes to \`.backups/\`). \`--dry-run\`, \`migrate --check\` and
 \`detect-changes\` exit 1 until \`ritual lists\` has finished the save. A save that
-reports a file it could not replace (locked, read-only) changed nothing. Never delete \`.journal/\` or
+reports a file it could not replace (locked, read-only) changed nothing. If part of
+the interrupted save is gone, Ritual gives it up, puts what is left in
+\`.backups/\` and names files to check: tell the user which. Never delete \`.journal/\` or
 \`*.ritual-save-*\` files.
 
 ## Scripting conventions (uniform across commands)

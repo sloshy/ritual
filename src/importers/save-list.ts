@@ -51,7 +51,7 @@ import { loadDefaultCategories } from '../config/ritual-config'
 import { deckCardNames, deckCardNameSet } from '../list/card-names'
 import { primerSidecarPath } from '../list/list-sidecars'
 import { COMMAND, FLAG, commandLine, shellQuote } from '../util/cli-tokens'
-import { saveDraft } from '../save/draft'
+import { expectUnchanged, saveDraft } from '../save/draft'
 import type { ListFiles } from '../save/files'
 
 /**
@@ -126,7 +126,7 @@ type SaveTarget = { filePath: string; name: string; action: SaveListAction }
  * A completed save. `writtenFiles` holds the files it wrote **besides** the list
  * file and its `.sha256` — the primer and categories sidecars — for the caller's
  * auto-commit set, as `CsvImportSuccess.writtenFiles` does. Empty on a dry run.
- * `categoryError` says why the categories file could not be written; the list
+ * `categoryError` says why the categories file could not be read; the list
  * itself was, so it is news for the caller's advisories, not a failure.
  */
 type SavedList = {
@@ -481,6 +481,7 @@ export async function saveDeck(
   // reappear on whichever card takes the number next.
   const retired = replaced === null ? [] : deckCardIds(replaced, deckData.name)
   const committed = await saveDraft(async (files) => {
+    await expectUnchanged(files, filePath, replaced)
     await writeFileWithHash(files, filePath, fileContent)
     if (retired.length > 0) await reconcileListRefs(files, filePath, { removed: retired })
     if (primerMarkdown) await files.write(primerPath, primerMarkdown + '\n')
@@ -517,8 +518,8 @@ export async function saveDeck(
  * categories: the replaced deck's declared order is cleared (the next write
  * re-derives one from the categories in use), one `set-categories` per card the
  * deck holds (empty clears what a replaced deck had), and the entries of cards
- * it no longer holds are pruned. Runs after the deck file is written, so a
- * failure is reported, never thrown.
+ * it no longer holds are pruned. A current file that
+ * cannot be read is left alone and reported, never thrown.
  */
 async function commitImportedDeckCategories(
   files: ListFiles,

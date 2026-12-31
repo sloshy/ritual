@@ -949,7 +949,7 @@ export const adminMeta = {
   },
   'admin.importCsv.warningsLead': {
     description:
-      'Lead of the list of non-fatal notices about an import that succeeded (a category value that was ignored, a categories sidecar that could not be written). {count} is how many notices. Ends with a colon.',
+      'Lead of the list of non-fatal notices about an import that succeeded (a category value that was ignored, a categories sidecar that could not be read). {count} is how many notices. Ends with a colon.',
   },
   'admin.importCsv.hasHeader': {
     description:

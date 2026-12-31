@@ -45,7 +45,14 @@ import {
 import { warnUnreconciledArt } from './art'
 import { createWantedStrategy } from './wanted-strategy'
 import { saveDraftRetrying } from '../../save/draft'
-import type { ListFiles, ReadFiles } from '../../save/files'
+import { diskFiles, type ListFiles, type ReadFiles } from '../../save/files'
+import { sameFileContent } from '../../changes/content-hash'
+import { ask } from '../../cli/prompts'
+import { backUpFiles } from '../../util/safekeeping'
+import { workspaceRelative } from '../../config/base-dir'
+import { artSidecarPath } from '../../list/card-art'
+import { categoriesSidecarPath } from '../../list/card-categories-sidecar'
+import { stageOutsideEditsReverted } from './outside-edits'
 
 /**
  * The list inventory shared by the unified `edit` command and its multi-list
@@ -69,6 +76,8 @@ export type OpenList = {
    * everything else.
    */
   isNew: () => boolean
+  /** The list file as this session last read or wrote it; `null` when it had none. */
+  fileText: string | null
 }
 
 /**
@@ -145,12 +154,15 @@ export async function openListSession(
   moveTargets?: MoveTargetsProvider,
 ): Promise<OpenList> {
   const ctx = createCardSessionContext()
+  // Read before the list is: a change in between is then noticed at the save.
+  const fileText = await diskFiles.read(ref.file)
   if (ref.type === 'deck') {
     const loaded = await loadDeck(ref.file)
     return {
       ref,
       ctx,
       isNew: () => false,
+      fileText,
       strategy: createDeckStrategy({
         deckFile: ref.file,
         deckName: ref.name,
@@ -168,6 +180,7 @@ export async function openListSession(
       ref,
       ctx,
       isNew: () => false,
+      fileText,
       strategy: createCollectionStrategy(
         session,
         sessionConfig,
@@ -182,6 +195,7 @@ export async function openListSession(
     ref,
     ctx,
     isNew: () => false,
+    fileText,
     strategy: createWantedStrategy(
       session,
       sessionConfig,
@@ -286,7 +300,7 @@ export function newListSession(
 ): OpenList {
   const inner = newListStrategy(ref, format, sessionConfig, excludeDigitalOnly, moveTargets)
   const { strategy, isNew } = trackListCreation(inner, ref, onDiscard, inboundMoves)
-  return { ref, ctx: createCardSessionContext(), strategy, isNew }
+  return { ref, ctx: createCardSessionContext(), strategy, isNew, fileText: null }
 }
 
 /** The type-specific strategy for a list with no file yet: an empty in-memory model. */
@@ -372,6 +386,70 @@ type SavedList = { list: OpenList; arrivals: MoveArrival[] }
 /** Why a save of moved cards was refused, worded for the user. */
 class MoveDeliveryError extends Error {}
 
+/** A list of the save whose file is not as its session last saw it. */
+type OutsideEdit = { list: OpenList; onDisk: string | null }
+
+/** Files a save would overwrite that something else changed while they were open. */
+class OutsideEditsError extends Error {
+  constructor(readonly edits: OutsideEdit[]) {
+    super()
+  }
+}
+
+/** The versions on disk the user agreed to replace. */
+type Replaceable = Map<OpenList, string | null>
+
+/** The lists of a save that something else changed, less those the user has agreed to replace. */
+async function findOutsideEdits(
+  files: ReadFiles,
+  lists: readonly OpenList[],
+  replaceable: Replaceable,
+): Promise<OutsideEdit[]> {
+  const edits: OutsideEdit[] = []
+  for (const list of lists) {
+    const onDisk = await files.read(list.ref.file)
+    if (sameText(onDisk, list.fileText)) continue
+    // The answer was about the version backed up then, and no later one.
+    if (replaceable.has(list) && replaceable.get(list) === onDisk) continue
+    edits.push({ list, onDisk })
+  }
+  return edits
+}
+
+function sameText(a: string | null, b: string | null): boolean {
+  return a === b || (a !== null && b !== null && sameFileContent(a, b))
+}
+
+/** Ask about each changed list, and keep a copy of what the save replaces. False to not save. */
+async function agreeToReplace(
+  edits: readonly OutsideEdit[],
+  replaceable: Replaceable,
+): Promise<boolean> {
+  for (const { list } of edits) {
+    const choice = await ask<'replace' | 'cancel'>({
+      type: 'select',
+      message: t('cli.edit.changedOnDisk', { name: list.ref.name }),
+      subject: 'cli.prompt.subject.replaceChangedList',
+      choices: [
+        { title: `← ${t('cli.menu.cancelKeepEditing')}`, value: 'cancel' },
+        { title: `💾 ${t('cli.edit.replaceChanged')}`, value: 'replace' },
+      ],
+    })
+    if (choice !== 'replace') return false
+  }
+  const paths = edits.flatMap(({ list: { ref } }) => [
+    ref.file,
+    artSidecarPath(ref.file),
+    categoriesSidecarPath(ref.file),
+  ])
+  const folder = await backUpFiles(paths, 'edit-replaced')
+  if (folder !== null) {
+    console.log(t('cli.edit.replacedBackup', { folder: workspaceRelative(folder) }))
+  }
+  for (const { list, onDisk } of edits) replaceable.set(list, onDisk)
+  return true
+}
+
 /**
  * Save one open list together with every list its pending cross-list moves
  * involve, in one commit: a saved `move-from` is never missing its `move-to` half.
@@ -386,6 +464,9 @@ class MoveDeliveryError extends Error {}
  * Returns false when the save could not be made (a deleted destination, a
  * printing-less card headed into a collection, a write that failed). Every file
  * and every session is then as it was, so the save can be tried again.
+ *
+ * A list whose file something else changed since it was opened is only saved over
+ * once the user agrees; declining returns false too.
  */
 export async function saveOpenList(
   open: OpenList,
@@ -405,10 +486,23 @@ export async function saveOpenList(
     }
   }
 
+  const replaceable: Replaceable = new Map()
   try {
-    const committed = await saveDraftRetrying((files) => stageLists(files, lists, plans))
-    committed()
-    return true
+    while (true) {
+      try {
+        const committed = await saveDraftRetrying((files) =>
+          stageLists(files, lists, plans, replaceable),
+        )
+        committed()
+        return true
+      } catch (error) {
+        if (!(error instanceof OutsideEditsError)) throw error
+        if (!(await agreeToReplace(error.edits, replaceable))) {
+          console.log(t('cli.edit.notSaved', { name: open.ref.name }))
+          return false
+        }
+      }
+    }
   } catch (error) {
     const failure = { name: open.ref.name, error: getErrorMessage(error) }
     console.error(
@@ -425,7 +519,14 @@ async function stageLists(
   files: ListFiles,
   lists: readonly OpenList[],
   plans: readonly PendingMoveCommit[],
+  replaceable: Replaceable,
 ): Promise<() => void> {
+  const edits = await findOutsideEdits(files, lists, replaceable)
+  if (edits.length > 0) throw new OutsideEditsError(edits)
+  for (const list of lists) {
+    if (replaceable.has(list)) await stageOutsideEditsReverted(files, list.ref, list.fileText)
+  }
+
   // First, while the sidecars still hold what the departing cards wore.
   const deliveries = await planDeliveries(files, lists, plans)
   const closed = await stageClosedDestinations(files, plans)
@@ -435,7 +536,9 @@ async function stageLists(
   for (const { list, arrivals } of [...deliveries].reverse()) {
     const { strategy, ctx, ref } = list
     const done = await stageCardSession(files, strategy, ctx, arrivals)
+    const fileText = await files.read(ref.file)
     committed.push(() => {
+      list.fileText = fileText
       if (list !== lists[0]) console.log(t('cli.edit.savedMoveDest', { name: ref.name }))
       done()
     })

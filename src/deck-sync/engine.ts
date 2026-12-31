@@ -20,6 +20,7 @@ import {
 } from '../clients/ArchidektClient'
 import {
   serializeDeckToMarkdown,
+  parseDeckFrontMatter,
   writeDeckFrontMatter,
   type DeckFrontMatter,
 } from '../list/deck-file'
@@ -95,7 +96,7 @@ import {
 } from './describe'
 import { deckSyncCardChanges } from './card-changes'
 import { FLAG } from '../util/cli-tokens'
-import { saveDraft } from '../save/draft'
+import { expectUnchanged, saveDraft } from '../save/draft'
 import { diskFiles, type ListFiles } from '../save/files'
 
 export { listSyncableDecks } from './targets'
@@ -192,6 +193,9 @@ type PulledDeckSave = {
   categoryError?: SyncMessage
 }
 
+/** What a push's save did; no `combined` when only the sync was recorded. */
+type PushedDeckSave = { writtenFiles: string[]; combined?: DeckFileCombine }
+
 /**
  * Write the deck back with a fresh sync stamp, returning every file the write
  * touched — the deck and its content-hash sidecar — so callers that commit a
@@ -226,7 +230,8 @@ async function stampSyncedFrontMatter(
   const write = await writeDeckFrontMatter(
     files,
     target.filePath,
-    syncedFrontMatter(target.frontMatter, remoteUpdatedAt),
+    // As it is now: the run may have spent minutes on the network.
+    syncedFrontMatter(await parseDeckFrontMatter(files, target.filePath), remoteUpdatedAt),
   )
   return write.writtenFiles
 }
@@ -691,6 +696,7 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     let saved: PulledDeckSave
     try {
       saved = await saveDraft(async (files): Promise<PulledDeckSave> => {
+        await expectUnchanged(files, target.filePath, target.text)
         const writtenFiles: string[] = []
         const changes: ChangeEvent[] = []
         let updatedDeck: DeckData = target.deck
@@ -1127,16 +1133,27 @@ async function uploadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<Syn
       rawDeck.updatedAt,
     )
     try {
-      const combine = await saveDraft(async (files) => {
+      const combine = await saveDraft(async (files): Promise<PushedDeckSave> => {
+        // The cards are sent either way, so an edit made meanwhile is kept and
+        // only the sync recorded over it; the next push sends the edit.
+        if ((await files.read(target.filePath)) !== target.text) {
+          return { writtenFiles: await stampSyncedFrontMatter(files, target, pushedUpdatedAt) }
+        }
         const saved = await saveDeckWithSyncTimestamp(files, target, target.deck, pushedUpdatedAt)
         const combined = await combineDeckFile(files, target.filePath, { joinLastEntry: false })
-        return { ...combined, writtenFiles: [...saved, ...combined.writtenFiles] }
+        return { combined, writtenFiles: [...saved, ...combined.writtenFiles] }
       })
       writtenFiles.push(...combine.writtenFiles)
-      logCombine(combine, name, emit)
+      if (combine.combined !== undefined) logCombine(combine.combined, name, emit)
     } catch (error: unknown) {
       // The cards are on Archidekt; only this deck's record of the sync is missing.
-      failDeck(results, emit, name, errorMessage(error), report)
+      failDeck(
+        results,
+        emit,
+        name,
+        syncMessage('domain.sync.pushedNotRecorded', { error: errorParam(error) }),
+        report,
+      )
       continue
     }
     emit({

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 /** Write a new file and flush it. */
 export async function writeDurably(
   filePath: string,
-  content: string,
+  content: string | Uint8Array,
   mode?: number,
 ): Promise<void> {
   const file = await fs.open(filePath, 'w', mode)

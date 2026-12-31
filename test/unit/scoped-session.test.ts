@@ -154,7 +154,7 @@ function fakeList(ref: UnifiedListRef, entries: EditableEntryItem[], changes: st
     },
   }
   return {
-    open: { ref, strategy, ctx, isNew: () => isNew },
+    open: { ref, strategy, ctx, isNew: () => isNew, fileText: null },
     calls,
     setDirty: (next) => {
       dirty = next

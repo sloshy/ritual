@@ -34,7 +34,7 @@ import type {
   SyncableDeck,
   DeckTarget,
 } from './types'
-import { diskFiles } from '../save/files'
+import { diskFiles, readExisting } from '../save/files'
 
 // ── Deck resolution ───────────────────────────────────────────────────
 
@@ -165,14 +165,17 @@ function problemLine(reason: SyncMessage, subject: DeckProblemSubject | undefine
  * skipped-line warnings are returned rather than dropped (as `importFromTextFile`
  * would) — a line the parser cannot read is a line the save would delete.
  */
-async function loadDeckForSync(filePath: string): Promise<DeckParseResult | SyncMessage> {
+/** A deck file as text and as parsed from it. */
+type LoadedSyncDeck = DeckParseResult & { text: string }
+
+async function loadDeckForSync(filePath: string): Promise<LoadedSyncDeck | SyncMessage> {
   let text: string
   try {
-    text = await Bun.file(filePath).text()
+    text = await readExisting(diskFiles, filePath)
   } catch (error: unknown) {
     return errorMessage(error)
   }
-  return parseDeckText(text, path.basename(filePath, '.md'))
+  return { ...parseDeckText(text, path.basename(filePath, '.md')), text }
 }
 
 export async function resolveTargetDecks(
@@ -212,7 +215,13 @@ export async function resolveTargetDecks(
       })
       return
     }
-    const target: DeckTarget = { filePath, frontMatter, deck: loaded.deck, sourceId }
+    const target: DeckTarget = {
+      filePath,
+      text: loaded.text,
+      frontMatter,
+      deck: loaded.deck,
+      sourceId,
+    }
     // Both directions re-serialize the whole file, so a fenced code block is as
     // much at risk as a line the parser could not read.
     const blockers = unreadableMessages(loaded)
