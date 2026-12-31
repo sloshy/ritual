@@ -195,8 +195,8 @@ export function applyDeckChange(
 }
 
 /**
- * Land a copy that names no `&N` by the deck's merge rule, and return the id of
- * the line it is on now: the one it merged onto, else the line it started.
+ * Land a copy and return the id of the line it is on now: the `&N` it names, or,
+ * for one that names none, the line the deck's merge rule put it on or started.
  */
 export function landDeckCopy(
   state: DeckSessionState,
@@ -208,6 +208,7 @@ export function landDeckCopy(
   const merge = findDeckAddMergeLine(state.deck, change, { listLabels: state.listLabels(), art })
   const before = new Set(collectDeckCardIds(state.deck))
   applyDeckChange(state, change, { art })
+  if (change.cardId !== undefined) return change.cardId
   return merge?.card.cardId ?? collectDeckCardIds(state.deck).find((id) => !before.has(id))
 }
 
@@ -364,6 +365,40 @@ export function discardDeckSessionAdd(
   ctx.lastAddedCount = 0
   console.log(t('cli.edit.discardedCard', { name: outcome.discarded.name }))
   return true
+}
+
+/**
+ * Take the copy just added off the line `cardId`, for an Edit Previous Card that
+ * gives it another printing: copies share a line, so changing the line would
+ * change every copy on it, ones the deck already held included. The copy's own
+ * `add` leaves the changelog with it, and the caller lands it again.
+ *
+ * Returns the line it came off, or `null` when the copy is alone there, so the
+ * line can be edited in place.
+ */
+export function takeAddedDeckCopy(
+  state: DeckSessionState,
+  ctx: CardSessionContext,
+  cardId: number,
+): Card | null {
+  const line = findCardById(state.deck, cardId)?.card
+  if (!line || line.quantity <= 1) return null
+  const outcome = discardDeckCopy(
+    {
+      deck: state.deck,
+      sessionChanges: ctx.sessionChanges,
+      sessionAdds: state.sessionAdds,
+      sessionLineIds: state.sessionLineIds,
+    },
+    state.sessionAdds.findLastIndex((record) => record.cardId === cardId),
+    state.listLabels(),
+  )
+  if (!outcome) return null
+  state.deck = outcome.deck
+  ctx.sessionChanges = outcome.sessionChanges
+  state.sessionAdds = outcome.sessionAdds
+  state.dirty = true
+  return line
 }
 
 /** One deck edit-mode field change: the model change, its inverse, and its consolidation. */

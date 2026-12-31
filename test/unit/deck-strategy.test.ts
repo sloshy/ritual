@@ -5,10 +5,15 @@ import { buildInitialSessionConfig } from '../../src/commands/session/config'
 import { createCardSessionContext } from '../../src/commands/session/strategy'
 import { deckFormatChoices } from '../../src/commands/session/deck-prompts'
 import type { SessionConfig } from '../../src/commands/session/config'
+import type { Card } from '../../src/card/card'
+import type { CardChoiceIntent, CardSessionContext } from '../../src/commands/session/strategy'
+import { applyChangeToDeck } from '../../src/changes/deck-changes'
+import { createSetNoteChange } from '../../src/changes/change-event'
+import { renderDeckCardLine } from '../../src/commands/session/deck-edit'
 import { DECK_FORMAT_KEYS } from '../../src/list/deck-format'
 import type { DeckFrontMatter } from '../../src/list/deck-file'
 import type { DeckData } from '../../src/list/deck'
-import { scratchListPath, stubTty } from '../test-utils'
+import { makeScryfallCard, scratchListPath, stubTty } from '../test-utils'
 
 // The Set Custom Art prompts go through `ask`, which refuses to open without a
 // terminal; these tests answer them with prompts.inject instead.
@@ -186,5 +191,144 @@ describe('deck strategy — Set Custom Art', () => {
 
     expect(strategy.hasUnsavedChanges()).toBeFalse()
     expect(strategy.lastEditUndoLabel()).toBeNull()
+  })
+})
+
+describe('deck strategy — Edit Previous Card', () => {
+  type BoltDeck = {
+    strategy: ReturnType<typeof createDeckStrategy>
+    ctx: CardSessionContext
+    enter: (printing: string, intent: CardChoiceIntent) => Promise<void>
+    lines: () => string[]
+  }
+
+  const DISK_BOLT: Card = {
+    quantity: 1,
+    name: 'Lightning Bolt',
+    set: 'lea',
+    collectorNumber: '161',
+    cardId: 1,
+  }
+
+  function openDeck(cards: Card[]): BoltDeck {
+    const before = makeDeck([{ name: 'Main', cards }])
+    const sessionConfig = makeSessionConfig()
+    sessionConfig.finish = 'nonfoil'
+    sessionConfig.condition = 'NONE'
+    sessionConfig.targetSection = 'Main'
+    const strategy = createDeckStrategy({
+      deckFile: scratchListPath('test-deck.md'),
+      deckName: 'Test Deck',
+      initialDeck: structuredClone(before),
+      frontMatter: {},
+      sessionConfig,
+      excludeDigitalOnly: true,
+    })
+    const ctx = createCardSessionContext()
+    return {
+      strategy,
+      ctx,
+      /** Add (or re-enter) a Lightning Bolt of `printing`, e.g. `lea:161`. */
+      enter: async (printing, intent) => {
+        const [set, collectorNumber] = printing.split(':')
+        await strategy.handleCard(ctx, {
+          cardName: 'Lightning Bolt',
+          preselected: makeScryfallCard({
+            name: 'Lightning Bolt',
+            set,
+            collector_number: collectorNumber,
+            finishes: ['nonfoil'],
+            prices: {},
+          }),
+          forcePrompts: false,
+          intent,
+        })
+      },
+      /** The deck's lines, once the session's changelog is seen to replay to them. */
+      lines: () => {
+        const replayed = ctx.sessionChanges.reduce(
+          (deck, change) => applyChangeToDeck(deck, change, { listLabels: undefined }),
+          before,
+        )
+        const shown = strategy.listEntries().map((entry) => entry.label)
+        expect(
+          replayed.sections.flatMap((section) =>
+            section.cards.map((card) => renderDeckCardLine(card, section.name)),
+          ),
+        ).toEqual(shown)
+        return shown
+      },
+    }
+  }
+
+  test('changes only the last of several copies added', async () => {
+    const { strategy, ctx, enter, lines } = openDeck([])
+    await enter('lea:161', 'add')
+    await strategy.addAnotherCopy(ctx)
+    await strategy.addAnotherCopy(ctx)
+    await enter('m10:146', 'edit-last')
+
+    expect(lines()).toEqual([
+      '2 Lightning Bolt (LEA:161) — Main &1',
+      '1 Lightning Bolt (M10:146) — Main &2',
+    ])
+    // The shortcuts follow the changed copy, not the line it came off.
+    await strategy.addAnotherCopy(ctx)
+    expect(lines()[1]).toBe('2 Lightning Bolt (M10:146) — Main &2')
+  })
+
+  test('leaves the copies the deck already held alone, and undoes cleanly', async () => {
+    const { strategy, ctx, enter, lines } = openDeck([DISK_BOLT])
+    await enter('lea:161', 'add')
+    await enter('m10:146', 'edit-last')
+    expect(lines()).toEqual([
+      '1 Lightning Bolt (LEA:161) — Main &1',
+      '1 Lightning Bolt (M10:146) — Main &2',
+    ])
+
+    expect(strategy.listSessionAdds?.()).toHaveLength(1)
+    await strategy.discardSessionAdd?.(ctx, 0)
+    expect(lines()).toEqual(['1 Lightning Bolt (LEA:161) — Main &1'])
+    expect(ctx.sessionChanges).toEqual([])
+  })
+
+  test('joins a line that already holds the new printing', async () => {
+    const { enter, lines } = openDeck([
+      DISK_BOLT,
+      { ...DISK_BOLT, set: 'm10', collectorNumber: '146', cardId: 2 },
+    ])
+    await enter('lea:161', 'add')
+    await enter('m10:146', 'edit-last')
+    expect(lines()).toEqual([
+      '1 Lightning Bolt (LEA:161) — Main &1',
+      '2 Lightning Bolt (M10:146) — Main &2',
+    ])
+  })
+
+  test('the changed copy keeps the note it shared', async () => {
+    const { strategy, ctx, enter, lines } = openDeck([])
+    await enter('lea:161', 'add')
+    // The menu's Add Note: applied and logged against the last added card.
+    const note = createSetNoteChange('Lightning Bolt', { note: 'signed', cardId: 1 })
+    strategy.applyChange(note)
+    ctx.sessionChanges.push(note)
+    await strategy.addAnotherCopy(ctx)
+    await enter('m10:146', 'edit-last')
+
+    expect(lines()).toHaveLength(2)
+    expect(ctx.sessionChanges.at(-1)).toMatchObject({
+      action: 'set-note',
+      note: 'signed',
+      cardId: 2,
+    })
+    expect(ctx.lastAdded).toEqual({ name: 'Lightning Bolt', hasNote: true, cardId: 2 })
+  })
+
+  test('a copy alone on its line is edited in place, in the undo picker too', async () => {
+    const { strategy, enter, lines } = openDeck([])
+    await enter('lea:161', 'add')
+    await enter('m10:146', 'edit-last')
+    expect(lines()).toEqual(['1 Lightning Bolt (M10:146) — Main &1'])
+    expect(strategy.listSessionAdds?.()[0]?.label).toContain('M10:146')
   })
 })

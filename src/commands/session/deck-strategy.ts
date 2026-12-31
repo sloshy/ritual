@@ -23,6 +23,7 @@ import {
 } from './deck-prompts'
 import type { MoveTargetsProvider } from './edit-move'
 import type { MoveToChange } from '../../changes/change-event'
+import { freshSessionId } from './edit-model'
 import { t } from '../../i18n/t'
 import {
   getDeckFormatLabel,
@@ -35,6 +36,7 @@ import type { DeckFrontMatter } from '../../list/deck-file'
 import {
   applyDeckChange,
   landDeckCopy,
+  takeAddedDeckCopy,
   adoptDeckSessionCombine,
   planDeckSessionCombine,
   discardDeckSessionAdd,
@@ -76,7 +78,9 @@ import { deckCardNameSet } from '../../list/card-names'
 import { reconcileListRefs } from '../../list/list-refs'
 import {
   createAddChange,
+  createSetNoteChange,
   createSetPrintingChange,
+  isSamePrinting,
   type ChangeEvent,
   type PrintingTuple,
 } from '../../changes/change-event'
@@ -209,17 +213,22 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     console.log(defaultLabelsChangedLine(labels))
   }
 
-  /** Add a card (with or without a printing) to `section`, tracking it as the last added. */
-  const addToDeck = async (
+  /**
+   * Land one copy of a card in `section`, tracking it as the last added. `cardId`
+   * puts it on that line, new or standing, instead of where the merge rule would.
+   */
+  const landAddedCopy = async (
     ctx: CardSessionContext,
     cardName: string,
     printing: PrintingTuple,
     section: string,
-  ): Promise<void> => {
+    onLine?: number,
+  ): Promise<number | undefined> => {
     const add = createAddChange(cardName, {
       ...printing,
       section,
       board: normalizeBoard(section),
+      cardId: onLine,
     })
     const cardId = landDeckCopy(state, add, await sessionLandingArt(deckFile, state.art))
     const located = cardId === undefined ? null : findCardById(state.deck, cardId)
@@ -236,6 +245,17 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     ctx.lastAddedCount = 1
     lastSection = located?.section.name ?? section
     lastPrinting = printing
+    return cardId
+  }
+
+  /** Add a card (with or without a printing) to `section`, tracking it as the last added. */
+  const addToDeck = async (
+    ctx: CardSessionContext,
+    cardName: string,
+    printing: PrintingTuple,
+    section: string,
+  ): Promise<void> => {
+    await landAddedCopy(ctx, cardName, printing, section)
     const printingInfo = printing.set
       ? ` (${printing.set.toUpperCase()}:${printing.collectorNumber})`
       : ''
@@ -246,6 +266,39 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
         section: sectionDisplayName(section),
       }),
     )
+  }
+
+  /**
+   * Edit Previous Card when the copy shares its line: only that copy takes the
+   * new printing, on a line of its own or one already holding that card. False
+   * when the line itself is the thing to edit: the copy is alone on it, or the
+   * printing did not change.
+   */
+  const editSharedCopy = async (
+    ctx: CardSessionContext,
+    cardName: string,
+    printing: PrintingTuple,
+  ): Promise<boolean> => {
+    const cardId = ctx.lastAdded?.cardId
+    const located = cardId === undefined ? null : findCardById(state.deck, cardId)
+    if (cardId === undefined || !located || isSamePrinting(located.card, printing)) return false
+    const section = located.section.name
+    const from = takeAddedDeckCopy(state, ctx, cardId)
+    if (!from) return false
+    if (!from.note) {
+      await landAddedCopy(ctx, cardName, printing, section)
+      return true
+    }
+    // The copy keeps the line's note, and an `add` carries none: landed by the
+    // merge rule it would join a line without the note, so it starts its own.
+    const used = [...collectDeckCardIds(state.deck), ...state.pendingMoveIds]
+    const fresh = freshSessionId(used, ctx.sessionChanges)
+    await landAddedCopy(ctx, cardName, printing, section, fresh)
+    const noteChange = createSetNoteChange(cardName, { note: from.note, cardId: fresh })
+    applyDeckChange(state, noteChange)
+    ctx.sessionChanges.push(noteChange)
+    ctx.lastAdded = { name: cardName, hasNote: true, cardId: fresh }
+    return true
   }
 
   /** The per-card prompt context every edit-mode entry point in this strategy shares. */
@@ -382,8 +435,19 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
         language: resolveAddedLanguage(pickedLanguage, sessionConfig.language),
       }
 
-      // ── Edit: re-set the printing on the existing card ────────────
+      // ── Edit: re-set the printing of the copy just added ──────────
       if (isEditing && ctx.lastAdded) {
+        const logEdited = (): void =>
+          console.log(
+            t('cli.deck.editedPrinting', {
+              name: cardName,
+              printing: `${printingTuple.set?.toUpperCase()}:${printingTuple.collectorNumber}`,
+            }),
+          )
+        if (await editSharedCopy(ctx, cardName, printingTuple)) {
+          logEdited()
+          return
+        }
         applyDeckChange(
           state,
           createSetPrintingChange(cardName, {
@@ -404,12 +468,9 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
         })
         ctx.lastChangeIndex = trackEdit(ctx.sessionChanges, ctx.lastChangeIndex, addEvent, true)
         lastPrinting = printingTuple
-        console.log(
-          t('cli.deck.editedPrinting', {
-            name: cardName,
-            printing: `${printingTuple.set?.toUpperCase()}:${printingTuple.collectorNumber}`,
-          }),
-        )
+        const record = state.sessionAdds.findLast((r) => r.cardId === ctx.lastAdded?.cardId)
+        if (record) record.printing = printingTuple
+        logEdited()
         return
       }
 

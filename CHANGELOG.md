@@ -301,6 +301,9 @@ release changes a file format or a generated file, it ships the change as a
   though the card had left the saved list. The changelog also replays correctly after other added
   cards are renumbered by a discard, after one copy of a deck line is removed and then the rest, and
   after a card is added, moved out, brought back with undo and removed.
+- `ritual edit` on a deck: Edit Previous Card changes only the copy you just added. Before, it changed
+  every copy on that card's line, copies the deck already had included, while `.changes.md` recorded
+  one. The changed copy gets a line of its own, or joins one already holding that exact card.
 - `ritual edit`: a card added onto a removed card's `&N` no longer shows that card's unsaved custom
   art, and undoing its move to another list no longer gives it the removed card's art.
 - `ritual edit`: after another card is edited, removed, moved or has a change undone, Add Exact
