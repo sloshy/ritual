@@ -95,7 +95,7 @@ import {
 } from './describe'
 import { deckSyncCardChanges } from './card-changes'
 import { FLAG } from '../util/cli-tokens'
-import { directFiles } from '../save/files'
+import { directFiles, diskFiles } from '../save/files'
 
 export { listSyncableDecks } from './targets'
 
@@ -567,7 +567,7 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     const repinned = applyPrintingUpdates(target.deck.sections, diff.printingUpdates)
     const landing: DeckLandingOptions = {
       listLabels: target.frontMatter.labels,
-      art: await loadLandingArt(target.filePath, []),
+      art: await loadLandingArt(diskFiles, target.filePath, []),
     }
     const pulled = await applyPull(
       repinned,

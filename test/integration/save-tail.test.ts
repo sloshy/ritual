@@ -1,24 +1,20 @@
 /**
- * The shared save tail's ordering guarantee.
- *
- * `finishListSave` writes the list file before appending the changelog, and
- * every list save goes through it. Neither order is atomic, so the question is
- * which half survives a crash between the two: a written file with a missing
- * history line (a benign gap) or a history line describing an edit the file
- * never received (a phantom that `ritual history`, the change-bundle export,
- * undo, and the sync flows all act on).
+ * What a list save leaves on disk besides the list itself, and that it is all or
+ * nothing.
  *
  * The failure is injected by making the changelog path unwritable — a directory
  * where the `.changes.md` file belongs — which is deterministic and needs no
  * seam in production code.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { loadDeck } from '../../src/list/deck-io'
 import { ensureDeckFile } from '../../src/list/ensure-list-file'
 import {
   createAddChange,
+  createMoveFromChange,
   createRemoveChange,
   createSetCategoriesChange,
   createSetCategoryOrderChange,
@@ -26,7 +22,7 @@ import {
 } from '../../src/changes/change-event'
 import type { ListSaveResponse } from '../../src/admin/api/list-save'
 import { computeHash } from '../../src/changes/content-hash'
-import { bindWorkspace, type BoundWorkspace } from '../helpers/workspace'
+import { bindWorkspace, writeDeckFile, type BoundWorkspace } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
 
 let ws: BoundWorkspace
@@ -39,29 +35,87 @@ afterEach(async () => {
   await ws.dispose()
 })
 
-describe('finishListSave ordering (Integration)', () => {
-  test('a deck save whose changelog write fails still leaves the deck file written', async () => {
+describe('a list save that cannot write its changelog (Integration)', () => {
+  test('leaves the list as it was', async () => {
     const filePath = await ensureDeckFile('Ordering Deck', 'commander')
-
-    // A directory where the changelog file belongs: `appendChangelog`'s write throws.
-    const changelogPath = filePath.replace(/\.md$/, '.changes.md')
-    await fs.mkdir(changelogPath, { recursive: true })
+    const before = await fs.readFile(filePath, 'utf-8')
+    await fs.mkdir(filePath.replace(/\.md$/, '.changes.md'))
 
     const resp = await saveList('deck', 'Ordering Deck', filePath, [
       createAddChange('Sol Ring', { section: 'Main' }),
     ])
 
     expect(resp.status).toBe(500)
-    // The list file is the half that survived: the card is on disk.
-    expect(await fs.readFile(filePath, 'utf-8')).toContain('Sol Ring')
-    // And no changelog artifact claims an edit — the blocking directory is still
-    // empty, so nothing was written beside or inside it. (Asserting it is still a
-    // directory would only restate the fixture.)
-    expect(await fs.readdir(changelogPath)).toEqual([])
+    expect(await fs.readFile(filePath, 'utf-8')).toBe(before)
+  })
+
+  test('leaves the list a card was moving to as it was', async () => {
+    const source = await writeDeckFile(ws.dir, 'source', {
+      name: 'Source',
+      cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+    })
+    const dest = await writeDeckFile(ws.dir, 'dest', { name: 'Dest', cards: [] })
+    const before = await fs.readFile(dest, 'utf-8')
+    await fs.mkdir(source.replace(/\.md$/, '.changes.md'))
+
+    const resp = await saveList('deck', 'source', source, [
+      createMoveFromChange('Sol Ring', { to: { type: 'deck', name: 'Dest' }, cardId: 1 }),
+    ])
+
+    expect(resp.status).toBe(500)
+    expect(await fs.readFile(dest, 'utf-8')).toBe(before)
+    expect(await fs.readdir(path.dirname(dest))).not.toContain('dest.changes.md')
   })
 })
 
-describe('finishListSave — categories sidecar (Integration)', () => {
+describe('a list changed while a save of it is being prepared (Integration)', () => {
+  /** Run `change` just before the next save commits, after its steps have read their files. */
+  function beforeCommit(change: () => Promise<void>): void {
+    const { mkdir } = fs
+    const stub = spyOn(fs, 'mkdir').mockImplementation((async (
+      ...args: Parameters<typeof mkdir>
+    ) => {
+      stub.mockRestore()
+      await change()
+      return mkdir(...args)
+    }) as typeof mkdir)
+  }
+
+  test('the other list of a move keeps the change, and the move lands on it', async () => {
+    const source = await writeDeckFile(ws.dir, 'source', {
+      name: 'Source',
+      cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+    })
+    const dest = await writeDeckFile(ws.dir, 'dest', { name: 'Dest', cards: [] })
+    beforeCommit(async () => {
+      await writeDeckFile(ws.dir, 'dest', {
+        name: 'Dest',
+        cards: [{ quantity: 1, name: 'Opt', cardId: 1 }],
+      })
+    })
+
+    const resp = await saveList('deck', 'source', source, [
+      createMoveFromChange('Sol Ring', { to: { type: 'deck', name: 'Dest' }, cardId: 1 }),
+    ])
+
+    expect(resp.status).toBe(200)
+    const saved = await fs.readFile(dest, 'utf-8')
+    expect(saved).toContain('1 Opt &1')
+    expect(saved).toContain('1 Sol Ring &2')
+  })
+
+  test('the saved list itself is refused as a conflict, keeping the change', async () => {
+    const filePath = await ensureDeckFile('Edited', 'commander')
+    beforeCommit(() => fs.appendFile(filePath, '\n'))
+    const resp = await saveList('deck', 'Edited', filePath, [
+      createAddChange('Sol Ring', { section: 'Main' }),
+    ])
+    expect(resp.status).toBe(409)
+    expect(await fs.readFile(filePath, 'utf-8')).not.toContain('Sol Ring')
+  })
+})
+
+describe('a list save — categories sidecar (Integration)', () => {
   /** Post `changes` as a deck save against the file's current state. */
   async function save(
     filePath: string,

@@ -394,7 +394,12 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
       }
 
       if (parsed.contentHash !== undefined) {
-        const validation = await validateContentHash(filePath, parsed.contentHash, target.listType)
+        const validation = await validateContentHash(
+          diskFiles,
+          filePath,
+          parsed.contentHash,
+          target.listType,
+        )
         if (!validation.valid) return validation.response
       }
 
@@ -431,7 +436,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
     }
 
     if (parsed.contentHash !== undefined) {
-      const validation = await validateContentHash(filePath, parsed.contentHash, 'deck')
+      const validation = await validateContentHash(diskFiles, filePath, parsed.contentHash, 'deck')
       if (!validation.valid) return validation.response
     }
 

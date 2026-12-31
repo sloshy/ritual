@@ -2,7 +2,7 @@ import type { ChangeEvent, MoveToChange } from '../changes/change-event'
 import type { LandingArt, WornArt } from '../changes/deck-changes'
 import { createCardArtCache } from './card-art'
 import { loadAllLists } from './list-info'
-import { diskFiles } from '../save/files'
+import type { ReadFiles } from '../save/files'
 
 /** The source line a moved copy left, as a key: its list and its `&N` there. */
 function sourceKey(change: Pick<MoveToChange, 'from' | 'sourceCardId'>): string {
@@ -16,10 +16,11 @@ function sourceKey(change: Pick<MoveToChange, 'from' | 'sourceCardId'>): string 
  * engine's to refuse, so it reads as no art here.
  */
 export async function loadLandingArt(
+  files: ReadFiles,
   filePath: string,
   changes: readonly ChangeEvent[],
 ): Promise<LandingArt> {
-  const cache = createCardArtCache(diskFiles)
+  const cache = createCardArtCache(files)
   const own = await cache.load(filePath)
   // Read through the cache once, so an unreadable sidecar is known up front.
   const unreadable = (await cache.worn(filePath, undefined)) === 'unknown'

@@ -14,23 +14,15 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { workspaceRelative } from '../config/base-dir'
 import { t } from '../i18n/t'
-import { syncMessage, SyncMessageError } from '../sync/message'
 import { hasErrorCode } from '../util/errno'
 import { getErrorMessage } from '../util/errors'
 import { getLogger } from '../util/logger'
+import { SaveConflictError } from './conflict'
 import { writeDurably } from './durable'
 import { diskFiles, type ListFiles } from './files'
 import { contentDigest, writeJournal, type JournalEntry } from './journal'
 import { withSaveLock } from './lock'
 import { finishEntries, recoverHoldingLock, recoverSave } from './recover'
-
-/** A file the save read has changed on disk since: the save would undo that change. */
-export class SaveConflictError extends SyncMessageError {
-  constructor(filePath: string) {
-    super(syncMessage('domain.list.save.changedOnDisk', { file: workspaceRelative(filePath) }))
-    this.name = 'SaveConflictError'
-  }
-}
 
 /** The staged files' name, which the managed `.gitignore` excludes. */
 const STAGED_MARK = '.ritual-save-'
@@ -129,7 +121,8 @@ async function commit(reads: FileContents, writes: FileContents): Promise<void> 
     for (const filePath of new Set([...reads.keys(), ...writes.keys()])) {
       const before = await diskFiles.read(filePath)
       const seen = reads.get(filePath)
-      if (seen !== undefined && before !== seen) throw new SaveConflictError(filePath)
+      if (seen !== undefined && before !== seen)
+        throw new SaveConflictError(workspaceRelative(filePath))
       const after = writes.get(filePath)
       if (after !== undefined && after !== before) edits.push({ filePath, before, after })
     }

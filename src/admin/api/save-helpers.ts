@@ -27,7 +27,7 @@ import { findLineBreak } from '../../util/single-line'
 import type { ListSaveResponse } from './list-save'
 import type { MovesOutcome } from '../../list/move-prepare'
 import { COMMAND, commandLine } from '../../util/cli-tokens'
-import { directFiles } from '../../save/files'
+import { readExisting, type ListFiles, type ReadFiles } from '../../save/files'
 
 /** What a cache-only route needs the card cache for — the refusal's wording follows it. */
 export type CardCacheNeed = SelectBranch<'admin.api.cache.empty'>
@@ -65,11 +65,12 @@ export type HashValidationResult = HashValidationSuccess | HashValidationConflic
  * so callers can reuse it without a second read.
  */
 export async function validateContentHash(
+  files: ReadFiles,
   filePath: string,
   clientHash: string,
   listType: ListType,
 ): Promise<HashValidationResult> {
-  const content = await Bun.file(filePath).text()
+  const content = await readExisting(files, filePath)
   // Hashed from the content itself, matching what the load routes handed the
   // client — a stale or absent sidecar must produce neither a spurious 409 nor
   // a missed conflict.
@@ -137,7 +138,7 @@ export function refuseLineBreaks(parts: Record<string, unknown>): Response | nul
   return null
 }
 
-/** Everything the shared save tail needs; see {@link finishListSave}. */
+/** Everything the shared save tail needs; see {@link stageListSave}. */
 export interface ListSaveTail {
   /**
    * Which list this is. The commit directory, the commit message, and the
@@ -293,26 +294,23 @@ export function artReconcile(
   return { removed, renumbered, added }
 }
 
+/** What {@link stageListSave} wrote: the save's outcome, and the git commit to make once it is saved. */
+export type StagedListSave = { outcome: ListSaveTailResult; commit: AutoCommit }
+
 /**
- * The shared tail of the list save route: write the list file, append the
- * changelog, auto-commit.
- *
- * **Ordering is deliberate — file first, changelog second.** Neither order is
- * atomic. A crash between the two leaves either a phantom history entry
- * describing an edit the file never received, or a correct file with an
- * incomplete audit trail. `ritual history`, the change-bundle export, the
- * editors' undo, and the sync flows all *act on* changelog entries, so a phantom
- * propagates while a gap does not. The deck-sync engine writes in the same order.
+ * The shared tail of the list save route: the list file, what is filed under its
+ * ids and names, and the changelog, all into the save's one draft. The caller
+ * makes the git commit ({@link autoCommitAndPush}) once the draft is saved.
  */
-export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailResult> {
-  const written = await writeFileWithHash(directFiles, tail.filePath, tail.content)
+export async function stageListSave(files: ListFiles, tail: ListSaveTail): Promise<StagedListSave> {
+  const written = await writeFileWithHash(files, tail.filePath, tail.content)
 
   const filesToCommit = [tail.filePath, hashPath(tail.filePath), ...(tail.extraFiles ?? [])]
   // Custom art and the list's cover image are both filed under a card line's
   // `&N`, and this save may have freed ids (a removed or moved-out line, whose
   // number the pool hands to the next card added) or renumbered them. Re-file
   // before the commit, so both travel with the list file they describe.
-  const refs = await reconcileListRefs(directFiles, tail.filePath, artReconcile(tail))
+  const refs = await reconcileListRefs(files, tail.filePath, artReconcile(tail))
   const art = refs.art
   filesToCommit.push(...refs.writtenFiles)
   // A cover rewrite re-serializes the front matter, so the hash the client is
@@ -329,14 +327,13 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
   // `saveCardCategories` is byte-identity-guarded: a save that touches no
   // category loads, replays nothing, serializes, finds the bytes identical and
   // writes nothing, leaving a hand-edited sidecar (and its stale hash) alone.
-  const categories = await commitCategoryChanges(directFiles, tail.filePath, tail.changes, {
+  const categories = await commitCategoryChanges(files, tail.filePath, tail.changes, {
     knownCardNames: tail.cardNames === undefined ? undefined : foldedCardNameSet(tail.cardNames),
     defaultCategories: await loadDefaultCategories(),
   })
   filesToCommit.push(...categories.writtenFiles)
 
-  // File first, changelog second — and never a changelog entry for a write that
-  // did not happen: when the sidecar could not be read, its events are dropped
+  // Never a changelog entry for a write that did not happen: when the sidecar could not be read, its events are dropped
   // from the batch rather than recorded as a phantom edit `history --rebuild`,
   // the bundle export and `import-changes` would all replay. The failure itself
   // rides the response as `categoryWarnings`.
@@ -348,7 +345,7 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
   ]
   if (loggable.length > 0) {
     const changelogPath = await appendChangelog(
-      directFiles,
+      files,
       tail.filePath,
       tail.changelogName,
       loggable,
@@ -359,16 +356,16 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
     filesToCommit.push(changelogPath)
   }
 
-  await autoCommitAndPush(
-    dirForType(tail.listType),
+  const commit: AutoCommit = {
+    dir: dirForType(tail.listType),
     // A move may already have re-filed this list's own sidecar (an arriving
     // copy's art), so the path can be in `extraFiles` and here — as can the
     // list file itself, which a cover rewrite touches a second time.
-    [...new Set(filesToCommit)],
-    `Edit ${workspaceListTypeNoun(tail.listType)}: ${tail.changelogName} (${loggable.length} changes)`,
-  )
-
-  return {
+    files: [...new Set(filesToCommit)],
+    // i18n-exempt: git commit message, workspace history
+    message: `Edit ${workspaceListTypeNoun(tail.listType)}: ${tail.changelogName} (${loggable.length} changes)`,
+  }
+  const outcome: ListSaveTailResult = {
     contentHash,
     ...(art.ok ? {} : { artWarnings: [unreconciledArtWarning(art.message)] }),
     ...(categories.error === undefined
@@ -376,22 +373,20 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
       : { categoryWarnings: [categoriesUnreconciledWarning(categories.error)] }),
     ...(categories.pruned.length > 0 ? { prunedCategories: categories.pruned } : {}),
   }
+  return { outcome, commit }
 }
 
 /**
- * A sidecar a save could not re-file, as the response's warning. The CLI's
- * equivalent (`warnUnreconciledArt`) prints the same sentence; both exist
- * because the reconcile runs *after* the card lines are written, so its failure
- * is news to report rather than a save to undo.
+ * A sidecar a save could not read, and so left as it was, as the response's
+ * warning. The CLI's equivalent (`warnUnreconciledArt`) prints the same sentence.
  */
 export function unreconciledArtWarning(reason: SyncMessage): string {
   return apiText('admin.api.save.artUnreconciled', { reason: reason.message })
 }
 
 /**
- * A categories sidecar a save could not read or write, as the response's
- * warning. Like {@link unreconciledArtWarning}, the card lines were written
- * first, so this is news to report rather than a save to undo.
+ * A categories sidecar a save could not read, and so left as it was, as the
+ * response's warning.
  */
 export function categoriesUnreconciledWarning(reason: SyncMessage): string {
   return apiText('admin.api.save.categoriesUnreconciled', { reason: reason.message })
@@ -426,6 +421,9 @@ export function listSaveResponse(
       : { prunedCategories: outcome.prunedCategories }),
   }
 }
+
+/** A git commit for {@link autoCommitAndPush} to make. */
+export type AutoCommit = { dir: string; files: string[]; message: string }
 
 /**
  * Commit files and push if the config enables auto-commit/auto-push for the

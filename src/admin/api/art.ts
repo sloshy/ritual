@@ -23,7 +23,8 @@ import { apiError, badRequest, nestedRefusal, readJsonObjectBody } from '../../a
 import { isSyncMessage, type SyncMessage } from '../../sync/message'
 import { autoCommitAndPush } from './save-helpers'
 import { parseListTarget } from './target'
-import { directFiles, diskFiles } from '../../save/files'
+import { saveDraft } from '../../save/draft'
+import { diskFiles } from '../../save/files'
 
 /**
  * `PUT /api/art/:type/:slug` — set or clear one card's custom art.
@@ -196,12 +197,14 @@ export function handleArtSave(req: Request): Promise<Response> {
     // Read-modify-write, refusing on an unreadable sidecar: overwriting it
     // would erase custom art the user still has, for cards this request never
     // mentioned.
-    const loaded = await loadCardArt(diskFiles, filePath)
-    if (!loaded.ok) return nestedRefusal(loaded.message)
-    if (parsed.art === null) loaded.art.delete(parsed.cardId)
-    else loaded.art.set(parsed.cardId, parsed.art)
-
-    const written = await saveCardArt(directFiles, filePath, loaded.art)
+    const written = await saveDraft(async (files) => {
+      const loaded = await loadCardArt(files, filePath)
+      if (!loaded.ok) return loaded
+      if (parsed.art === null) loaded.art.delete(parsed.cardId)
+      else loaded.art.set(parsed.cardId, parsed.art)
+      return saveCardArt(files, filePath, loaded.art)
+    })
+    if ('ok' in written) return nestedRefusal(written.message)
     // `absent` means there was no sidecar and none was written — committing a
     // path that does not exist would fail the `git add`. A removal is committed
     // (git stages a deletion of a tracked file).

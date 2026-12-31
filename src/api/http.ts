@@ -13,6 +13,7 @@
  * without dragging a provider in behind them.
  */
 
+import { SaveConflictError } from '../save/conflict'
 import { isRecord } from '../util/json'
 import { apiMessage, apiMessageOf, pickMessage, plainMessage, type ApiMessage } from './result'
 import { CardCommandError, ExitCode, getErrorMessage, isCancellation } from '../util/errors'
@@ -151,6 +152,7 @@ export function internalErrorResponse(): Response {
  */
 export function statusForError(error: unknown): number {
   if (isCancellation(error)) return 499
+  if (error instanceof SaveConflictError) return 409
   if (!(error instanceof CardCommandError)) return 500
   if (error.exitCode === ExitCode.NotFound) return 404
   if (error.exitCode === ExitCode.UsageError) return 400

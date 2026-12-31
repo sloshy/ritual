@@ -73,7 +73,7 @@ import { loadDefaultCategories } from '../config/ritual-config'
 import { headingName, sectionHeading } from './heading'
 import { nestSync, syncMessage, SyncMessageError } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
-import { directFiles } from '../save/files'
+import { directFiles, diskFiles } from '../save/files'
 
 /** Options for {@link applyTargetedChanges}. */
 export type TargetedMutateOptions = {
@@ -901,7 +901,7 @@ export async function applyDeckAdd(
     card,
     copies,
     placement,
-    (await loadLandingArt(filePath, [])).onLine,
+    (await loadLandingArt(diskFiles, filePath, [])).onLine,
   )
   await writeFileWithHash(directFiles, filePath, newContent)
   const changes: CardMutationChange[] = []

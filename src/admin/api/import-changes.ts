@@ -64,7 +64,8 @@ import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-d
 import { loadLandingArt } from '../../list/landing-art'
 import { resolveDeckFilePath } from '../../list/deck-file'
 import { MAX_EDIT_BODY_SIZE, MAX_UPLOAD_BODY_SIZE } from '../validation'
-import { directFiles } from '../../save/files'
+import { saveDraft } from '../../save/draft'
+import { diskFiles } from '../../save/files'
 
 /** Origin for synthetic in-process request URLs; nothing leaves the process. */
 const SYNTHETIC_ORIGIN = 'http://ritual-import'
@@ -334,7 +335,7 @@ async function applyToList<TData>(
   // Only a deck merges copies, and only its merge rule reads art; the load has
   // already found the file.
   const file = target.type === 'deck' ? await resolveDeckFilePath(dirForType('deck'), slug) : null
-  const art = file === null ? undefined : await loadLandingArt(file, changes)
+  const art = file === null ? undefined : await loadLandingArt(diskFiles, file, changes)
 
   // The save route replays the changes against the file itself and refuses the
   // whole batch when any change does not apply, so the inapplicable ones are
@@ -471,7 +472,9 @@ async function combineImportedDecks(
   if (decks.size === 0) return
   const written = (await loadAllLists()).filter(({ filePath }) => decks.has(filePath))
   for (const { filePath, ref } of written) {
-    const combine = await combineDeckFile(directFiles, filePath, { joinLastEntry: true })
+    const combine = await saveDraft((files) =>
+      combineDeckFile(files, filePath, { joinLastEntry: true }),
+    )
     if (combine.linesCombined.length === 0) continue
     const slug = path.basename(filePath, '.md')
     const result = results.find(

@@ -108,7 +108,7 @@ import { getDefaultPriceCurrency, getDefaultLanguage } from '../config/ritual-co
 import { t } from '../i18n/t'
 import { sectionDisplayName } from '../list/deck-format'
 import { COMMAND, CONFIG_KEY, FLAG, commandLine } from '../util/cli-tokens'
-import { directFiles } from '../save/files'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * Parse existing &N IDs from a file and allocate the next available ID.
@@ -737,7 +737,7 @@ async function previewDeckAdd(
   placement: DeckAddPlacement,
 ): Promise<DeckAddOutcome> {
   const content = await fs.readFile(filePath, 'utf-8')
-  const { onLine } = await loadLandingArt(filePath, [])
+  const { onLine } = await loadLandingArt(diskFiles, filePath, [])
   return applyDeckAddToContent(content, card, copies, placement, onLine).outcome
 }
 

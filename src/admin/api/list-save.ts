@@ -62,7 +62,9 @@ import { changeProblemMessage } from '../../changes/change-problem-message'
 import { isNonEmpty, nestSync, syncMessage, type SyncMessage } from '../../sync/message'
 import {
   validateContentHash,
-  finishListSave,
+  autoCommitAndPush,
+  stageListSave,
+  type StagedListSave,
   listSaveOutcome,
   listSaveResponse,
   refuseLineBreaks,
@@ -78,7 +80,9 @@ import {
 } from './list-file'
 import { parseSlugFromUrl } from './target'
 import { MAX_EDIT_BODY_SIZE } from '../validation'
-import { directFiles, diskFiles } from '../../save/files'
+import { SaveConflictError } from '../../save/conflict'
+import { saveDraft } from '../../save/draft'
+import type { ListFiles, ReadFiles } from '../../save/files'
 
 export type { ListSaveRequest }
 
@@ -459,13 +463,14 @@ type CombineFinalizedResult<TData> = { finalized: FinalizedList<TData>; artWarni
  * A line whose art the client is still to write is left alone.
  */
 async function combineFinalized<TData>(
+  files: ReadFiles,
   { combine }: Pick<ListSaveAdapter<TData>, 'combine'>,
   { filePath, before, finalized, listLabels, pendingArt, art }: CombineFinalizedInput<TData>,
 ): Promise<CombineFinalizedResult<TData>> {
   if (combine === undefined) return { finalized }
   const probe = combine({ before, finalized, options: { listLabels, art: undefined } })
   if (probe.combines === undefined) return { finalized }
-  const loaded = await loadCardArt(diskFiles, filePath)
+  const loaded = await loadCardArt(files, filePath)
   if (!loaded.ok) {
     const { message } = syncMessage('domain.list.linesNotCombined', {
       reason: nestSync(loaded.message),
@@ -487,10 +492,21 @@ export type ListSaveMode = {
   deferCombine?: Set<string>
 }
 
+/** A save whose request has been read and decoded, ready to be made against the files. */
+type ListSaveInput = {
+  slug: string
+  filePath: string
+  options: SaveOptions
+  changes: readonly ChangeEvent[]
+}
+
+/** A staged save, with the response to give once it is saved. */
+type StagedListSaveResponse = Pick<StagedListSave, 'commit'> & { response: ListSaveResponse }
+
 async function saveList<TData>(
   req: Request,
   adapter: ListSaveAdapter<TData>,
-  { deferCombine }: ListSaveMode,
+  mode: ListSaveMode,
 ): Promise<Response> {
   const { type } = adapter
   const parsedSlug = parseSlugFromUrl(req)
@@ -523,9 +539,34 @@ async function saveList<TData>(
     listType: type,
   })
   if (!resolved.ok) return resolved.response
-  const { filePath } = resolved
+  const input: ListSaveInput = { slug, filePath: resolved.filePath, options, changes: rawChanges }
 
-  const hashCheck = await validateContentHash(filePath, options.contentHash, type)
+  // Everything the save reads and writes goes through one draft, so it is saved
+  // whole or not at all, the other side of its moves included.
+  const save = (): Promise<StagedListSaveResponse | Response> =>
+    saveDraft((files) => stageSave(files, adapter, input, mode))
+  // Something else wrote one of the files while this save was being prepared.
+  // Prepared again from what is there now, it either still applies or is refused
+  // for the reason it no longer does.
+  const staged = await save().catch((error: unknown) => {
+    if (error instanceof SaveConflictError) return save()
+    throw error
+  })
+  if (staged instanceof Response) return staged
+  const { dir, files, message } = staged.commit
+  await autoCommitAndPush(dir, files, message)
+  return Response.json(staged.response)
+}
+
+/** Make a list save in `files`, or refuse it before writing anything there. */
+async function stageSave<TData>(
+  files: ListFiles,
+  adapter: ListSaveAdapter<TData>,
+  { slug, filePath, options, changes: rawChanges }: ListSaveInput,
+  { deferCombine }: ListSaveMode,
+): Promise<StagedListSaveResponse | Response> {
+  const { type } = adapter
+  const hashCheck = await validateContentHash(files, filePath, options.contentHash, type)
   if (!hashCheck.valid) return hashCheck.response
 
   const read = adapter.readBaseline({
@@ -567,7 +608,7 @@ async function saveList<TData>(
   const replayed = replayAssigningIds(baseline.data, rawChanges, adapter, {
     listLabels: baseline.listLabels,
     // Only a deck merges copies, and only its merge rule reads art.
-    ...(type === 'deck' ? { art: await loadLandingArt(filePath, rawChanges) } : {}),
+    ...(type === 'deck' ? { art: await loadLandingArt(files, filePath, rawChanges) } : {}),
   })
   if (isNonEmpty(replayed.unmatched)) {
     const refused: ListSaveRefusal = {
@@ -583,12 +624,11 @@ async function saveList<TData>(
   const changes = replayed.changes
 
   // The other side of any cross-list moves goes first — the destination of each
-  // `move-from`, the source of each `move-to` — every one validated in memory
-  // before anything lands, so a bad destination or a source with no copy to
-  // take aborts before this list is written.
+  // `move-from`, the source of each `move-to`: a bad destination or a source
+  // with no copy to take abandons the save.
   const previousLineQuantities = adapter.lineQuantities(baseline.data)
   const moves = await applyCrossListMoves(
-    directFiles,
+    files,
     { type, name: baseline.displayName },
     filePath,
     changes,
@@ -598,7 +638,7 @@ async function saveList<TData>(
 
   const settled = adapter.finalize(baseline.data, replayed.data)
   if (type === 'deck') deferCombine?.add(filePath)
-  const { finalized, artWarning } = await combineFinalized(deferCombine ? {} : adapter, {
+  const { finalized, artWarning } = await combineFinalized(files, deferCombine ? {} : adapter, {
     filePath,
     before: baseline.data,
     finalized: settled,
@@ -629,9 +669,9 @@ async function saveList<TData>(
     // by card name) is pruned against.
     cardNames: finalized.cardNames,
   }
-  const saved = await finishListSave(tail)
-  if (artWarning !== undefined) saved.artWarnings = [...(saved.artWarnings ?? []), artWarning]
-  return Response.json(listSaveResponse(tail, listSaveOutcome(saved, moves)))
+  const { outcome, commit } = await stageListSave(files, tail)
+  if (artWarning !== undefined) outcome.artWarnings = [...(outcome.artWarnings ?? []), artWarning]
+  return { commit, response: listSaveResponse(tail, listSaveOutcome(outcome, moves)) }
 }
 
 /**

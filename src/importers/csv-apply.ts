@@ -70,7 +70,7 @@ import {
   resolveListErrorMessage,
 } from '../list/resolve-list'
 import { nestSync, syncList, syncMessage, type SyncMessage } from '../sync/message'
-import { directFiles } from '../save/files'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * Applies converted card entries to a list on disk: creating a new list file,
@@ -738,7 +738,7 @@ async function appendToList(
           content,
           location.name,
           entries,
-          await loadLandingArt(location.filePath, []),
+          await loadLandingArt(diskFiles, location.filePath, []),
         )
       : appendToFlatList(location.filePath, target.listType, content, location.name, entries)
 
