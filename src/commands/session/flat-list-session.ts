@@ -1,6 +1,3 @@
-import type { WornArt } from '../../changes/deck-changes'
-import * as fs from 'node:fs/promises'
-import path from 'node:path'
 import {
   createAddChange,
   createRemoveChange,
@@ -16,6 +13,7 @@ import type { ScryfallCard } from '../../scryfall/types'
 import { writeFileWithHash } from '../../changes/content-hash'
 import {
   allocateId,
+  clonePool,
   createIdPool,
   releaseId,
   repackSessionIds,
@@ -40,9 +38,11 @@ import { serializeListImageRef } from '../../list/list-image'
 import type { ListImageReconcileFileResult } from '../../list/list-image-file'
 import {
   commitSessionArt,
+  copySessionArt,
   createSessionArtChanges,
   noteArtArrival,
   noteArtRepack,
+  resetSessionArt,
   warnUnreconciledArt,
   type SessionArtChanges,
 } from './art'
@@ -54,7 +54,7 @@ import {
   type SessionCategories,
 } from './categories'
 import { foldedCardNameSet } from '../../list/card-names'
-import type { CardSessionContext, SessionAddItem } from './strategy'
+import type { CardSessionContext, SessionAddItem, MoveArrival, StagedSession } from './strategy'
 import { currentLineEventIds, repackableIds, type EditUndoEntry } from './edit-undo'
 import { remapOriginals } from './edit-model'
 import type { ApplyChange, ApplyChangeOptions } from '../../changes/apply-batch'
@@ -62,7 +62,7 @@ import { listDefaultLabels, type CardLabel } from '../../card/card-labels'
 import type { ListType } from '../../list/list-type'
 import type { FlatListEntry, ParsedFlatListFile } from '../../list/flat-list-read'
 import { readCollectionFile, readWantedFile } from '../../list/flat-list-read'
-import { directFiles } from '../../save/files'
+import type { ListFiles } from '../../save/files'
 
 /**
  * In-memory session model for the flat list types (collections and wanted
@@ -204,7 +204,7 @@ export function flatListTargetSection<E extends FlatListEntry>(
 
 /**
  * Apply a change to the session's in-memory entries. The file is not touched —
- * call {@link persistFlatListSession} (the session's Save or save-and-exit actions) to write it.
+ * call {@link stageFlatListSession} (the session's Save or save-and-exit actions) to write it.
  *
  * Note: `remove` changes shrink the entry array but do not release the entry's ID
  * back to {@link FlatListSession.pool} — the edit-mode removal flow
@@ -232,34 +232,23 @@ export function flatListDefaultLabels<E extends FlatListEntry>(
 }
 
 /**
- * Receive the destination side of a cross-list move on an open flat-list
- * session: the moved card arrives as a fresh entry — its tags, its note, and
- * the minimal override for the labels this type accepts, measured against
- * `listLabels` (the session's default) — with an id from this list's own pool
- * (the event's cardId is the source list's, kept for its changelog only) in the
- * session's target section — the same placement a regular add gets. Shared by the collection and wanted strategies so the
- * "how a moved card lands" rule exists once.
- *
- * `art` is the moved card's custom art in the source list, which follows it onto
- * the id allocated here — the in-memory counterpart of what `applyAddToStaged`'s
- * reported id lets the on-disk move paths do.
+ * Land a card another list's save delivers, on the copy of the session the save
+ * works on: it arrives as a fresh entry — its tags, its note, and the minimal
+ * override for the labels this type accepts, measured against `listLabels` (the
+ * session's default) — with an id from this list's own pool, in the session's
+ * target section, the same placement a regular add gets.
  */
-export function receiveFlatListMove<E extends FlatListEntry>(
-  session: FlatListSession<E>,
-  change: MoveToChange,
+function landArrival<E extends FlatListEntry>(
+  saved: FlatListSession<E>,
+  { change, art }: MoveArrival,
   listLabels: readonly CardLabel[] | undefined,
-  art: WornArt,
-): number {
-  const cardId = allocateId(session.pool)
+): MoveToChange {
+  const landed = { ...change, cardId: allocateId(saved.pool) }
   // Applied as the move-to itself, so the list's own reducer lands the copy
   // exactly as a save would.
-  applyFlatListChange(
-    session,
-    { ...change, cardId, section: flatListTargetSection(session) },
-    { listLabels },
-  )
-  if (art !== undefined && art !== 'unknown') noteArtArrival(session.art, cardId, art)
-  return cardId
+  applyFlatListChange(saved, { ...landed, section: flatListTargetSection(saved) }, { listLabels })
+  if (art !== undefined && art !== 'unknown') noteArtArrival(saved.art, landed.cardId, art)
+  return landed
 }
 
 /** The folded names of the cards in a flat list: what its categories are kept for. */
@@ -270,36 +259,52 @@ export function flatListCardNames<E extends NamedFlatListEntry>(
 }
 
 /**
- * Write the session's in-memory entries back to its file in canonical form,
- * creating the list directory when the session is a new one whose file has
- * never existed. The list's custom-art sidecar is re-filed in the same step, so
- * the ids the session freed never carry their art onto the cards that take them.
+ * Write the session to a save's files in canonical form, `arrivals` landed first,
+ * working on a copy of it. The list's custom-art sidecar is re-filed in the same
+ * step, so the ids the session freed never carry their art onto the cards that
+ * take them.
  */
-export async function persistFlatListSession<E extends NamedFlatListEntry>(
+export async function stageFlatListSession<E extends NamedFlatListEntry>(
+  files: ListFiles,
   session: FlatListSession<E>,
-  ctx: CardSessionContext,
-): Promise<void> {
-  await fs.mkdir(path.dirname(session.filePath), { recursive: true })
+  changes: readonly ChangeEvent[],
+  arrivals: readonly MoveArrival[] = [],
+  listLabels?: readonly CardLabel[],
+): Promise<StagedSession> {
+  const { filePath } = session
+  const saved: FlatListSession<E> = {
+    ...session,
+    pool: clonePool(session.pool),
+    art: copySessionArt(session.art),
+  }
+  const landed = arrivals.map((arrival) => landArrival(saved, arrival, listLabels))
   await writeFileWithHash(
-    directFiles,
-    session.filePath,
-    session.serialize(session.title, session.entries, session.sectionOrder, session.frontMatter),
+    files,
+    filePath,
+    saved.serialize(saved.title, saved.entries, saved.sectionOrder, saved.frontMatter),
   )
-  const refs = await commitSessionArt(session.filePath, session.art)
-  warnUnreconciledArt(refs.art)
-  adoptCover(session, refs.image)
+  const refs = await commitSessionArt(files, filePath, saved.art)
   // Categories are keyed by card name, so the save's own entries are the
   // surviving-name set: a name the session removed loses its entry here.
-  warnUnreconciledCategories(
-    await commitSessionCategories(
-      session.filePath,
-      session.categories,
-      ctx,
-      flatListCardNames(session),
-    ),
+  const categories = await commitSessionCategories(
+    files,
+    filePath,
+    [...changes, ...landed],
+    flatListCardNames(saved),
   )
-  // Last, so a save that failed partway is still a pending one.
-  session.dirty = false
+  return {
+    changes: categories.changes,
+    committed: () => {
+      session.entries = saved.entries
+      session.pool = saved.pool
+      session.dirty = false
+      resetSessionArt(session.art)
+      session.categories.baseline = null
+      warnUnreconciledArt(refs.art)
+      adoptCover(session, refs.image)
+      warnUnreconciledCategories(categories)
+    },
+  }
 }
 
 /** Take over a cover the save re-pointed on disk, or the next save would write the old one back. */

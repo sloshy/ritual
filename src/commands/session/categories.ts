@@ -47,13 +47,13 @@ import { t } from '../../i18n/t'
 import { formatUnitList } from '../../i18n/format'
 import { currentLocale } from '../../i18n/runtime'
 import { renderSyncMessage } from '../../sync/message'
-import { directFiles, diskFiles } from '../../save/files'
+import { diskFiles, type ListFiles } from '../../save/files'
 
 /** What a CLI edit session remembers about its list's categories; the edits are in its changelog. */
 export type SessionCategories = {
   /**
    * The sidecar as it is on disk, read at most once per save cycle and dropped
-   * again when the session writes. Null before the first read — a session that
+   * again once the session is saved. Null before the first read — a session that
    * never touches categories never reads it.
    */
   baseline: CardCategoriesRecord | null
@@ -121,8 +121,7 @@ export async function currentSessionCategories(
  * the undo of one alike. The card's earlier `set-categories` gives way, and the
  * new one goes last, after any rename it must not be caught by. Nothing is
  * recorded when the other events already leave the card with those categories, so
- * restoring what the file had leaves no trace. Without a baseline (a save that
- * failed partway drops it) the file is not known, so everything is recorded.
+ * restoring what the file had leaves no trace.
  */
 export function logCardCategories(
   ctx: CardSessionContext,
@@ -133,8 +132,7 @@ export function logCardCategories(
   const folded = foldCategoryCardName(cardName)
   const others = ctx.sessionChanges.filter((change) => !isSetCategoriesFor(change, folded))
   const record = applyCategoryChangesToRecord(state.baseline ?? emptyCardCategoriesRecord(), others)
-  const settled =
-    state.baseline !== null && sameCardCategories(categoriesForCard(record, cardName), categories)
+  const settled = sameCardCategories(categoriesForCard(record, cardName), categories)
   replaceSessionChanges(
     ctx,
     settled ? others : [...others, createSetCategoriesChange(cardName, categories)],
@@ -179,34 +177,39 @@ export async function sessionCategoryVocabulary(
   return [...order, ...defaults.filter((category) => !used.has(foldCardCategory(category)))]
 }
 
+/** {@link commitSessionCategories}' result, plus the changes the save has made. */
+export type SessionCategoriesCommit = CommitCategoryChangesResult & {
+  /**
+   * What the changelog is to record: the session's changes without the dormant
+   * ones, and without any category event when the sidecar could not be read, as in
+   * the web editors' save, since a changelog entry must not describe an edit the
+   * file never got.
+   */
+  changes: ChangeEvent[]
+}
+
 /**
- * Replay a saved session's category edits onto the sidecar, and leave in the
- * session's changelog exactly what was applied: the dormant events go, and every
- * category event goes when the sidecar could not be read, as in the web editors'
- * save, since a changelog entry must not describe an edit the file never got.
+ * Replay a saved session's category edits onto the sidecar in `files`.
  *
  * `knownCardNames` is always supplied, so an ordinary save prunes and
  * canonicalizes exactly as the admin save tail does (the entry is pruned on
- * that save). The remembered baseline goes however the commit went: a save with
- * nothing pending is still a save, and the remembered sidecar must not go on
- * answering for a file `set-card --categories` may have rewritten meanwhile.
+ * that save).
  */
 export async function commitSessionCategories(
+  files: ListFiles,
   listFilePath: string,
-  state: SessionCategories,
-  ctx: CardSessionContext,
+  changes: readonly ChangeEvent[],
   knownCardNames: ReadonlySet<string>,
-): Promise<CommitCategoryChangesResult> {
-  state.baseline = null
-  const live = liveSessionChanges(ctx.sessionChanges, knownCardNames)
-  const result = await commitCategoryChanges(directFiles, listFilePath, live, {
+): Promise<SessionCategoriesCommit> {
+  const live = liveSessionChanges(changes, knownCardNames)
+  const result = await commitCategoryChanges(files, listFilePath, live, {
     knownCardNames,
     defaultCategories: await loadDefaultCategories(),
   })
-  const applied =
-    result.error === undefined ? live : live.filter((change) => !isCategoryChange(change))
-  replaceSessionChanges(ctx, applied)
-  return result
+  return {
+    ...result,
+    changes: result.error === undefined ? live : live.filter((change) => !isCategoryChange(change)),
+  }
 }
 
 /**

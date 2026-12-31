@@ -51,13 +51,12 @@ import {
 import {
   combineIdenticalDeckLines,
   lineCombines,
-  linesCombinedMessage,
   type LineCombine,
   deckCombineEvents,
   deckCombineRenumbers,
 } from '../../changes/deck-combine'
 import { loadCardArt, reconcileCardArtMap } from '../../list/card-art'
-import { nestSync, renderSyncMessage, syncMessage } from '../../sync/message'
+import { nestSync, syncMessage, type SyncMessage } from '../../sync/message'
 import { findCardById, type DeckCardLocation } from '../../list/deck-io'
 import { discardDeckCopy, renderDeckCopyRecord, type DeckCopyRecord } from './deck-discard'
 import { promptMoveSection } from './deck-prompts'
@@ -112,7 +111,7 @@ import {
   type FieldEdit,
 } from './edit-model'
 import { hasSpecificPrinting } from '../../card/card-printing'
-import { diskFiles } from '../../save/files'
+import type { ReadFiles } from '../../save/files'
 
 /**
  * Edit-mode operations for the deck session: changing a line's printing,
@@ -830,57 +829,50 @@ export type DeckSessionCombine = {
   combined: LineCombine[]
 }
 
+/** What a save does about the deck's identical lines. */
+export type DeckSessionCombinePlan = {
+  /** `null` when nothing combines. */
+  combine: DeckSessionCombine | null
+  /** Why lines that look identical were left apart, when the save has to say so. */
+  leftApart?: SyncMessage
+}
+
 /**
  * Work out how a save combines the deck's identical lines (same card, printing,
  * labels and tags in one section) into the first, without changing the session:
- * the save writes {@link DeckSessionCombine.deck} and adopts the plan only once
- * the write went through ({@link adoptDeckSessionCombine}), so a failed save
- * leaves the session exactly as it was, ready for a retry. `null` when nothing
- * combines.
+ * the save writes {@link DeckSessionCombine.deck}, and the session takes it over
+ * once the save stands.
  *
  * Judged against the art the save is about to leave: the sidecar with the
  * session's pending art applied. When the sidecar cannot be read, nothing
  * combines (two lines whose art differs must stay apart, and it cannot say),
- * and the save says so.
+ * and the plan carries the sentence saying so.
  */
 export async function planDeckSessionCombine(
+  files: ReadFiles,
   state: DeckSessionState,
   sessionChanges: readonly ChangeEvent[],
-): Promise<DeckSessionCombine | null> {
+): Promise<DeckSessionCombinePlan> {
   const listLabels = state.listLabels()
-  const loaded = await loadCardArt(diskFiles, state.filePath)
+  const loaded = await loadCardArt(files, state.filePath)
   if (!loaded.ok) {
     const probe = combineIdenticalDeckLines(state.deck, { listLabels, art: undefined })
-    if (probe.combines.length > 0) {
-      console.warn(
-        `⚠️  ${renderSyncMessage(
-          syncMessage('domain.list.linesNotCombined', { reason: nestSync(loaded.message) }),
-        )}`,
-      )
-    }
-    return null
+    if (probe.combines.length === 0) return { combine: null }
+    const reason = nestSync(loaded.message)
+    return { combine: null, leftApart: syncMessage('domain.list.linesNotCombined', { reason }) }
   }
   const art = reconcileCardArtMap(loaded.art, pendingSessionArt(state.art)).art
   const { deck, combines } = combineIdenticalDeckLines(state.deck, { listLabels, art })
-  if (combines.length === 0) return null
+  if (combines.length === 0) return { combine: null }
 
   return {
-    deck,
-    sessionChanges: [...sessionChanges, ...deckCombineEvents(combines)],
-    renumbered: deckCombineRenumbers(combines),
-    combined: lineCombines(combines),
+    combine: {
+      deck,
+      sessionChanges: [...sessionChanges, ...deckCombineEvents(combines)],
+      renumbered: deckCombineRenumbers(combines),
+      combined: lineCombines(combines),
+    },
   }
-}
-
-/** Adopt a combine the save has written: the session's deck and changelog follow the file. */
-export function adoptDeckSessionCombine(
-  state: DeckSessionState,
-  ctx: CardSessionContext,
-  plan: DeckSessionCombine,
-): void {
-  state.deck = plan.deck
-  ctx.sessionChanges = plan.sessionChanges
-  console.log(renderSyncMessage(linesCombinedMessage(plan.combined)))
 }
 
 /** Label of the operation Undo Last Edit would revert, or null when the stack is empty. */

@@ -58,8 +58,7 @@ import {
   discardFlatListAdd,
   listFlatListSessionAdds,
   flatListCardNames,
-  persistFlatListSession,
-  receiveFlatListMove,
+  stageFlatListSession,
   resetFlatListSessionTracking,
   type FlatListStrategyContext,
 } from './flat-list-session'
@@ -457,10 +456,9 @@ export function logFlatListUpdated<E extends EditableFlatListEntry>(
 export type FlatListDelegates = Pick<
   CardSessionStrategy,
   | 'applyChange'
-  | 'receiveMove'
   | 'movedArt'
   | 'cardNames'
-  | 'persist'
+  | 'stage'
   | 'hasUnsavedChanges'
   | 'sessionSaved'
   | 'noteAdded'
@@ -487,11 +485,10 @@ export function flatListDelegates<E extends EditableFlatListEntry>(
   const { session, state } = list
   return {
     applyChange: (change: ChangeEvent) => applyFlatListChange(session, change),
-    receiveMove: async (change, art) =>
-      receiveFlatListMove(session, change, list.listLabels(), art),
     movedArt: (move) => session.art.moved.get(move.id),
     cardNames: () => flatListCardNames(session),
-    persist: (ctx) => persistFlatListSession(session, ctx),
+    stage: (files, changes, arrivals) =>
+      stageFlatListSession(files, session, changes, arrivals, list.listLabels()),
     hasUnsavedChanges: () => session.dirty,
     sessionSaved: () => resetFlatListSessionTracking(list),
     noteAdded: (note: string): void => {

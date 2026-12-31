@@ -37,7 +37,6 @@ import {
   applyDeckChange,
   landDeckCopy,
   takeAddedDeckCopy,
-  adoptDeckSessionCombine,
   planDeckSessionCombine,
   discardDeckSessionAdd,
   discardDeckSessionChange,
@@ -56,15 +55,19 @@ import { menuRow, type MenuChoice, type MenuSentinel } from './menu'
 import type {
   CardSessionContext,
   CardSessionStrategy,
+  MoveArrival,
   SessionAddItem,
   SessionChangeEditAction,
+  StagedSession,
 } from './strategy'
 import { collectDeckCardIds } from '../../card/card-id'
 import {
   commitSessionArt,
+  copySessionArt,
   createSessionArtChanges,
   noteArtArrival,
   noteArtSet,
+  resetSessionArt,
   sessionLandingArt,
   warnUnreconciledArt,
 } from './art'
@@ -76,6 +79,9 @@ import {
   warnUnreconciledCategories,
 } from './categories'
 import { deckCardNameSet } from '../../list/card-names'
+import { linesCombinedMessage } from '../../changes/deck-combine'
+import { renderSyncMessage } from '../../sync/message'
+import type { WornArt } from '../../changes/deck-changes'
 import { reconcileListRefs } from '../../list/list-refs'
 import type { ListImageReconcileFileResult } from '../../list/list-image-file'
 import {
@@ -90,7 +96,7 @@ import { trackAdd, trackAnotherCopy, trackEdit } from '../../changes/session-cha
 import { splitCommaTokens } from '../../config/config-fields'
 import { formatSpecificPrintingPrice } from '../../pricing/price-currency'
 import { getDefaultPriceCurrency } from '../../config/ritual-config'
-import { directFiles } from '../../save/files'
+import { diskFiles, type ListFiles } from '../../save/files'
 
 export type DeckStrategyArgs = {
   deckFile: string
@@ -106,6 +112,27 @@ export type DeckStrategyArgs = {
   initiallyDirty?: boolean
   /** Present when the session can move cards to other lists (the unified editor). */
   moveTargets?: MoveTargetsProvider
+}
+
+/**
+ * Land a card another list's save delivers, on the copy of the session the save
+ * works on, and return the id of the line it is on now. The event names no id here,
+ * so the merge rule places the copy: on the line holding the same card, note and
+ * art included, else on a line of its own.
+ */
+async function landArrival(
+  files: ListFiles,
+  saved: DeckSessionState,
+  change: MoveToChange,
+  art: WornArt,
+): Promise<number | undefined> {
+  const arriving: MoveToChange = { ...change, cardId: undefined }
+  const standing = new Set(collectDeckCardIds(saved.deck))
+  const landing = await sessionLandingArt(files, saved.filePath, saved.art, art)
+  const landed = landDeckCopy(saved, arriving, landing)
+  const adopts = landed !== undefined && !standing.has(landed)
+  if (adopts && art !== undefined && art !== 'unknown') noteArtArrival(saved.art, landed, art)
+  return landed
 }
 
 /** Build the deck half of a card session. Shared with the unified `edit` command. */
@@ -233,7 +260,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       board: normalizeBoard(section),
       cardId: onLine,
     })
-    const cardId = landDeckCopy(state, add, await sessionLandingArt(deckFile, state.art))
+    const cardId = landDeckCopy(state, add, await sessionLandingArt(diskFiles, deckFile, state.art))
     const located = cardId === undefined ? null : findCardById(state.deck, cardId)
     ctx.lastChangeIndex = trackAdd(ctx.sessionChanges, { ...add, cardId })
 
@@ -286,7 +313,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     const located = cardId === undefined ? null : findCardById(state.deck, cardId)
     if (cardId === undefined || !located || isSamePrinting(located.card, printing)) return false
     const section = located.section.name
-    const worn = (await sessionLandingArt(deckFile, state.art)).onLine(cardId)
+    const worn = (await sessionLandingArt(diskFiles, deckFile, state.art)).onLine(cardId)
     const art = worn === 'unknown' ? undefined : worn
     const from = takeAddedDeckCopy(state, ctx, cardId)
     if (!from) return false
@@ -306,6 +333,56 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     ctx.sessionChanges.push(noteChange)
     ctx.lastAdded = { name: cardName, hasNote: true, cardId: fresh }
     return true
+  }
+
+  /** The session written to a save's files, worked out on a copy of its state. */
+  const stageDeck = async (
+    files: ListFiles,
+    changes: readonly ChangeEvent[],
+    arrivals: readonly MoveArrival[],
+  ): Promise<StagedSession> => {
+    const saved: DeckSessionState = { ...state, art: copySessionArt(state.art) }
+    const landed: ChangeEvent[] = []
+    for (const { change, art } of arrivals) {
+      landed.push({ ...change, cardId: await landArrival(files, saved, change, art) })
+    }
+    const { combine, leftApart } = await planDeckSessionCombine(files, saved, [
+      ...changes,
+      ...landed,
+    ])
+    if (combine) saved.deck = combine.deck
+    await writeDeck(files, deckFile, saved.deck, frontMatter)
+    const refs = [await commitSessionArt(files, deckFile, saved.art)]
+    // After the session's own art, which is filed under the ids it staged it by: a
+    // folded line's art and cover then follow it onto its survivor.
+    if (combine) {
+      const { renumbered } = combine
+      refs.push(await reconcileListRefs(files, deckFile, { renumbered }))
+    }
+    // Categories are keyed by card name, so the deck's own card names are the
+    // surviving-name set: a name the session removed loses its entry here.
+    const categories = await commitSessionCategories(
+      files,
+      deckFile,
+      combine?.sessionChanges ?? [...changes, ...landed],
+      deckCardNameSet(saved.deck),
+    )
+    return {
+      changes: categories.changes,
+      committed: () => {
+        state.deck = saved.deck
+        state.dirty = false
+        resetSessionArt(state.art)
+        state.categories.baseline = null
+        if (leftApart) console.warn(`⚠️  ${renderSyncMessage(leftApart)}`)
+        if (combine) console.log(renderSyncMessage(linesCombinedMessage(combine.combined)))
+        for (const { art, image } of refs) {
+          warnUnreconciledArt(art)
+          adoptCover(image)
+        }
+        warnUnreconciledCategories(categories)
+      },
+    }
   }
 
   /** Take over a cover the save re-pointed on disk, or the next save would write the old one back. */
@@ -353,48 +430,9 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     updateConfig: (excludeDigital: boolean) =>
       promptDeckConfigUpdate(state.deck, sessionConfig, excludeDigital),
     applyChange: (change: ChangeEvent) => applyDeckChange(state, change),
-    receiveMove: async (change, art): Promise<number | undefined> => {
-      // The event carries no destination id (`sourceCardId` names the source
-      // line), so the copy lands by the merge rule: on the line holding the same
-      // card, note and art included, else on a line of its own.
-      const arriving: MoveToChange = { ...change, cardId: undefined }
-      const standing = new Set(collectDeckCardIds(state.deck))
-      const landed = landDeckCopy(
-        state,
-        arriving,
-        await sessionLandingArt(deckFile, state.art, art),
-      )
-      const adopts = landed !== undefined && !standing.has(landed)
-      if (adopts && art !== undefined && art !== 'unknown') noteArtArrival(state.art, landed, art)
-      return landed
-    },
     cardNames: () => deckCardNameSet(state.deck),
     movedArt: (move) => state.art.moved.get(move.id),
-    persist: async (ctx: CardSessionContext): Promise<void> => {
-      // Planned before the write and adopted only after it, so a failed write
-      // leaves the session as it was.
-      const combine = await planDeckSessionCombine(state, ctx.sessionChanges)
-      await writeDeck(directFiles, deckFile, combine?.deck ?? state.deck, frontMatter)
-      if (combine) adoptDeckSessionCombine(state, ctx, combine)
-      const refs = await commitSessionArt(deckFile, state.art)
-      warnUnreconciledArt(refs.art)
-      adoptCover(refs.image)
-      // After the session's own art, which is filed under the ids it staged it
-      // by: a folded line's art and cover then follow it onto its survivor.
-      if (combine) {
-        const { renumbered } = combine
-        const folded = await reconcileListRefs(directFiles, deckFile, { renumbered })
-        warnUnreconciledArt(folded.art)
-        adoptCover(folded.image)
-      }
-      // Categories are keyed by card name, so the deck's own card names are the
-      // surviving-name set: a name the session removed loses its entry here.
-      warnUnreconciledCategories(
-        await commitSessionCategories(deckFile, state.categories, ctx, deckCardNameSet(state.deck)),
-      )
-      // Last, so a save that failed partway is still a pending one.
-      state.dirty = false
-    },
+    stage: stageDeck,
     hasUnsavedChanges: () => state.dirty,
     sessionSaved: (): void => {
       state.sessionAdds = []

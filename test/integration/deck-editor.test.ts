@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { saveCardSession } from '../../src/commands/session/loop'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { ensureDeckFile } from '../../src/list/ensure-list-file'
@@ -210,7 +211,7 @@ describe('deck session categories', () => {
     prompts.inject(['categories', 'Ramp, Artifacts'])
     const ctx = createCardSessionContext()
     await strategy.editEntry(ctx, 2)
-    await strategy.persist(ctx)
+    await saveCardSession(strategy, ctx)
 
     const saved = await loadCardCategories(diskFiles, filePath)
     expect(saved.ok && categoriesOf(saved.categories)).toEqual({

@@ -80,8 +80,7 @@ import {
 } from './list-file'
 import { parseSlugFromUrl } from './target'
 import { MAX_EDIT_BODY_SIZE } from '../validation'
-import { SaveConflictError } from '../../save/conflict'
-import { saveDraft } from '../../save/draft'
+import { saveDraftRetrying } from '../../save/draft'
 import type { ListFiles, ReadFiles } from '../../save/files'
 
 export type { ListSaveRequest }
@@ -542,16 +541,10 @@ async function saveList<TData>(
   const input: ListSaveInput = { slug, filePath: resolved.filePath, options, changes: rawChanges }
 
   // Everything the save reads and writes goes through one draft, so it is saved
-  // whole or not at all, the other side of its moves included.
-  const save = (): Promise<StagedListSaveResponse | Response> =>
-    saveDraft((files) => stageSave(files, adapter, input, mode))
-  // Something else wrote one of the files while this save was being prepared.
-  // Prepared again from what is there now, it either still applies or is refused
-  // for the reason it no longer does.
-  const staged = await save().catch((error: unknown) => {
-    if (error instanceof SaveConflictError) return save()
-    throw error
-  })
+  // whole or not at all, the other side of its moves included. Prepared again when
+  // something else wrote one of the files meanwhile, it either still applies or is
+  // refused for the reason it no longer does.
+  const staged = await saveDraftRetrying((files) => stageSave(files, adapter, input, mode))
   if (staged instanceof Response) return staged
   const { dir, files, message } = staged.commit
   await autoCommitAndPush(dir, files, message)

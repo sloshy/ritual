@@ -181,11 +181,11 @@ describe.each(LISTS)('categories saved from a %s', (type, name, file, removal) =
     let logged: ChangeEvent[] = []
     await captureConsole(['log', 'warn'], async () => {
       await steps(gestures(list, removal))
-      // The save hands the changelog what `persist` left, then resets the session.
-      const { persist } = list.strategy
-      list.strategy.persist = async (ctx) => {
-        await persist(ctx)
-        logged = [...ctx.sessionChanges]
+      const { stage } = list.strategy
+      list.strategy.stage = async (files, changes, arrivals) => {
+        const staged = await stage(files, changes, arrivals)
+        logged = staged.changes
+        return staged
       }
       expect(await saveOpenList(list, () => [list])).toBe(true)
     })

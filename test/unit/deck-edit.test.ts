@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { diskFiles } from '../../src/save/files'
 import prompts, { type Choice, type PromptObject } from 'prompts'
 import {
   applyDeckChange,
@@ -74,7 +75,6 @@ function contextOf(): CardSessionContext {
     lastAdded: null,
     lastAddedCount: 0,
     hasSavedChangelog: false,
-    unlogged: [],
   }
 }
 
@@ -551,7 +551,7 @@ describe('planDeckSessionCombine (#61)', () => {
     expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
     printingEdit(state, ctx, 2, C19)
 
-    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+    const plan = (await planDeckSessionCombine(diskFiles, state, ctx.sessionChanges)).combine!
 
     expect(plan.deck.sections[0]!.cards).toMatchObject([{ cardId: 1, quantity: 2 }])
     expect(replay(plan.sessionChanges)).toEqual(plan.deck)
@@ -571,7 +571,7 @@ describe('planDeckSessionCombine (#61)', () => {
     expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(2)
     printingEdit(state, ctx, 2, C19)
 
-    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+    const plan = (await planDeckSessionCombine(diskFiles, state, ctx.sessionChanges)).combine!
 
     expect(plan.sessionChanges[0]).toMatchObject({
       action: 'remove',
@@ -593,7 +593,7 @@ describe('planDeckSessionCombine (#61)', () => {
     const ctx = contextOf()
     printingEdit(state, ctx, 2, C19)
 
-    const plan = (await planDeckSessionCombine(state, ctx.sessionChanges))!
+    const plan = (await planDeckSessionCombine(diskFiles, state, ctx.sessionChanges)).combine!
 
     expect(plan.sessionChanges.map((c) => [c.action, 'cardId' in c ? c.cardId : null])).toEqual([
       ['set-printing', 2],

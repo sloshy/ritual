@@ -11,7 +11,7 @@ import type { MovedArt } from '../../list/move-prepare'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { reconcileListRefs, type ListRefsReconcile } from '../../list/list-refs'
-import { directFiles, diskFiles } from '../../save/files'
+import { diskFiles, type ListFiles, type ReadFiles } from '../../save/files'
 
 /** What the Set Custom Art prompt resolved to: a reference, or `null` to clear. */
 export type CardArtEdit = { ref: CardArtRef | null }
@@ -40,7 +40,7 @@ export type CardArtEdit = { ref: CardArtRef | null }
  * before it is applied, and a discard's re-pack and an undone removal
  * ({@link noteArtRenumbered}) only renumber lines the session itself created. The one exception is the deck save's combine of identical
  * lines, which folds a line onto another's id at save time; its folded →
- * survivor map is re-filed by the deck strategy's `persist` in a second
+ * survivor map is re-filed by the deck strategy's `stage` in a second
  * reconcile, after {@link commitSessionArt}, so this type still carries none.
  */
 export type SessionArtChanges = {
@@ -71,7 +71,7 @@ export type SessionArtChanges = {
   moved: Map<string, MovedArt>
   /**
    * The sidecar as it is on disk, read at most once per save cycle by
-   * {@link currentSessionArt} and dropped again when the session writes. Null
+   * {@link currentSessionArt} and dropped again once the session is saved. Null
    * before the first read — a session that never touches art never reads it.
    */
   baseline: CardArtMap | null
@@ -251,12 +251,13 @@ export async function currentSessionArt(
  * line's art unknown, so a copy lands on a line of its own.
  */
 export async function sessionLandingArt(
+  files: ReadFiles,
   listFilePath: string,
   art: SessionArtChanges,
   arriving?: WornArt,
 ): Promise<LandingArt> {
   if (art.baseline === null) {
-    const loaded = await loadCardArt(diskFiles, listFilePath)
+    const loaded = await loadCardArt(files, listFilePath)
     if (loaded.ok) art.baseline = loaded.art
   }
   return {
@@ -275,36 +276,48 @@ export async function sessionLandingArt(
 export type SessionRefsCommit = Pick<ListRefsReconcile, 'art' | 'image'>
 
 /**
- * Re-file a saved session's art sidecar and reset the bookkeeping.
+ * Re-file a saved session's art sidecar in `files`.
  *
  * The list's cover image is re-pointed in the same step ({@link reconcileListRefs}):
- * it is filed under an `&N` exactly as the sidecar's entries are.
- *
- * The pending sets are cleared once the reconcile has run, a refusal included:
- * replaying the same removals against the *next* save would target ids the list
- * has since handed to other cards. A write that throws keeps them, for the save
- * that is tried again. The result is returned rather than swallowed so the caller
- * can tell the user that a sidecar it could not read was left as it is, and can
- * bring its own copy of the front matter up to date with the cover: the next save
- * writes that copy.
+ * it is filed under an `&N` exactly as the sidecar's entries are. The result is
+ * returned rather than swallowed so the caller can tell the user that a sidecar it
+ * could not read was left as it is, and can bring its own copy of the front matter
+ * up to date with the cover: the next save writes that copy.
  */
 export async function commitSessionArt(
+  files: ListFiles,
   listFilePath: string,
   art: SessionArtChanges,
 ): Promise<SessionRefsCommit> {
-  // Dropped first: a save with nothing pending is still a save, and the remembered sidecar would go on
-  // answering for a file another surface (`set-card --art`, the admin route)
-  // may have rewritten in the meantime.
-  art.baseline = null
   const pending = art.removed.size > 0 || art.added.size > 0 || art.edited.size > 0
-  const refs: SessionRefsCommit = pending
-    ? await reconcileListRefs(directFiles, listFilePath, pendingSessionArt(art))
-    : { art: { ok: true, changed: false }, image: { ok: true, changed: false } }
-  art.removed.clear()
-  art.added.clear()
-  art.edited.clear()
-  art.moved.clear()
-  return refs
+  if (!pending) return { art: { ok: true, changed: false }, image: { ok: true, changed: false } }
+  return reconcileListRefs(files, listFilePath, pendingSessionArt(art))
+}
+
+/**
+ * The bookkeeping as a save works on it: the save adds the art of arriving cards,
+ * which the session must not hold until the save stands. Without the remembered
+ * sidecar, so the save reads the one it is about to change.
+ */
+export function copySessionArt(art: SessionArtChanges): SessionArtChanges {
+  return {
+    removed: new Set(art.removed),
+    added: new Map(art.added),
+    edited: new Map(art.edited),
+    moved: new Map(art.moved),
+    baseline: null,
+  }
+}
+
+/**
+ * Empty the bookkeeping once a save stands. Replayed against the next save, the
+ * removals would target ids the list has since handed to other cards; and the
+ * remembered sidecar goes even when nothing was pending, or it would go on
+ * answering for a file another surface (`set-card --art`, the admin route) may
+ * have rewritten in the meantime.
+ */
+export function resetSessionArt(art: SessionArtChanges): void {
+  Object.assign(art, createSessionArtChanges())
 }
 
 /**

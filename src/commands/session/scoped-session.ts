@@ -102,8 +102,6 @@ export type ScopedSessionArgs = {
    */
   createList: (type: ListType) => Promise<OpenList | undefined>
   sessionConfig: SessionConfig
-  /** Persist every open list, exactly as the Save item does. */
-  saveAll: () => Promise<boolean>
   state: ScopedSessionState
 }
 
@@ -150,7 +148,7 @@ async function promptAddTarget(
 }
 
 export function createScopedSession(args: ScopedSessionArgs): ScopedSession {
-  const { scope, lists, createList, sessionConfig, saveAll, state } = args
+  const { scope, lists, createList, sessionConfig, state } = args
 
   // Stands in for the active list's context until the first add. Nothing writes
   // to it: the engine only reads `lastAdded` and the change count off it.
@@ -181,10 +179,7 @@ export function createScopedSession(args: ScopedSessionArgs): ScopedSession {
     // The engine applies a note to the last added card itself, so both of these
     // belong to whichever list that card was added to.
     applyChange: (change: ChangeEvent) => activeList()?.strategy.applyChange(change),
-    // Never a move destination: moves target concrete lists, and the save path
-    // resolves them against the open per-list sessions, not this aggregate.
-    receiveMove: () => Promise.resolve(undefined),
-    // Nor a source: a save asks each list's own session.
+    // Never the source of a move: a save asks each list's own session.
     movedArt: () => undefined,
     cardNames: () => activeList()?.strategy.cardNames() ?? new Set(),
     noteAdded: (note: string) => activeList()?.strategy.noteAdded?.(note),
@@ -205,9 +200,8 @@ export function createScopedSession(args: ScopedSessionArgs): ScopedSession {
       await open?.strategy.handleSentinel?.(open.ctx, value)
     },
 
-    persist: async (): Promise<void> => {
-      await saveAll()
-    },
+    // Its lists are saved one by one, each through its own strategy.
+    stage: () => Promise.reject(new Error(t('cli.session.multiListSave'))),
     hasUnsavedChanges: () => lists().some(hasUnsavedChanges),
     sessionSaved: () => {
       for (const open of lists()) open.strategy.sessionSaved()

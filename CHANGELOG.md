@@ -272,6 +272,17 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- **A save is all or nothing.** Saving a list in `ritual edit`, the web editors, the admin API or MCP,
+  and `ritual move`, writes the list, its changelog, custom art, cover and categories, and every other
+  list its moves touch, in one commit. Before, a failure partway (a full disk, a file another program
+  held open) left some files saved and others not: a moved card could end up in both lists, and in
+  `ritual edit` undoing or saving again afterwards could lose a card's art and categories or give them
+  to another card. If Ritual itself is stopped in the middle, the next command finishes the save.
+  Ritual keeps track of a save in a `.journal/` folder in the workspace, so the generated `.gitignore`
+  has two new entries: answer yes when Ritual offers `ritual migrate`, or run it. In Docker, mount
+  `./.journal` to `/app/.journal`.
+- A list that another program changes while a web, MCP or `ritual move` save is being prepared is no
+  longer overwritten: the save works from the new file, or is refused.
 - `deck-sync pull`: the changelog names the lines that gave up copies. For a card on several lines the
   file took them from the last line and the changelog named the first, so a rebuilt history kept the
   wrong line. A repinned card that also gained copies could log a printing change against another line.
@@ -314,10 +325,6 @@ release changes a file format or a generated file, it ships the change as a
 - `ritual edit`: a cover that a save dropped or moved to another line is no longer written back by the
   session's next save.
 - `ritual edit`: undoing a category edit keeps a category renamed since under its new name.
-- `ritual edit`: when a save writes a list but not its changelog, the changes count as saved, and the
-  next save logs them. Before, undoing or discarding one afterwards could lose the card's art and
-  categories or give its art to another card. After a save that fails while writing the list, its art
-  or its cover, saving again now writes the rest.
 - `ritual edit`: `.changes.md` records the categories a save writes. They could differ when a card
   whose categories you had edited was removed and added back, when undoing a removal followed a newer
   category edit, or when a category was renamed between an edit and an undo. If the categories file

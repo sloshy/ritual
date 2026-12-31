@@ -365,17 +365,17 @@ export const cliEditMeta = {
     description:
       'Confirms a card was moved out of the edited list. {line} is an already-rendered canonical card line and {list} the destination rendered as icon + name; the parenthetical reminds that the destination receives the card when the list is saved.',
   },
-  'cli.edit.savingMoveDest': {
+  'cli.edit.savedMoveDest': {
     description:
-      'Progress line while a save also writes an open destination list that just received moved cards.',
+      'Printed after a save for each other open list that was saved with it because it received moved cards. {name} is that list.',
   },
   'cli.edit.moveCommitFailed': {
     description:
       'A save could not validate the destination side of a pending cross-list move (e.g. the destination file was deleted, or a printing-less card was headed into a collection). {name} is the list whose save was requested; {error} is an already-rendered message spliced after the colon. The save is aborted before any file is written, so nothing is lost.',
   },
-  'cli.edit.moveWriteFailed': {
+  'cli.edit.saveFailed': {
     description:
-      'An I/O error interrupted the write phase of a save that delivers cross-list moves: unlike moveCommitFailed, some destination files may already have been written when it struck. {name} is the list whose save was requested (left unsaved); {error} is an already-rendered message spliced after the colon.',
+      'Saving a list in the interactive editor failed, for example because a file could not be written. A save is all or nothing, so every file is as it was and the user can try again. {name} is the list; {error} is an already-rendered message spliced after the colon.',
   },
 
   'cli.deck.promptFormat': { description: 'Prompt heading for the deck-format picker.' },

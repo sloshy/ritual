@@ -539,6 +539,15 @@ Its text output is meant to be pasted into a bug report; offer to draft one, but
 let the user file it. A failure of the machine around Ritual (a permission
 error, no network) prints just its message.
 
+**When a save was cut off.** A save is all or nothing: the list, its history, art,
+categories and any other list a move touches change together, or not at all. If
+Ritual was stopped in the middle, the next command finishes the save first. When a
+file was edited by hand since, a run without a terminal refuses and names it: ask
+the user to run any \`ritual\` command in a terminal and choose which version to
+keep (the other goes to \`.backups/\`). \`--dry-run\` and \`detect-changes\` refuse
+until \`ritual lists\` has finished the save. Never delete \`.journal/\` or
+\`*.ritual-save-*\` files.
+
 ## Scripting conventions (uniform across commands)
 
 - \`--output text|json|ndjson\` always selects the **stdout envelope**, never a

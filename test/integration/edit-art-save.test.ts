@@ -277,19 +277,20 @@ describe('the list’s cover and the editor’s art edits', () => {
   )
 
   test.each(COVER_LISTS)(
-    'a %s saved without its changelog is saved: nothing to undo, and the next save logs it once',
+    'a %s whose changelog cannot be written is not saved, and the next save writes it all',
     async (type, name, file, removal) => {
       const listFile = path.join(tmpDir, file)
       const changelog = listFile.replace(/\.md$/, '.changes.md')
       const open = await openList(type, name, file)
       prompts.inject([removal, true])
       await open.strategy.editEntry(open.ctx, 1)
-      // A directory in the changelog's place fails the save after the list is written.
+      const before = await fs.readFile(listFile, 'utf-8')
+      // A directory in the changelog's place fails the save's last step.
       await fs.mkdir(changelog)
       const failed = await captureConsole(['error', 'log'], () => saveOpenList(open, () => [open]))
       expect(failed.result).toBe(false)
-      expect(open.strategy.lastEditUndoLabel()).toBeNull()
-      expect(hasUnsavedChanges(open)).toBe(true)
+      expect(await fs.readFile(listFile, 'utf-8')).toBe(before)
+      expect(open.strategy.lastEditUndoLabel()).not.toBeNull()
 
       await fs.rm(changelog, { recursive: true })
       expect(await saveOpenList(open, () => [open])).toBe(true)

@@ -148,21 +148,22 @@ Without the entry, Ritual ignores the proxy's headers and takes every client to 
 
 Mount these directories to keep your data and work with the files Ritual uses:
 
-| Host Directory  | Container Directory | Purpose                                                                                     |
-| :-------------- | :------------------ | :------------------------------------------------------------------------------------------ |
-| `./dist`        | `/app/dist`         | The generated static website files.                                                         |
-| `./decks`       | `/app/decks`        | Your Magic: The Gathering deck files (`.md`).                                               |
-| `./collections` | `/app/collections`  | Your card collection files.                                                                 |
-| `./wanted`      | `/app/wanted`       | Your wanted-list files.                                                                     |
-| `./art`         | `/app/art`          | [Custom card art](/custom-art/) (optional).                                                 |
-| `./cache`       | `/app/cache`        | Cached card data and images from Scryfall (the image sets `RITUAL_CACHE_DIR=/app/cache`).   |
-| `./.logins`     | `/app/.logins`      | Sign-ins: the admin account, Archidekt tokens, MCP OAuth clients and the audit log.         |
-| `./.trash`      | `/app/.trash`       | Lists you [delete](/commands/delete/#restoring-a-deleted-list), kept for restoring.         |
-| `./.backups`    | `/app/.backups`     | Copies [`ritual migrate`](/commands/migrate/#numbered-migrations) takes before a migration. |
+| Host Directory  | Container Directory | Purpose                                                                                                                |
+| :-------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------- |
+| `./dist`        | `/app/dist`         | The generated static website files.                                                                                    |
+| `./decks`       | `/app/decks`        | Your Magic: The Gathering deck files (`.md`).                                                                          |
+| `./collections` | `/app/collections`  | Your card collection files.                                                                                            |
+| `./wanted`      | `/app/wanted`       | Your wanted-list files.                                                                                                |
+| `./art`         | `/app/art`          | [Custom card art](/custom-art/) (optional).                                                                            |
+| `./cache`       | `/app/cache`        | Cached card data and images from Scryfall (the image sets `RITUAL_CACHE_DIR=/app/cache`).                              |
+| `./.logins`     | `/app/.logins`      | Sign-ins: the admin account, Archidekt tokens, MCP OAuth clients and the audit log.                                    |
+| `./.trash`      | `/app/.trash`       | Lists you [delete](/commands/delete/#restoring-a-deleted-list), kept for restoring.                                    |
+| `./.backups`    | `/app/.backups`     | Copies [`ritual migrate`](/commands/migrate/#numbered-migrations) takes before a migration.                            |
+| `./.journal`    | `/app/.journal`     | A save in progress, so one cut short by a crash can be [finished](/reference/troubleshooting/#a-save-was-interrupted). |
 
 Outside a container, the [card cache](/card-cache/) is in one per-user folder every workspace shares. The image instead sets `RITUAL_CACHE_DIR=/app/cache`, so the cache is the `/app/cache` mount and survives the container being recreated; a `cacheDir` in a mounted `ritual.config.json` does not move it, because the variable outranks the key. Set `RITUAL_CACHE_DIR` (`-e` or `environment:`) to keep it somewhere else. Several containers can mount the same cache directory: cache refreshes take a lock in it, so they wait for one another.
 
-Without the last two mounts, deleted lists and migration backups are kept in the container's own filesystem and are lost when the container is recreated. Mount directories rather than single files: Ritual saves a file by writing a new copy and renaming it into place, which a single-file bind mount does not allow, so such a file is written in place instead, without that protection.
+Without the last three mounts, deleted lists, backups and the record of a save in progress are kept in the container's own filesystem and are lost when the container is recreated. Mount directories rather than single files: Ritual saves a file by writing a new copy and renaming it into place, which a single-file bind mount does not allow, so such a file is written in place instead, without that protection.
 
 ## Building the Image
 

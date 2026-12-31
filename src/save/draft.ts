@@ -175,3 +175,18 @@ export async function saveDraft<T>(steps: (files: ListFiles) => Promise<T>): Pro
   await commit(reads, writes)
   return result
 }
+
+/**
+ * {@link saveDraft}, prepared once more from the files as they are now when
+ * something else wrote one of them meanwhile. For steps that judge what they read
+ * and refuse what no longer applies: they run twice then, so they may change
+ * nothing but the draft.
+ */
+export async function saveDraftRetrying<T>(steps: (files: ListFiles) => Promise<T>): Promise<T> {
+  try {
+    return await saveDraft(steps)
+  } catch (error) {
+    if (error instanceof SaveConflictError) return saveDraft(steps)
+    throw error
+  }
+}

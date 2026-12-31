@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { failCalls } from '../helpers/fail-calls'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { SaveConflictError } from '../../src/save/conflict'
@@ -52,23 +53,6 @@ async function save(files: ListFiles): Promise<void> {
     if (content === null) await files.remove(at(name))
     else await files.write(at(name), content)
   }
-}
-
-type Mutation = 'open' | 'rename' | 'rm' | 'unlink' | 'writeFile' | 'mkdir'
-const MUTATIONS: readonly Mutation[] = ['open', 'rename', 'rm', 'unlink', 'writeFile', 'mkdir']
-
-/** Make the file-system calls for which `fails` answers true throw, counting from 0. */
-function failCalls(fails: (call: number) => boolean): () => number {
-  let calls = 0
-  for (const name of MUTATIONS) {
-    const real = fs[name] as (...args: unknown[]) => Promise<unknown>
-    const stub = async (...args: unknown[]): Promise<unknown> => {
-      if (fails(calls++)) throw new Error(`disk error in ${name}`)
-      return real.apply(fs, args)
-    }
-    spyOn(fs, name).mockImplementation(stub as never)
-  }
-  return () => calls
 }
 
 async function leftovers(): Promise<string[]> {

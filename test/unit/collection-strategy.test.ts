@@ -133,7 +133,6 @@ function makeCtx(): CardSessionContext {
     lastAdded: null,
     lastAddedCount: 0,
     hasSavedChangelog: false,
-    unlogged: [],
   }
 }
 
@@ -288,7 +287,6 @@ describe('collection strategy — Set Custom Art', () => {
       lastAdded: null,
       lastAddedCount: 0,
       hasSavedChangelog: false,
-      unlogged: [],
     }
   }
 

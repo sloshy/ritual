@@ -107,10 +107,9 @@ function fakeList(ref: UnifiedListRef, entries: EditableEntryItem[], changes: st
     sessionConfig,
     updateConfig: async () => [],
     applyChange: (change) => calls.applied.push(change),
-    receiveMove: () => Promise.resolve(undefined),
     movedArt: () => undefined,
     cardNames: () => new Set(),
-    persist: async () => {},
+    stage: async (_files, changes) => ({ changes: [...changes], committed: () => {} }),
     hasUnsavedChanges: () => dirty,
     sessionSaved: () => {
       calls.saved++
@@ -174,7 +173,6 @@ const wantedRef: UnifiedListRef = { type: 'wanted', name: 'To Buy', file: '/want
 type SessionOverrides = {
   scope?: ListScope
   state?: ScopedSessionState
-  saveAll?: () => Promise<boolean>
   createList?: (type: ListType) => Promise<OpenList | undefined>
 }
 
@@ -185,7 +183,6 @@ function scoped(lists: OpenList[], overrides: SessionOverrides = {}): ScopedSess
     lists: () => lists,
     createList: overrides.createList ?? (async () => undefined),
     sessionConfig,
-    saveAll: overrides.saveAll ?? (async () => true),
     state: overrides.state ?? createScopedSessionState(),
   })
 }
@@ -579,20 +576,6 @@ describe('scoped session saving', () => {
     session.strategy.sessionSaved()
     expect(deck.calls.saved).toBe(1)
     expect(binder.calls.saved).toBe(1)
-  })
-
-  test('persisting the session saves all lists', async () => {
-    const deck = fakeList(deckRef, [], [])
-    const binder = fakeList(binderRef, [], [])
-    let savedAll = 0
-    const session = scoped([deck.open, binder.open], {
-      saveAll: async () => {
-        savedAll++
-        return true
-      },
-    })
-    await session.strategy.persist(createCardSessionContext())
-    expect(savedAll).toBe(1)
   })
 
   test('it has no file of its own, so it cannot be saved as a single list', async () => {

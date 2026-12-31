@@ -30,11 +30,13 @@ import {
   type CardSessionContext,
   type CardSessionStrategy,
   type LastAdded,
+  type MoveArrival,
   type SessionChangeEditAction,
   type SessionChangeItem,
   type SessionMode,
 } from './strategy'
-import { directFiles } from '../../save/files'
+import { saveDraftRetrying } from '../../save/draft'
+import type { ListFiles } from '../../save/files'
 
 /**
  * Shared engine for the unified `edit` command's interactive card-entry
@@ -136,42 +138,59 @@ export type CardSessionResult = { reason: 'exit' | 'switch'; cardNames: string[]
 
 /** How many changes a save of the session would log. */
 export function pendingChangeCount(strategy: CardSessionStrategy, ctx: CardSessionContext): number {
-  return ctx.unlogged.length + liveSessionChanges(ctx.sessionChanges, strategy.cardNames()).length
+  return liveSessionChanges(ctx.sessionChanges, strategy.cardNames()).length
 }
 
-/** Whether a save has anything to write: pending events, unlogged ones, or a dirty model. */
+/** Whether a save has anything to write: pending events, or a dirty model. */
 export function hasPendingSave(strategy: CardSessionStrategy, ctx: CardSessionContext): boolean {
-  return ctx.sessionChanges.length > 0 || ctx.unlogged.length > 0 || strategy.hasUnsavedChanges()
+  return ctx.sessionChanges.length > 0 || strategy.hasUnsavedChanges()
 }
 
 /**
- * Persist the in-memory list model and append the session changelog, when either
- * is pending. Once the list is written the session tracking resets, whether or not
- * the changelog can be: the changes are on disk, and undoing or saving them again
- * would work from a state the files have left.
+ * Write a session to a save's files, its changelog included, with `arrivals` from
+ * other lists landed first. Nothing about the session changes until the save
+ * stands and the returned function is called.
  */
-export async function saveCardSession(
+export async function stageCardSession(
+  files: ListFiles,
   strategy: CardSessionStrategy,
   ctx: CardSessionContext,
-): Promise<void> {
+  arrivals: readonly MoveArrival[] = [],
+): Promise<() => void> {
   const { saveTarget } = strategy
   if (!saveTarget) {
     throw new Error(t('cli.session.multiListSave'))
   }
-  if (strategy.hasUnsavedChanges()) {
-    await strategy.persist(ctx)
-    console.log(t('cli.session.changesSaved'))
-  }
-  ctx.unlogged.push(...ctx.sessionChanges)
-  resetCardSessionTracking(strategy, ctx)
-  if (ctx.unlogged.length > 0) {
-    await appendChangelog(directFiles, saveTarget.filePath, saveTarget.listName, ctx.unlogged, {
+  const list =
+    strategy.hasUnsavedChanges() || arrivals.length > 0
+      ? await strategy.stage(files, ctx.sessionChanges, arrivals)
+      : undefined
+  const changes = list?.changes ?? ctx.sessionChanges
+  if (changes.length > 0) {
+    await appendChangelog(files, saveTarget.filePath, saveTarget.listName, changes, {
       continueSession: ctx.hasSavedChangelog,
     })
-    ctx.unlogged = []
-    ctx.hasSavedChangelog = true
-    console.log(t('cli.session.changelogSaved'))
   }
+  return () => {
+    if (list) {
+      list.committed()
+      console.log(t('cli.session.changesSaved'))
+    }
+    resetCardSessionTracking(strategy, ctx)
+    if (changes.length > 0) {
+      ctx.hasSavedChangelog = true
+      console.log(t('cli.session.changelogSaved'))
+    }
+  }
+}
+
+/** Save one session on its own: the list, its sidecars and its changelog in one commit. */
+export async function saveCardSession(
+  strategy: CardSessionStrategy,
+  ctx: CardSessionContext,
+): Promise<void> {
+  const committed = await saveDraftRetrying((files) => stageCardSession(files, strategy, ctx))
+  committed()
 }
 
 /**

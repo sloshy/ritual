@@ -347,7 +347,6 @@ export async function runUnifiedEditor(options: UnifiedEditorOptions): Promise<v
           return open
         },
         sessionConfig,
-        saveAll,
         state: scopeState,
       })
       const result = await runCardSession({

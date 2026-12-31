@@ -59,6 +59,14 @@ Each line is `ok`, `warn` or `fail`. A line that found a problem ends with a one
 
 **I deleted a list by mistake.** Deleted lists go to `.trash/` in the workspace. See [Restoring a deleted list](/commands/delete/#restoring-a-deleted-list).
 
+### A save was interrupted
+
+Ritual writes a list and everything that goes with it (its history, custom art, categories, and other lists a card moved to or from) in one commit. If it is stopped in the middle, by a crash or a power cut, the next command finishes the save first and says so. You do not need to do anything.
+
+If you edited one of those files by hand in between, Ritual asks which version to keep and copies the other to `.backups/`. Where it cannot ask (a script, CI, an AI agent), the command stops and names the files: run any `ritual` command in a terminal to choose. `--dry-run` and [`ritual detect-changes`](/commands/detect-changes/) never finish a save themselves; they tell you to run `ritual lists` first.
+
+Ritual keeps the record of a save in `.journal/`, and the new files beside the old ones as `*.ritual-save-*`, until it is done. Do not delete them.
+
 ## Reporting a bug
 
 If Ritual says **"This looks like a bug in Ritual"**:

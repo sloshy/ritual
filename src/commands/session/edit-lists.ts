@@ -11,10 +11,11 @@ import {
   createCardSessionContext,
   type CardSessionContext,
   type CardSessionStrategy,
+  type MoveArrival,
   type SessionChangeEditAction,
   type SessionChangeItem,
 } from './strategy'
-import { hasPendingSave, saveCardSession } from './loop'
+import { hasPendingSave, stageCardSession } from './loop'
 import {
   mirrorMoveTo,
   sameListRef,
@@ -24,6 +25,7 @@ import {
 import {
   prepareOutgoingMoves,
   type OutgoingMoveBatch,
+  type OutgoingMovesResult,
   type PreparedOutgoingMoves,
 } from '../../list/move-prepare'
 import { getErrorMessage } from '../../util/errors'
@@ -42,7 +44,8 @@ import {
 } from './flat-list-session'
 import { warnUnreconciledArt } from './art'
 import { createWantedStrategy } from './wanted-strategy'
-import { directFiles, diskFiles } from '../../save/files'
+import { saveDraftRetrying } from '../../save/draft'
+import type { ListFiles, ReadFiles } from '../../save/files'
 
 /**
  * The list inventory shared by the unified `edit` command and its multi-list
@@ -337,9 +340,9 @@ export function hasUnsavedChanges(open: OpenList): boolean {
 type PendingMoveCommit = {
   source: OpenList
   sourceRef: ListRef
-  /** Moves whose destination is not open — written straight to disk. */
+  /** Moves whose destination is not open. */
   offline: MoveFromChange[]
-  /** Moves whose destination is an open session, delivered in memory. */
+  /** Moves whose destination is an open session, which lands them itself. */
   openDest: OpenDestMove[]
 }
 
@@ -363,30 +366,26 @@ function planMoveCommit(source: OpenList, everyOpen: OpenList[]): PendingMoveCom
   return plan
 }
 
+/** An open list in a save, with the cards the save delivers to it. */
+type SavedList = { list: OpenList; arrivals: MoveArrival[] }
+
+/** Why a save of moved cards was refused, worded for the user. */
+class MoveDeliveryError extends Error {}
+
 /**
- * Save one open list, committing the destination side of its pending
- * cross-list moves in the same step — a saved `move-from` must never be
- * missing its `move-to` half:
+ * Save one open list together with every list its pending cross-list moves
+ * involve, in one commit: a saved `move-from` is never missing its `move-to` half.
  *
- * - A destination that is *not* open in the editor is written to disk
- *   through {@link prepareOutgoingMoves}, exactly as an admin-editor save
- *   does — except staged across the whole closure first, so nothing lands
- *   until every batch has validated.
- * - A destination that *is* open receives the card on its in-memory model
- *   (through its own strategy, which allocates it a fresh id) and is saved
- *   in the same pass — including any unrelated pending changes it carried,
- *   since its file must land in one consistent write. A receiving list's
- *   *own* pending moves commit too, so a chain (A→B while B→C) or a swap
- *   resolves fully; the closure is planned up front, before anything mutates,
- *   which is also what lets every delivery be validated first.
+ * - A destination that is *not* open in the editor is written through
+ *   {@link prepareOutgoingMoves}, exactly as an admin-editor save does.
+ * - A destination that *is* open lands the card through its own session and is
+ *   saved in the same commit, any unrelated pending changes it carried included. A
+ *   receiving list's *own* pending moves are saved too, so a chain (A→B while B→C)
+ *   or a swap resolves fully.
  *
- * Returns false — with every session intact and nothing written — when a
- * destination cannot be committed (deleted file, a printing-less card headed
- * into a collection): every delivery, on-disk and in-memory alike, is staged
- * and validated before the first file is written, so a failed save can be
- * retried without re-applying moves that already landed. Only an I/O error
- * during the final writes can still leave a destination written ahead of its
- * source.
+ * Returns false when the save could not be made (a deleted destination, a
+ * printing-less card headed into a collection, a write that failed). Every file
+ * and every session is then as it was, so the save can be tried again.
  */
 export async function saveOpenList(
   open: OpenList,
@@ -394,102 +393,105 @@ export async function saveOpenList(
 ): Promise<boolean> {
   const everyOpen = [...allOpen()]
 
-  // Plan the transitive closure without mutating anything. receiveMove only
-  // ever adds move-to events — never new move-from events — so the closure is
-  // already complete before any delivery is applied.
-  const queue: OpenList[] = [open]
+  // An arrival only ever adds move-to events, never new move-from ones, so the
+  // lists involved are known before any is delivered.
+  const lists: OpenList[] = [open]
   const plans: PendingMoveCommit[] = []
-  for (let i = 0; i < queue.length; i++) {
-    const plan = planMoveCommit(queue[i]!, everyOpen)
+  for (const list of lists) {
+    const plan = planMoveCommit(list, everyOpen)
     plans.push(plan)
     for (const { dest } of plan.openDest) {
-      if (!queue.includes(dest)) queue.push(dest)
+      if (!lists.includes(dest)) lists.push(dest)
     }
   }
 
-  const fail = (error: string): false => {
-    console.error(t('cli.edit.moveCommitFailed', { name: open.ref.name, error }))
-    return false
-  }
-
-  // Validate every in-memory delivery up front, so a card that cannot land —
-  // the open-session counterpart of applyAddToStaged's collection check —
-  // aborts before any file is written.
-  for (const plan of plans) {
-    for (const { move } of plan.openDest) {
-      if (move.to.type === 'collection' && (!move.set || !move.collectorNumber)) {
-        return fail(t('domain.changes.collectionPrinting.add', { name: move.cardName }))
-      }
-    }
-  }
-
-  // The departing cards' custom art on file, for the deliveries into open sessions
-  // below, where the source session has not staged other art. Read from each source before that source is saved — a save re-files
-  // its own sidecar against the ids its removals freed, and by then the
-  // departed card's entry is gone. Keyed by file path, so a list whose display
-  // name differs from its slug still finds its art.
-  const sourceArt = createCardArtCache(diskFiles)
-
-  // Stage every closed-destination batch in memory before anything is
-  // written, in one shared staging across the closure: a batch that cannot
-  // validate (deleted file, a printing-less card headed into a collection)
-  // aborts the save with no file touched — a later retry must never re-apply
-  // a batch that already landed — and two sources moving into the same
-  // closed list stack on one loaded copy of its file instead of the second
-  // write clobbering the first.
-  let offline: PreparedOutgoingMoves
   try {
-    offline = await prepareOutgoingMoves(
-      directFiles,
-      plans.map((plan): OutgoingMoveBatch => ({
-        sourceRef: plan.sourceRef,
-        sourceFile: plan.source.ref.file,
-        changes: plan.offline,
-        movedArt: plan.source.strategy.movedArt,
-      })),
-    )
+    const committed = await saveDraftRetrying((files) => stageLists(files, lists, plans))
+    committed()
+    return true
   } catch (error) {
-    return fail(getErrorMessage(error))
-  }
-
-  // WRITE: everything validated. Closed destinations first, then the open
-  // deliveries, then every involved list — destinations before their sources
-  // (the queue reversed, since it leads with `open`), so an I/O failure
-  // partway can only leave a card present in both lists (self-healing: saving
-  // the source removes its copy), never removed from its source without
-  // having landed anywhere.
-  try {
-    // A closed destination whose sidecar could not be re-filed kept its own art
-    // and lost the arriving cards' — the lines landed either way, so this is
-    // reported here rather than thrown, exactly as a session's own save reports
-    // its sidecar — through the same helper, so both print one sentence.
-    // Silently discarding the result would make a move look clean while the art
-    // it was carrying was quietly dropped.
-    const committed = await offline.commit()
-    for (const failure of committed.artFailures) warnUnreconciledArt(failure)
-    // Deliver to the open destinations. Each gives the copy a line id of its
-    // own, which the pushed move-to records beside the source's `sourceCardId`.
-    for (const plan of plans) {
-      for (const { dest, move } of plan.openDest) {
-        const moveTo = mirrorMoveTo(move, plan.sourceRef)
-        const known = plan.source.strategy.movedArt(move)
-        const art = known ? known.worn : await sourceArt.worn(plan.source.ref.file, move.cardId)
-        const cardId = await dest.strategy.receiveMove(moveTo, art)
-        dest.ctx.sessionChanges.push({ ...moveTo, cardId })
-      }
-    }
-    for (const list of [...queue].reverse()) {
-      if (list !== open) console.log(t('cli.edit.savingMoveDest', { name: list.ref.name }))
-      await saveCardSession(list.strategy, list.ctx)
-    }
-  } catch (error) {
-    // Unlike a staging failure, a failure here may leave some destinations
-    // already written — report it (with its own message saying so) rather
-    // than letting the throw escape the editor with the session half-saved.
+    const failure = { name: open.ref.name, error: getErrorMessage(error) }
     console.error(
-      t('cli.edit.moveWriteFailed', { name: open.ref.name, error: getErrorMessage(error) }),
+      error instanceof MoveDeliveryError
+        ? t('cli.edit.moveCommitFailed', failure)
+        : t('cli.edit.saveFailed', failure),
     )
     return false
   }
-  return true
+}
+
+/** Write every list of a save, and the closed lists it moves cards to, to its files. */
+async function stageLists(
+  files: ListFiles,
+  lists: readonly OpenList[],
+  plans: readonly PendingMoveCommit[],
+): Promise<() => void> {
+  // First, while the sidecars still hold what the departing cards wore.
+  const deliveries = await planDeliveries(files, lists, plans)
+  const closed = await stageClosedDestinations(files, plans)
+
+  const committed: (() => void)[] = []
+  // Destinations before their sources, the list being saved last.
+  for (const { list, arrivals } of [...deliveries].reverse()) {
+    const { strategy, ctx, ref } = list
+    const done = await stageCardSession(files, strategy, ctx, arrivals)
+    committed.push(() => {
+      if (list !== lists[0]) console.log(t('cli.edit.savedMoveDest', { name: ref.name }))
+      done()
+    })
+  }
+  return () => {
+    // The lines landed even where a closed destination's sidecar could not be
+    // re-filed; the art its cards were carrying did not, so that is said.
+    for (const failure of closed.artFailures) warnUnreconciledArt(failure)
+    for (const done of committed) done()
+  }
+}
+
+/** Each list of a save with the cards the others deliver to it. */
+async function planDeliveries(
+  files: ReadFiles,
+  lists: readonly OpenList[],
+  plans: readonly PendingMoveCommit[],
+): Promise<SavedList[]> {
+  const saved = lists.map((list): SavedList => ({ list, arrivals: [] }))
+  // Keyed by file path, so a list whose display name differs from its slug still
+  // finds its art.
+  const sourceArt = createCardArtCache(files)
+  for (const { source, sourceRef, openDest } of plans) {
+    for (const { dest, move } of openDest) {
+      if (move.to.type === 'collection' && (!move.set || !move.collectorNumber)) {
+        throw new MoveDeliveryError(
+          t('domain.changes.collectionPrinting.add', { name: move.cardName }),
+        )
+      }
+      const known = source.strategy.movedArt(move)
+      const art = known ? known.worn : await sourceArt.worn(source.ref.file, move.cardId)
+      const change = mirrorMoveTo(move, sourceRef)
+      saved.find(({ list }) => list === dest)?.arrivals.push({ change, art })
+    }
+  }
+  return saved
+}
+
+/** Deliver the moves whose destination is not open in the editor. */
+async function stageClosedDestinations(
+  files: ListFiles,
+  plans: readonly PendingMoveCommit[],
+): Promise<OutgoingMovesResult> {
+  // One staging across every source, so two of them moving into the same closed
+  // list stack on one loaded copy of its file.
+  const batches = plans.map(({ source, sourceRef, offline }): OutgoingMoveBatch => ({
+    sourceRef,
+    sourceFile: source.ref.file,
+    changes: offline,
+    movedArt: source.strategy.movedArt,
+  }))
+  let prepared: PreparedOutgoingMoves
+  try {
+    prepared = await prepareOutgoingMoves(files, batches)
+  } catch (error) {
+    throw new MoveDeliveryError(getErrorMessage(error))
+  }
+  return prepared.commit()
 }

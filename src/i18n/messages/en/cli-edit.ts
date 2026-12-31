@@ -224,10 +224,9 @@ export const cliEditMessages = {
   'cli.edit.moveNeedsPrinting':
     'Cannot move {name} into a collection: no printings found to pin it to.',
   'cli.edit.movedToList': 'Moved: {line} → {list} (delivered on save)',
-  'cli.edit.savingMoveDest': 'Saving {name} (received moved cards)…',
+  'cli.edit.savedMoveDest': 'Saved {name} (received moved cards).',
   'cli.edit.moveCommitFailed': 'Could not deliver moved cards, so {name} was left unsaved: {error}',
-  'cli.edit.moveWriteFailed':
-    'A write failed while saving moved cards — some destinations may already hold them; {name} was left unsaved: {error}',
+  'cli.edit.saveFailed': 'Could not save {name}, so no file was changed: {error}',
 
   // ── Deck sessions ─────────────────────────────────────────────────────
   'cli.deck.promptFormat': 'Deck format:',

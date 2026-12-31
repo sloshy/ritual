@@ -107,11 +107,10 @@ describe('commitSessionCategories', () => {
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'], 'Rhystic Study': ['Draw'] }),
     )
-    const state = createSessionCategories()
     const result = await commitSessionCategories(
+      directFiles,
       listFile(ws.dir),
-      state,
-      createCardSessionContext(),
+      [],
       new Set(['sol ring']),
     )
     expect(result.pruned).toEqual(['Rhystic Study'])
@@ -120,32 +119,30 @@ describe('commitSessionCategories', () => {
   })
 
   test('applies the logged events, leaving out a card the list no longer holds', async () => {
-    const ctx = createCardSessionContext()
     const kept = createSetCategoriesChange('Sol Ring', ['Draw'])
-    ctx.sessionChanges = [createSetCategoriesChange('Ponder', ['Draw']), kept]
-    const state = createSessionCategories()
-    await currentSessionCategories(listFile(ws.dir), state, ctx.sessionChanges)
-    await commitSessionCategories(listFile(ws.dir), state, ctx, new Set(['sol ring']))
+    const { changes } = await commitSessionCategories(
+      directFiles,
+      listFile(ws.dir),
+      [createSetCategoriesChange('Ponder', ['Draw']), kept],
+      new Set(['sol ring']),
+    )
 
     const loaded = await loadCardCategories(diskFiles, listFile(ws.dir))
     expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Draw'] })
-    expect(ctx.sessionChanges).toEqual([kept])
-    expect(state.baseline).toBeNull()
+    expect(changes).toEqual([kept])
   })
 
   test('a sidecar it cannot read takes the category events out of the changelog', async () => {
     await writeUnreadableCategoriesSidecar(listFile(ws.dir))
-    const ctx = createCardSessionContext()
     const removal = createRemoveChange('Ponder', { cardId: 2 })
-    ctx.sessionChanges = [removal, createSetCategoriesChange('Sol Ring', ['Ramp'])]
     const failed = await commitSessionCategories(
+      directFiles,
       listFile(ws.dir),
-      createSessionCategories(),
-      ctx,
+      [removal, createSetCategoriesChange('Sol Ring', ['Ramp'])],
       new Set(['sol ring']),
     )
     expect(failed.error).toBeDefined()
-    expect(ctx.sessionChanges).toEqual([removal])
+    expect(failed.changes).toEqual([removal])
   })
 })
 

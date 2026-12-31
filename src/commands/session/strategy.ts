@@ -2,6 +2,7 @@ import type { ScryfallCard } from '../../scryfall/types'
 import type { ChangeEvent, MoveFromChange, MoveToChange } from '../../changes/change-event'
 import type { MovedArt } from '../../list/move-prepare'
 import type { WornArt } from '../../changes/deck-changes'
+import type { ListFiles } from '../../save/files'
 import type { SessionConfig } from './config'
 import type { MenuChoice, MenuSentinel } from './menu'
 
@@ -34,16 +35,32 @@ export type LastAdded = { name: string; hasNote: boolean; cardId?: number }
 /** The list file a session writes, and the display name recorded in its changelog. */
 export type ListSaveTarget = { filePath: string; listName: string }
 
+/**
+ * A card arriving from another list whose save delivers it. The strategy lands it
+ * on a card id of its own (the event's `sourceCardId` is the source list's).
+ */
+export type MoveArrival = {
+  change: MoveToChange
+  /** The card's custom art in the list it leaves, which follows it. */
+  art: WornArt
+}
+
+/** A session written to a save's files, which are not on disk yet. */
+export type StagedSession = {
+  /**
+   * What the changelog is to record: the session's changes, the arrivals under the
+   * ids they took, and what the write itself did (a deck's combined identical
+   * lines), less the category events it could not apply.
+   */
+  changes: ChangeEvent[]
+  /** The save stands: take its state over, and report what it did. */
+  committed: () => void
+}
+
 /** Mutable per-session state owned by the engine and shared with the strategy. */
 export type CardSessionContext = {
   /** Change events accumulated for the session changelog. */
   sessionChanges: ChangeEvent[]
-  /**
-   * Changes a save has written to the list but not yet to its changelog: empty
-   * unless the changelog write failed. The next save logs them first. They are on
-   * disk, so nothing undoes them or writes them again.
-   */
-  unlogged: ChangeEvent[]
   /** Index into {@link sessionChanges} of the entry an edit would update in place. */
   lastChangeIndex: number | null
   lastAdded: LastAdded | null
@@ -61,7 +78,6 @@ export type CardSessionContext = {
 export function createCardSessionContext(): CardSessionContext {
   return {
     sessionChanges: [],
-    unlogged: [],
     lastChangeIndex: null,
     lastAdded: null,
     lastAddedCount: 0,
@@ -154,7 +170,7 @@ export function similarCopyInput(lastAdded: LastAdded): CardChoiceInput {
  * The list-type-specific half of a card-entry session. Implementations close
  * over their list model (deck structure or flat entry array + ID pool) and apply
  * every mutation as a {@link ChangeEvent} to the in-memory model. Nothing is
- * written to disk until the engine asks the strategy to {@link CardSessionStrategy.persist}
+ * written to disk until the engine asks the strategy to {@link CardSessionStrategy.stage}
  * (the Save menu action or the save-and-exit choice in the exit menu); exiting
  * without saving instead discards the in-memory state.
  */
@@ -175,22 +191,8 @@ export type CardSessionStrategy = {
   handleSentinel?: (ctx: CardSessionContext, value: MenuSentinel) => Promise<void>
   /** Re-prompt session filters and return the reloaded card-name list. */
   updateConfig: (excludeDigitalOnly: boolean) => Promise<string[]>
-  /** Apply a change to the in-memory list model (not written to disk until {@link persist}). */
+  /** Apply a change to the in-memory list model (not written to disk until {@link stage}). */
   applyChange: (change: ChangeEvent) => void
-  /**
-   * Receive the destination side of a cross-list move: add the moved card to
-   * the in-memory model with a card id of this list's own (the event's cardId
-   * is the *source* list's, kept for the changelog only). Called by the save
-   * path when a saved list's `move-from` targets a list that is open in the
-   * editor.
-   *
-   * `art` is the moved card's custom art in the source list, if it had any: the
-   * strategy files it under the id it just allocated, so the art follows the
-   * card the way it does on the on-disk move paths.
-   *
-   * Answers the `&N` of the line the copy is on now, for the changelog.
-   */
-  receiveMove: (change: MoveToChange, art: WornArt) => Promise<number | undefined>
   /**
    * What the card that left in `move` wore, when this session knows better than
    * the list's sidecar: its art was set, cleared or brought here this session,
@@ -200,12 +202,16 @@ export type CardSessionStrategy = {
   /** The folded names of the cards the in-memory list holds. */
   cardNames: () => ReadonlySet<string>
   /**
-   * Write the in-memory list model to the list file. Changelog events the write
-   * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,
-   * and category events it did not apply leave it; the caller appends what is
-   * there after.
+   * Write the list and its sidecars, as the session has them, to a save's files,
+   * with `arrivals` landed first. The session itself is left alone, so a save that
+   * fails can be tried again, or edited on from, as if it had never run: it takes
+   * the saved state over when {@link StagedSession.committed} is called.
    */
-  persist: (ctx: CardSessionContext) => Promise<void>
+  stage: (
+    files: ListFiles,
+    changes: readonly ChangeEvent[],
+    arrivals: readonly MoveArrival[],
+  ) => Promise<StagedSession>
   /** Whether the in-memory model differs from what was last written to disk. */
   hasUnsavedChanges: () => boolean
   /** Reset session-scoped tracking (session adds, undo stacks) after a mid-session save. */
