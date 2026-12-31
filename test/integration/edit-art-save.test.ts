@@ -9,7 +9,7 @@ import { buildInitialSessionConfig } from '../../src/commands/session/config'
 import type { SessionConfig } from '../../src/commands/session/config'
 import { openListSession, saveOpenList, type OpenList } from '../../src/commands/session/edit-lists'
 import type { ListType } from '../../src/list/list-type'
-import { stubTty } from '../test-utils'
+import { makeScryfallCard, stubTty } from '../test-utils'
 import {
   bindWorkspace,
   writeCollectionFile,
@@ -92,6 +92,35 @@ describe('the editor’s Set Custom Art action', () => {
     expect(await saveOpenList(deck, () => [deck])).toBe(true)
 
     expect(await Bun.file(deckFile().replace(/\.md$/, '.art.json')).exists()).toBeFalse()
+  })
+
+  test('Edit Previous Card takes the art along with the copy it changes', async () => {
+    const deck = await openList('deck', 'My Deck', 'decks/my-deck.md')
+    const { strategy, ctx } = deck
+    const enter = (collector_number: string, intent: 'add' | 'edit-last'): Promise<void> =>
+      strategy.handleCard(ctx, {
+        cardName: 'Opt',
+        preselected: makeScryfallCard({ name: 'Opt', set: 'dom', collector_number }),
+        forcePrompts: false,
+        intent,
+      })
+    sessionConfig.finish = 'nonfoil'
+    sessionConfig.condition = 'NONE'
+    sessionConfig.targetSection = 'Main'
+    await enter('60', 'add')
+    await strategy.addAnotherCopy(ctx)
+    prompts.inject(['art', 'url', 'https://example.test/opt.png'])
+    await strategy.editEntry(ctx, 2)
+    await enter('61', 'edit-last')
+    expect(await saveOpenList(deck, () => [deck])).toBe(true)
+
+    expect(await fs.readFile(deckFile(), 'utf-8')).toContain('Opt (DOM:61) &3')
+    const saved = await loadCardArt(deckFile())
+    const opt = { url: 'https://example.test/opt.png' }
+    expect(saved.ok && [...saved.art.entries()]).toEqual([
+      [2, opt],
+      [3, opt],
+    ])
   })
 
   test('browsing the art directory stages the path of the file picked, two levels down', async () => {
@@ -199,6 +228,51 @@ describe('the list’s cover and the editor’s art edits', () => {
     ['collection', 'Binder', 'collections/binder.md', 'remove'],
     ['deck', 'My Deck', 'decks/my-deck.md', 'remove-line'],
   ]
+
+  test.each(COVER_LISTS)(
+    'the session’s next save of a %s does not bring back a cover the last one dropped',
+    async (type, name, file, removal) => {
+      const listFile = path.join(tmpDir, file)
+      await writeListImage(listFile, { card: 1 })
+      const open = await openList(type, name, file)
+      prompts.inject([removal, true])
+      await open.strategy.editEntry(open.ctx, 1)
+      expect(await saveOpenList(open, () => [open])).toBe(true)
+
+      const added = createAddChange('Island', {
+        set: 'm10',
+        collectorNumber: '234',
+        cardId: 1,
+        section: 'Main',
+      })
+      open.strategy.applyChange(added)
+      open.ctx.sessionChanges.push(added)
+      expect(await saveOpenList(open, () => [open])).toBe(true)
+
+      expect(await fs.readFile(listFile, 'utf-8')).toContain('Island (M10:234) &1')
+      expect((await readListImageFile(listFile)).image).toBeUndefined()
+    },
+  )
+
+  test('a cover re-pointed by a save’s combine stays there on the next save', async () => {
+    const ring = { quantity: 1, name: 'Sol Ring', set: 'c19', collectorNumber: '221' }
+    await writeDeckFile(tmpDir, 'my-deck', {
+      name: 'My Deck',
+      cards: [
+        { ...ring, cardId: 1 },
+        { ...ring, cardId: 2 },
+      ],
+    })
+    await writeListImage(deckFile(), { card: 2 })
+    const deck = await openList('deck', 'My Deck', 'decks/my-deck.md')
+    for (const cardId of [3, 4]) {
+      const added = createAddChange('Island', { cardId, section: 'Main' })
+      deck.strategy.applyChange(added)
+      deck.ctx.sessionChanges.push(added)
+      expect(await saveOpenList(deck, () => [deck])).toBe(true)
+      expect((await readListImageFile(deckFile())).image).toEqual({ card: 1 })
+    }
+  })
 
   test.each(COVER_LISTS)(
     'clearing the cover card’s art keeps it the cover of a %s',

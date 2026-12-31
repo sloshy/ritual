@@ -19,7 +19,7 @@ import { allocateId, createIdPool } from '../../card/card-id'
 import { displayLanguage, type CardLanguage } from '../../card/card-language'
 import { formatCardTags, type CardTag } from '../../card/card-tags'
 import { noteArtRenumbered, noteArtSet, type SessionArtChanges } from './art'
-import { logCardCategories, type SessionCategories } from './categories'
+import { logCardCategories, restoredCategories, type SessionCategories } from './categories'
 import { editCardArt } from './edit-art'
 import {
   changelogDelta,
@@ -88,10 +88,7 @@ export type EditModel<Located, Snapshot extends EditSnapshot> = {
   readonly departedOriginals: WeakMap<EditUndoEntry, Snapshot>
   /** Pending custom-art edits, applied by the same save that writes the list. Never reassigned. */
   art: SessionArtChanges
-  /**
-   * Pending category edits, replayed onto the `<list>.categories.json` sidecar
-   * by the same save that writes the list. Never reassigned.
-   */
+  /** The list's categories on file, which the session's logged edits replay over. Never reassigned. */
   categories: SessionCategories
   /** Apply a change to the in-memory model and mark the session unsaved. */
   apply: (change: ChangeEvent) => void
@@ -290,8 +287,11 @@ export function restoreUndoSidecars<L, S extends EditSnapshot>(
 ): void {
   if (undo.restoreArt) noteArtSet(model.art, undo.cardId, undo.restoreArt.ref)
   if (undo.restoreCategories) {
-    logCardCategories(ctx, model.categories, undo.cardName, undo.restoreCategories.categories)
+    const categories = restoredCategories(undo.restoreCategories, undo.cardName, ctx.sessionChanges)
+    logCardCategories(ctx, model.categories, undo.cardName, categories)
   }
+  // Nothing on a line changed, so no `apply` marked the session: the save must still run.
+  if (undo.restoreArt || undo.restoreCategories) model.markDirty()
 }
 
 /**

@@ -45,6 +45,7 @@ export async function editCategories<L, S extends EditSnapshot>(
   // `model.apply` is deliberately not called: the apply engines treat category
   // actions as no-ops, so calling it would suggest an in-memory effect on the
   // card line that does not exist.
+  const loggedBefore = new Set(ctx.sessionChanges.map((change) => change.id))
   logCardCategories(ctx, model.categories, name, next)
   model.markDirty()
   model.editUndo().push({
@@ -54,7 +55,7 @@ export async function editCategories<L, S extends EditSnapshot>(
     label: t('cli.editLabel.categories', { name }),
     inverse: [],
     // Undone by logging the earlier categories again, not by putting events back.
-    restoreCategories: { categories: current },
+    restoreCategories: { categories: current, loggedBefore },
     addedToChangelog: [],
     removedFromChangelog: [],
   })

@@ -35,6 +35,9 @@ import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { trackAdd, trackAnotherCopy, trackEdit } from '../../changes/session-changelog'
 import type { FlatListFrontMatter } from '../../list/flat-list-front-matter'
+import { dumpFrontMatterBlock } from '../../list/front-matter-write'
+import { serializeListImageRef } from '../../list/list-image'
+import type { ListImageReconcileFileResult } from '../../list/list-image-file'
 import {
   commitSessionArt,
   createSessionArtChanges,
@@ -86,10 +89,7 @@ export type FlatListSession<E extends FlatListEntry> = {
    * removals free.
    */
   art: SessionArtChanges
-  /**
-   * Pending `<list>.categories.json` edits, replayed by the same save that
-   * writes the list — the sidecar is keyed by card name, not by `&N`.
-   */
+  /** The list's categories on file, which the session's logged edits replay over. */
   categories: SessionCategories
   apply: ApplyChange<E[], ChangeEvent>
   serialize: FlatListSerialize<E>
@@ -283,8 +283,9 @@ export async function persistFlatListSession<E extends NamedFlatListEntry>(
     session.filePath,
     session.serialize(session.title, session.entries, session.sectionOrder, session.frontMatter),
   )
-  session.dirty = false
-  warnUnreconciledArt(await commitSessionArt(session.filePath, session.art))
+  const refs = await commitSessionArt(session.filePath, session.art)
+  warnUnreconciledArt(refs.art)
+  adoptCover(session, refs.image)
   // Categories are keyed by card name, so the save's own entries are the
   // surviving-name set: a name the session removed loses its entry here.
   warnUnreconciledCategories(
@@ -295,6 +296,20 @@ export async function persistFlatListSession<E extends NamedFlatListEntry>(
       flatListCardNames(session),
     ),
   )
+  // Last, so a save that failed partway is still a pending one.
+  session.dirty = false
+}
+
+/** Take over a cover the save re-pointed on disk, or the next save would write the old one back. */
+function adoptCover<E extends FlatListEntry>(
+  session: FlatListSession<E>,
+  cover: ListImageReconcileFileResult,
+): void {
+  if (!cover.ok || !cover.changed) return
+  const { image: _, ...data } = session.frontMatter?.data ?? {}
+  if (cover.image !== null) data.image = serializeListImageRef(cover.image)
+  const raw = dumpFrontMatterBlock(data)
+  session.frontMatter = raw === undefined ? undefined : { raw, data }
 }
 
 /**

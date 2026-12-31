@@ -10,7 +10,7 @@ import type { LandingArt, WornArt } from '../../changes/deck-changes'
 import type { MovedArt } from '../../list/move-prepare'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
-import { reconcileListRefs } from '../../list/list-refs'
+import { reconcileListRefs, type ListRefsReconcile } from '../../list/list-refs'
 
 /** What the Set Custom Art prompt resolved to: a reference, or `null` to clear. */
 export type CardArtEdit = { ref: CardArtRef | null }
@@ -270,40 +270,40 @@ export async function sessionLandingArt(
   }
 }
 
+/** What {@link commitSessionArt} did to the sidecar and to the list's cover. */
+export type SessionRefsCommit = Pick<ListRefsReconcile, 'art' | 'image'>
+
 /**
  * Re-file a saved session's art sidecar and reset the bookkeeping.
  *
  * The list's cover image is re-pointed in the same step ({@link reconcileListRefs}):
  * it is filed under an `&N` exactly as the sidecar's entries are.
  *
- * The pending sets are cleared however the reconcile went — including when it
- * throws — because replaying the same removals against the *next* save would
- * target ids the list has since handed to other cards. The remembered baseline
- * goes with them, and goes even when there was nothing pending at all. The
- * result is returned
- * rather than swallowed so the caller can tell the user that a sidecar it could
- * not read was left as it is.
+ * The pending sets are cleared once the reconcile has run, a refusal included:
+ * replaying the same removals against the *next* save would target ids the list
+ * has since handed to other cards. A write that throws keeps them, for the save
+ * that is tried again. The result is returned rather than swallowed so the caller
+ * can tell the user that a sidecar it could not read was left as it is, and can
+ * bring its own copy of the front matter up to date with the cover: the next save
+ * writes that copy.
  */
 export async function commitSessionArt(
   listFilePath: string,
   art: SessionArtChanges,
-): Promise<CardArtReconcileResult> {
-  // Cleared before the early return, not inside the `finally`: a save with
-  // nothing pending is still a save, and the remembered sidecar would go on
+): Promise<SessionRefsCommit> {
+  // Dropped first: a save with nothing pending is still a save, and the remembered sidecar would go on
   // answering for a file another surface (`set-card --art`, the admin route)
   // may have rewritten in the meantime.
   art.baseline = null
+  const pending = art.removed.size > 0 || art.added.size > 0 || art.edited.size > 0
+  const refs: SessionRefsCommit = pending
+    ? await reconcileListRefs(listFilePath, pendingSessionArt(art))
+    : { art: { ok: true, changed: false }, image: { ok: true, changed: false } }
+  art.removed.clear()
+  art.added.clear()
+  art.edited.clear()
   art.moved.clear()
-  if (art.removed.size === 0 && art.added.size === 0 && art.edited.size === 0) {
-    return { ok: true, changed: false }
-  }
-  try {
-    return (await reconcileListRefs(listFilePath, pendingSessionArt(art))).art
-  } finally {
-    art.removed.clear()
-    art.added.clear()
-    art.edited.clear()
-  }
+  return refs
 }
 
 /**

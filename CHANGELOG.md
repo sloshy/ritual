@@ -309,6 +309,12 @@ release changes a file format or a generated file, it ships the change as a
   none. There and in the web editors, a card that had taken a removed card's `&N` arrived wearing the
   removed card's art. A card moved into a list and on to another before one save now keeps its art
   too, rather than leaving it for the next card given that `&N`.
+- `ritual edit`: removing a deck card added in the same session no longer removes the cards added
+  after it as well.
+- `ritual edit`: a cover that a save dropped or moved to another line is no longer written back by the
+  session's next save.
+- `ritual edit`: undoing a category edit keeps a category renamed since under its new name, and
+  undoing an art or category edit after a save that failed at the changelog reaches the file.
 - `ritual edit`: `.changes.md` records the categories a save writes. They could differ when a card
   whose categories you had edited was removed and added back, when undoing a removal followed a newer
   category edit, or when a category was renamed between an edit and an undo. If the categories file

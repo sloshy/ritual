@@ -59,7 +59,27 @@ export type SessionCategories = {
 }
 
 /** The categories an undo puts back, wrapped so "none" and "not a category edit" stay different. */
-export type CategoryEdit = { categories: CardCategory[] }
+export type CategoryEdit = {
+  categories: CardCategory[]
+  /** The changes logged before the edit: a category rename after them applies to `categories` too. */
+  loggedBefore: ReadonlySet<string>
+}
+
+/** The categories undoing `edit` gives `cardName`, under the names renames since have given them. */
+export function restoredCategories(
+  edit: CategoryEdit,
+  cardName: string,
+  changes: readonly ChangeEvent[],
+): CardCategory[] {
+  const renames = changes.filter(
+    (change) => change.action === 'rename-category' && !edit.loggedBefore.has(change.id),
+  )
+  const record = applyCategoryChangesToRecord(emptyCardCategoriesRecord(), [
+    createSetCategoriesChange(cardName, edit.categories),
+    ...renames,
+  ])
+  return categoriesForCard(record, cardName)
+}
 
 /** The session's categories as they stand, or why the sidecar could not be read. */
 export type SessionCategoriesLookup =
@@ -100,7 +120,8 @@ export async function currentSessionCategories(
  * the undo of one alike. The card's earlier `set-categories` gives way, and the
  * new one goes last, after any rename it must not be caught by. Nothing is
  * recorded when the other events already leave the card with those categories, so
- * restoring what the file had leaves no trace.
+ * restoring what the file had leaves no trace. Without a baseline the file is not
+ * known (a save wrote it, then failed at the changelog), so everything is recorded.
  */
 export function logCardCategories(
   ctx: CardSessionContext,
@@ -111,7 +132,8 @@ export function logCardCategories(
   const folded = foldCategoryCardName(cardName)
   const others = ctx.sessionChanges.filter((change) => !isSetCategoriesFor(change, folded))
   const record = applyCategoryChangesToRecord(state.baseline ?? emptyCardCategoriesRecord(), others)
-  const settled = sameCardCategories(categoriesForCard(record, cardName), categories)
+  const settled =
+    state.baseline !== null && sameCardCategories(categoriesForCard(record, cardName), categories)
   replaceSessionChanges(
     ctx,
     settled ? others : [...others, createSetCategoriesChange(cardName, categories)],

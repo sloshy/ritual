@@ -105,7 +105,14 @@ export async function writeListImage(
 /** What {@link reconcileListImageFile} did: nothing, a write, or a refusal. */
 export type ListImageReconcileFileResult =
   | { ok: true; changed: false }
-  | { ok: true; changed: true; writtenFiles: string[]; contentHash: string }
+  | {
+      ok: true
+      changed: true
+      /** The cover the file has now; `null` when it was dropped. */
+      image: ListImageRef | null
+      writtenFiles: string[]
+      contentHash: string
+    }
   | { ok: false; message: SyncMessage }
 
 /**
@@ -142,7 +149,7 @@ export async function reconcileListImageFile(
 
   const written = await writeListImage(listFilePath, reconciled.image)
   if (isSyncMessage(written)) return { ok: false, message: written }
-  return { ok: true, changed: true, ...written }
+  return { ok: true, changed: true, image: reconciled.image, ...written }
 }
 
 /**

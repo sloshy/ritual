@@ -64,6 +64,7 @@ import {
   commitSessionArt,
   createSessionArtChanges,
   noteArtArrival,
+  noteArtSet,
   sessionLandingArt,
   warnUnreconciledArt,
 } from './art'
@@ -76,6 +77,7 @@ import {
 } from './categories'
 import { deckCardNameSet } from '../../list/card-names'
 import { reconcileListRefs } from '../../list/list-refs'
+import type { ListImageReconcileFileResult } from '../../list/list-image-file'
 import {
   createAddChange,
   createSetNoteChange,
@@ -283,22 +285,33 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
     const located = cardId === undefined ? null : findCardById(state.deck, cardId)
     if (cardId === undefined || !located || isSamePrinting(located.card, printing)) return false
     const section = located.section.name
+    const worn = (await sessionLandingArt(deckFile, state.art)).onLine(cardId)
+    const art = worn === 'unknown' ? undefined : worn
     const from = takeAddedDeckCopy(state, ctx, cardId)
     if (!from) return false
-    if (!from.note) {
+    if (!from.note && !art) {
       await landAddedCopy(ctx, cardName, printing, section)
       return true
     }
-    // The copy keeps the line's note, and an `add` carries none: landed by the
-    // merge rule it would join a line without the note, so it starts its own.
+    // The copy keeps the line's note and art, and an `add` carries neither: landed
+    // by the merge rule it would join a line without them, so it starts its own.
     const used = [...collectDeckCardIds(state.deck), ...state.pendingMoveIds]
     const fresh = freshSessionId(used, ctx.sessionChanges)
     await landAddedCopy(ctx, cardName, printing, section, fresh)
+    if (art) noteArtSet(state.art, fresh, art)
+    if (!from.note) return true
     const noteChange = createSetNoteChange(cardName, { note: from.note, cardId: fresh })
     applyDeckChange(state, noteChange)
     ctx.sessionChanges.push(noteChange)
     ctx.lastAdded = { name: cardName, hasNote: true, cardId: fresh }
     return true
+  }
+
+  /** Take over a cover the save re-pointed on disk, or the next save would write the old one back. */
+  const adoptCover = (cover: ListImageReconcileFileResult): void => {
+    if (!cover.ok || !cover.changed) return
+    if (cover.image === null) delete frontMatter.image
+    else frontMatter.image = cover.image
   }
 
   /** The per-card prompt context every edit-mode entry point in this strategy shares. */
@@ -362,19 +375,24 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       const combine = await planDeckSessionCombine(state, ctx.sessionChanges)
       await writeDeck(deckFile, combine?.deck ?? state.deck, frontMatter)
       if (combine) adoptDeckSessionCombine(state, ctx, combine)
-      state.dirty = false
-      warnUnreconciledArt(await commitSessionArt(deckFile, state.art))
+      const refs = await commitSessionArt(deckFile, state.art)
+      warnUnreconciledArt(refs.art)
+      adoptCover(refs.image)
       // After the session's own art, which is filed under the ids it staged it
       // by: a folded line's art and cover then follow it onto its survivor.
       if (combine) {
         const { renumbered } = combine
-        warnUnreconciledArt((await reconcileListRefs(deckFile, { renumbered })).art)
+        const folded = await reconcileListRefs(deckFile, { renumbered })
+        warnUnreconciledArt(folded.art)
+        adoptCover(folded.image)
       }
       // Categories are keyed by card name, so the deck's own card names are the
       // surviving-name set: a name the session removed loses its entry here.
       warnUnreconciledCategories(
         await commitSessionCategories(deckFile, state.categories, ctx, deckCardNameSet(state.deck)),
       )
+      // Last, so a save that failed partway is still a pending one.
+      state.dirty = false
     },
     hasUnsavedChanges: () => state.dirty,
     sessionSaved: (): void => {
