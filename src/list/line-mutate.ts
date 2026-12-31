@@ -73,7 +73,7 @@ import { loadDefaultCategories } from '../config/ritual-config'
 import { headingName, sectionHeading } from './heading'
 import { nestSync, syncMessage, SyncMessageError } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
-import { readExisting, type ListFiles } from '../save/files'
+import { readExisting, type ListFiles, type ReadFiles } from '../save/files'
 
 export type TargetedMutateResult = {
   /**
@@ -425,6 +425,17 @@ function isMatchingLine(type: ListType, trimmedLine: string, target: EntryRef): 
   if (target.collectorNumber !== undefined && printing?.collectorNumber !== target.collectorNumber)
     return false
   return true
+}
+
+/** Fail as an edit of `target` does when its line is no longer in the list. */
+export async function requireTargetLine(
+  files: ReadFiles,
+  type: ListType,
+  filePath: string,
+  target: EntryRef,
+): Promise<void> {
+  const lines = (await readExisting(files, filePath)).split('\n')
+  if (findTargetLineIndex(lines, type, target) === -1) throw targetLineGone()
 }
 
 /** The tokens the card line at `idx` carries, or `undefined` for a non-card line. */

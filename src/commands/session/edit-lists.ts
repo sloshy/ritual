@@ -50,9 +50,13 @@ import { sameFileContent } from '../../changes/content-hash'
 import { ask } from '../../cli/prompts'
 import { backUpFiles } from '../../util/safekeeping'
 import { workspaceRelative } from '../../config/base-dir'
-import { artSidecarPath } from '../../list/card-art'
-import { categoriesSidecarPath } from '../../list/card-categories-sidecar'
-import { stageOutsideEditsReverted } from './outside-edits'
+import {
+  NO_FILES,
+  restoredPaths,
+  restoreList,
+  snapshotList,
+  type ListSnapshot,
+} from './outside-edits'
 
 /**
  * The list inventory shared by the unified `edit` command and its multi-list
@@ -76,8 +80,8 @@ export type OpenList = {
    * everything else.
    */
   isNew: () => boolean
-  /** The list file as this session last read or wrote it; `null` when it had none. */
-  fileText: string | null
+  /** The list's files as this session last read or wrote them. */
+  snapshot: ListSnapshot
 }
 
 /**
@@ -153,16 +157,35 @@ export async function openListSession(
   excludeDigitalOnly: boolean,
   moveTargets?: MoveTargetsProvider,
 ): Promise<OpenList> {
+  while (true) {
+    const snapshot = await snapshotList(diskFiles, ref.file)
+    const list = await loadListSession(
+      ref,
+      snapshot,
+      sessionConfig,
+      excludeDigitalOnly,
+      moveTargets,
+    )
+    // Read twice, so make sure both reads saw the same list.
+    if ((await diskFiles.read(ref.file)) === snapshot.text) return list
+  }
+}
+
+async function loadListSession(
+  ref: UnifiedListRef,
+  snapshot: ListSnapshot,
+  sessionConfig: SessionConfig,
+  excludeDigitalOnly: boolean,
+  moveTargets?: MoveTargetsProvider,
+): Promise<OpenList> {
   const ctx = createCardSessionContext()
-  // Read before the list is: a change in between is then noticed at the save.
-  const fileText = await diskFiles.read(ref.file)
   if (ref.type === 'deck') {
     const loaded = await loadDeck(ref.file)
     return {
       ref,
       ctx,
       isNew: () => false,
-      fileText,
+      snapshot,
       strategy: createDeckStrategy({
         deckFile: ref.file,
         deckName: ref.name,
@@ -180,7 +203,7 @@ export async function openListSession(
       ref,
       ctx,
       isNew: () => false,
-      fileText,
+      snapshot,
       strategy: createCollectionStrategy(
         session,
         sessionConfig,
@@ -195,7 +218,7 @@ export async function openListSession(
     ref,
     ctx,
     isNew: () => false,
-    fileText,
+    snapshot,
     strategy: createWantedStrategy(
       session,
       sessionConfig,
@@ -300,7 +323,7 @@ export function newListSession(
 ): OpenList {
   const inner = newListStrategy(ref, format, sessionConfig, excludeDigitalOnly, moveTargets)
   const { strategy, isNew } = trackListCreation(inner, ref, onDiscard, inboundMoves)
-  return { ref, ctx: createCardSessionContext(), strategy, isNew, fileText: null }
+  return { ref, ctx: createCardSessionContext(), strategy, isNew, snapshot: NO_FILES }
 }
 
 /** The type-specific strategy for a list with no file yet: an empty in-memory model. */
@@ -408,7 +431,7 @@ async function findOutsideEdits(
   const edits: OutsideEdit[] = []
   for (const list of lists) {
     const onDisk = await files.read(list.ref.file)
-    if (sameText(onDisk, list.fileText)) continue
+    if (sameText(onDisk, list.snapshot.text)) continue
     // The answer was about the version backed up then, and no later one.
     if (replaceable.has(list) && replaceable.get(list) === onDisk) continue
     edits.push({ list, onDisk })
@@ -437,11 +460,7 @@ async function agreeToReplace(
     })
     if (choice !== 'replace') return false
   }
-  const paths = edits.flatMap(({ list: { ref } }) => [
-    ref.file,
-    artSidecarPath(ref.file),
-    categoriesSidecarPath(ref.file),
-  ])
+  const paths = edits.flatMap(({ list }) => restoredPaths(list.ref.file))
   const folder = await backUpFiles(paths, 'edit-replaced')
   if (folder !== null) {
     console.log(t('cli.edit.replacedBackup', { folder: workspaceRelative(folder) }))
@@ -524,7 +543,7 @@ async function stageLists(
   const edits = await findOutsideEdits(files, lists, replaceable)
   if (edits.length > 0) throw new OutsideEditsError(edits)
   for (const list of lists) {
-    if (replaceable.has(list)) await stageOutsideEditsReverted(files, list.ref, list.fileText)
+    if (replaceable.has(list)) await restoreList(files, list.ref.file, list.snapshot)
   }
 
   // First, while the sidecars still hold what the departing cards wore.
@@ -536,9 +555,9 @@ async function stageLists(
   for (const { list, arrivals } of [...deliveries].reverse()) {
     const { strategy, ctx, ref } = list
     const done = await stageCardSession(files, strategy, ctx, arrivals)
-    const fileText = await files.read(ref.file)
+    const snapshot = await snapshotList(files, ref.file)
     committed.push(() => {
-      list.fileText = fileText
+      list.snapshot = snapshot
       if (list !== lists[0]) console.log(t('cli.edit.savedMoveDest', { name: ref.name }))
       done()
     })

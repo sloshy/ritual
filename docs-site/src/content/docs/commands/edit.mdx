@@ -212,7 +212,7 @@ A deck save also **combines identical lines**: two lines in one section that hol
 If a list's file changed on disk since you opened it (you edited it by hand, or another Ritual command or the web editor saved it), the save asks first:
 
 - **Cancel (keep editing)** saves nothing and leaves your changes in the session.
-- **Save my version** replaces the file with the list as the editor has it. The replaced version is copied to `.backups/` with its custom art and categories files. If Ritual had recorded the other changes in the list's history, the history also shows them being taken out.
+- **Save my version** puts the list, its history, custom art and categories back as they were when you opened it, then saves your changes. The replaced version is copied to `.backups/` first, history included. Other lists are left alone: a card another command moved between this list and another is not moved back there.
 
 Saving repeatedly in one session does not create a new changelog entry per save. Later changes are folded into the list's existing entry (bumping its timestamp), so one session is one changelog entry per list.
 

@@ -55,6 +55,21 @@ async function remove(
 }
 
 describe('remove API', () => {
+  test('an item listed twice is removed once and counted as skipped once', async () => {
+    await writeWantedFile(tmpDir, 'wishlist', {
+      title: 'Wishlist',
+      entries: [{ name: 'Mana Crypt', cardId: 1 }],
+    })
+    const item = {
+      listType: 'wanted',
+      listSlug: 'wishlist',
+      name: 'Mana Crypt',
+      cardId: 1,
+      copyIndex: 0,
+    }
+    expect(await remove([item, item])).toMatchObject({ removed: 1, skipped: 1 })
+  })
+
   test('removes cards across two list types in one request', async () => {
     const binderPath = await writeCollectionFile(tmpDir, 'binder', {
       title: 'Binder',

@@ -160,14 +160,14 @@ function problemLine(reason: SyncMessage, subject: DeckProblemSubject | undefine
     : syncMessage('domain.sync.deckProblem', { deck: subject.deck, reason: nestSync(reason) })
 }
 
+/** A deck file as text and as parsed from it. */
+type LoadedSyncDeck = DeckParseResult & { text: string }
+
 /**
  * Load a deck for syncing. Both directions re-serialize the file, so the parser's
  * skipped-line warnings are returned rather than dropped (as `importFromTextFile`
  * would) — a line the parser cannot read is a line the save would delete.
  */
-/** A deck file as text and as parsed from it. */
-type LoadedSyncDeck = DeckParseResult & { text: string }
-
 async function loadDeckForSync(filePath: string): Promise<LoadedSyncDeck | SyncMessage> {
   let text: string
   try {
@@ -197,6 +197,9 @@ export async function resolveTargetDecks(
     emit({ kind: 'item-result', result })
   }
 
+  // A deck named twice is synced once.
+  const added = new Set<string>()
+
   /** Load a resolved deck file into a target, reporting a read failure as a problem. */
   const addTarget = async (
     filePath: string,
@@ -204,6 +207,8 @@ export async function resolveTargetDecks(
     sourceId: string,
     name: string,
   ): Promise<void> => {
+    if (added.has(filePath)) return
+    added.add(filePath)
     const loaded = await loadDeckForSync(filePath)
     if (isSyncMessage(loaded)) {
       problem({

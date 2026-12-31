@@ -67,7 +67,7 @@ If you edited one of those files by hand in between, Ritual asks which version t
 
 If a file cannot be replaced because it is locked, read-only or open in another program, Ritual names it. A new save then changes nothing; an interrupted one stays unfinished until the file can be replaced, so fix that and run `ritual lists`.
 
-If the folder a file belongs in is missing (an unmounted drive), the save also waits: bring the folder back and run `ritual lists`.
+If the folder a file belongs in is missing, the save also waits: bring the folder back and run `ritual lists`. If the folder is gone for good, create it empty first; Ritual then gives that save up.
 
 If part of the interrupted save is gone (for example, its temporary files were deleted), Ritual leaves your files as they are, puts what is left of the save in `.backups/`, and names the files to check.
 

@@ -56,8 +56,8 @@ async function entryState(entry: JournalEntry, current: string | null): Promise<
   }
   const staged = (await readBytes(entry.temp)) !== null
   if (!staged) {
-    // A save creates the folders it writes to, so one that is missing is a drive
-    // or mount that is not there now: nothing can be told until it is back.
+    // A save creates the folders it writes to, so one that is missing was moved
+    // or is not mounted now: nothing can be told until it is back.
     await requireFolder(entry)
     // The staged file is used up by the rename, so whatever the target holds now
     // came later. But when it holds the old content, or nothing, the staged file
@@ -74,7 +74,7 @@ async function requireFolder(entry: JournalEntry): Promise<void> {
   try {
     await fs.access(path.dirname(entry.target))
   } catch (error) {
-    throw new PlacementError(entry, error)
+    throw new MissingFolderError(entry, error)
   }
 }
 
@@ -133,6 +133,9 @@ export class PlacementError extends Error {
     this.file = shownPath(entry.target)
   }
 }
+
+/** The folder a file of a save goes in is not there. */
+export class MissingFolderError extends PlacementError {}
 
 /** Files of an unfinished save that were edited since, with no answer on which version to keep. */
 export class UndecidedEdits extends SyncMessageError {
@@ -245,12 +248,16 @@ export async function recoverHoldingLock(answers?: Answers): Promise<void> {
   } catch (error) {
     if (error instanceof LostContentError) return abandonSave(entries, error)
     if (!(error instanceof PlacementError)) throw error
+    const { file } = error
+    const command = commandLine(COMMAND.lists)
     throw new SyncMessageError(
-      syncMessage('domain.list.save.recoveryFailed', {
-        file: error.file,
-        error: errorParam(error.cause),
-        command: commandLine(COMMAND.lists),
-      }),
+      error instanceof MissingFolderError
+        ? syncMessage('domain.list.save.recoveryNoFolder', { file, command })
+        : syncMessage('domain.list.save.recoveryFailed', {
+            file,
+            error: errorParam(error.cause),
+            command,
+          }),
       { cause: error },
     )
   }

@@ -158,7 +158,9 @@ export function sessionSavingSemantics(options: SessionSavingSemanticsOptions): 
       `keep editing. Saving more than once in one session folds the later ` +
       `changes into that list's existing changelog entry (bumping its ` +
       `timestamp): each saved list gets exactly one changelog entry per ` +
-      `session.`,
+      `session. If something else changed a list on disk since it was opened (a ` +
+      `one-shot command you ran, say), the save asks first; replacing it copies ` +
+      `the other version to \`.backups/\`. So do not edit a list the user has open.`,
   )
 }
 

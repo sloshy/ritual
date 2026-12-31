@@ -107,8 +107,8 @@ type FileEdit = {
   filePath: string
   before: Buffer | null
   after: Buffer | null
-  /** The file a move took the content from, whose permissions it keeps. */
-  movedFrom?: string
+  /** The permissions of the file `before` was in, or a move took the content from. */
+  mode: number | undefined
 }
 
 /** Write one file's new content beside its target, ready to be renamed over it. */
@@ -116,15 +116,13 @@ async function stageFile({
   filePath,
   before: old,
   after: content,
-  movedFrom,
+  mode: oldMode,
 }: FileEdit): Promise<JournalEntry> {
   const before = contentDigest(old)
   // A deletion takes the link itself, as `unlink` does.
   if (content === null) return { target: filePath, temp: null, before, after: null }
   const target = await resolveTarget(filePath)
-  const mode =
-    (await existingMode(target)) ??
-    (movedFrom === undefined ? undefined : await existingMode(movedFrom))
+  const mode = (await existingMode(target)) ?? oldMode
   const temp = `${target}${ownMark()}${randomUUID().slice(0, 8)}`
   await writeDurably(temp, content, mode)
   return { target, temp, before, after: contentDigest(content) }
@@ -198,13 +196,13 @@ async function finishOrUndo(entries: JournalEntry[], edits: readonly FileEdit[])
 async function undo(entries: readonly JournalEntry[], edits: readonly FileEdit[]): Promise<void> {
   const back: FileEdit[] = []
   for (const [index, entry] of entries.entries()) {
-    const { before } = edits[index]!
+    const { before, mode } = edits[index]!
     const current = await readBytes(entry.target)
     // Anything else in the file is someone's edit, or a file the save never reached.
     const written = contentDigest(current) === entry.after || entry.inPlace === true
     if (written && !sameBytes(current, before)) {
       // What is there now, which a copy that was cut off leaves unlike either version.
-      back.push({ filePath: entry.target, before: current, after: before })
+      back.push({ filePath: entry.target, before: current, after: before, mode })
     }
   }
   if (back.length === 0) await removeJournal()
@@ -274,7 +272,8 @@ async function commit({ reads, writes, movedFrom }: Draft): Promise<void> {
         throw new SaveConflictError(workspaceRelative(filePath))
       const after = writes.get(filePath)
       if (after !== undefined && !sameBytes(after, before)) {
-        edits.push({ filePath, before, after, movedFrom: movedFrom.get(filePath) })
+        const mode = await existingMode(movedFrom.get(filePath) ?? filePath)
+        edits.push({ filePath, before, after, mode })
       }
     }
     // On a file system that ignores case, removing the old spelling of a file the

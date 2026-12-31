@@ -33,7 +33,11 @@ import {
 } from '../list/card-art'
 import { getArtDir } from '../config/ritual-config'
 import type { CardMutationChange } from '../list/list-mutate'
-import { applyTargetedChanges, type TargetedMutateResult } from '../list/line-mutate'
+import {
+  applyTargetedChanges,
+  requireTargetLine,
+  type TargetedMutateResult,
+} from '../list/line-mutate'
 import {
   addDryRunOption,
   addScriptingOptions,
@@ -726,6 +730,7 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
   // `--art` alone leaves no line change to apply, and an empty batch would
   // still rewrite the list file and open a changelog entry for nothing.
   const edit = async (files: ListFiles): Promise<TargetedMutateResult> => {
+    await requireTargetLine(files, type, filePath, target)
     const mutation: TargetedMutateResult =
       changes.length > 0
         ? await applyTargetedChanges(files, type, filePath, target, changes)

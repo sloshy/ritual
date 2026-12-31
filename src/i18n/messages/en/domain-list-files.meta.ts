@@ -237,6 +237,10 @@ export const domainListFilesMeta = {
     description:
       'Error: Ritual tried to complete an interrupted save, but the system refused to replace {file}. {error} is the system error; {command} is a literal command line such as "ritual lists".',
   },
+  'domain.list.save.recoveryNoFolder': {
+    description:
+      'Error: an interrupted save cannot be completed because the folder that {file} belongs in was moved, deleted or is on a drive that is not connected. {command} is a literal command line such as "ritual lists".',
+  },
   'domain.list.save.notReplaceable': {
     description:
       'Error: a save failed because the system refused to replace {file}, and every other file of the save was put back. {error} is the system error.',

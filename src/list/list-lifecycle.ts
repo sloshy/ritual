@@ -475,8 +475,11 @@ export async function renameList(
   } else {
     // One commit: the list and its companions are all at the new name or all at the old one.
     const moves = await save(async (files) => {
+      // The name was free when it was checked, before the save took its turn.
+      await expectUnchanged(files, newFilePath, null)
+      // Moved, then written over: the file keeps its permissions.
+      await files.move(filePath, newFilePath)
       await writeListFile(files, newFilePath, updatedContent, wasRitualClean)
-      await files.remove(filePath)
       await files.remove(hashPath(filePath))
       return moveListSidecars(files, filePath, newFilePath)
     })

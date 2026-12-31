@@ -329,8 +329,9 @@ export function registerDestructiveTools(
         'linked deck. Each deck entry with changes carries changes: every card change the run ' +
         'applied (or would apply on a dry run), narrowed by only: added, removed, quantity, ' +
         'move, printing and categories entries, discriminated by kind. It lists what went ' +
-        'through; when the push itself failed (nothing was sent), what it attempted, and the ' +
-        'deck’s reason says so. ' +
+        'through; when the push itself failed (nothing was sent), what it attempted; when only the ' +
+        'deck file could not be updated, the deck is failed though its changes were sent. The ' +
+        'deck’s reason says which. ' +
         'A push whose remote deck changed ' +
         'since that deck’s recorded lastSynced fails rather than reverting those remote edits. ' +
         'Pull first, or pass force: true to overwrite them. Returns a per-deck report; ' +

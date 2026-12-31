@@ -33,6 +33,7 @@ import {
   emptyCardCategoriesRecord,
   parseCardCategoriesSidecar,
 } from '../list/card-categories-sidecar'
+import { parseChangeSets, serializeChangeSets } from '../changes/changelog-blocks'
 import { appendChangelog } from '../changes/changelog-writer'
 import type { ChangeEvent } from '../changes/change-event'
 import { formatChange } from '../changes/change-message'
@@ -295,6 +296,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
       continue
     }
 
+    read.set(fc.path, newContent)
     // Hash-aware skip: when the file content matches its committed `.sha256`
     // sidecar, Ritual itself last wrote this exact state and already recorded
     // the corresponding changelog entries locally. Re-diffing would
@@ -312,7 +314,6 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
     }
 
     const oldContent = fc.status === 'A' ? null : getFileAtCommit(commit, fc.oldPath, cwd)
-    read.set(fc.path, newContent)
     const changes = diffListText(
       kind,
       { old: oldContent, current: newContent },
@@ -457,7 +458,8 @@ export async function applyDetectedChanges(
     // First pass: changelogs follow their renamed lists.
     for (const [oldPath, newPath] of renames) {
       const paths = { from: changesPath(oldPath), to: changesPath(newPath) }
-      if (!(await files.move(path.join(cwd, paths.from), path.join(cwd, paths.to)))) continue
+      if (!(await moveChangelog(files, path.join(cwd, paths.from), path.join(cwd, paths.to))))
+        continue
       log(`  ${t(dryRun ? 'cli.detectChanges.wouldRename' : 'cli.detectChanges.renamed', paths)}`)
     }
 
@@ -503,6 +505,23 @@ export async function applyDetectedChanges(
   const updated = await (dryRun ? previewDraft(record) : saveDraft(record))
   if (options.quiet !== true) for (const line of lines) console.log(line)
   return updated
+}
+
+/**
+ * Move a renamed list's changelog, false when it has none. A Ritual edit made
+ * since the rename has started another at the new name: the two become one.
+ */
+async function moveChangelog(files: ListFiles, from: string, to: string): Promise<boolean> {
+  const newer = await files.read(to)
+  const older = await files.read(from)
+  if (newer === null || older === null || from.toLowerCase() === to.toLowerCase()) {
+    return files.move(from, to)
+  }
+  const { header, sets } = parseChangeSets(newer, '')
+  const merged = [...parseChangeSets(older, '').sets, ...sets]
+  await files.write(to, serializeChangeSets({ header, sets: merged }))
+  await files.remove(from)
+  return true
 }
 
 /** Append one list's detected changes to its changelog and stamp what they were read from. */

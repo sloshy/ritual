@@ -41,6 +41,7 @@ import { t, type MessageRef } from '../i18n/t'
 import { formatDateTimeOr } from '../ui/format'
 import { choiceSearchAliases, type SearchableChoice } from '../cli/menu-search'
 import { expectUnchanged, saveDraft } from '../save/draft'
+import { diskFiles } from '../save/files'
 import { renderSyncMessage } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
 
@@ -294,13 +295,9 @@ export type EditorState = {
 
 async function runHistoryEditor(location: ListLocation): Promise<void> {
   const changesPath = changelogSidecarPath(location.filePath)
-  let content = ''
-  try {
-    content = await fs.readFile(changesPath, 'utf-8')
-  } catch {
-    // No changelog yet — start from an empty history.
-  }
-  const parsed = parseChangeSets(content, location.name)
+  // No changelog yet starts from an empty history.
+  const content = await diskFiles.read(changesPath)
+  const parsed = parseChangeSets(content ?? '', location.name)
 
   const state: EditorState = {
     header: parsed.header,
@@ -536,10 +533,10 @@ async function handlePreview(state: EditorState): Promise<void> {
 }
 
 /** Returns true when the editor should exit (saved or discarded), false to keep editing. */
-async function handleExit(
+export async function handleExit(
   state: EditorState,
   changesPath: string,
-  original: string,
+  original: string | null,
 ): Promise<boolean> {
   if (!hasUnsavedChanges(state)) {
     console.log(t('cli.history.noChangesToSave'))

@@ -98,12 +98,12 @@ The main menu lists each change set (newest first) as a collapsed row: its times
 
 These appear below the change sets, in this order:
 
-| Action                          | Effect                                                                                                                                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Undo last change**            | Reverts the most recent edit. Edits are kept on a stack, so you can undo back to the loaded state. Offered only once you have made an edit.                                                      |
-| **Preview changes to be saved** | Summarizes how the saved file will differ: change-set and change-line counts before/after, and the resulting list of sets.                                                                       |
-| **Rewrite with defaults**       | Replaces **all** change sets with one new set (timestamped now) describing the list as it stands: every card, plus sections, commander, notes, label overrides, tags, categories, and printings. |
-| **Exit**                        | With unsaved changes, prompts: **Save and exit**, **Exit without saving**, or **Cancel**. Nothing is written until you choose _Save and exit_.                                                   |
+| Action                          | Effect                                                                                                                                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Undo last change**            | Reverts the most recent edit. Edits are kept on a stack, so you can undo back to the loaded state. Offered only once you have made an edit.                                                                                                              |
+| **Preview changes to be saved** | Summarizes how the saved file will differ: change-set and change-line counts before/after, and the resulting list of sets.                                                                                                                               |
+| **Rewrite with defaults**       | Replaces **all** change sets with one new set (timestamped now) describing the list as it stands: every card, plus sections, commander, notes, label overrides, tags, categories, and printings.                                                         |
+| **Exit**                        | With unsaved changes, prompts: **Save and exit**, **Exit without saving**, or **Cancel**. Nothing is written until you choose _Save and exit_. If the `.changes.md` file changed while the editor was open, saving is refused and the editor stays open. |
 
 ## Behavior
 

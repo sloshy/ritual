@@ -5,9 +5,10 @@ import { cleanupAllLists } from '../../src/commands/cleanup'
 import { saveCardEdit } from '../../src/commands/save-card-edit'
 import { createRemoveChange } from '../../src/changes/change-event'
 import { applyCsvImport } from '../../src/importers/csv-apply'
-import { applyTargetedChanges } from '../../src/list/line-mutate'
+import { applyTargetedChanges, requireTargetLine } from '../../src/list/line-mutate'
 import { renameList } from '../../src/list/list-lifecycle'
 import { saveDraft } from '../../src/save/draft'
+import { diskFiles } from '../../src/save/files'
 import { listSidecarPath } from '../../src/list/list-sidecars'
 import {
   bindWorkspace,
@@ -138,6 +139,16 @@ describe('a list edited while its save is prepared keeps the edit', () => {
   })
 })
 
+test('two lists renamed to one name at once do not become one', async () => {
+  const other = await writeDeckFile(ws.dir, 'elves', { name: 'Elves', cards: [] })
+  const results = await Promise.allSettled(
+    [deck, other].map((file) => renameList('deck', file, 'Target')),
+  )
+  expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+  const decks = await fs.readdir(path.join(ws.dir, 'decks'))
+  expect(decks.filter((name) => name.endsWith('.md'))).toHaveLength(2)
+})
+
 test('a one-shot edit refuses when its card id went to another card', async () => {
   const change = createRemoveChange('Opt', { cardId: 1 })
   const target = { name: 'Opt', cardId: 1 }
@@ -145,5 +156,7 @@ test('a one-shot edit refuses when its card id went to another card', async () =
   await expect(
     saveDraft((files) => applyTargetedChanges(files, 'deck', deck, target, [change])),
   ).rejects.toThrow()
+  // What `set-card --art` alone relies on: it edits no line.
+  await expect(requireTargetLine(diskFiles, 'deck', deck, target)).rejects.toThrow()
   expect(await fs.readFile(deck, 'utf-8')).toBe(before)
 })

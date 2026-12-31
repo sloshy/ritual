@@ -11,6 +11,17 @@ import type { WantedListEntry } from '../../src/list/wanted-file'
 // ── Deck diffing ─────────────────────────────────────────────────────
 
 describe('diffDeckCards', () => {
+  test('a card that took over the id of a removed one is an add and a remove', () => {
+    const deck = (name: string): DeckSection[] => [
+      { name: 'Main', cards: [{ quantity: 1, name, cardId: 1 }] },
+    ]
+    const changes = diffDeckCards(deck('Sol Ring'), deck('Opt'))
+    expect(changes.map(({ action, cardName }) => [action, cardName])).toEqual([
+      ['remove', 'Sol Ring'],
+      ['add', 'Opt'],
+    ])
+  })
+
   test('detects added cards', () => {
     const oldSections: DeckSection[] = []
     const newSections: DeckSection[] = [

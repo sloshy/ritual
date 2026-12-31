@@ -282,7 +282,7 @@ Without a terminal to ask (`--no-input`, a piped stdin, or `--output json`/`ndjs
 
 ## Failure Behavior
 
-A deck you edit while the sync is running keeps your edit. A pull reports that deck as failed; pull it again. A push records the sync, and the next push sends your edit.
+A deck you edit while the sync is running keeps your edit. A pull that has changes to apply reports that deck as failed; pull it again. A push records the sync, and the next push sends your edit. If a push reached Archidekt but the deck file could not be updated, the deck is reported as failed and `reason` says so: pull it before the next push, which would otherwise be refused as [diverged](#divergence-guard-push).
 
 Per-deck failures (a failed Archidekt fetch or push, cards that could not be turned into upload entries, a deck name that did not resolve, a deck file that could not be saved) are reported as they happen, and the sync continues with the remaining decks. If any deck failed, a summary such as `2 of 5 decks failed` is printed to stderr and the command exits 1. It exits 0 only when every deck synced cleanly.
 

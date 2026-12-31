@@ -152,8 +152,17 @@ export async function acquireFileLock(
       operation: options.operation,
       ...(options.markInstance === true ? { instance: INSTANCE } : {}),
     }
-    const result = await fs.writeFileExclusive(lockPath, JSON.stringify(info, null, 2))
-    if (result === 'created') return { release: () => fs.unlink(lockPath) }
+    const own = JSON.stringify(info, null, 2)
+    const result = await fs.writeFileExclusive(lockPath, own)
+    if (result === 'created') {
+      // Another host may have outwaited this lock, and the one there now is its own.
+      return {
+        release: async () => {
+          const now = await fs.readFile(lockPath, 'utf-8').catch(() => own)
+          if (now === own) await fs.unlink(lockPath)
+        },
+      }
+    }
 
     let raw: string
     try {
@@ -178,16 +187,16 @@ export async function acquireFileLock(
     malformedSeen = null
     if (foreignSeen !== raw) foreignSince = Date.now()
     foreignSeen = raw
-    const outwaited =
-      typeof parsed !== 'string' &&
-      parsed.hostname !== os.hostname() &&
-      options.foreignStaleMaxAgeMs !== undefined &&
-      Date.now() - foreignSince >= options.foreignStaleMaxAgeMs
+    const foreignMaxAge =
+      typeof parsed !== 'string' && parsed.hostname !== os.hostname()
+        ? options.foreignStaleMaxAgeMs
+        : undefined
 
     if (
       typeof parsed === 'string' ||
-      outwaited ||
-      isLockStale(parsed, isPidAlive, options.staleMaxAgeMs)
+      (foreignMaxAge === undefined
+        ? isLockStale(parsed, isPidAlive, options.staleMaxAgeMs)
+        : Date.now() - foreignSince >= foreignMaxAge)
     ) {
       if (await breakLock(fs, lockPath, raw)) {
         options.onBreak(typeof parsed === 'string' ? { problem: parsed } : { holder: parsed })

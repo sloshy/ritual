@@ -1859,4 +1859,14 @@ test('a push whose deck file cannot be saved says the changes were sent', async 
   }
   expect(pushedToArchidekt()).toBe(true)
   expect(logged()).toContain('Archidekt has the changes')
+  // The next push would be judged against the old stamp, so a pull has to clear it.
+  stubFetch(pushRoutes('2026-08-02T00:00:00.000Z'))
+  expect(await runDeckSync(['push'])).toBe(1)
+})
+
+test('a deck named twice is pulled once', async () => {
+  await writeLinkedDeck(TWO_SOL_RINGS, { sourceUpdatedAt: '2026-07-01T00:00:00.000Z' })
+  stubFetch(pushRoutes('2026-08-01T00:00:00.000Z'))
+  expect(await runDeckSync(['pull', 'winota-stax', 'Winota-Stax'])).toBe(0)
+  expect(logged()).not.toContain('changed on disk')
 })

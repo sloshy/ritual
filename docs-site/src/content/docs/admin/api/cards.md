@@ -342,6 +342,7 @@ Optional fields per move:
 }
 ```
 
+- `skipped` is `requested` minus `moved`: every item that was not moved, whatever the reason. Likewise on the other two batch routes below.
 - `warnings` is always present (possibly empty). It names each list file that could not be fully read while the card index was rebuilt, so a skipped move is never unexplained.
 - `linesCombined` lists the [identical deck lines](/list-format/#identical-deck-lines) combined on the decks this wrote, each entry naming its list (`listType`, `slug`, `name`). Absent when none.
 - Categories never follow a moved card (a category belongs to a card **name in one list**), so the move engine prunes each list it writes down to the names that list still holds. When it dropped any, the response carries `prunedCategories` (omitted otherwise), with the same meaning as on the save routes; `<list>.categories.json` and its `.sha256` join the auto-commit. A list holding a card line the parser could not read is skipped entirely, keeping every entry.

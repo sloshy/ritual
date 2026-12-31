@@ -1,42 +1,58 @@
-import { appendChangelog } from '../../changes/changelog-writer'
-import { isRitualClean, writeFileWithHash } from '../../changes/content-hash'
-import { reconcileCardArt } from '../../list/card-art'
-import { diffListText, foreignCardIds } from '../../list/list-text-diff'
-import type { ListFiles } from '../../save/files'
-import type { UnifiedListRef } from './edit-lists'
+import { LIST_SIDECAR_KINDS, listSidecarPath, type ListSidecarKind } from '../../list/list-sidecars'
+import type { ListFiles, ReadFiles } from '../../save/files'
 
-/**
- * Put a list back as its session last saw it, taking out what something else did
- * to it since, so that the session's save applies to the version it was made for.
- *
- * The taking out is recorded like any other change when the edits were: a history
- * that shows cards arriving must show them leaving. Edits Ritual has not recorded
- * (the file does not match its `.sha256`) were never in the history.
- */
-export async function stageOutsideEditsReverted(
-  files: ListFiles,
-  ref: UnifiedListRef,
-  sessionText: string | null,
-): Promise<void> {
-  const onDisk = await files.read(ref.file)
-  if (onDisk === null) return
-  const recorded = await isRitualClean(files, ref.file, onDisk)
-  // The ids are free again, and the session may have given them to other cards.
-  const removed = foreignIds(ref, sessionText, onDisk)
-  await reconcileCardArt(files, ref.file, { removed })
-  if (recorded) {
-    const changes = diffListText(ref.type, { old: onDisk, current: sessionText })
-    await appendChangelog(files, ref.file, ref.name, changes)
-  }
-  if (sessionText !== null) await writeFileWithHash(files, ref.file, sessionText)
+/** The files a session's save works on; the primer is none of them. */
+const SAVED_KINDS = LIST_SIDECAR_KINDS.filter((kind) => kind !== 'primer')
+
+/** A list and the files beside it, as they were when its session last read or wrote them. */
+export type ListSnapshot = {
+  /** The list file; `null` when there was none. */
+  text: string | null
+  /** The same for each file beside it; one that could not be read is left out. */
+  sidecars: ReadonlyMap<ListSidecarKind, string | null>
 }
 
-function foreignIds(ref: UnifiedListRef, sessionText: string | null, onDisk: string): number[] {
-  try {
-    return foreignCardIds(ref.type, { old: sessionText, current: onDisk })
-  } catch {
-    // An edit that broke the front matter leaves no lines to read, and must not
-    // keep the user from replacing it.
-    return []
+/** What a list that has no files yet looks like. */
+export const NO_FILES: ListSnapshot = {
+  text: null,
+  sidecars: new Map(SAVED_KINDS.map((kind) => [kind, null])),
+}
+
+export async function snapshotList(files: ReadFiles, file: string): Promise<ListSnapshot> {
+  const sidecars = new Map<ListSidecarKind, string | null>()
+  const text = await files.read(file)
+  for (const kind of SAVED_KINDS) {
+    try {
+      sidecars.set(kind, await files.read(listSidecarPath[kind](file)))
+    } catch {
+      // Nothing to put back then: whoever needs the file reports it.
+    }
+  }
+  return { text, sidecars }
+}
+
+/** Every file {@link restoreList} may replace. */
+export function restoredPaths(file: string): string[] {
+  return [file, ...SAVED_KINDS.map((kind) => listSidecarPath[kind](file))]
+}
+
+/**
+ * Put a list back as its session last saw it, history included, so that the
+ * session's save applies to the version it was made for. Taking the other
+ * version's changes out one by one instead could not be complete: some leave no
+ * event, and its cards may have taken over an `&N` that art is filed under.
+ */
+export async function restoreList(
+  files: ListFiles,
+  file: string,
+  snapshot: ListSnapshot,
+): Promise<void> {
+  const restore = async (target: string, content: string | null): Promise<void> => {
+    if ((await files.read(target)) === content) return
+    await (content === null ? files.remove(target) : files.write(target, content))
+  }
+  await restore(file, snapshot.text)
+  for (const [kind, content] of snapshot.sidecars) {
+    await restore(listSidecarPath[kind](file), content)
   }
 }

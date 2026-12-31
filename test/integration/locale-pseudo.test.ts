@@ -227,6 +227,7 @@ describe('pseudo-locale (Integration)', () => {
     })
   })
 
+  // Five runs of the binary in a row, each many times slower when the whole suite runs.
   test("Commander's English is byte-identical to the unhooked library", async () => {
     await withTempDir(async (dir) => {
       // The catalog copies Commander's own literals, so an English run must be
@@ -251,7 +252,7 @@ describe('pseudo-locale (Integration)', () => {
         "error: too many arguments for 'doctor'. Expected 0 arguments but got 2: x, y.\n",
       )
     })
-  })
+  }, 20_000)
 
   test('--locale reaches help too, not just RITUAL_LOCALE', async () => {
     await withTempDir(async (dir) => {

@@ -320,6 +320,11 @@ A text-mode run closes with a tally
 failure or other skip) rather than on \`reason\`, which is English prose with
 \`reasonKey\`/\`reasonParams\` beside it.
 
+A deck edited while the sync runs keeps the edit: a pull with changes to apply
+reports it failed (pull again), a push leaves it for the next push. A push that is
+failed with \`reasonKey: domain.sync.pushedNotRecorded\` **did** reach Archidekt; only
+the deck file was not updated. Pull that deck before pushing it again.
+
 Each deck prints only a \`Changes:\` count by default. \`-v\`/\`--verbose\` lists the
 cards behind it, one line each, under the count: \`+ 1 Lightning Bolt to Main\`,
 \`- 1 Brainstorm from Sideboard\`, \`~ Counterspell in Main: 2 → 3\`,

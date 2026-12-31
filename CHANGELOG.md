@@ -293,13 +293,19 @@ release changes a file format or a generated file, it ships the change as a
   `domain.list.save.changedOnDisk`).
 - `ritual edit` asks before saving over a list that something else changed while it was open (a hand edit,
   another command, the web editor), where it used to replace that version without a word. Saving anyway
-  copies the replaced version to `.backups/`, and records in the history that its changes were taken out.
+  copies the replaced version, history included, to `.backups/`, and puts the list back as it was when
+  you opened it before saving your changes.
 - `deck-sync` keeps an edit made to a deck while it was talking to Archidekt, which it used to overwrite.
-  A pull reports that deck as failed, to be pulled again; a push records the sync and leaves the edit
+  A pull with changes to apply reports that deck as failed, to be pulled again; a push records the sync and leaves the edit
   for the next push. The history editor (`ritual history`) likewise refuses to save over a history that
   changed while it was open.
 - `remove-card`, `set-card` and `note` no longer edit a different card when the list changed while they
   waited for an answer and the card's `&N` had gone to another card.
+- The move and remove routes (and `move_selected_cards`, `remove_selected_cards`) count every requested
+  item that was not moved or removed in `skipped`; some were left out of the count.
+- Renaming two lists to the same name at the same time no longer loses one of them.
+- `detect-changes` (and the deploy workflow) records a card that took over the `&N` of one removed by hand,
+  and keeps both histories when a list renamed by hand was edited with Ritual since.
 - `ritual move` no longer removes a different card when the list changed while the move was being put
   together and the card's `&N` had gone to another card: that move is skipped.
 - `PUT /api/art` can no longer file art under an `&N` that goes to another card at the same moment.

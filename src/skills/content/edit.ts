@@ -608,7 +608,8 @@ error, 3 unknown list/preset.
 ## Read or compact change history
 
 \`ritual history\` interactively compacts and rewrites a list's \`.changes.md\` log.
-Only the changelog is touched; the list file itself is never modified. The editor
+Only the changelog is touched; the list file itself is never modified. Saving is
+refused if the changelog changed while the editor was open. The editor
 needs a terminal: without one (or under \`--no-input\`) it exits 2 pointing at
 \`--show\` rather than opening, and \`--output json\`/\`ndjson\` requires \`--show\` too:
 

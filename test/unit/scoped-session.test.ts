@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { NO_FILES } from '../../src/commands/session/outside-edits'
 import prompts from 'prompts'
 import {
   buildAddTargetChoices,
@@ -154,7 +155,7 @@ function fakeList(ref: UnifiedListRef, entries: EditableEntryItem[], changes: st
     },
   }
   return {
-    open: { ref, strategy, ctx, isNew: () => isNew, fileText: null },
+    open: { ref, strategy, ctx, isNew: () => isNew, snapshot: NO_FILES },
     calls,
     setDirty: (next) => {
       dirty = next

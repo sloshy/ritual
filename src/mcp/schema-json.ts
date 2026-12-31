@@ -1206,7 +1206,9 @@ export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
   {
     moved: int(),
     requested: int(),
-    skipped: int('Moves whose card or destination could not be resolved.'),
+    skipped: int(
+      'Requested moves that were not made, such as one whose card or destination could not be found.',
+    ),
     warnings: arr(
       str(),
       'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
@@ -1222,7 +1224,9 @@ export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
   {
     removed: int(),
     requested: int(),
-    skipped: int('Items whose card could not be resolved.'),
+    skipped: int(
+      'Requested items that were not removed, such as one whose card could not be found.',
+    ),
     warnings: arr(
       str(),
       'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',

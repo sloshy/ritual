@@ -47,7 +47,8 @@ function compositeKey(c: CardIdentity): string {
 }
 
 function identityKey(c: CardIdentity): string {
-  if (c.cardId !== undefined) return `id:${c.cardId}`
+  // With the name: an `&N` freed by a removal goes to the next card added.
+  if (c.cardId !== undefined) return `id:${c.cardId}|${c.name}`
   return compositeKey(c)
 }
 

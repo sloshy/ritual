@@ -476,7 +476,8 @@ change, for hooks and CI; \`--skip-formats\` to never prompt for deck formats,
 leaving formatless decks untouched and reported). A file it cannot read or parse
 is named, skipped, and reported with \`unreadable: true\` while its siblings are
 still cleaned; one whose cleanup cannot be saved is left as it was with
-\`notSaved: true\`. Either exits 1 in **every** mode, including \`--dry-run\`. Under
+\`notSaved: true\`. The first exits 1 in **every** mode,
+including \`--dry-run\`; the second on a real run. Under
 \`--no-input\`, a real run that needs the deck-format prompt is a usage error
 (exit 2), not an unreadable file; pass \`--skip-formats\` to avoid the prompt.
 

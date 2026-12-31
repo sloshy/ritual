@@ -144,8 +144,9 @@ export async function renameListThroughTemp(
     path.dirname(to),
     `.ritual-rename-${Math.random().toString(36).slice(2, 10)}.md`,
   )
-  const kinds = await moveListFileAndSidecars(from, tempPath)
+  let kinds: ListSidecarKind[]
   try {
+    kinds = await moveListFileAndSidecars(from, tempPath)
     await moveListFileAndSidecars(tempPath, to)
   } catch (error) {
     await restoreListFileAndSidecars([tempPath, to], from)

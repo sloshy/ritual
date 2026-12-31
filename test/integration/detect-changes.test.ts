@@ -864,3 +864,20 @@ test('a list renamed only in capitalization keeps its changelog', async () => {
   expect(await fs.readdir(decks)).toContain(`${renamed}.changes.md`)
   expect(await fs.readdir(decks)).not.toContain(`${slug}.changes.md`)
 })
+
+test('a list renamed by hand and then edited keeps both histories', async () => {
+  repo = await setupRepo()
+  const decks = path.join(repo.dir, 'decks')
+  const log = (card: string, day: string): string =>
+    `# Changelog for X\n\n## 2026-01-${day}T00:00:00.000Z\n- Added "${card}"\n`
+  await fs.writeFile(path.join(decks, 'test-deck.changes.md'), log('Opt', '01'))
+  git(repo.dir, 'mv', 'decks/test-deck.md', 'decks/other.md')
+  commitAll(repo.dir, 'rename')
+  await fs.writeFile(path.join(decks, 'other.changes.md'), log('Shock', '02'))
+  const output = await detectChanges(repo.before, repo.dir)
+  await applyDetectedChanges(output, repo.dir, { dryRun: false, quiet: true })
+  const merged = await fs.readFile(path.join(decks, 'other.changes.md'), 'utf-8')
+  expect(merged.indexOf('Opt')).toBeGreaterThan(0)
+  expect(merged.indexOf('Shock')).toBeGreaterThan(merged.indexOf('Opt'))
+  expect(await fileExists(path.join(decks, 'test-deck.changes.md'))).toBe(false)
+})

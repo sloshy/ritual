@@ -113,26 +113,3 @@ export function diffListText(
       return assertNever(type)
   }
 }
-
-/**
- * The `&N` of `current`'s lines that name another card than they do in `old`, or
- * are not in it: what is filed under them belongs to cards `old` does not have.
- */
-export function foreignCardIds(type: ListType, { old, current }: ListVersions): number[] {
-  const known = cardNamesById(type, old)
-  return [...cardNamesById(type, current)].flatMap(([id, name]) =>
-    known.get(id) === name ? [] : [id],
-  )
-}
-
-function cardNamesById(type: ListType, text: string | null): Map<number, string> {
-  const cards =
-    type === 'deck'
-      ? parseDeckText(text ?? '', '').deck.sections.flatMap((section) => section.cards)
-      : (type === 'collection' ? parseCollectionFile : parseWantedListFile)(text ?? '').entries
-  return new Map(
-    cards.flatMap(({ cardId, name }): [number, string][] =>
-      cardId === undefined ? [] : [[cardId, name]],
-    ),
-  )
-}

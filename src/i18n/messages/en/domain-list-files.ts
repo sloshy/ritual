@@ -194,6 +194,8 @@ export const domainListFilesMessages = {
     'An earlier save was cut off, and these files were edited since: {files}. Run {command} in a terminal to choose which version to keep.',
   'domain.list.save.recoveryFailed':
     'An earlier save was cut off, and finishing it failed because {file} could not be replaced: {error}. Check that the file is not locked, read-only or open in another program, then run {command}.',
+  'domain.list.save.recoveryNoFolder':
+    'An earlier save was cut off, and the folder of {file} is not there. Bring the folder back, or create it empty to give that save up, then run {command}.',
   'domain.list.save.notReplaceable':
     '{file} could not be replaced ({error}), so nothing was saved. Check that the file is not locked, read-only or open in another program, then try again.',
   'domain.list.save.unfinished':

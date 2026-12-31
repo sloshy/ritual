@@ -24,7 +24,7 @@ import { makeScryfallCard, stubTty } from '../test-utils'
 
 /**
  * A list that something else changed while it was open in `ritual edit`: the save
- * asks before replacing it, and leaves nothing of the other version behind.
+ * asks before replacing it, and puts it back as it was opened first.
  */
 
 stubTty({ stdin: true })
@@ -138,13 +138,43 @@ describe.each(['deck', 'collection', 'wanted'] as const)(
       expect(await Bun.file(fileOf(type)).text()).toBe(edited)
       expect(hasUnsavedChanges(mine)).toBe(true)
 
-      // An edit Ritual never recorded leaves no trace in the history.
+      // The other edit was never in the history, and is not taken out of it.
       expect((await save(mine, 'replace')).saved).toBe(true)
       const { pages } = parseChangelog(await Bun.file(fileOf(type, '.changes.md')).text())
       expect(pages.flatMap((page) => page.changes).map((event) => event.action)).toEqual(['add'])
     })
   },
 )
+
+test('replacing a version puts back the history, art and categories it changed', async () => {
+  const sidecars = {
+    '.changes.md': '# Changelog for List\n',
+    '.art.json': '{"1":{"url":"https://example.test/sol.png"}}',
+    '.categories.json': '{"cards":{"Sol Ring":["Ramp"]}}\n',
+  }
+  for (const [extension, text] of Object.entries(sidecars)) {
+    await Bun.write(fileOf('deck', extension), text)
+  }
+  const mine = await open('deck')
+  await add(mine, 'Shock', '61')
+  // The other version gave Sol Ring's id, art and all, to another card.
+  const text = await Bun.file(fileOf('deck')).text()
+  await Bun.write(fileOf('deck'), text.replace('Sol Ring', 'Opt'))
+  await Bun.write(fileOf('deck', '.changes.md'), '# Changelog for List\n\ntheirs\n')
+  await Bun.write(fileOf('deck', '.art.json'), '{"1":{"url":"https://example.test/opt.png"}}')
+  await fs.rm(fileOf('deck', '.categories.json'))
+
+  expect((await save(mine, 'replace')).saved).toBe(true)
+
+  expect(await Bun.file(fileOf('deck')).text()).toMatch(/Sol Ring .*&1$/m)
+  expect(await Bun.file(fileOf('deck', '.art.json')).text()).toContain('sol.png')
+  expect(await Bun.file(fileOf('deck', '.categories.json')).text()).toContain('Ramp')
+  expect(await replayedNames('deck')).toEqual(['Shock', 'Sol Ring'])
+  expect(await Bun.file(fileOf('deck', '.changes.md')).text()).not.toContain('theirs')
+  const [folder] = await fs.readdir(path.join(ws.dir, '.backups'))
+  const backup = path.join(ws.dir, '.backups', folder!, 'decks', 'list.changes.md')
+  expect(await Bun.file(backup).text()).toContain('theirs')
+})
 
 test('a list deleted while it was open is only written again when asked to be', async () => {
   const mine = await open('deck')

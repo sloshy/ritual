@@ -160,7 +160,7 @@ describe('cache lock', () => {
   })
 
   test('breaks a lock from another host once it was waited for, whatever its clock says', async () => {
-    writeHolder(fs, { hostname: 'some-other-host', createdAt: Date.now() - 5000 })
+    writeHolder(fs, { hostname: 'some-other-host', createdAt: Date.now() - 3_600_000 })
     const lockOptions = {
       lockPath: LOCK_PATH,
       operation: 'next',
