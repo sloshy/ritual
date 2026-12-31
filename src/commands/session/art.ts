@@ -41,7 +41,12 @@ export type CardArtEdit = { ref: CardArtRef | null }
  * reconcile, after {@link commitSessionArt}, so this type still carries none.
  */
 export type SessionArtChanges = {
-  /** Ids whose line the session removed or moved out. */
+  /**
+   * Ids whose line the session removed or moved out. An id stays here when a new
+   * line takes it: whatever the file held under it (its art, its place as the
+   * list's cover) was the departed card's. The new line's own art is filed after
+   * the removal, so the two never compete.
+   */
   removed: Set<number>
   /** Art arriving with a card this session received from a cross-list move. */
   added: Map<number, CardArtRef>
@@ -54,20 +59,6 @@ export type SessionArtChanges = {
    * along ({@link DepartedArt}), and undoing that brings the edit back with it.
    */
   edited: Map<number, CardArtRef | null>
-  /**
-   * Ids this session lifted **out of** `removed` because it staged art under
-   * them — a new line that took a freed number, or a card that arrived on one.
-   *
-   * The rescue is what keeps the new card's art; this set is what takes the
-   * rescue back. Discarding the session add that earned it (a re-pack, or the
-   * discard of the arrival itself) leaves the id free again, and the departed
-   * card's removal has to return to `removed` — otherwise its sidecar entry
-   * survives under a number the next card added would inherit, which is the
-   * exact resurfacing this module exists to prevent.
-   *
-   * Disjoint from `removed` by construction: an id is in one or the other.
-   */
-  reclaimedFromRemoved: Set<number>
   /**
    * The sidecar as it is on disk, read at most once per save cycle by
    * {@link currentSessionArt} and dropped again when the session writes. Null
@@ -82,33 +73,8 @@ export function createSessionArtChanges(): SessionArtChanges {
     removed: new Set(),
     added: new Map(),
     edited: new Map(),
-    reclaimedFromRemoved: new Set(),
     baseline: null,
   }
-}
-
-/**
- * Lift `cardId` out of `removed` because the session staged art under it, and
- * remember that it did — {@link restoreReclaimedRemoval} is how a discard of
- * that staged art puts the removal back.
- */
-function reclaimFromRemoved(art: SessionArtChanges, cardId: number): void {
-  if (art.removed.delete(cardId)) art.reclaimedFromRemoved.add(cardId)
-}
-
-/** Put back the removal {@link reclaimFromRemoved} cancelled, if it cancelled one. */
-function restoreReclaimedRemoval(art: SessionArtChanges, cardId: number): void {
-  if (art.reclaimedFromRemoved.delete(cardId)) art.removed.add(cardId)
-}
-
-/**
- * The reference `cardId` would be filed under if the session saved now: the
- * edit if it has one (a clear reads as no art), and otherwise whatever arrived
- * with a moved card. Mirrors the fold {@link pendingSessionArt} performs.
- */
-function stagedArtRef(art: SessionArtChanges, cardId: number): CardArtRef | null {
-  if (art.edited.has(cardId)) return art.edited.get(cardId) ?? null
-  return art.added.get(cardId) ?? null
 }
 
 /**
@@ -123,8 +89,6 @@ export type DepartedArt = {
   edited?: CardArtEdit
   /** Whether an earlier line's removal already held the id: this line had reused it. */
   removed: boolean
-  /** Whether this line's own art had cancelled such a removal. */
-  reclaimed: boolean
 }
 
 /**
@@ -142,14 +106,10 @@ export function noteArtLineRemoved(art: SessionArtChanges, cardId: number): Depa
     ...(added === undefined ? {} : { added }),
     ...(edited === undefined ? {} : { edited: { ref: edited } }),
     removed: art.removed.has(cardId),
-    reclaimed: art.reclaimedFromRemoved.has(cardId),
   }
   art.added.delete(cardId)
   art.edited.delete(cardId)
   art.removed.add(cardId)
-  // `removed` holds the id outright now, so there is no cancelled removal left
-  // for a later discard to restore.
-  art.reclaimedFromRemoved.delete(cardId)
   return departed
 }
 
@@ -163,17 +123,11 @@ export function noteArtLineRestored(
   cardId: number,
   departed: DepartedArt,
 ): void {
-  setMember(art.removed, cardId, departed.removed)
-  setMember(art.reclaimedFromRemoved, cardId, departed.reclaimed)
+  if (!departed.removed) art.removed.delete(cardId)
   if (departed.added) art.added.set(cardId, departed.added)
   else art.added.delete(cardId)
   if (departed.edited) art.edited.set(cardId, departed.edited.ref)
   else art.edited.delete(cardId)
-}
-
-function setMember(ids: Set<number>, cardId: number, present: boolean): void {
-  if (present) ids.add(cardId)
-  else ids.delete(cardId)
 }
 
 /**
@@ -184,34 +138,17 @@ export function noteArtRenumbered(art: SessionArtChanges, from: number, to: numb
   const remap = new Map([[from, to]])
   art.added = remapArtKeys(art.added, remap)
   art.edited = remapArtKeys(art.edited, remap)
-  restoreReclaimedRemoval(art, from)
-  if (stagedArtRef(art, to) !== null) reclaimFromRemoved(art, to)
 }
 
-/**
- * Record art arriving with a card the session received from another list. The
- * id is taken back out of `removed` so the two channels stay disjoint by
- * construction rather than by the reconcile's ordering — and the rescue is
- * remembered, so discarding the arrival puts the removal back.
- */
+/** Record art arriving with a card the session received from another list. */
 export function noteArtArrival(art: SessionArtChanges, cardId: number, ref: CardArtRef): void {
-  reclaimFromRemoved(art, cardId)
   // The arriving card's own art wins over anything staged under the id.
   art.edited.delete(cardId)
   art.added.set(cardId, ref)
 }
 
-/**
- * Record the Set Custom Art edit action: `ref` for a new image, `null` to clear
- * the card's art. The id leaves `removed` for a real reference, so setting art
- * on a line that took over a freed id is not undone by the removal that freed
- * it; a clear needs no such rescue, since `removed` already means "no art".
- *
- * The rescue is recorded, not forgotten: discarding the session add that earned
- * it (a re-pack) has to put the departed card's removal back.
- */
+/** Record the Set Custom Art edit action: `ref` for a new image, `null` to clear the card's art. */
 export function noteArtSet(art: SessionArtChanges, cardId: number, ref: CardArtRef | null): void {
-  if (ref !== null) reclaimFromRemoved(art, cardId)
   art.edited.set(cardId, ref)
 }
 
@@ -221,15 +158,8 @@ export function noteArtSet(art: SessionArtChanges, cardId: number, ref: CardArtR
  * Without this the re-pack would leave art filed under a number another card in
  * the same session now carries.
  *
- * `removed` is not remapped: it only ever holds ids of lines that existed
- * before the session, which a re-pack never touches. It is however *restored*
- * around the re-pack. A session add can be sitting on an id an earlier removal
- * freed, having cancelled that removal to keep its own art
- * (`reclaimedFromRemoved`); every id this re-pack vacates — the discarded line
- * and each line that moved down — gives its cancelled removal back, and each id
- * the re-pack fills earns the cancellation again if the line now on it carries
- * art. Without that, the departed card's sidecar entry would outlive the
- * discard under a free number, waiting for the next card to inherit it.
+ * `removed` is not remapped: it names lines that left the file, which a re-pack
+ * never touches.
  */
 export function noteArtRepack(
   art: SessionArtChanges,
@@ -238,14 +168,9 @@ export function noteArtRepack(
 ): void {
   art.added.delete(discardedId)
   art.edited.delete(discardedId)
-  restoreReclaimedRemoval(art, discardedId)
   if (remap.size === 0) return
   art.added = remapArtKeys(art.added, remap)
   art.edited = remapArtKeys(art.edited, remap)
-  for (const vacated of remap.keys()) restoreReclaimedRemoval(art, vacated)
-  for (const target of remap.values()) {
-    if (stagedArtRef(art, target) !== null) reclaimFromRemoved(art, target)
-  }
 }
 
 /** One art channel with its keys moved through `remap` (unlisted keys stay put). */
@@ -347,7 +272,6 @@ export async function commitSessionArt(
     art.removed.clear()
     art.added.clear()
     art.edited.clear()
-    art.reclaimedFromRemoved.clear()
   }
 }
 
@@ -355,27 +279,22 @@ export async function commitSessionArt(
  * The session's pending art as one reconcile input.
  *
  * Edits fold in last, so a card whose art the user set after it arrived from a
- * move keeps what they set — but *under* `removed`, so a line taken out after
- * its art was set really does leave without it. A removal takes the line's edit
- * out of `edited` ({@link noteArtLineRemoved}), so the two meet on one id only
- * when a line that reused a freed number had its art cleared.
+ * move keeps what they set. A removal takes the line's edit out of `edited`
+ * ({@link noteArtLineRemoved}), so an edit under a removed id is always about
+ * the line that has the number now.
  */
 export function pendingSessionArt(art: SessionArtChanges): CardArtReconcileInput {
-  const removed = new Set(art.removed)
   const added = new Map(art.added)
+  const cleared = new Set<number>()
   for (const [cardId, ref] of art.edited) {
-    if (removed.has(cardId)) {
-      added.delete(cardId)
-      continue
-    }
     if (ref === null) {
       added.delete(cardId)
-      removed.add(cardId)
+      cleared.add(cardId)
     } else {
       added.set(cardId, ref)
     }
   }
-  return { removed, added }
+  return { removed: new Set(art.removed), cleared, added }
 }
 
 /**

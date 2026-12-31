@@ -459,8 +459,16 @@ export async function saveCardArt(
  * the edit; `renumbered` maps each of those to the id its line now carries.
  */
 export type CardArtReconcileInput = {
-  /** Ids whose card line is gone; their art goes with it. */
+  /**
+   * Ids whose card line is gone; their art goes with it. An id a new line has
+   * taken since still belongs here: that line's art is in `added`.
+   */
   removed?: Iterable<number>
+  /**
+   * Ids whose line stays but whose art the user took off. Apart from `removed`
+   * because everything else filed under the line, such as the list's cover, stays.
+   */
+  cleared?: Iterable<number>
   /** Old id → new id, for lines a save had to renumber. */
   renumbered?: ReadonlyMap<number, number>
   /**
@@ -492,6 +500,11 @@ function isSameCardArt(a: CardArtMap, b: CardArtMap): boolean {
   return true
 }
 
+/** The ids whose art on file goes: the line is gone, or its art was cleared. */
+function droppedArtIds({ removed = [], cleared = [] }: CardArtReconcileInput): Set<number> {
+  return new Set([...removed, ...cleared])
+}
+
 /**
  * Apply an id reconcile to an art map, in memory.
  *
@@ -506,7 +519,7 @@ export function reconcileCardArtMap(
   art: CardArtMap,
   input: CardArtReconcileInput,
 ): CardArtReconcileMap {
-  const removed = new Set(input.removed ?? [])
+  const removed = droppedArtIds(input)
   const renumbered = input.renumbered
   const added = input.added
   if (removed.size === 0 && !(renumbered && renumbered.size > 0) && !(added && added.size > 0)) {
@@ -559,7 +572,7 @@ export async function reconcileCardArt(
 ): Promise<CardArtReconcileResult> {
   // Drained into a set up front: `removed` is an iterable, and reading it twice
   // (once to decide there is work, once to do it) would exhaust a generator.
-  const removed = new Set(input.removed ?? [])
+  const removed = droppedArtIds(input)
   const nothingToDo =
     removed.size === 0 &&
     (input.renumbered === undefined || input.renumbered.size === 0) &&
@@ -570,7 +583,7 @@ export async function reconcileCardArt(
 
   const loaded = await loadCardArt(listFilePath)
   if (!loaded.ok) return { ok: false, message: loaded.message }
-  const reconciled = reconcileCardArtMap(loaded.art, { ...input, removed })
+  const reconciled = reconcileCardArtMap(loaded.art, { ...input, removed, cleared: [] })
   if (!reconciled.changed) return { ok: true, changed: false }
   return { ok: true, changed: true, saved: await saveCardArt(listFilePath, reconciled.art) }
 }

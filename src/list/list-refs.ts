@@ -39,8 +39,8 @@ export type ListRefsReconcile = {
  * Re-file a list's custom art and re-point its cover after its card ids changed.
  *
  * Runs *after* the card lines are written — both halves read the file back — and
- * writes nothing when the ids did not move. The `added` half of the input means
- * nothing to a single cover and is simply ignored by that half.
+ * writes nothing when the ids did not move. The `added` and `cleared` parts of the
+ * input are about art alone, and the cover half ignores them.
  */
 export async function reconcileListRefs(
   listFilePath: string,

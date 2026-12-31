@@ -1288,7 +1288,11 @@ describe('deck edit-mode — Set Custom Art', () => {
     await editDeckCard(state, ctx, 1, { sessionConfig: {}, excludeDigitalOnly: true })
     performDeckLineRemoval(state, ctx, 1)
 
-    expect(pendingSessionArt(state.art)).toEqual({ removed: new Set([1]), added: new Map() })
+    expect(pendingSessionArt(state.art)).toEqual({
+      removed: new Set([1]),
+      cleared: new Set(),
+      added: new Map(),
+    })
   })
 })
 

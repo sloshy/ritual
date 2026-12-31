@@ -193,8 +193,8 @@ export function readListImage(data: Record<string, unknown>): ListImageRead {
 /**
  * How a list's `&N` ids changed, for a cover that references one.
  *
- * Structurally a subset of `CardArtReconcileInput` (whose `added` half means
- * nothing to a single cover), so every path that already reports id churn to the
+ * Structurally a subset of `CardArtReconcileInput` (whose `added` and `cleared`
+ * mean nothing to a cover), so every path that already reports id churn to the
  * custom-art sidecar can report it here with the same value.
  */
 export type ListImageReconcileInput = {

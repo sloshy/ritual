@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import prompts from 'prompts'
+import { createAddChange } from '../../src/changes/change-event'
+import { readListImageFile, writeListImage } from '../../src/list/list-image-file'
 import { loadCardArt, saveCardArt, type CardArtRef } from '../../src/list/card-art'
 import { buildInitialSessionConfig } from '../../src/commands/session/config'
 import type { SessionConfig } from '../../src/commands/session/config'
@@ -183,6 +185,65 @@ describe('the editor’s Set Custom Art action', () => {
 
       const saved = await loadCardArt(listFile)
       expect(saved.ok && [...saved.art.entries()]).toEqual([[1, { file: 'alters/one.png' }]])
+    },
+  )
+})
+
+/**
+ * The cover is filed under the same `&N` as the art, but it follows the line, not
+ * the picture: art changes leave it alone, and a removal clears it even when the
+ * card that took the number has art of its own.
+ */
+describe('the list’s cover and the editor’s art edits', () => {
+  const COVER_LISTS: [ListType, string, string, string][] = [
+    ['collection', 'Binder', 'collections/binder.md', 'remove'],
+    ['deck', 'My Deck', 'decks/my-deck.md', 'remove-line'],
+  ]
+
+  test.each(COVER_LISTS)(
+    'clearing the cover card’s art keeps it the cover of a %s',
+    async (type, name, file) => {
+      const listFile = path.join(tmpDir, file)
+      await writeListImage(listFile, { card: 1 })
+      await saveCardArt(listFile, new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]))
+      const open = await openList(type, name, file)
+
+      prompts.inject(['art', 'clear'])
+      await open.strategy.editEntry(open.ctx, 1)
+      expect(await saveOpenList(open, () => [open])).toBe(true)
+
+      expect((await readListImageFile(listFile)).image).toEqual({ card: 1 })
+      const saved = await loadCardArt(listFile)
+      expect(saved.ok && saved.art.size).toBe(0)
+    },
+  )
+
+  test.each(COVER_LISTS)(
+    'a card with art on the removed cover card’s number is not the cover of a %s',
+    async (type, name, file, removal) => {
+      const listFile = path.join(tmpDir, file)
+      await writeListImage(listFile, { card: 1 })
+      const open = await openList(type, name, file)
+
+      prompts.inject([removal, true])
+      await open.strategy.editEntry(open.ctx, 1)
+      const added = createAddChange('Brainstorm', {
+        set: 'ice',
+        collectorNumber: '61',
+        section: 'Main',
+        cardId: 1,
+      })
+      open.strategy.applyChange(added)
+      open.ctx.sessionChanges.push(added)
+      prompts.inject(['art', 'url', 'https://example.test/brainstorm.png'])
+      await open.strategy.editEntry(open.ctx, 1)
+      expect(await saveOpenList(open, () => [open])).toBe(true)
+
+      expect((await readListImageFile(listFile)).image).toBeUndefined()
+      const saved = await loadCardArt(listFile)
+      expect(saved.ok && [...saved.art.entries()]).toEqual([
+        [1, { url: 'https://example.test/brainstorm.png' }],
+      ])
     },
   )
 })

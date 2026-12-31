@@ -12,7 +12,7 @@ import {
   pendingSessionArt,
   type SessionArtChanges,
 } from '../../src/commands/session/art'
-import type { CardArtRef } from '../../src/list/card-art'
+import { reconcileCardArtMap, type CardArtRef } from '../../src/list/card-art'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { scratchListPath } from '../test-utils'
 
@@ -20,21 +20,32 @@ const proxy: CardArtRef = { file: 'proxies/sol-ring.jpg' }
 const alter: CardArtRef = { file: 'alters/island.webp' }
 const remote: CardArtRef = { url: 'https://example.com/bolt.png' }
 
+/** A session's pending art, as plain data; `cleared` is there only when an id is in it. */
+type PendingArtView = { removed: number[]; cleared?: number[]; added: [number, CardArtRef][] }
+
 /** The reconcile input a save would apply, as plain data. */
-function pending(art: SessionArtChanges): { removed: number[]; added: [number, CardArtRef][] } {
+function pending(art: SessionArtChanges): PendingArtView {
   const input = pendingSessionArt(art)
+  const cleared = [...(input.cleared ?? [])].sort((a, b) => a - b)
   return {
     removed: [...(input.removed ?? [])].sort((a, b) => a - b),
+    ...(cleared.length > 0 ? { cleared } : {}),
     added: [...(input.added ?? [])].sort((a, b) => a[0] - b[0]),
   }
 }
 
+/** The art a save would leave on file, given what the sidecar held before. */
+function onFile(art: SessionArtChanges, before: [number, CardArtRef][]): [number, CardArtRef][] {
+  return [...reconcileCardArtMap(new Map(before), pendingSessionArt(art)).art]
+}
+
 describe('session art — staging an edit', () => {
-  test('a set files the reference, a clear drops it', () => {
+  test('a set files the reference, a clear drops it without reporting the line gone', () => {
     const art = createSessionArtChanges()
     noteArtSet(art, 5, proxy)
     noteArtSet(art, 12, null)
-    expect(pending(art)).toEqual({ removed: [12], added: [[5, proxy]] })
+    expect(pending(art)).toEqual({ removed: [], cleared: [12], added: [[5, proxy]] })
+    expect(onFile(art, [[12, alter]])).toEqual([[5, proxy]])
   })
 
   test('the newest set for a card wins', () => {
@@ -58,7 +69,7 @@ describe('session art — staging an edit', () => {
     noteArtSet(art, 5, proxy)
     noteArtLineRemoved(art, 5)
     noteArtArrival(art, 5, remote)
-    expect(pending(art)).toEqual({ removed: [], added: [[5, remote]] })
+    expect(pending(art)).toEqual({ removed: [5], added: [[5, remote]] })
   })
 })
 
@@ -119,14 +130,17 @@ describe('session art — edits meeting a removal', () => {
     noteArtSet(art, 5, null)
     noteArtRenumbered(art, 5, 6)
     noteArtLineRestored(art, 5, departed)
-    expect(pending(art)).toEqual({ removed: [6], added: [] })
+    expect(pending(art)).toEqual({ removed: [], cleared: [6], added: [] })
   })
 
   test('art set on a new line that took a freed id survives that removal', () => {
     const art = createSessionArtChanges()
     noteArtLineRemoved(art, 5)
     noteArtSet(art, 5, proxy)
-    expect(pending(art)).toEqual({ removed: [], added: [[5, proxy]] })
+    // The removal stands beside it: whatever else the file held under `&5` was
+    // the departed card's.
+    expect(pending(art)).toEqual({ removed: [5], added: [[5, proxy]] })
+    expect(onFile(art, [[5, alter]])).toEqual([[5, proxy]])
   })
 })
 
@@ -166,11 +180,10 @@ describe('session art — a discard re-packing ids', () => {
   })
 })
 
-describe('session art — a discard giving back a cancelled removal', () => {
-  test('discarding the add that took a freed id restores the removal', () => {
-    // `&5`'s card left, freeing the id; the next card added took it and had art
-    // set on it, which cancelled the removal. Discarding that add leaves `&5`
-    // free again — so the departed card's art must go after all, rather than
+describe('session art — a discard on an id an earlier removal freed', () => {
+  test('discarding the add that took the id leaves the removal standing', () => {
+    // `&5`'s card left and the next card added took the number. Discarding that
+    // add leaves `&5` free, so the departed card's art must still go, rather than
     // wait under a free number for the next card to inherit.
     const art = createSessionArtChanges()
     noteArtLineRemoved(art, 5)
@@ -179,7 +192,7 @@ describe('session art — a discard giving back a cancelled removal', () => {
     expect(pending(art)).toEqual({ removed: [5], added: [] })
   })
 
-  test('discarding an arrival that took a freed id restores the removal', () => {
+  test('discarding an arrival that took the id leaves it standing too', () => {
     const art = createSessionArtChanges()
     noteArtLineRemoved(art, 5)
     noteArtArrival(art, 5, remote)
@@ -187,28 +200,17 @@ describe('session art — a discard giving back a cancelled removal', () => {
     expect(pending(art)).toEqual({ removed: [5], added: [] })
   })
 
-  test('a re-pack hands the cancellation to whichever line ends up on the id', () => {
-    // Two ids were freed; two session adds took them and both got art. The
-    // discard of the first re-packs the second down onto `&5`, so `&5` keeps
-    // its cancellation while `&7` — vacated — gets its removal back.
+  test('a re-pack moves only the new lines’ art', () => {
     const art = createSessionArtChanges()
     noteArtLineRemoved(art, 5)
     noteArtLineRemoved(art, 7)
     noteArtSet(art, 5, proxy)
     noteArtSet(art, 7, alter)
     noteArtRepack(art, new Map([[7, 5]]), 5)
-    expect(pending(art)).toEqual({ removed: [7], added: [[5, alter]] })
+    expect(pending(art)).toEqual({ removed: [5, 7], added: [[5, alter]] })
   })
 
-  test('a survivor without art leaves the removal it lands on standing', () => {
-    const art = createSessionArtChanges()
-    noteArtLineRemoved(art, 5)
-    noteArtSet(art, 5, proxy)
-    noteArtRepack(art, new Map([[6, 5]]), 5)
-    expect(pending(art)).toEqual({ removed: [5], added: [] })
-  })
-
-  test('an undone removal takes its cancellation record with it', () => {
+  test('an undone removal is not brought back by a later discard', () => {
     const art = createSessionArtChanges()
     const departed = noteArtLineRemoved(art, 5)
     noteArtSet(art, 5, proxy)

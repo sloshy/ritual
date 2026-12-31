@@ -304,6 +304,9 @@ release changes a file format or a generated file, it ships the change as a
 - `ritual edit` on a deck: Edit Previous Card changes only the copy you just added. Before, it changed
   every copy on that card's line, copies the deck already had included, while `.changes.md` recorded
   one. The changed copy gets a line of its own, or joins one already holding that exact card.
+- `ritual edit`: a list's cover follows its card, whatever happens to that card's custom art.
+  Clearing the cover card's art (or undoing art just set on it) no longer drops the cover, and a card
+  that takes a removed cover card's `&N` no longer becomes the cover when it has art.
 - `ritual edit`: a card added onto a removed card's `&N` no longer shows that card's unsaved custom
   art, and undoing its move to another list no longer gives it the removed card's art.
 - `ritual edit`: after another card is edited, removed, moved or has a change undone, Add Exact
