@@ -42,12 +42,7 @@ import { deckCardNameSet } from '../../list/card-names'
 import { displayLanguage } from '../../card/card-language'
 import { t } from '../../i18n/t'
 import { normalizeBoard, sectionDisplayName } from '../../list/deck-format'
-import {
-  allocateId,
-  assignMissingDeckCardIds,
-  collectDeckCardIds,
-  createIdPool,
-} from '../../card/card-id'
+import { assignMissingDeckCardIds, collectDeckCardIds } from '../../card/card-id'
 import {
   applyChangeToDeck,
   findDeckAddMergeLine,
@@ -85,7 +80,7 @@ import type {
 import {
   foldOutCardChanges,
   type GoneCardName,
-  retargetUndoCardId,
+  replaceSessionChanges,
   swapUndoChangelog,
   targetedUndoBlocker,
   type EditUndoEntry,
@@ -107,7 +102,9 @@ import {
   noteOriginalDeparted,
   noteOriginalReturned,
   printingTupleOf,
+  freshSessionId,
   remapOriginals,
+  renumberNewerLine,
   resetStaleLastAdded,
   restoreUndoSidecars,
   type EditModel,
@@ -610,7 +607,7 @@ export function performDeckLineMove(
   state.pendingMoveIds = [...state.pendingMoveIds, cardId]
   // The line is leaving this deck, so its custom art leaves too. The destination
   // side adopts it at save time, where the id it lands on is known.
-  noteArtLineRemoved(state.art, cardId)
+  const departedArt = noteArtLineRemoved(state.art, cardId)
 
   const moveEvents: ChangeEvent[] = []
   for (let i = 0; i < snapshot.quantity; i++) {
@@ -637,7 +634,7 @@ export function performDeckLineMove(
     keepAdds: true,
     ...deckSurvivingName(state, snapshot.name),
   })
-  ctx.sessionChanges = [...kept, ...moveEvents]
+  replaceSessionChanges(ctx, [...kept, ...moveEvents])
 
   state.editUndo.push({
     cardId,
@@ -651,6 +648,7 @@ export function performDeckLineMove(
     addedToChangelog: moveEvents,
     removedFromChangelog: displaced,
     reclaimId: cardId,
+    departedArt,
   })
   resetStaleLastAdded(deckModel(state), ctx, cardId)
   console.log(
@@ -696,7 +694,7 @@ export function performDeckCopyRemoval(
   // function is exported, and a last copy taken out here really does delete the
   // line — freeing its id, and with it the claim on its custom art.
   const survived = findCardById(state.deck, cardId) !== null
-  if (!survived) noteArtLineRemoved(state.art, cardId)
+  const departedArt = survived ? undefined : noteArtLineRemoved(state.art, cardId)
   const undo: EditUndoEntry = {
     cardId,
     cardName: card.name,
@@ -707,7 +705,7 @@ export function performDeckCopyRemoval(
     inverse: restoreLineInverse(card, printing, sectionName, cardId, 1),
     addedToChangelog: [removeEvent],
     removedFromChangelog: [],
-    ...(survived ? {} : { reclaimId: cardId }),
+    ...(survived ? {} : { reclaimId: cardId, departedArt }),
   }
   state.editUndo.push(undo)
   const model = deckModel(state)
@@ -757,7 +755,7 @@ export function performDeckLineRemoval(
 
   // The last copy went, so the line — and its `&N` — is gone; its custom art
   // goes with it, or the next line to take the id would inherit it.
-  noteArtLineRemoved(state.art, cardId)
+  const departedArt = noteArtLineRemoved(state.art, cardId)
 
   // The removed line's earlier edit events are moot, so they fold out of the
   // changelog (and come back if the removal is undone).
@@ -765,7 +763,7 @@ export function performDeckLineRemoval(
     keepAdds: false,
     ...deckSurvivingName(state, snapshot.name),
   })
-  ctx.sessionChanges = [...kept, ...removeEvents]
+  replaceSessionChanges(ctx, [...kept, ...removeEvents])
 
   const undo: EditUndoEntry = {
     cardId,
@@ -776,6 +774,7 @@ export function performDeckLineRemoval(
     addedToChangelog: removeEvents,
     removedFromChangelog: displaced,
     reclaimId: cardId,
+    departedArt,
   }
   state.editUndo.push(undo)
   const model = deckModel(state)
@@ -861,9 +860,8 @@ export function lastDeckEditLabel(state: DeckSessionState): string | null {
 
 /**
  * Undo the most recent edit-mode operation: apply its inverse changes to the
- * deck and swap its changelog events back out. A removed line's id is restored
- * when still free; if a later add reused it, the restored line gets a fresh id
- * instead (and the deeper history for the old id is retargeted to the new one).
+ * deck and swap its changelog events back out. A removed line always returns
+ * under its own id; a line added since that took it moves to a fresh one.
  */
 export function undoDeckEdit(state: DeckSessionState, ctx: CardSessionContext): void {
   undoDeckEditAt(state, ctx, state.editUndo.length - 1)
@@ -896,29 +894,28 @@ export function undoDeckEditAt(
     state.pendingMoveIds = state.pendingMoveIds.filter((id) => id !== undo.cardId)
   }
 
+  const model = deckModel(state)
+
   // Decks have no explicit pool: an id is free exactly when no line carries it,
   // and a free id needs no claim step — applying the inverse adds below restores
-  // the line with its original id. Only the reused-id case needs intervention
-  // (the flat-list counterpart instead claims/allocates from its persistent pool).
+  // the line with its original id. An id a newer line took is given back first
+  // (the flat-list counterpart instead claims from its persistent pool).
   if (undo.reclaimId !== undefined) {
     if (findCardById(state.deck, undo.reclaimId) !== null) {
-      // The id was reused, so the restored line takes a fresh one — and the
-      // custom art stays dropped, because its old id is another card's now.
-      // Ids a pending move reserves are taken too: the move's events still name them.
-      const pool = createIdPool([...collectDeckCardIds(state.deck), ...state.pendingMoveIds])
-      retargetUndoCardId([undo, ...state.editUndo], undo.reclaimId, allocateId(pool))
-    } else {
-      // The line comes back under its own id, so its custom art comes with it.
-      noteArtLineRestored(state.art, undo.reclaimId)
+      const used = [...collectDeckCardIds(state.deck), ...state.pendingMoveIds]
+      const fresh = freshSessionId(used, ctx.sessionChanges)
+      renumberNewerLine(model, ctx, undo, undo.reclaimId, fresh)
+      renumberDeckLine(state, undo.reclaimId, fresh)
     }
+    // The line comes back under its own id, so its custom art comes with it.
+    if (undo.departedArt) noteArtLineRestored(state.art, undo.reclaimId, undo.departedArt)
   }
-  const model = deckModel(state)
 
   // An art or category edit's only effect is on a sidecar, so its undo is a re-stage.
   restoreUndoSidecars(model, undo)
 
   // A restoring add names its line's id, so it never merges onto an identical one,
-  // so the line returns under exactly `undo.cardId` (after any retarget above)
+  // so the line returns under exactly `undo.cardId`
   // and the events, note and art that name that id follow it.
   for (const change of undo.inverse) {
     applyDeckChange(state, change)
@@ -928,6 +925,14 @@ export function undoDeckEditAt(
   swapUndoChangelog(ctx, undo)
   resetStaleLastAdded(model, ctx, undo.cardId)
   console.log(t('cli.edit.undid', { label: undo.label }))
+}
+
+/** Move the deck line `from`, added this session, to the id `to`, with its session-add records. */
+function renumberDeckLine(state: DeckSessionState, from: number, to: number): void {
+  const located = findCardById(state.deck, from)
+  if (located) located.card.cardId = to
+  for (const record of state.sessionAdds) if (record.cardId === from) record.cardId = to
+  state.sessionLineIds = state.sessionLineIds.map((id) => (id === from ? to : id))
 }
 
 /** The copies added this session rendered for the Undo Last Add picker. */

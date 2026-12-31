@@ -34,8 +34,8 @@ export type CardArtEdit = { ref: CardArtRef | null }
  * (which derives one from its `SaveEffect`s). Session edits never renumber an
  * existing line: ids come from a pool seeded at load (flat lists) or from the
  * ids the deck already carries, an arriving move is stripped of the source's id
- * before it is applied, and a discard's re-pack only touches ids the session
- * itself created. The one exception is the deck save's combine of identical
+ * before it is applied, and a discard's re-pack and an undone removal
+ * ({@link noteArtRenumbered}) only renumber lines the session itself created. The one exception is the deck save's combine of identical
  * lines, which folds a line onto another's id at save time; its folded →
  * survivor map is re-filed by the deck strategy's `persist` in a second
  * reconcile, after {@link commitSessionArt}, so this type still carries none.
@@ -50,12 +50,8 @@ export type SessionArtChanges = {
    * action, keyed by the line's id.
    *
    * A separate channel from `added` rather than a second writer of it, because
-   * the two are undone differently and because a removal has to win over an
-   * edit it postdates: {@link commitSessionArt} folds these in *under*
-   * `removed`, so setting art on a line and then taking the line out leaves no
-   * entry — while undoing that removal ({@link noteArtLineRestored}) brings the
-   * pending edit back with the line, which is the state the session's own undo
-   * stack still claims.
+   * the two are undone differently. A line that leaves takes its pending edit
+   * along ({@link DepartedArt}), and undoing that brings the edit back with it.
    */
   edited: Map<number, CardArtRef | null>
   /**
@@ -116,37 +112,80 @@ function stagedArtRef(art: SessionArtChanges, cardId: number): CardArtRef | null
 }
 
 /**
+ * What the session held under a line's id when the line left, kept on the undo
+ * entry that can bring the line back. The id may be reused in the meantime, so
+ * none of it can stay filed under the number.
+ */
+export type DepartedArt = {
+  /** The art the line had arrived with from another list. */
+  added?: CardArtRef
+  /** The line's pending Set Custom Art edit. */
+  edited?: CardArtEdit
+  /** Whether an earlier line's removal already held the id: this line had reused it. */
+  removed: boolean
+  /** Whether this line's own art had cancelled such a removal. */
+  reclaimed: boolean
+}
+
+/**
  * Record that a line is gone — a full removal or the source side of a move. A
  * decremented deck line keeps its `&N`, and its art, so it is not reported here.
  *
- * Any pending arrival for the id is cancelled: the reconcile applies additions
- * last and unconditionally, so leaving one would re-file art under an id whose
- * line the same session removed — the very resurfacing this module prevents.
- *
- * A pending *edit* is deliberately kept instead of cancelled. The commit folds
- * edits in under `removed`, so the removal still wins the sidecar; keeping it
- * means undoing the removal restores the art the session had staged, rather
- * than silently reverting to whatever the file on disk says while the undo
- * stack still lists the edit as pending.
+ * Everything staged under the id leaves with the line: the next line to take
+ * the number must neither wear it nor lose it on the departed line's behalf.
+ * The caller keeps the result on its undo entry for {@link noteArtLineRestored}.
  */
-export function noteArtLineRemoved(art: SessionArtChanges, cardId: number): void {
+export function noteArtLineRemoved(art: SessionArtChanges, cardId: number): DepartedArt {
+  const added = art.added.get(cardId)
+  const edited = art.edited.get(cardId)
+  const departed: DepartedArt = {
+    ...(added === undefined ? {} : { added }),
+    ...(edited === undefined ? {} : { edited: { ref: edited } }),
+    removed: art.removed.has(cardId),
+    reclaimed: art.reclaimedFromRemoved.has(cardId),
+  }
   art.added.delete(cardId)
+  art.edited.delete(cardId)
   art.removed.add(cardId)
   // `removed` holds the id outright now, so there is no cancelled removal left
   // for a later discard to restore.
   art.reclaimedFromRemoved.delete(cardId)
+  return departed
 }
 
 /**
- * Record that a removal was undone *under its original id*. An undo that had to
- * take a fresh id instead (the id was reused in the meantime) is deliberately
- * not a restore: the art's old id now belongs to another card.
+ * Undo {@link noteArtLineRemoved}: the line is back under its own id, with the
+ * art it left with. A line that had itself reused the id gets the earlier
+ * line's removal back too, or it would wear that card's art from the sidecar.
  */
-export function noteArtLineRestored(art: SessionArtChanges, cardId: number): void {
-  art.removed.delete(cardId)
-  // The line is back under its own number: there is no longer a removal for a
-  // discarded session add to hand back.
-  art.reclaimedFromRemoved.delete(cardId)
+export function noteArtLineRestored(
+  art: SessionArtChanges,
+  cardId: number,
+  departed: DepartedArt,
+): void {
+  setMember(art.removed, cardId, departed.removed)
+  setMember(art.reclaimedFromRemoved, cardId, departed.reclaimed)
+  if (departed.added) art.added.set(cardId, departed.added)
+  else art.added.delete(cardId)
+  if (departed.edited) art.edited.set(cardId, departed.edited.ref)
+  else art.edited.delete(cardId)
+}
+
+function setMember(ids: Set<number>, cardId: number, present: boolean): void {
+  if (present) ids.add(cardId)
+  else ids.delete(cardId)
+}
+
+/**
+ * Move a line's staged art from `from` to `to`, the fresh id the line takes when
+ * an undone removal claims its number back.
+ */
+export function noteArtRenumbered(art: SessionArtChanges, from: number, to: number): void {
+  const remap = new Map([[from, to]])
+  art.added = remapArtKeys(art.added, remap)
+  art.edited = remapArtKeys(art.edited, remap)
+  restoreReclaimedRemoval(art, from)
+  if (stagedArtRef(art, to) !== null) reclaimFromRemoved(art, to)
 }
 
 /**
@@ -157,8 +196,7 @@ export function noteArtLineRestored(art: SessionArtChanges, cardId: number): voi
  */
 export function noteArtArrival(art: SessionArtChanges, cardId: number, ref: CardArtRef): void {
   reclaimFromRemoved(art, cardId)
-  // An edit staged under this id belonged to the line that used to hold it —
-  // the arriving card is a different card, and its own art must win.
+  // The arriving card's own art wins over anything staged under the id.
   art.edited.delete(cardId)
   art.added.set(cardId, ref)
 }
@@ -318,9 +356,9 @@ export async function commitSessionArt(
  *
  * Edits fold in last, so a card whose art the user set after it arrived from a
  * move keeps what they set — but *under* `removed`, so a line taken out after
- * its art was set really does leave without it. The two can only meet on one id
- * through a removal that postdates the edit: {@link noteArtSet} drops the id
- * from `removed` when a new line takes the number over.
+ * its art was set really does leave without it. A removal takes the line's edit
+ * out of `edited` ({@link noteArtLineRemoved}), so the two meet on one id only
+ * when a line that reused a freed number had its art cleared.
  */
 export function pendingSessionArt(art: SessionArtChanges): CardArtReconcileInput {
   const removed = new Set(art.removed)

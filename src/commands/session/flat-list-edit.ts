@@ -11,7 +11,7 @@ import type { Condition, Finish } from '../../card/finish-condition'
 import type { LabelOverride } from '../../card/card-labels'
 import type { CardLanguage } from '../../card/card-language'
 import type { CardTag } from '../../card/card-tags'
-import { allocateId, claimId, releaseId } from '../../card/card-id'
+import { claimId, releaseId } from '../../card/card-id'
 import { t } from '../../i18n/t'
 import type { EditActionChoice, PrintingFilterConfig } from './prompts'
 import type {
@@ -24,7 +24,7 @@ import type {
 import {
   foldOutCardChanges,
   type GoneCardName,
-  retargetUndoCardId,
+  replaceSessionChanges,
   swapUndoChangelog,
   targetedUndoBlocker,
   type EditUndoEntry,
@@ -43,8 +43,10 @@ import {
   listEditableEntries,
   listSessionChanges,
   logUpdatedLine,
+  freshSessionId,
   noteOriginalDeparted,
   noteOriginalReturned,
+  renumberNewerLine,
   resetStaleLastAdded,
   restoreUndoSidecars,
   type EditModel,
@@ -160,8 +162,7 @@ export function applyFlatListFieldEdit<E extends EditableFlatListEntry>(
 /**
  * Remove an existing entry. A card added this session is discarded through the
  * session-add machinery (cancelling its add events and re-packing ids); a
- * pre-existing card releases its id and records a remove change, undoable for
- * as long as the released id has not been reused.
+ * pre-existing card releases its id and records an undoable remove change.
  */
 export function performFlatListRemoval<E extends EditableFlatListEntry>(
   list: FlatListStrategyContext<E>,
@@ -181,7 +182,7 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
   releaseId(list.session.pool, cardId)
   // The id is back in the pool, so the line's custom art has to leave with it —
   // written by the save, undone by the undo below.
-  noteArtLineRemoved(list.session.art, cardId)
+  const departedArt = noteArtLineRemoved(list.session.art, cardId)
 
   // The removed entry's earlier edit events are moot, so they fold out of the
   // changelog (and come back if the removal is undone).
@@ -189,7 +190,7 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
     keepAdds: false,
     ...survivingName(list, removed.name),
   })
-  ctx.sessionChanges = [...kept, removeEvent]
+  replaceSessionChanges(ctx, [...kept, removeEvent])
 
   const undo: EditUndoEntry = {
     cardId,
@@ -200,6 +201,7 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
     addedToChangelog: [removeEvent],
     removedFromChangelog: displaced,
     reclaimId: cardId,
+    departedArt,
   }
   list.editUndo.push(undo)
   const model = flatListModel(list)
@@ -317,13 +319,13 @@ export function performFlatListMove<E extends EditableFlatListEntry>(
   if (sessionIdx !== -1) list.sessionAdds.splice(sessionIdx, 1)
   // The card is leaving this list, so its art leaves too. The destination side
   // adopts it at save time, where the id it lands on is known.
-  noteArtLineRemoved(list.session.art, cardId)
+  const departedArt = noteArtLineRemoved(list.session.art, cardId)
 
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: true,
     ...survivingName(list, removed.name),
   })
-  ctx.sessionChanges = [...kept, moveEvent]
+  replaceSessionChanges(ctx, [...kept, moveEvent])
 
   list.editUndo.push({
     cardId,
@@ -337,6 +339,7 @@ export function performFlatListMove<E extends EditableFlatListEntry>(
     addedToChangelog: [moveEvent],
     removedFromChangelog: displaced,
     reclaimId: cardId,
+    departedArt,
   })
   resetStaleLastAdded(flatListModel(list), ctx, cardId)
   console.log(
@@ -356,9 +359,8 @@ export function lastFlatListEditLabel<E extends FlatListEntry>(
 
 /**
  * Undo the most recent edit-mode operation: apply its inverse changes to the
- * model and swap its changelog events back out. A removal's id is reclaimed when
- * still free; if a later add reused it, the restored entry gets a fresh id
- * instead (and the deeper history for the old id is retargeted to the new one).
+ * model and swap its changelog events back out. A removed entry always returns
+ * under its own id; an entry added since that took it moves to a fresh one.
  */
 export function undoFlatListEdit<E extends EditableFlatListEntry>(
   list: FlatListStrategyContext<E>,
@@ -388,24 +390,25 @@ export function undoFlatListEditAt<E extends EditableFlatListEntry>(
   }
   list.editUndo.splice(index, 1)
 
-  if (undo.reclaimId !== undefined) {
-    if (findFlatListEntry(list, undo.reclaimId) !== undefined) {
-      // Another entry owns the id now (a removal's released id was reused), so
-      // the restored entry takes a fresh one and its deeper history follows.
-      // The art stays dropped: its old id belongs to a different card.
-      retargetUndoCardId([undo, ...list.editUndo], undo.reclaimId, allocateId(list.session.pool))
-    } else {
-      // A free id is claimed back; an id that is merely still reserved — a
-      // pending move keeps its id in the pool — needs nothing, the inverse add
-      // below restores the entry under it. Either way the entry returns under
-      // its own id, so its custom art returns with it.
-      if (!list.session.pool.usedIds.has(undo.reclaimId)) {
-        claimId(list.session.pool, undo.reclaimId)
-      }
-      noteArtLineRestored(list.session.art, undo.reclaimId)
-    }
-  }
   const model = flatListModel(list)
+
+  if (undo.reclaimId !== undefined) {
+    const { pool } = list.session
+    const newer = findFlatListEntry(list, undo.reclaimId)
+    if (newer !== undefined) {
+      // An entry added since took the id: it moves to a fresh one.
+      const fresh = freshSessionId(pool.usedIds, ctx.sessionChanges)
+      claimId(pool, fresh)
+      renumberNewerLine(model, ctx, undo, undo.reclaimId, fresh)
+      newer.cardId = fresh
+      list.sessionAdds = list.sessionAdds.map((id) => (id === undo.reclaimId ? fresh : id))
+    } else if (!pool.usedIds.has(undo.reclaimId)) {
+      // A free id is claimed back; one a pending move still reserves needs nothing.
+      claimId(pool, undo.reclaimId)
+    }
+    // The entry returns under its own id, so its custom art returns with it.
+    if (undo.departedArt) noteArtLineRestored(list.session.art, undo.reclaimId, undo.departedArt)
+  }
 
   // An art or category edit's only effect is on a sidecar, so its undo is a
   // re-stage; a category edit's inverse is a whole-list `set-categories`.
@@ -414,7 +417,6 @@ export function undoFlatListEditAt<E extends EditableFlatListEntry>(
   for (const change of undo.inverse) {
     applyFlatListChange(list.session, change)
   }
-  // `undo.cardId` is the id the entry returns under, after any retarget above.
   noteOriginalReturned(model, undo, undo.cardId)
 
   swapUndoChangelog(ctx, undo)

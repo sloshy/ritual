@@ -292,6 +292,14 @@ release changes a file format or a generated file, it ships the change as a
   labels, note, a deck line's section) to the removed line's value was dropped from the changelog,
   though the saved list was right, so replaying the history gave the wrong card. The same held after
   discarding an add and after undoing a removal whose id another line had taken.
+- `ritual edit`, on decks, collections and wanted lists: undoing a removal gives the card its own
+  `&N` back even when a card added since had taken it; the added card moves to a fresh one. Before,
+  the restored card took the fresh number, so `.changes.md` no longer replayed to the saved list and
+  the card lost its custom art and its place as the list's cover (#63).
+- `ritual edit`: a card added onto a removed card's `&N` no longer shows that card's unsaved custom
+  art, and undoing its move to another list no longer gives it the removed card's art.
+- `ritual edit`: after another card is edited, removed, moved or has a change undone, Add Exact
+  Copy and Edit Last still record the last added card in `.changes.md`. They could copy or overwrite another card's change.
 - `ritual edit` on a deck: undoing a removal whose `&N` another line had taken, while a move to
   another list was pending, could give the restored line the moving line's `&N`.
 - `ritual edit` on a deck: undoing a removal (or a move to another list) brings the line back as

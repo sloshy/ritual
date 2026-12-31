@@ -7,7 +7,7 @@ import {
 import { promptCategoriesEdit } from './prompts'
 import { consolidateSetCategories, createSetCategoriesChange } from '../../changes/change-event'
 import { formatCardCategories } from '../../card/card-categories'
-import { changelogDelta } from './edit-undo'
+import { changelogDelta, replaceSessionChanges } from './edit-undo'
 import { resetStaleLastAdded, type EditModel, type EditSnapshot } from './edit-model'
 import type { CardSessionContext } from './strategy'
 import { t } from '../../i18n/t'
@@ -57,7 +57,7 @@ export async function editCategories<L, S extends EditSnapshot>(
     next,
     categoriesForCard(lookup.baseline, name),
   )
-  ctx.sessionChanges = result.changes
+  replaceSessionChanges(ctx, result.changes)
   model.editUndo().push({
     cardId,
     cardName: name,

@@ -4,7 +4,7 @@ import type {
   ConsolidateResult,
 } from '../../changes/change-event'
 import { isSetCategoriesFor } from '../../changes/change-event'
-import type { CardArtEdit } from './art'
+import type { CardArtEdit, DepartedArt } from './art'
 import type { CategoryEdit } from './categories'
 import { foldCategoryCardName } from '../../card/card-categories'
 import { t } from '../../i18n/t'
@@ -39,8 +39,13 @@ export type EditUndoEntry = {
   addedToChangelog: ChangeEvent[]
   /** Changelog events this operation displaced; restored on undo. */
   removedFromChangelog: ChangeEvent[]
-  /** For removals: the entry/line id the undo restores (reclaimed when still free). */
+  /**
+   * For removals and moves: the entry/line id the undo restores. When a line
+   * added since holds it, that line moves to a fresh id.
+   */
   reclaimId?: number
+  /** With {@link reclaimId}: the custom art the line left with. */
+  departedArt?: DepartedArt
   /**
    * For a Set Custom Art edit: the card's art before it, re-staged on undo
    * (`ref: null` when it had none). The same {@link CardArtEdit} the prompt
@@ -80,13 +85,26 @@ export function changelogDeltaMany(result: ConsolidateManyResult): ChangelogDelt
   }
 }
 
+/**
+ * Replace the session changelog, keeping `lastChangeIndex` on the event it
+ * named: Edit Last and Add Exact Copy reach the last add by position, and an
+ * event dropped ahead of it would leave them on another card's event.
+ */
+export function replaceSessionChanges(ctx: CardSessionContext, next: ChangeEvent[]): void {
+  const last = ctx.lastChangeIndex === null ? undefined : ctx.sessionChanges[ctx.lastChangeIndex]
+  ctx.sessionChanges = next
+  if (last === undefined) return
+  const index = next.findIndex((c) => c.id === last.id)
+  ctx.lastChangeIndex = index === -1 ? null : index
+}
+
 /** Swap an undo entry's changelog footprint back out of the session changelog. */
 export function swapUndoChangelog(ctx: CardSessionContext, undo: EditUndoEntry): void {
   const addedIds = new Set(undo.addedToChangelog.map((c) => c.id))
-  ctx.sessionChanges = [
+  replaceSessionChanges(ctx, [
     ...ctx.sessionChanges.filter((c) => !addedIds.has(c.id)),
     ...undo.removedFromChangelog,
-  ]
+  ])
 }
 
 /**
@@ -231,25 +249,4 @@ export function foldOutCardChanges(
     else kept.push(change)
   }
   return { kept, displaced }
-}
-
-/**
- * Retarget every reference to `oldId` in the given undo entries to `newId`.
- * Used when a removal is undone after its released id was already reused by a
- * newer entry — the restored card takes a fresh id, and any deeper history for
- * the old id must follow it. The live changelog is left alone: events still
- * referencing `oldId` there belong to the newer entry that legitimately owns
- * the id now. The `cardId === oldId` guard makes a second visit to an event
- * shared between undo entries a no-op.
- */
-export function retargetUndoCardId(entries: EditUndoEntry[], oldId: number, newId: number): void {
-  const remapEvent = (c: ChangeEvent): void => {
-    if ('cardId' in c && c.cardId === oldId) c.cardId = newId
-  }
-  for (const entry of entries) {
-    if (entry.cardId === oldId) entry.cardId = newId
-    entry.inverse.forEach(remapEvent)
-    entry.addedToChangelog.forEach(remapEvent)
-    entry.removedFromChangelog.forEach(remapEvent)
-  }
 }

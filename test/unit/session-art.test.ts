@@ -6,6 +6,7 @@ import {
   noteArtArrival,
   noteArtLineRemoved,
   noteArtLineRestored,
+  noteArtRenumbered,
   noteArtRepack,
   noteArtSet,
   pendingSessionArt,
@@ -13,6 +14,7 @@ import {
 } from '../../src/commands/session/art'
 import type { CardArtRef } from '../../src/list/card-art'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
+import { scratchListPath } from '../test-utils'
 
 const proxy: CardArtRef = { file: 'proxies/sol-ring.jpg' }
 const alter: CardArtRef = { file: 'alters/island.webp' }
@@ -71,9 +73,53 @@ describe('session art — edits meeting a removal', () => {
   test('undoing that removal brings the staged art back with the line', () => {
     const art = createSessionArtChanges()
     noteArtSet(art, 5, proxy)
-    noteArtLineRemoved(art, 5)
-    noteArtLineRestored(art, 5)
+    const departed = noteArtLineRemoved(art, 5)
+    noteArtLineRestored(art, 5, departed)
     expect(pending(art)).toEqual({ removed: [], added: [[5, proxy]] })
+  })
+
+  test('undoing the removal of a card that arrived with art brings that art back', () => {
+    const art = createSessionArtChanges()
+    noteArtArrival(art, 5, remote)
+    noteArtLineRestored(art, 5, noteArtLineRemoved(art, 5))
+    expect(pending(art)).toEqual({ removed: [], added: [[5, remote]] })
+  })
+
+  test('a line that takes the freed id does not wear the departed line’s staged art', async () => {
+    const art = createSessionArtChanges()
+    noteArtSet(art, 5, proxy)
+    noteArtLineRemoved(art, 5)
+    expect(await currentSessionArt(scratchListPath('session-art.md'), art, 5)).toEqual({
+      ok: true,
+      ref: null,
+    })
+  })
+
+  test('a newer line keeps its art, and the restored line its own, when the id is given back', () => {
+    const art = createSessionArtChanges()
+    noteArtSet(art, 5, proxy)
+    const departed = noteArtLineRemoved(art, 5)
+    noteArtArrival(art, 5, remote)
+    noteArtRenumbered(art, 5, 6)
+    noteArtLineRestored(art, 5, departed)
+    expect(pending(art)).toEqual({
+      removed: [],
+      added: [
+        [5, proxy],
+        [6, remote],
+      ],
+    })
+  })
+
+  test('art cleared on the newer line does not clear the restored line’s art on file', () => {
+    // Set Custom Art on the newer line, then undone: a clear stays staged.
+    const art = createSessionArtChanges()
+    const departed = noteArtLineRemoved(art, 5)
+    noteArtSet(art, 5, proxy)
+    noteArtSet(art, 5, null)
+    noteArtRenumbered(art, 5, 6)
+    noteArtLineRestored(art, 5, departed)
+    expect(pending(art)).toEqual({ removed: [6], added: [] })
   })
 
   test('art set on a new line that took a freed id survives that removal', () => {
@@ -164,9 +210,9 @@ describe('session art — a discard giving back a cancelled removal', () => {
 
   test('an undone removal takes its cancellation record with it', () => {
     const art = createSessionArtChanges()
-    noteArtLineRemoved(art, 5)
+    const departed = noteArtLineRemoved(art, 5)
     noteArtSet(art, 5, proxy)
-    noteArtLineRestored(art, 5)
+    noteArtLineRestored(art, 5, departed)
     noteArtRepack(art, new Map(), 5)
     expect(pending(art)).toEqual({ removed: [], added: [] })
   })

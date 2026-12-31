@@ -15,15 +15,17 @@ import {
   type PrintingTuple,
   type PrintingTupleWithId,
 } from '../../changes/change-event'
+import { allocateId, createIdPool } from '../../card/card-id'
 import { displayLanguage, type CardLanguage } from '../../card/card-language'
 import { formatCardTags, type CardTag } from '../../card/card-tags'
-import { noteArtSet, type SessionArtChanges } from './art'
+import { noteArtRenumbered, noteArtSet, type SessionArtChanges } from './art'
 import { noteCategoryChange, type SessionCategoryChanges } from './categories'
 import { editCardArt } from './edit-art'
 import {
   changelogDelta,
   changelogDeltaMany,
   listSessionChangeItems,
+  replaceSessionChanges,
   sessionChangeCardId,
   type EditUndoEntry,
 } from './edit-undo'
@@ -178,8 +180,7 @@ export function noteOriginalDeparted<L, S extends EditSnapshot>(
  * Settle `cardId`'s snapshot once `undo`'s inverse has been applied. Call it
  * after the inverse, because only then is it known whether a line holds the id.
  *
- * - A removed line restored under `cardId` (its own id, or a fresh one when
- *   another line took the old id meanwhile) gets its snapshot back. It has to:
+ * - A removed line restored under `cardId` gets its snapshot back. It has to:
  *   the undo also restores the line's pending edit events, and a snapshot
  *   re-taken from the edited line would read an edit back to the session-start
  *   value as a no-op and drop it from the changelog.
@@ -223,6 +224,58 @@ export function remapOriginals<S>(
     moved.push([to, snapshot])
   }
   for (const [to, snapshot] of moved) originals.set(to, snapshot)
+}
+
+/**
+ * The id a line added this session moves to when an undone removal claims its
+ * number back. Ids the session's changelog names are skipped as well as the ones
+ * in use: the changelog is replayed over the file as it was, where a removed
+ * card still holds its number, so an add moved onto that number would land on
+ * the removed card's line.
+ */
+export function freshSessionId(
+  usedIds: Iterable<number>,
+  sessionChanges: readonly ChangeEvent[],
+): number {
+  const named = sessionChanges.flatMap((c) =>
+    'cardId' in c && c.cardId !== undefined ? [c.cardId] : [],
+  )
+  return allocateId(createIdPool([...usedIds, ...named]))
+}
+
+/**
+ * A removal is being undone, and a line added since holds the removed line's id:
+ * move everything the session files under `from` for that newer line to `to`, so
+ * the restored line takes back the number its history, art and cover are filed
+ * under. The caller renumbers the line itself and its session-add records. Call
+ * it before {@link noteArtLineRestored} and before the undo's inverse.
+ *
+ * The newer line has no undo entry of its own ({@link targetedUndoBlocker} would
+ * have refused this undo), so an event that names `from` and that an undo entry
+ * recorded is a departed line's and keeps its number.
+ */
+export function renumberNewerLine<L, S extends EditSnapshot>(
+  model: EditModel<L, S>,
+  ctx: CardSessionContext,
+  undo: EditUndoEntry,
+  from: number,
+  to: number,
+): void {
+  const recorded = new Set(
+    [undo, ...model.editUndo()].flatMap((entry) => entry.addedToChangelog.map((c) => c.id)),
+  )
+  for (const change of ctx.sessionChanges) {
+    if ('cardId' in change && change.cardId === from && !recorded.has(change.id)) {
+      change.cardId = to
+    }
+  }
+  const snapshot = model.originals.get(from)
+  if (snapshot !== undefined) {
+    model.originals.delete(from)
+    model.originals.set(to, snapshot)
+  }
+  noteArtRenumbered(model.art, from, to)
+  if (ctx.lastAdded?.cardId === from) ctx.lastAdded.cardId = to
 }
 
 /**
@@ -289,7 +342,7 @@ export function applyFieldEdit<L, S extends EditSnapshot>(
   const original = originalSnapshot(model, located, cardId)
   model.apply(edit.change)
   const result = edit.consolidate(ctx.sessionChanges, original)
-  ctx.sessionChanges = result.changes
+  replaceSessionChanges(ctx, result.changes)
   model.editUndo().push({
     cardId,
     cardName: original.name,
@@ -340,7 +393,7 @@ export function applyMultiEventEdit<L, S extends EditSnapshot>(
   const original = originalSnapshot(model, located, cardId)
   for (const change of edit.changes) model.apply(change)
   const result = edit.consolidate(ctx.sessionChanges)
-  ctx.sessionChanges = result.changes
+  replaceSessionChanges(ctx, result.changes)
   model.editUndo().push({
     cardId,
     cardName: original.name,

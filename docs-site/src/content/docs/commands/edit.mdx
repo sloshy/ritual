@@ -342,7 +342,7 @@ For a **wanted list** entry:
 | `📝 Edit Note`            | Edit or clear the entry's note                                                                                                  |
 | `🗑️ Remove`               | Delete the entry (asks for confirmation); releases its `&N` id                                                                  |
 
-Every edit is undoable with `↩️ Undo Last Edit` (newest first). Undoing a removal restores the entry with its original `&N` id when the id has not been reused. Edits are folded into the session changelog with "latest wins" semantics: changing a card and then changing it back leaves no changelog entry, and removing a card that was added this session cancels the add. `➕ Switch to Add Mode` returns to the add flow; you can toggle between the two modes freely.
+Every edit is undoable with `↩️ Undo Last Edit` (newest first). Undoing a removal restores the entry with its original `&N` id; a card added since that took the number moves to a fresh one. Edits are folded into the session changelog with "latest wins" semantics: changing a card and then changing it back leaves no changelog entry, and removing a card that was added this session cancels the add. `➕ Switch to Add Mode` returns to the add flow; you can toggle between the two modes freely.
 
 ## Moving Cards to Another List
 
@@ -413,7 +413,7 @@ Whichever way you answer, the value is validated by the same parser [`set-card -
 
 Like every other session edit, an art edit is **deferred**. It is staged in memory and written to the list's `.art.json` [file](/custom-art/#the-sidecar) by the save that writes the card lines, so exiting without saving changes nothing. `↩️ Undo Last Edit` puts the previous reference back, and `📋 View Session Changes` lists it as `custom art on <card>`. The card **line** is untouched. Custom art is list metadata, so it produces no change event and no changelog entry; the only sign a save is pending is the editor's own unsaved-changes state.
 
-Removing a card releases its `&N`, and the art filed under that number goes with it, since the next card added would otherwise inherit the picture. Undoing the removal brings both back, as long as the id has not been reused. If a card added in the meantime took that `&N`, the undo restores the card under a fresh id and the art stays dropped. Art staged for a card and then removed with it is gone for the same reason.
+Removing a card releases its `&N`, and the art filed under that number goes with it, since the next card added would otherwise inherit the picture. Undoing the removal brings both back, along with any art staged for the card before it was removed. If a card added in the meantime took that `&N`, the added card moves to a fresh id and keeps its own art.
 
 A card with custom art also [carries no price](/custom-art/#custom-art-carries-no-price), the same rule the `proxy` label follows; `custom-art` wins when a card has both.
 

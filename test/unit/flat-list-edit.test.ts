@@ -29,6 +29,7 @@ import { makeCollectionEntry, scratchListPath, stubTty } from '../test-utils'
 import type { CollectionCardEntry } from '../../src/list/site-data'
 import { applyChangeToCollection } from '../../src/changes/collection-changes'
 import { collectionToMarkdown } from '../../src/list/list-export'
+import { displayLanguage } from '../../src/card/card-language'
 import { formatCollectionLine } from '../../src/card/card-line'
 import { allocateId, collectExistingIds, createIdPool } from '../../src/card/card-id'
 import {
@@ -434,7 +435,7 @@ describe('performFlatListRemoval', () => {
     expect(allocateId(session.pool)).toBe(2)
   })
 
-  test('a removal undone after its id was reused restores the entry under a fresh id', () => {
+  test('a removal undone after its id was reused takes the id back', () => {
     const { list, ctx, session } = harness([entry('Sol Ring', 1), entry('Lightning Bolt', 2)])
 
     performFlatListRemoval(list, ctx, findFlatListEntry(list, 1)!, 1)
@@ -448,9 +449,10 @@ describe('performFlatListRemoval', () => {
 
     undoFlatListEdit(list, ctx)
     const restored = session.entries.find((e) => e.name === 'Sol Ring')!
-    expect(restored.cardId).toBe(3)
-    // Both the reusing card and the restored card coexist with distinct ids.
-    expect(session.entries.map((e) => e.cardId).sort()).toEqual([1, 2, 3])
+    expect(restored.cardId).toBe(1)
+    expect(session.entries.find((e) => e.name === 'Brainstorm')!.cardId).toBe(3)
+    // Both ids are in use: the pool hands out the next one.
+    expect(allocateId(session.pool)).toBe(4)
   })
 })
 
@@ -468,7 +470,8 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
         collectorNumber,
         finish,
         note,
-        language,
+        // An undo restores English explicitly; a bare line means the same.
+        language: displayLanguage(language),
         tags,
       }))
       .sort((a, b) => (a.cardId ?? 0) - (b.cardId ?? 0))
@@ -539,22 +542,38 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expectSessionIsReplay(onDisk, h)
   })
 
-  test('a removal undone under a fresh id brings its snapshot to that id', () => {
-    const h = harness([entry('Sol Ring', 1)])
+  test('a removal undone after its id was reused leaves a changelog that replays (#63)', () => {
+    const onDisk = [entry('Sol Ring', 1)]
+    const h = harness(onDisk.map((e) => ({ ...e })))
     editPrinting(h, 1, FOIL)
     performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
     expect(simulateAdd(h, 'Brainstorm', NONFOIL)).toBe(1)
     undoFlatListEdit(h.list, h.ctx)
-    const restored = h.session.entries.find((e) => e.name === 'Sol Ring')!
-    expect(restored.cardId).toBe(2)
-    editPrinting(h, 2, NONFOIL)
-    editPrinting(h, 2, FOIL)
+    expect(findFlatListEntry(h.list, 1)!.name).toBe('Sol Ring')
+    expect(findFlatListEntry(h.list, 2)!.name).toBe('Brainstorm')
+    expect(h.list.sessionAdds).toEqual([2])
+    expectSessionIsReplay(onDisk, h)
 
-    // Not a replay: the restored line is &1 on disk but &2 in the session, while
-    // Brainstorm's add claims &1. The changelog must still carry the foil edit.
-    expect(h.ctx.sessionChanges.filter((c) => c.action === 'set-printing')).toMatchObject([
-      { cardId: 2, finish: 'foil' },
-    ])
+    // Each is still judged against its own session-start state.
+    editPrinting(h, 1, NONFOIL)
+    editPrinting(h, 1, FOIL)
+    editPrinting(h, 2, FOIL)
+    expectSessionIsReplay(onDisk, h)
+  })
+
+  test('the newer entry never moves onto the id of a card removed this session', () => {
+    const onDisk = [entry('Sol Ring', 1), entry('Island', 2)]
+    const h = harness(onDisk.map((e) => ({ ...e })))
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    expect(simulateAdd(h, 'Brainstorm', NONFOIL)).toBe(1)
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 2)!, 2)
+    // Row 0 is the add, row 1 Sol Ring's removal.
+    discardFlatListSessionChange(h.list, h.ctx, 1)
+
+    expect(findFlatListEntry(h.list, 3)!.name).toBe('Brainstorm')
+    expectSessionIsReplay(onDisk, h)
+    // The skipped id is still the pool's to hand out.
+    expect(allocateId(h.session.pool)).toBe(2)
   })
 })
 
@@ -577,15 +596,26 @@ describe('custom-art bookkeeping', () => {
     expect([...h.session.art.removed]).toEqual([])
   })
 
-  test('a removal undone under a fresh id leaves the art dropped', () => {
+  test('a removal undone after its id was reused keeps the art on file', () => {
     const h = harness([entry('Sol Ring', 1)])
     performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
-    // A later add takes &1, so the restored entry gets a new id — and the art
-    // filed under &1 now belongs to a different card.
+    // A later add takes &1 and gives it back on undo, so the art filed under
+    // &1 is still the restored card's.
     simulateAdd(h, 'Brainstorm')
     expect(findFlatListEntry(h.list, 1)!.name).toBe('Brainstorm')
 
     undoFlatListEdit(h.list, h.ctx)
+    expect([...h.session.art.removed]).toEqual([])
+  })
+
+  test('undoing the move of an entry that reused an id does not give it the old card’s art', () => {
+    const h = harness([entry('Sol Ring', 1)])
+    performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+    simulateAdd(h, 'Brainstorm')
+    performFlatListMove(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1, dest)
+
+    undoFlatListEdit(h.list, h.ctx)
+    expect(findFlatListEntry(h.list, 1)!.name).toBe('Brainstorm')
     expect([...h.session.art.removed]).toEqual([1])
   })
 

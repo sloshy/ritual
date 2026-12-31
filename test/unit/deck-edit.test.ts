@@ -267,22 +267,92 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(1)
     undoDeckEdit(state, ctx)
 
-    expect(findCardById(state.deck, 1)!.card).toMatchObject({ quantity: 1, note: undefined })
-    expect(findCardById(state.deck, 2)!.card).toMatchObject({
+    // The line from disk is &1 again; the one added this session moved to &2.
+    expect(findCardById(state.deck, 1)!.card).toMatchObject({
       quantity: 1,
       note: 'signed',
       set: 'ltc',
     })
-    // The old id is another card's now, so its custom art stays dropped.
-    expect([...state.art.removed]).toEqual([1])
+    expect(findCardById(state.deck, 2)!.card).toMatchObject({ quantity: 1, note: undefined })
     const printingEdits = (): ChangeEvent[] =>
       ctx.sessionChanges.filter((c) => c.action === 'set-printing')
-    expect(printingEdits()).toMatchObject([{ cardName: 'Sol Ring', cardId: 2, ...LTC }])
+    expect(printingEdits()).toMatchObject([{ cardName: 'Sol Ring', cardId: 1, ...LTC }])
 
     // The restored line is still judged against its session-start printing
-    // (#47), under the id it came back to: editing back to it is no change.
-    printingEdit(state, ctx, 2, C19)
+    // (#47): editing back to it is no change.
+    printingEdit(state, ctx, 1, C19)
     expect(printingEdits()).toEqual([])
+  })
+
+  test('a removal undone after its id was reused leaves a changelog that replays (#63)', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', LTC)).toBe(1)
+    undoDeckEdit(state, ctx)
+    expectSessionIsReplay(onDisk, state, ctx)
+
+    // The session add is still discardable, under the id it moved to.
+    expect(discardDeckSessionAdd(state, ctx, 0)).toBe(true)
+    expect(state.deck.sections[0]!.cards).toMatchObject([{ cardId: 1, set: 'ltc' }])
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('the newer line never moves onto the id of a card removed this session', () => {
+    const onDisk = (): DeckData =>
+      deckOf([
+        { quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 },
+        { quantity: 1, name: 'Island', cardId: 2 },
+      ])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(1)
+    performDeckLineRemoval(state, ctx, 2)
+    undoDeckEditAt(state, ctx, 0)
+
+    // &2 is free, but the changelog still removes Island under it.
+    expect(findCardById(state.deck, 3)!.card.name).toBe('Brainstorm')
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('a discard after the undo never renumbers the restored line', () => {
+    const state = stateOf(
+      deckOf([
+        { quantity: 1, name: 'Sol Ring', cardId: 1 },
+        { quantity: 1, name: 'Island', cardId: 2 },
+        { quantity: 1, name: 'Forest', cardId: 3 },
+      ]),
+    )
+    const ctx = contextOf()
+    performDeckLineRemoval(state, ctx, 2)
+    expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(2)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Counterspell', M10)).toBe(1)
+    undoDeckEditAt(state, ctx, 0)
+    discardDeckSessionAdd(state, ctx, 1)
+
+    expect(findCardById(state.deck, 2)?.card.name).toBe('Island')
+  })
+
+  test('the last add stays the one Edit Last and Add Exact Copy reach', () => {
+    const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckLineRemoval(state, ctx, 1)
+    trackDeckAdd(state, ctx, 'Brainstorm', M10)
+    ctx.lastChangeIndex = ctx.sessionChanges.length - 1
+    ctx.lastAdded = { name: 'Brainstorm', hasNote: false, cardId: 1 }
+    undoDeckEdit(state, ctx)
+
+    expect(ctx.lastAdded).toMatchObject({ name: 'Brainstorm', cardId: 2 })
+    expect(ctx.sessionChanges[ctx.lastChangeIndex]).toMatchObject({
+      action: 'add',
+      cardName: 'Brainstorm',
+      cardId: 2,
+    })
   })
 
   test('a removal undone onto a free id restores its own line, note and art', () => {
@@ -309,7 +379,7 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expect([...state.art.removed]).toEqual([])
   })
 
-  test('a removal undone under a fresh id skips ids a pending move reserves', () => {
+  test('a newer line that gives its id back skips ids a pending move reserves', () => {
     const state = stateOf(
       deckOf([
         { quantity: 1, name: 'Brainstorm', cardId: 1 },
@@ -326,7 +396,8 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expect(trackDeckAdd(state, ctx, 'Lightning Bolt', M10)).toBe(2)
 
     undoDeckEdit(state, ctx)
-    expect(state.deck.sections[0]!.cards.find((c) => c.name === 'Sol Ring')!.cardId).toBe(4)
+    expect(findCardById(state.deck, 2)!.card.name).toBe('Sol Ring')
+    expect(findCardById(state.deck, 4)!.card.name).toBe('Lightning Bolt')
   })
 })
 
@@ -451,7 +522,7 @@ describe('performDeckLineRemoval', () => {
     expect(ctx.sessionChanges).toMatchObject([{ action: 'remove', cardName: 'Sol Ring' }])
   })
 
-  test('a removal undone after its id was reused restores the line under a fresh id', () => {
+  test('a removal undone after its id was reused takes the id back', () => {
     const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', cardId: 1 }]))
     const ctx = contextOf()
 
@@ -463,9 +534,8 @@ describe('performDeckLineRemoval', () => {
     undoDeckEdit(state, ctx)
     const cards = state.deck.sections[0]!.cards
     expect(cards.map((c) => c.name).sort()).toEqual(['Brainstorm', 'Sol Ring'])
-    // Brainstorm keeps the reused id 1; the restored line takes a fresh one.
-    expect(cards.find((c) => c.name === 'Brainstorm')!.cardId).toBe(1)
-    expect(cards.find((c) => c.name === 'Sol Ring')!.cardId).toBe(2)
+    expect(cards.find((c) => c.name === 'Brainstorm')!.cardId).toBe(2)
+    expect(cards.find((c) => c.name === 'Sol Ring')!.cardId).toBe(1)
   })
 })
 
@@ -488,7 +558,7 @@ describe('deck custom-art bookkeeping', () => {
     expect([...state.art.removed]).toEqual([])
   })
 
-  test('a removal undone under a fresh id leaves the art dropped', () => {
+  test('a removal undone after its id was reused keeps the art on file', () => {
     const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', cardId: 1 }]))
     const ctx = contextOf()
 
@@ -497,7 +567,7 @@ describe('deck custom-art bookkeeping', () => {
     expect(findCardById(state.deck, 1)!.card.name).toBe('Brainstorm')
 
     undoDeckEdit(state, ctx)
-    expect([...state.art.removed]).toEqual([1])
+    expect([...state.art.removed]).toEqual([])
   })
 
   test('removing one copy of a multi-copy line records nothing: the line keeps its id', () => {
