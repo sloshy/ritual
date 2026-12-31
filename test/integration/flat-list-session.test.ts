@@ -98,7 +98,7 @@ describe('flat-list session models', () => {
       expect(session.dirty).toBe(true)
       expect(await fs.readFile(filePath, 'utf-8')).toBe(original)
 
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
       expect(session.dirty).toBe(false)
 
       // Like an admin save, re-serialization drops the default NM condition token
@@ -128,7 +128,7 @@ describe('flat-list session models', () => {
           cardId: 1,
         }),
       )
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
 
       const content = await fs.readFile(filePath, 'utf-8')
       expect(content).toContain('- Sol Ring (LTC:284) [foil] [LP] {signed} &1\n')
@@ -160,7 +160,7 @@ describe('flat-list session models', () => {
           section: flatListTargetSection(session),
         }),
       )
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
       const content = await fs.readFile(filePath, 'utf-8')
       expect(content).toContain('- Sol Ring (C19:221) &1\n')
       expect(content).toContain('- Lightning Bolt (LEA:161) &2\n')
@@ -176,7 +176,7 @@ describe('flat-list session models', () => {
         session,
         createAddChange('Black Lotus', { cardId, section: flatListTargetSection(session) }),
       )
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
       const content = await fs.readFile(filePath, 'utf-8')
       expect(content).toContain('- Black Lotus &1\n')
       expect(content).not.toContain('(')
@@ -198,13 +198,13 @@ describe('flat-list session models', () => {
           section: flatListTargetSection(session),
         }),
       )
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
       let content = await fs.readFile(filePath, 'utf-8')
       expect(content).toContain('- Mana Crypt (2XM:270) [foil] &2\n')
 
       // Clearing the printing reverts the entry to a name-only line.
       applyFlatListChange(session, createSetPrintingChange('Mana Crypt', { cardId }))
-      await persistFlatListSession(session)
+      await persistFlatListSession(session, createCardSessionContext())
       content = await fs.readFile(filePath, 'utf-8')
       expect(content).toContain('- Mana Crypt &2\n')
       expect(content).not.toContain('2XM')
@@ -234,7 +234,7 @@ describe('session front matter', () => {
     const session = await loadCollectionSession(filePath)
     expect(session.entries[0]!.labels).toEqual(['keep'])
     applyFlatListChange(session, createSetNoteChange('Sol Ring', { note: 'signed', cardId: 1 }))
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
 
     expect(await fs.readFile(filePath, 'utf-8')).toBe(
       original.replace('[keep] &1', '[keep] {signed} &1'),
@@ -310,7 +310,7 @@ describe('session custom art', () => {
     // the save, so exiting without saving keeps the art.
     expect(await artOnDisk(filePath)).toHaveLength(2)
 
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
     expect(await artOnDisk(filePath)).toEqual([[2, { url: 'https://example.test/bolt.png' }]])
   })
 
@@ -323,7 +323,7 @@ describe('session custom art', () => {
 
     performFlatListRemoval(list, ctx, session.entries[0]!, 1)
     undoFlatListEdit(list, ctx)
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
 
     // Not merely "the art is still right" — the file is not rewritten at all,
     // so a save with nothing to re-file never touches the sidecar's mtime.
@@ -344,7 +344,7 @@ describe('session custom art', () => {
       target: { type: 'wanted', name: 'To Buy', file: '/wanted/to-buy.md' },
       printing: null,
     })
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
 
     // The destination side is committed by `saveOpenList` (pinned in
     // `edit-move-save.test.ts`); the source must not keep the reference, or the
@@ -365,7 +365,7 @@ describe('session custom art', () => {
     const ctx = createCardSessionContext()
 
     performFlatListRemoval(list, ctx, session.entries[0]!, 1)
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
 
     // The card lines were written; the sidecar is byte-identical rather than
     // rewritten from a partial read.
@@ -396,7 +396,7 @@ describe('session custom art', () => {
         section: flatListTargetSection(session),
       }),
     )
-    await persistFlatListSession(session)
+    await persistFlatListSession(session, createCardSessionContext())
 
     expect(await fs.readFile(filePath, 'utf-8')).toContain('Mana Crypt (2XM:270) &1')
     expect(await artOnDisk(filePath)).toEqual([[2, { url: 'https://example.test/bolt.png' }]])
@@ -566,7 +566,7 @@ describe('session categories', () => {
 
     // The save's prune drops an assignment the user made, so it must say so:
     // pruned names are listed in the save's effects.
-    const saved = await captureConsole(['warn'], () => persistFlatListSession(session))
+    const saved = await captureConsole(['warn'], () => persistFlatListSession(session, ctx))
     expect(saved.all.join('\n')).toContain('Lightning Bolt')
 
     const after = await loadCardCategories(filePath)

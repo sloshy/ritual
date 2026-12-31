@@ -1299,7 +1299,7 @@ describe('deck edit-mode — Set Custom Art', () => {
 describe('deck edit-mode — Edit Categories', () => {
   const deps: DeckEditDeps = { sessionConfig: {}, excludeDigitalOnly: true }
 
-  test('stages the event on the session and the changelog, leaving the deck untouched', async () => {
+  test('records the event in the changelog, leaving the deck untouched', async () => {
     const state = stateOf(
       deckOf([{ quantity: 1, name: 'Sol Ring', set: 'c19', collectorNumber: '221', cardId: 1 }]),
     )
@@ -1315,16 +1315,13 @@ describe('deck edit-mode — Edit Categories', () => {
     // the in-memory deck is unchanged, card for card.
     expect(state.deck).toEqual(deckBefore)
     expect(state.dirty).toBe(true)
-    expect(state.categories.pending).toMatchObject([
-      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp', 'Artifacts'] },
-    ])
     expect(ctx.sessionChanges).toMatchObject([
       { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp', 'Artifacts'] },
     ])
     expect(lastDeckEditLabel(state)).toBe('categories on Sol Ring')
   })
 
-  test('undo re-stages the previous categories and drops the changelog event', async () => {
+  test('undo drops the changelog event', async () => {
     const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', cardId: 1 }]))
     const ctx = contextOf()
 
@@ -1333,10 +1330,6 @@ describe('deck edit-mode — Edit Categories', () => {
     undoDeckEdit(state, ctx)
 
     expect(ctx.sessionChanges).toHaveLength(0)
-    expect(state.categories.pending).toMatchObject([
-      { action: 'set-categories', categories: ['Ramp'] },
-      { action: 'set-categories', categories: [] },
-    ])
   })
 
   test('setting the session-start value back records nothing (latest wins)', async () => {

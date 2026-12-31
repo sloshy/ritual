@@ -1236,8 +1236,8 @@ export function consolidateSetLabel(
 /**
  * Is this change a `set-categories` for the card name whose fold key is
  * `foldedCardName` (from `foldCategoryCardName`)? The one spelling of the rule
- * both name-keyed folds need — `foldOutCardChanges` in the CLI session and
- * `foldGoneCardCategories` in the web editors — because an id-keyed fold can
+ * for both editors — `logCardCategories` in the CLI session and
+ * `foldGoneCardCategories` in the web editors — because an id-keyed match can
  * never reach a `set-categories`, which carries no `cardId`.
  */
 export function isSetCategoriesFor(change: ChangeEvent, foldedCardName: string): boolean {

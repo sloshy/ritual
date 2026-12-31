@@ -354,6 +354,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       if (adopts && art !== undefined && art !== 'unknown') noteArtArrival(state.art, landed, art)
       return landed
     },
+    cardNames: () => deckCardNameSet(state.deck),
     movedArt: (move) => state.art.moved.get(move.id),
     persist: async (ctx: CardSessionContext): Promise<void> => {
       // Planned before the write and adopted only after it, so a failed write
@@ -372,7 +373,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       // Categories are keyed by card name, so the deck's own card names are the
       // surviving-name set: a name the session removed loses its entry here.
       warnUnreconciledCategories(
-        await commitSessionCategories(deckFile, state.categories, deckCardNameSet(state.deck)),
+        await commitSessionCategories(deckFile, state.categories, ctx, deckCardNameSet(state.deck)),
       )
     },
     hasUnsavedChanges: () => state.dirty,

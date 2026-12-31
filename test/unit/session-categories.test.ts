@@ -7,11 +7,16 @@ import {
   createSessionCategories,
   currentSessionCategories,
   handleCategoryMenuSentinel,
-  noteCategoryChange,
+  liveSessionChanges,
+  logCardCategories,
   sessionCategoryVocabulary,
   warnUnreconciledCategories,
 } from '../../src/commands/session/categories'
-import { createSetCategoriesChange } from '../../src/changes/change-event'
+import {
+  createRemoveChange,
+  createRenameCategoryChange,
+  createSetCategoriesChange,
+} from '../../src/changes/change-event'
 import { loadCardCategories, saveCardCategories } from '../../src/list/card-categories-sidecar'
 import { createCardSessionContext } from '../../src/commands/session/strategy'
 import {
@@ -51,32 +56,33 @@ afterEach(async () => {
 describe('currentSessionCategories', () => {
   test('an absent sidecar reads as an empty record', async () => {
     const state = createSessionCategories()
-    const lookup = await currentSessionCategories(listFile(ws.dir), state)
+    const lookup = await currentSessionCategories(listFile(ws.dir), state, [])
     expect(lookup.ok && categoriesOf(lookup.record)).toEqual({})
     expect(lookup.ok && lookup.record.order).toEqual([])
   })
 
-  test('pending events replay over the on-disk baseline, which stays as loaded', async () => {
+  test('logged events replay over the on-disk baseline, which stays as loaded', async () => {
     await saveCardCategories(listFile(ws.dir), categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
     const state = createSessionCategories()
-    noteCategoryChange(state, createSetCategoriesChange('Sol Ring', ['Draw']))
-    const lookup = await currentSessionCategories(listFile(ws.dir), state)
+    const lookup = await currentSessionCategories(listFile(ws.dir), state, [
+      createSetCategoriesChange('Sol Ring', ['Draw']),
+    ])
     expect(lookup.ok && categoriesOf(lookup.record)).toEqual({ 'Sol Ring': ['Draw'] })
-    expect(lookup.ok && categoriesOf(lookup.baseline)).toEqual({ 'Sol Ring': ['Ramp'] })
+    expect(state.baseline && categoriesOf(state.baseline)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
 
   test('the sidecar is read once per save cycle', async () => {
     await saveCardCategories(listFile(ws.dir), categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
     const state = createSessionCategories()
-    await currentSessionCategories(listFile(ws.dir), state)
+    await currentSessionCategories(listFile(ws.dir), state, [])
     await saveCardCategories(listFile(ws.dir), categoriesRecord(['Draw'], { Ponder: ['Draw'] }))
-    const again = await currentSessionCategories(listFile(ws.dir), state)
+    const again = await currentSessionCategories(listFile(ws.dir), state, [])
     expect(again.ok && categoriesOf(again.record)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
 
   test('an unreadable sidecar is reported, never read as "no categories"', async () => {
     await writeUnreadableCategoriesSidecar(listFile(ws.dir))
-    const lookup = await currentSessionCategories(listFile(ws.dir), createSessionCategories())
+    const lookup = await currentSessionCategories(listFile(ws.dir), createSessionCategories(), [])
     expect(lookup.ok).toBe(false)
   })
 })
@@ -88,28 +94,75 @@ describe('commitSessionCategories', () => {
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'], 'Rhystic Study': ['Draw'] }),
     )
     const state = createSessionCategories()
-    const result = await commitSessionCategories(listFile(ws.dir), state, new Set(['sol ring']))
+    const result = await commitSessionCategories(
+      listFile(ws.dir),
+      state,
+      createCardSessionContext(),
+      new Set(['sol ring']),
+    )
     expect(result.pruned).toEqual(['Rhystic Study'])
     const loaded = await loadCardCategories(listFile(ws.dir))
     expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
 
-  test('clears pending and baseline, including when the commit reports an error', async () => {
+  test('applies the logged events, leaving out a card the list no longer holds', async () => {
+    const ctx = createCardSessionContext()
+    const kept = createSetCategoriesChange('Sol Ring', ['Draw'])
+    ctx.sessionChanges = [createSetCategoriesChange('Ponder', ['Draw']), kept]
     const state = createSessionCategories()
-    await saveCardCategories(listFile(ws.dir), categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
-    await currentSessionCategories(listFile(ws.dir), state)
-    noteCategoryChange(state, createSetCategoriesChange('Sol Ring', ['Draw']))
-    await commitSessionCategories(listFile(ws.dir), state, new Set(['sol ring']))
-    expect(state.pending).toEqual([])
-    expect(state.baseline).toBeNull()
+    await currentSessionCategories(listFile(ws.dir), state, ctx.sessionChanges)
+    await commitSessionCategories(listFile(ws.dir), state, ctx, new Set(['sol ring']))
 
-    await writeUnreadableCategoriesSidecar(listFile(ws.dir))
-    noteCategoryChange(state, createSetCategoriesChange('Sol Ring', ['Ramp']))
-    await currentSessionCategories(listFile(ws.dir), state)
-    const failed = await commitSessionCategories(listFile(ws.dir), state, new Set(['sol ring']))
-    expect(failed.error).toBeDefined()
-    expect(state.pending).toEqual([])
+    const loaded = await loadCardCategories(listFile(ws.dir))
+    expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Draw'] })
+    expect(ctx.sessionChanges).toEqual([kept])
     expect(state.baseline).toBeNull()
+  })
+
+  test('a sidecar it cannot read takes the category events out of the changelog', async () => {
+    await writeUnreadableCategoriesSidecar(listFile(ws.dir))
+    const ctx = createCardSessionContext()
+    const removal = createRemoveChange('Ponder', { cardId: 2 })
+    ctx.sessionChanges = [removal, createSetCategoriesChange('Sol Ring', ['Ramp'])]
+    const failed = await commitSessionCategories(
+      listFile(ws.dir),
+      createSessionCategories(),
+      ctx,
+      new Set(['sol ring']),
+    )
+    expect(failed.error).toBeDefined()
+    expect(ctx.sessionChanges).toEqual([removal])
+  })
+})
+
+describe('logCardCategories', () => {
+  test('the newest assignment replaces the card’s earlier one, after a rename between them', () => {
+    const ctx = createCardSessionContext()
+    const rename = createRenameCategoryChange('Ramp', 'Mana')
+    ctx.sessionChanges = [createSetCategoriesChange('Sol Ring', ['Ramp']), rename]
+    logCardCategories(ctx, createSessionCategories(), 'Sol Ring', ['Ramp'])
+    expect(ctx.sessionChanges).toHaveLength(2)
+    expect(ctx.sessionChanges[0]).toBe(rename)
+    expect(ctx.sessionChanges[1]).toMatchObject({ categories: ['Ramp'] })
+  })
+
+  test('records nothing when the rest of the changelog already gives those categories', () => {
+    const ctx = createCardSessionContext()
+    const rename = createRenameCategoryChange('Ramp', 'Mana')
+    ctx.sessionChanges = [rename, createSetCategoriesChange('Sol Ring', ['Draw'])]
+    const state = createSessionCategories()
+    state.baseline = categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] })
+    logCardCategories(ctx, state, 'Sol Ring', ['Mana'])
+    expect(ctx.sessionChanges).toEqual([rename])
+  })
+})
+
+describe('liveSessionChanges', () => {
+  test('leaves out only the category edits of cards with no line', () => {
+    const removal = createRemoveChange('Ponder', { cardId: 2 })
+    const live = createSetCategoriesChange('Sol Ring', ['Ramp'])
+    const changes = [createSetCategoriesChange('Ponder', ['Draw']), removal, live]
+    expect(liveSessionChanges(changes, new Set(['sol ring']))).toEqual([removal, live])
   })
 })
 
@@ -153,7 +206,7 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
     expect(handled).toBe(false)
   })
 
-  test('rename stages the event on the session AND in the changelog, and marks dirty', async () => {
+  test('rename records the event in the changelog and marks dirty', async () => {
     await saveCardCategories(
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'] }),
@@ -171,14 +224,12 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
     })
     expect(handled).toBe(true)
     expect(dirty).toBe(true)
-    const staged = state.pending
-    expect(staged).toHaveLength(1)
-    expect(staged[0]).toMatchObject({
+    expect(ctx.sessionChanges).toHaveLength(1)
+    expect(ctx.sessionChanges[0]).toMatchObject({
       action: 'rename-category',
       category: 'Draw',
       newCategory: 'Card Draw',
     })
-    expect(ctx.sessionChanges).toEqual(staged)
   })
 
   test('renaming a category to a case variant of itself stages nothing', async () => {
@@ -200,12 +251,11 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
     // Handled — the row ran — but a rename to the same name is not a change,
     // and a `rename-category` event would record one the user never made.
     expect(handled).toBe(true)
-    expect(state.pending).toEqual([])
     expect(ctx.sessionChanges).toEqual([])
     expect(dirty).toBe(false)
   })
 
-  test('reorder stages the order event on the session AND in the changelog, and marks dirty', async () => {
+  test('reorder records the order event in the changelog and marks dirty', async () => {
     await saveCardCategories(
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'] }),
@@ -223,40 +273,41 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
     })
     expect(handled).toBe(true)
     expect(dirty).toBe(true)
-    expect(state.pending).toHaveLength(1)
-    expect(state.pending[0]).toMatchObject({
+    expect(ctx.sessionChanges).toHaveLength(1)
+    expect(ctx.sessionChanges[0]).toMatchObject({
       action: 'set-category-order',
       order: ['Draw', 'Ramp'],
     })
-    expect(ctx.sessionChanges).toEqual(state.pending)
   })
 
   test('an empty vocabulary says so, stages nothing, and still counts as handled', async () => {
     const state = createSessionCategories()
+    const ctx = createCardSessionContext()
     const capture = await captureConsole(['log'], () =>
-      handleCategoryMenuSentinel(createCardSessionContext(), '__REORDER_CATEGORIES__', {
+      handleCategoryMenuSentinel(ctx, '__REORDER_CATEGORIES__', {
         filePath: listFile(ws.dir),
         categories: state,
         markDirty: () => {},
       }),
     )
     expect(capture.result).toBe(true)
-    expect(state.pending).toEqual([])
+    expect(ctx.sessionChanges).toEqual([])
     expect(capture.all.join('\n')).toContain('no categories yet')
   })
 
   test('an unreadable sidecar refuses the row rather than overwriting it', async () => {
     await writeUnreadableCategoriesSidecar(listFile(ws.dir))
     const state = createSessionCategories()
+    const ctx = createCardSessionContext()
     const capture = await captureConsole(['error'], () =>
-      handleCategoryMenuSentinel(createCardSessionContext(), '__RENAME_CATEGORY__', {
+      handleCategoryMenuSentinel(ctx, '__RENAME_CATEGORY__', {
         filePath: listFile(ws.dir),
         categories: state,
         markDirty: () => {},
       }),
     )
     expect(capture.result).toBe(true)
-    expect(state.pending).toEqual([])
+    expect(ctx.sessionChanges).toEqual([])
     expect(capture.all.join('\n')).toContain('could not be read')
   })
 })

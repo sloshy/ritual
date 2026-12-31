@@ -21,6 +21,7 @@ export function noopCardSessionStrategy(
     applyChange: () => {},
     receiveMove: () => Promise.resolve(undefined),
     movedArt: () => undefined,
+    cardNames: () => new Set(),
     persist: async () => {},
     hasUnsavedChanges: () => false,
     sessionSaved: () => {},

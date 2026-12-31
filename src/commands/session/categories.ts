@@ -1,19 +1,23 @@
 /**
- * A CLI edit session's pending category edits, and the two list-level category
- * menu rows they back.
+ * A CLI edit session's category edits, and the two list-level category menu rows
+ * they back.
  *
  * Categories live in the `<list>.categories.json` sidecar keyed by card *name*,
  * and — unlike labels, tags and notes — a category event changes nothing in the
  * list model: the three apply engines treat the three category actions as
- * no-ops. So the session stages the events here and {@link commitSessionCategories}
- * replays them onto the sidecar in the same step that writes the list file. That
- * is `session/art.ts`'s discipline, minus the `&N` reuse hazard: names are never
- * recycled, so a staged edit cannot land on a different card.
+ * no-ops. The session's changelog is the one record of the edits: what the
+ * session shows and what {@link commitSessionCategories} writes are both the
+ * sidecar with the logged events replayed, so the two files cannot disagree.
+ *
+ * A `set-categories` whose card has left the list is dormant, as in the web
+ * editors: it keeps its place in the changelog, so it counts again if a line of
+ * that name returns, and a save leaves it out ({@link liveSessionChanges}).
  */
 
 import {
   applyCategoryChangesToRecord,
   commitCategoryChanges,
+  emptyCardCategoriesRecord,
   loadCardCategories,
   resolveCategoryOrder,
   type CardCategoriesRecord,
@@ -23,14 +27,19 @@ import {
   foldCardCategory,
   foldCategoryCardName,
   formatCardCategories,
+  sameCardCategories,
   type CardCategory,
 } from '../../card/card-categories'
 import { loadDefaultCategories } from '../../config/ritual-config'
 import {
   createRenameCategoryChange,
+  createSetCategoriesChange,
   createSetCategoryOrderChange,
-  type CategoryChange,
+  isSetCategoriesFor,
+  type ChangeEvent,
 } from '../../changes/change-event'
+import { isCategoryChange } from '../../list/card-categories-record'
+import { replaceSessionChanges } from './edit-undo'
 import { menuRow, type MenuChoice, type MenuSentinel } from './menu'
 import type { CardSessionContext } from './strategy'
 import { promptCategoryOrder, promptCategoryRename } from './prompts'
@@ -39,10 +48,8 @@ import { formatUnitList } from '../../i18n/format'
 import { currentLocale } from '../../i18n/runtime'
 import { renderSyncMessage } from '../../sync/message'
 
-/** A CLI edit session's pending category edits. */
-export type SessionCategoryChanges = {
-  /** Category events staged this session, in the order they were made. */
-  pending: CategoryChange[]
+/** What a CLI edit session remembers about its list's categories; the edits are in its changelog. */
+export type SessionCategories = {
   /**
    * The sidecar as it is on disk, read at most once per save cycle and dropped
    * again when the session writes. Null before the first read — a session that
@@ -51,23 +58,22 @@ export type SessionCategoryChanges = {
   baseline: CardCategoriesRecord | null
 }
 
-/** One staged category edit, wrapped so "no edit" and "an empty edit" stay different things. */
-export type CategoryEdit = { change: CategoryChange }
+/** The categories an undo puts back, wrapped so "none" and "not a category edit" stay different. */
+export type CategoryEdit = { categories: CardCategory[] }
 
 /** The session's categories as they stand, or why the sidecar could not be read. */
 export type SessionCategoriesLookup =
-  | { ok: true; record: CardCategoriesRecord; baseline: CardCategoriesRecord }
-  | { ok: false; message: string }
+  { ok: true; record: CardCategoriesRecord } | { ok: false; message: string }
 
 /** A session's category bookkeeping, empty. */
-export function createSessionCategories(): SessionCategoryChanges {
-  return { pending: [], baseline: null }
+export function createSessionCategories(): SessionCategories {
+  return { baseline: null }
 }
 
 /**
  * The list's categories as they stand in an unsaved session: the sidecar on disk
  * (read once and remembered until the session saves) with the session's own
- * staged events replayed over it.
+ * logged events replayed over it.
  *
  * No `knownCardNames` is passed: a read must not warn about lines the session
  * has already removed, and it is the session's own save that prunes. An
@@ -77,7 +83,8 @@ export function createSessionCategories(): SessionCategoryChanges {
  */
 export async function currentSessionCategories(
   listFilePath: string,
-  state: SessionCategoryChanges,
+  state: SessionCategories,
+  changes: readonly ChangeEvent[],
 ): Promise<SessionCategoriesLookup> {
   if (state.baseline === null) {
     const loaded = await loadCardCategories(listFilePath)
@@ -85,19 +92,44 @@ export async function currentSessionCategories(
     if (!loaded.ok) return { ok: false, message: renderSyncMessage(loaded.message) }
     state.baseline = loaded.categories
   }
-  const baseline = state.baseline
-  return { ok: true, baseline, record: applyCategoryChangesToRecord(baseline, state.pending) }
+  return { ok: true, record: applyCategoryChangesToRecord(state.baseline, changes) }
 }
 
 /**
- * Stage one category event.
- *
- * Replay is order-dependent and inverses compose, so an undo *appends the
- * inverse* rather than surgically removing an event — which is also what keeps
- * the changelog consolidation and the replayed record in step.
+ * Record that `cardName`'s categories are now `categories`, for an edit and for
+ * the undo of one alike. The card's earlier `set-categories` gives way, and the
+ * new one goes last, after any rename it must not be caught by. Nothing is
+ * recorded when the other events already leave the card with those categories, so
+ * restoring what the file had leaves no trace.
  */
-export function noteCategoryChange(state: SessionCategoryChanges, change: CategoryChange): void {
-  state.pending.push(change)
+export function logCardCategories(
+  ctx: CardSessionContext,
+  state: SessionCategories,
+  cardName: string,
+  categories: readonly CardCategory[],
+): void {
+  const folded = foldCategoryCardName(cardName)
+  const others = ctx.sessionChanges.filter((change) => !isSetCategoriesFor(change, folded))
+  const record = applyCategoryChangesToRecord(state.baseline ?? emptyCardCategoriesRecord(), others)
+  const settled = sameCardCategories(categoriesForCard(record, cardName), categories)
+  replaceSessionChanges(
+    ctx,
+    settled ? others : [...others, createSetCategoriesChange(cardName, categories)],
+  )
+}
+
+/**
+ * The session's changes without its dormant ones: each `set-categories` whose
+ * card has no line among `cardNames` (folded). What a save logs and a menu counts.
+ */
+export function liveSessionChanges(
+  changes: readonly ChangeEvent[],
+  cardNames: ReadonlySet<string>,
+): ChangeEvent[] {
+  return changes.filter(
+    (change) =>
+      change.action !== 'set-categories' || cardNames.has(foldCategoryCardName(change.cardName)),
+  )
 }
 
 /** One card's categories in a replayed record, primary first; empty when it has none. */
@@ -125,30 +157,33 @@ export async function sessionCategoryVocabulary(
 }
 
 /**
- * Replay a saved session's category edits onto the sidecar and reset the
- * bookkeeping.
+ * Replay a saved session's category edits onto the sidecar, and leave in the
+ * session's changelog exactly what was applied: the dormant events go, and every
+ * category event goes when the sidecar could not be read, as in the web editors'
+ * save, since a changelog entry must not describe an edit the file never got.
  *
  * `knownCardNames` is always supplied, so an ordinary save prunes and
  * canonicalizes exactly as the admin save tail does (the entry is pruned on
- * that save). The pending events are cleared however the commit went,
- * and the remembered baseline goes with them — a save with nothing pending is
- * still a save, and the remembered sidecar must not go on answering for a file
- * `set-card --categories` may have rewritten meanwhile.
+ * that save). The remembered baseline goes however the commit went: a save with
+ * nothing pending is still a save, and the remembered sidecar must not go on
+ * answering for a file `set-card --categories` may have rewritten meanwhile.
  */
 export async function commitSessionCategories(
   listFilePath: string,
-  state: SessionCategoryChanges,
+  state: SessionCategories,
+  ctx: CardSessionContext,
   knownCardNames: ReadonlySet<string>,
 ): Promise<CommitCategoryChangesResult> {
   state.baseline = null
-  try {
-    return await commitCategoryChanges(listFilePath, state.pending, {
-      knownCardNames,
-      defaultCategories: await loadDefaultCategories(),
-    })
-  } finally {
-    state.pending.length = 0
-  }
+  const live = liveSessionChanges(ctx.sessionChanges, knownCardNames)
+  const result = await commitCategoryChanges(listFilePath, live, {
+    knownCardNames,
+    defaultCategories: await loadDefaultCategories(),
+  })
+  const applied =
+    result.error === undefined ? live : live.filter((change) => !isCategoryChange(change))
+  replaceSessionChanges(ctx, applied)
+  return result
 }
 
 /**
@@ -173,7 +208,7 @@ export function warnUnreconciledCategories(result: CommitCategoryChangesResult):
 /** What the two list-level category menu rows need from their session. */
 export type CategoryMenuDeps = {
   filePath: string
-  categories: SessionCategoryChanges
+  categories: SessionCategories
   markDirty: () => void
 }
 
@@ -200,7 +235,7 @@ export async function handleCategoryMenuSentinel(
   deps: CategoryMenuDeps,
 ): Promise<boolean> {
   if (value !== '__RENAME_CATEGORY__' && value !== '__REORDER_CATEGORIES__') return false
-  const lookup = await currentSessionCategories(deps.filePath, deps.categories)
+  const lookup = await currentSessionCategories(deps.filePath, deps.categories, ctx.sessionChanges)
   if (!lookup.ok) {
     // The row was handled — it just refused rather than offering to overwrite a
     // sidecar it could not read.
@@ -218,7 +253,6 @@ export async function handleCategoryMenuSentinel(
     if (rename === null) return true
     if (foldCardCategory(rename.from) === foldCardCategory(rename.to)) return true
     const change = createRenameCategoryChange(rename.from, rename.to)
-    noteCategoryChange(deps.categories, change)
     ctx.sessionChanges.push(change)
     deps.markDirty()
     console.log(t('cli.edit.categoriesRenamed', { from: rename.from, to: rename.to }))
@@ -228,7 +262,6 @@ export async function handleCategoryMenuSentinel(
   const order = await promptCategoryOrder(vocabulary)
   if (order === null) return true
   const change = createSetCategoryOrderChange(order)
-  noteCategoryChange(deps.categories, change)
   ctx.sessionChanges.push(change)
   deps.markDirty()
   console.log(t('cli.edit.categoriesReordered', { order: formatCardCategories(order) }))

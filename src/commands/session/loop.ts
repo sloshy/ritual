@@ -22,6 +22,7 @@ import {
   type CollectorChoiceValue,
   type EntryChoiceValue,
 } from './menu'
+import { liveSessionChanges } from './categories'
 import {
   createCardSessionContext,
   similarCopyInput,
@@ -131,6 +132,11 @@ export type CardSessionOptions = {
  * reloaded card-name list so a later session can resume with current filters.
  */
 export type CardSessionResult = { reason: 'exit' | 'switch'; cardNames: string[] }
+
+/** How many changes a save of the session would log. */
+export function pendingChangeCount(strategy: CardSessionStrategy, ctx: CardSessionContext): number {
+  return liveSessionChanges(ctx.sessionChanges, strategy.cardNames()).length
+}
 
 /** Persist the in-memory list model and append the session changelog, when either is pending. */
 export async function saveCardSession(
@@ -328,7 +334,7 @@ export async function runCardSession(options: CardSessionOptions): Promise<CardS
       mode: sessionConfig.entryMode,
       language: sessionConfig.language,
       lastAdded: ctx.lastAdded,
-      changeCount: ctx.sessionChanges.length,
+      changeCount: pendingChangeCount(strategy, ctx),
       extraItems: strategy.extraMenuItems?.() ?? [],
       sessionAdds,
       editUndoLabel: strategy.lastEditUndoLabel(),
@@ -388,7 +394,7 @@ export async function runCardSession(options: CardSessionOptions): Promise<CardS
         return { reason: 'exit', cardNames }
       }
       if (ctx.sessionChanges.length > 0 || strategy.hasUnsavedChanges()) {
-        const choice = await promptExitMenu(ctx.sessionChanges.length)
+        const choice = await promptExitMenu(pendingChangeCount(strategy, ctx))
         if (choice === 'cancel') continue
         if (choice === 'save') await saveCardSession(strategy, ctx)
         else console.log(t('cli.session.discardedAll'))

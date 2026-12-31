@@ -186,6 +186,7 @@ export function createScopedSession(args: ScopedSessionArgs): ScopedSession {
     receiveMove: () => Promise.resolve(undefined),
     // Nor a source: a save asks each list's own session.
     movedArt: () => undefined,
+    cardNames: () => activeList()?.strategy.cardNames() ?? new Set(),
     noteAdded: (note: string) => activeList()?.strategy.noteAdded?.(note),
 
     // Per-list session actions (target section, format, tags, default labels)

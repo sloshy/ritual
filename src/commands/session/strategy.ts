@@ -190,10 +190,13 @@ export type CardSessionStrategy = {
    * or it had taken a removed card's `&N`. `undefined` leaves it to the sidecar.
    */
   movedArt: (move: MoveFromChange) => MovedArt | undefined
+  /** The folded names of the cards the in-memory list holds. */
+  cardNames: () => ReadonlySet<string>
   /**
    * Write the in-memory list model to the list file. Changelog events the write
    * itself makes (a deck's combined identical lines) join `ctx.sessionChanges`,
-   * which the caller appends after.
+   * and category events it did not apply leave it; the caller appends what is
+   * there after.
    */
   persist: (ctx: CardSessionContext) => Promise<void>
   /** Whether the in-memory model differs from what was last written to disk. */

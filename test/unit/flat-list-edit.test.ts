@@ -967,7 +967,7 @@ describe('edit-mode category edits', () => {
     expect(await editSharedFlatListAction('categories', h.list, h.ctx, target, 1, env)).toBe(true)
   }
 
-  test('stages the event on the session and the changelog, leaving the line untouched', async () => {
+  test('records the event in the changelog, leaving the line untouched', async () => {
     const h = harness([entry('Sol Ring', 1)])
     const before = { ...findFlatListEntry(h.list, 1)! }
 
@@ -975,9 +975,6 @@ describe('edit-mode category edits', () => {
 
     expect(findFlatListEntry(h.list, 1)).toEqual(before)
     expect(h.session.dirty).toBe(true)
-    expect(h.session.categories.pending).toMatchObject([
-      { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp', 'Artifacts'] },
-    ])
     expect(h.ctx.sessionChanges).toMatchObject([
       { action: 'set-categories', cardName: 'Sol Ring', categories: ['Ramp', 'Artifacts'] },
     ])
@@ -1010,16 +1007,12 @@ describe('edit-mode category edits', () => {
     expect(items[1]!.blocked).toBeUndefined()
   })
 
-  test('undo re-stages the previous categories and drops the changelog event', async () => {
+  test('undo drops the changelog event', async () => {
     const h = harness([entry('Sol Ring', 1)])
     await editCategoriesTo(h, 'Ramp')
     undoFlatListEdit(h.list, h.ctx)
 
     expect(h.ctx.sessionChanges).toHaveLength(0)
-    expect(h.session.categories.pending).toMatchObject([
-      { action: 'set-categories', categories: ['Ramp'] },
-      { action: 'set-categories', categories: [] },
-    ])
   })
 
   test('setting the session-start value back records nothing (latest wins)', async () => {

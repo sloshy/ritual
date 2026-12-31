@@ -4,7 +4,12 @@ import { formatUnitList } from '../../i18n/format'
 import { currentLocale } from '../../i18n/runtime'
 import { LIST_TYPES, type ListType } from '../../list/list-type'
 import type { SessionConfig } from './config'
-import { confirmMultiListExit, runCardSession, type MultiListSessionControls } from './loop'
+import {
+  confirmMultiListExit,
+  pendingChangeCount,
+  runCardSession,
+  type MultiListSessionControls,
+} from './loop'
 import { ask, suggestByTitleTerms } from '../../cli/prompts'
 import { promptDeckFormat } from './deck-prompts'
 import {
@@ -275,7 +280,10 @@ export async function runUnifiedEditor(options: UnifiedEditorOptions): Promise<v
 
   const controls = (saveCurrent: () => Promise<boolean>): MultiListSessionControls => ({
     totalChangeCount: () =>
-      [...openLists.values()].reduce((sum, open) => sum + open.ctx.sessionChanges.length, 0),
+      [...openLists.values()].reduce(
+        (sum, open) => sum + pendingChangeCount(open.strategy, open.ctx),
+        0,
+      ),
     listsWithChanges: () => unsavedLists().length,
     hasAnyUnsaved: () => unsavedLists().length > 0,
     saveAll,
@@ -309,7 +317,7 @@ export async function runUnifiedEditor(options: UnifiedEditorOptions): Promise<v
     const pending: PendingChangesByFile = new Map(
       [...openLists.values()].map((open) => [
         open.ref.file,
-        { changes: open.ctx.sessionChanges.length, isNew: open.isNew() },
+        { changes: pendingChangeCount(open.strategy, open.ctx), isNew: open.isNew() },
       ]),
     )
     const selection = await promptListToEdit(buildListSelectionChoices(refs, pending))

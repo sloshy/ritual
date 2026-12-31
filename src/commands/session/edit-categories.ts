@@ -1,13 +1,11 @@
 import {
   categoriesForCard,
   currentSessionCategories,
-  noteCategoryChange,
+  logCardCategories,
   sessionCategoryVocabulary,
 } from './categories'
 import { promptCategoriesEdit } from './prompts'
-import { consolidateSetCategories, createSetCategoriesChange } from '../../changes/change-event'
 import { formatCardCategories } from '../../card/card-categories'
-import { changelogDelta, replaceSessionChanges } from './edit-undo'
 import { resetStaleLastAdded, type EditModel, type EditSnapshot } from './edit-model'
 import type { CardSessionContext } from './strategy'
 import { t } from '../../i18n/t'
@@ -20,8 +18,8 @@ import { t } from '../../i18n/t'
  * reason that one does — it is async and sidecar-bound, and it does not touch
  * the card line at all. Categories are keyed by card *name* in this one list,
  * so the event carries no `&N` and the three apply engines ignore it: the edit
- * is staged in the session's categories accumulator (`categories.ts`) and
- * written by the same save that writes the card lines.
+ * lives in the session's changelog (`categories.ts`) and is written by the same
+ * save that writes the card lines.
  */
 export async function editCategories<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
@@ -30,7 +28,11 @@ export async function editCategories<L, S extends EditSnapshot>(
   cardId: number,
 ): Promise<void> {
   const { name } = model.snapshot(located)
-  const lookup = await currentSessionCategories(model.filePath, model.categories)
+  const lookup = await currentSessionCategories(
+    model.filePath,
+    model.categories,
+    ctx.sessionChanges,
+  )
   if (!lookup.ok) {
     console.error(t('cli.session.categoriesSidecarUnreadable', { reason: lookup.message }))
     return
@@ -40,32 +42,21 @@ export async function editCategories<L, S extends EditSnapshot>(
   const next = await promptCategoriesEdit(current, await sessionCategoryVocabulary(lookup.record))
   if (next === null) return
 
-  const change = createSetCategoriesChange(name, next)
-  noteCategoryChange(model.categories, change)
   // `model.apply` is deliberately not called: the apply engines treat category
   // actions as no-ops, so calling it would suggest an in-memory effect on the
   // card line that does not exist.
+  logCardCategories(ctx, model.categories, name, next)
   model.markDirty()
-
-  // The consolidation baseline is the sidecar as loaded, not the line snapshot:
-  // `EditSnapshot` carries no categories and must not, because categories are
-  // not on the line. Restoring the session-start categories therefore leaves
-  // nothing in the changelog — the `set-label`/`set-note` rule.
-  const result = consolidateSetCategories(
-    ctx.sessionChanges,
-    name,
-    next,
-    categoriesForCard(lookup.baseline, name),
-  )
-  replaceSessionChanges(ctx, result.changes)
   model.editUndo().push({
     cardId,
     cardName: name,
     kind: 'edit',
     label: t('cli.editLabel.categories', { name }),
     inverse: [],
-    restoreCategories: { change: createSetCategoriesChange(name, current) },
-    ...changelogDelta(result),
+    // Undone by logging the earlier categories again, not by putting events back.
+    restoreCategories: { categories: current },
+    addedToChangelog: [],
+    removedFromChangelog: [],
   })
   resetStaleLastAdded(model, ctx, cardId)
 

@@ -19,7 +19,7 @@ import { allocateId, createIdPool } from '../../card/card-id'
 import { displayLanguage, type CardLanguage } from '../../card/card-language'
 import { formatCardTags, type CardTag } from '../../card/card-tags'
 import { noteArtRenumbered, noteArtSet, type SessionArtChanges } from './art'
-import { noteCategoryChange, type SessionCategoryChanges } from './categories'
+import { logCardCategories, type SessionCategories } from './categories'
 import { editCardArt } from './edit-art'
 import {
   changelogDelta,
@@ -92,7 +92,7 @@ export type EditModel<Located, Snapshot extends EditSnapshot> = {
    * Pending category edits, replayed onto the `<list>.categories.json` sidecar
    * by the same save that writes the list. Never reassigned.
    */
-  categories: SessionCategoryChanges
+  categories: SessionCategories
   /** Apply a change to the in-memory model and mark the session unsaved. */
   apply: (change: ChangeEvent) => void
   /** Mark the session unsaved without a change (an art edit touches only the sidecar). */
@@ -285,10 +285,13 @@ export function renumberNewerLine<L, S extends EditSnapshot>(
  */
 export function restoreUndoSidecars<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
+  ctx: CardSessionContext,
   undo: EditUndoEntry,
 ): void {
   if (undo.restoreArt) noteArtSet(model.art, undo.cardId, undo.restoreArt.ref)
-  if (undo.restoreCategories) noteCategoryChange(model.categories, undo.restoreCategories.change)
+  if (undo.restoreCategories) {
+    logCardCategories(ctx, model.categories, undo.cardName, undo.restoreCategories.categories)
+  }
 }
 
 /**

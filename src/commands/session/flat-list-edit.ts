@@ -23,7 +23,6 @@ import type {
 } from './strategy'
 import {
   foldOutCardChanges,
-  type GoneCardName,
   inAddOrder,
   replaceSessionChanges,
   swapUndoChangelog,
@@ -58,6 +57,7 @@ import {
   applyFlatListChange,
   discardFlatListAdd,
   listFlatListSessionAdds,
+  flatListCardNames,
   persistFlatListSession,
   receiveFlatListMove,
   resetFlatListSessionTracking,
@@ -73,7 +73,6 @@ import {
   type MoveTargetsProvider,
 } from './edit-move'
 import { noteArtLineMoved, noteArtLineRemoved, noteArtLineRestored } from './art'
-import { foldCategoryCardName } from '../../card/card-categories'
 import { editCategories } from './edit-categories'
 import { hasSpecificPrinting } from '../../card/card-printing'
 
@@ -189,7 +188,6 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
   // changelog (and come back if the removal is undone).
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: false,
-    ...survivingName(list, removed.name),
   })
   replaceSessionChanges(ctx, [...kept, removeEvent])
 
@@ -209,21 +207,6 @@ export function performFlatListRemoval<E extends EditableFlatListEntry>(
   noteOriginalDeparted(model, undo, cardId)
   resetStaleLastAdded(model, ctx, cardId)
   console.log(t('cli.edit.removedLine', { line: list.renderEntry(removed) }))
-}
-
-/**
- * The `goneCardName` half of a {@link FoldOptions}, set only when the list holds
- * no other line of `name` once the removal or move has been applied to the
- * model. Spread into the fold options so "another copy survives" is simply an
- * absent key.
- */
-function survivingName<E extends EditableFlatListEntry>(
-  list: FlatListStrategyContext<E>,
-  name: string,
-): GoneCardName {
-  const key = foldCategoryCardName(name)
-  const stillHeld = list.session.entries.some((entry) => foldCategoryCardName(entry.name) === key)
-  return stillHeld ? {} : { goneCardName: name }
 }
 
 /**
@@ -324,7 +307,6 @@ export function performFlatListMove<E extends EditableFlatListEntry>(
 
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: true,
-    ...survivingName(list, removed.name),
   })
   replaceSessionChanges(ctx, [...kept, moveEvent])
 
@@ -422,7 +404,7 @@ export function undoFlatListEditAt<E extends EditableFlatListEntry>(
 
   // An art or category edit's only effect is on a sidecar, so its undo is a
   // re-stage; a category edit's inverse is a whole-list `set-categories`.
-  restoreUndoSidecars(model, undo)
+  restoreUndoSidecars(model, ctx, undo)
 
   for (const change of undo.inverse) {
     applyFlatListChange(list.session, change)
@@ -477,6 +459,7 @@ export type FlatListDelegates = Pick<
   | 'applyChange'
   | 'receiveMove'
   | 'movedArt'
+  | 'cardNames'
   | 'persist'
   | 'hasUnsavedChanges'
   | 'sessionSaved'
@@ -507,7 +490,8 @@ export function flatListDelegates<E extends EditableFlatListEntry>(
     receiveMove: async (change, art) =>
       receiveFlatListMove(session, change, list.listLabels(), art),
     movedArt: (move) => session.art.moved.get(move.id),
-    persist: () => persistFlatListSession(session),
+    cardNames: () => flatListCardNames(session),
+    persist: (ctx) => persistFlatListSession(session, ctx),
     hasUnsavedChanges: () => session.dirty,
     sessionSaved: () => resetFlatListSessionTracking(list),
     noteAdded: (note: string): void => {

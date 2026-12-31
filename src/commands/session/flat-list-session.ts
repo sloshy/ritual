@@ -48,9 +48,9 @@ import {
   createSessionCategories,
   warnUnreconciledCategories,
   type CategoryMenuDeps,
-  type SessionCategoryChanges,
+  type SessionCategories,
 } from './categories'
-import { foldCategoryCardName } from '../../card/card-categories'
+import { foldedCardNameSet } from '../../list/card-names'
 import type { CardSessionContext, SessionAddItem } from './strategy'
 import { currentLineEventIds, repackableIds, type EditUndoEntry } from './edit-undo'
 import { remapOriginals } from './edit-model'
@@ -90,7 +90,7 @@ export type FlatListSession<E extends FlatListEntry> = {
    * Pending `<list>.categories.json` edits, replayed by the same save that
    * writes the list — the sidecar is keyed by card name, not by `&N`.
    */
-  categories: SessionCategoryChanges
+  categories: SessionCategories
   apply: ApplyChange<E[], ChangeEvent>
   serialize: FlatListSerialize<E>
 }
@@ -261,6 +261,13 @@ export function receiveFlatListMove<E extends FlatListEntry>(
   return cardId
 }
 
+/** The folded names of the cards in a flat list: what its categories are kept for. */
+export function flatListCardNames<E extends NamedFlatListEntry>(
+  session: FlatListSession<E>,
+): ReadonlySet<string> {
+  return foldedCardNameSet(session.entries.map((entry) => entry.name))
+}
+
 /**
  * Write the session's in-memory entries back to its file in canonical form,
  * creating the list directory when the session is a new one whose file has
@@ -269,6 +276,7 @@ export function receiveFlatListMove<E extends FlatListEntry>(
  */
 export async function persistFlatListSession<E extends NamedFlatListEntry>(
   session: FlatListSession<E>,
+  ctx: CardSessionContext,
 ): Promise<void> {
   await fs.mkdir(path.dirname(session.filePath), { recursive: true })
   await writeFileWithHash(
@@ -283,7 +291,8 @@ export async function persistFlatListSession<E extends NamedFlatListEntry>(
     await commitSessionCategories(
       session.filePath,
       session.categories,
-      new Set(session.entries.map((entry) => foldCategoryCardName(entry.name))),
+      ctx,
+      flatListCardNames(session),
     ),
   )
 }
@@ -519,22 +528,9 @@ export function discardFlatListAdd<E extends NamedFlatListEntry>(
     createRemoveChange(entry.name, { cardId: targetId }),
   )
   session.dirty = true
-  // A `set-categories` event carries no `cardId` — it is keyed by card name and
-  // covers every line of it — so the id filter alone would leave the discarded
-  // add's category edit in the changelog. Its own events go only when no other
-  // line of the name is left.
-  const goneName = session.entries.some(
-    (e) => foldCategoryCardName(e.name) === foldCategoryCardName(entry.name),
-  )
-    ? undefined
-    : foldCategoryCardName(entry.name)
+  // A `set-categories` names no `&N` and stays, as after a removal.
   const own = currentLineEventIds(ctx.sessionChanges, targetId)
-  ctx.sessionChanges = ctx.sessionChanges.filter((c) => {
-    if (c.action === 'set-categories') {
-      return goneName === undefined || foldCategoryCardName(c.cardName) !== goneName
-    }
-    return !own.has(c.id)
-  })
+  ctx.sessionChanges = ctx.sessionChanges.filter((c) => !own.has(c.id))
 
   // Re-pack: survivors take the smallest of the session ids in add order; the top frees up.
   // An id an earlier line left stays out of it, and is freed itself when discarded.

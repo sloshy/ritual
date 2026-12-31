@@ -36,10 +36,8 @@ import {
   pendingSessionArt,
   type SessionArtChanges,
 } from './art'
-import type { SessionCategoryChanges } from './categories'
+import type { SessionCategories } from './categories'
 import { editCategories } from './edit-categories'
-import { foldCategoryCardName } from '../../card/card-categories'
-import { deckCardNameSet } from '../../list/card-names'
 import { displayLanguage } from '../../card/card-language'
 import { t } from '../../i18n/t'
 import { normalizeBoard, sectionDisplayName } from '../../list/deck-format'
@@ -80,7 +78,6 @@ import type {
 } from './strategy'
 import {
   foldOutCardChanges,
-  type GoneCardName,
   type DepartedAdds,
   inAddOrder,
   replaceSessionChanges,
@@ -169,11 +166,8 @@ export type DeckSessionState = {
    * the next line the session creates.
    */
   art: SessionArtChanges
-  /**
-   * Pending `<deck>.categories.json` edits, replayed by the same save that
-   * writes the deck — the sidecar is keyed by card name, not by `&N`.
-   */
-  categories: SessionCategoryChanges
+  /** The deck's categories on file, which the session's logged edits replay over. */
+  categories: SessionCategories
 }
 
 /**
@@ -220,17 +214,6 @@ export function renderDeckCardLine(card: Card, sectionName: string): string {
 
 /** The deck session as the shared edit-mode operations see it. */
 type DeckEditModel = EditModel<DeckCardLocation, DeckCardSnapshot>
-
-/**
- * The `goneCardName` half of a {@link FoldOptions}, set only when the deck holds
- * no other line of `name` once the removal or move has been applied to the
- * model. See {@link FoldOptions.goneCardName}: a `set-categories` event is
- * name-keyed, so it must not be folded out while another line still carries it.
- */
-function deckSurvivingName(state: DeckSessionState, name: string): GoneCardName {
-  const key = foldCategoryCardName(name)
-  return deckCardNameSet(state.deck).has(key) ? {} : { goneCardName: name }
-}
 
 /**
  * The shared edit-mode view of a deck session. Built per operation so the
@@ -675,7 +658,6 @@ export function performDeckLineMove(
 
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: true,
-    ...deckSurvivingName(state, snapshot.name),
   })
   replaceSessionChanges(ctx, [...kept, ...moveEvents])
 
@@ -805,7 +787,6 @@ export function performDeckLineRemoval(
   // changelog (and come back if the removal is undone).
   const { kept, displaced } = foldOutCardChanges(ctx.sessionChanges, cardId, {
     keepAdds: false,
-    ...deckSurvivingName(state, snapshot.name),
   })
   replaceSessionChanges(ctx, [...kept, ...removeEvents])
 
@@ -972,7 +953,7 @@ export function undoDeckEditAt(
   }
 
   // An art or category edit's only effect is on a sidecar, so its undo is a re-stage.
-  restoreUndoSidecars(model, undo)
+  restoreUndoSidecars(model, ctx, undo)
 
   // A restoring add names its line's id, so it never merges onto an identical one,
   // so the line returns under exactly `undo.cardId`
