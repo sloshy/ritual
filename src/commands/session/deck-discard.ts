@@ -9,6 +9,7 @@ import { applyChangeToDeck } from '../../changes/deck-changes'
 import type { CardLabel } from '../../card/card-labels'
 import { findCardById } from '../../list/deck-io'
 import { sectionDisplayName } from '../../list/deck-format'
+import { currentLineEventIds, repackableIds } from './edit-undo'
 import type { SessionAddItem } from './strategy'
 
 // ── Discarding session adds ─────────────────────────────────────────
@@ -62,7 +63,7 @@ export type DeckDiscardOutcome = DeckDiscardState & {
  * decrement that line (dropping it at quantity 0), drop one matching add event (or the
  * line's whole changelog footprint when it's fully removed), and — only when a
  * session-created line is fully removed — re-pack the surviving session line ids so
- * they stay dense, freeing the highest. Pure: returns the next state, or null when the
+ * they stay dense ({@link repackableIds}), freeing the highest. Pure: returns the next state, or null when the
  * index is out of range. Pre-existing (non-session) cards and their ids are untouched.
  */
 export function discardDeckCopy(
@@ -87,7 +88,8 @@ export function discardDeckCopy(
   // removed line takes its whole changelog footprint with it.
   let sessionChanges: ChangeEvent[]
   if (lineRemoved) {
-    sessionChanges = state.sessionChanges.filter((c) => !('cardId' in c) || c.cardId !== cardId)
+    const own = currentLineEventIds(state.sessionChanges, cardId)
+    sessionChanges = state.sessionChanges.filter((c) => !own.has(c.id))
   } else {
     sessionChanges = [...state.sessionChanges]
     const lastAddIdx = sessionChanges.findLastIndex(
@@ -100,7 +102,10 @@ export function discardDeckCopy(
   let repacked: ReadonlyMap<number, number> = new Map()
   if (lineRemoved && sessionLineIds.includes(cardId)) {
     const survivors = sessionLineIds.filter((id) => id !== cardId)
-    const { remap } = repackSessionIds(sessionLineIds, survivors)
+    const { remap } = repackSessionIds(
+      repackableIds(sessionLineIds, sessionChanges),
+      repackableIds(survivors, sessionChanges),
+    )
     repacked = remap
     for (const section of deck.sections) {
       for (const card of section.cards) {

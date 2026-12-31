@@ -24,6 +24,7 @@ import type {
 import {
   foldOutCardChanges,
   type GoneCardName,
+  inAddOrder,
   replaceSessionChanges,
   swapUndoChangelog,
   targetedUndoBlocker,
@@ -340,6 +341,7 @@ export function performFlatListMove<E extends EditableFlatListEntry>(
     removedFromChangelog: displaced,
     reclaimId: cardId,
     departedArt,
+    departedAdds: { copies: [], createdLine: sessionIdx !== -1 },
   })
   resetStaleLastAdded(flatListModel(list), ctx, cardId)
   console.log(
@@ -399,12 +401,20 @@ export function undoFlatListEditAt<E extends EditableFlatListEntry>(
       // An entry added since took the id: it moves to a fresh one.
       const fresh = freshSessionId(pool.usedIds, ctx.sessionChanges)
       claimId(pool, fresh)
-      renumberNewerLine(model, ctx, undo, undo.reclaimId, fresh)
+      renumberNewerLine(model, ctx, undo.reclaimId, fresh)
       newer.cardId = fresh
       list.sessionAdds = list.sessionAdds.map((id) => (id === undo.reclaimId ? fresh : id))
     } else if (!pool.usedIds.has(undo.reclaimId)) {
       // A free id is claimed back; one a pending move still reserves needs nothing.
       claimId(pool, undo.reclaimId)
+    }
+    // An entry added this session is discardable as an add again.
+    if (undo.departedAdds?.createdLine) {
+      list.sessionAdds = inAddOrder(
+        [...list.sessionAdds, undo.reclaimId],
+        (id) => id,
+        ctx.sessionChanges,
+      )
     }
     // The entry returns under its own id, so its custom art returns with it.
     if (undo.departedArt) noteArtLineRestored(list.session.art, undo.reclaimId, undo.departedArt)

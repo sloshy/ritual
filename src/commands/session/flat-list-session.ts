@@ -52,7 +52,7 @@ import {
 } from './categories'
 import { foldCategoryCardName } from '../../card/card-categories'
 import type { CardSessionContext, SessionAddItem } from './strategy'
-import type { EditUndoEntry } from './edit-undo'
+import { currentLineEventIds, repackableIds, type EditUndoEntry } from './edit-undo'
 import { remapOriginals } from './edit-model'
 import type { ApplyChange, ApplyChangeOptions } from '../../changes/apply-batch'
 import { listDefaultLabels, type CardLabel } from '../../card/card-labels'
@@ -496,8 +496,10 @@ export function listFlatListSessionAdds<E extends NamedFlatListEntry>(
 /**
  * Discard the session add at `index` (into {@link listFlatListSessionAdds}): remove
  * its entry, drop its changelog events, and re-pack the surviving session ids so they
- * stay dense and in add order (the highest session id returns to the pool). Pre-existing
- * (non-session) entries and their ids are never touched.
+ * stay dense and in add order (the highest session id returns to the pool). An id an
+ * earlier entry left this session is outside that ({@link repackableIds}): nothing moves
+ * onto it, and discarding its holder frees that id. Pre-existing (non-session) entries
+ * and their ids are never touched.
  * Returns false when `index` names no discardable add.
  */
 export function discardFlatListAdd<E extends NamedFlatListEntry>(
@@ -526,16 +528,22 @@ export function discardFlatListAdd<E extends NamedFlatListEntry>(
   )
     ? undefined
     : foldCategoryCardName(entry.name)
+  const own = currentLineEventIds(ctx.sessionChanges, targetId)
   ctx.sessionChanges = ctx.sessionChanges.filter((c) => {
     if (c.action === 'set-categories') {
       return goneName === undefined || foldCategoryCardName(c.cardName) !== goneName
     }
-    return !('cardId' in c) || c.cardId !== targetId
+    return !own.has(c.id)
   })
 
   // Re-pack: survivors take the smallest of the session ids in add order; the top frees up.
+  // An id an earlier line left stays out of it, and is freed itself when discarded.
   const survivorIds = list.sessionAdds.filter((_, i) => i !== index)
-  const { remap, releasedId } = repackSessionIds(list.sessionAdds, survivorIds)
+  const repackable = repackableIds(list.sessionAdds, ctx.sessionChanges)
+  const { remap, releasedId } = repackSessionIds(
+    repackable,
+    repackableIds(survivorIds, ctx.sessionChanges),
+  )
   for (const e of session.entries) {
     if (e.cardId !== undefined && remap.has(e.cardId)) e.cardId = remap.get(e.cardId)!
   }
@@ -545,7 +553,7 @@ export function discardFlatListAdd<E extends NamedFlatListEntry>(
     }
   }
   list.sessionAdds = survivorIds.map((id) => remap.get(id) ?? id)
-  releaseId(session.pool, releasedId)
+  releaseId(session.pool, repackable.includes(targetId) ? releasedId : targetId)
   // So do the edit snapshots: an add that takes a freed id must not inherit one.
   remapOriginals(list.originals, remap, targetId)
   // Pending custom art is keyed by the same ids, so it follows the re-pack —

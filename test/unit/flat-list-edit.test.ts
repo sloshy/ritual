@@ -561,6 +561,39 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expectSessionIsReplay(onDisk, h)
   })
 
+  describe('an earlier entry’s removal stays in the changelog when its id is reused', () => {
+    const onDisk = [entry('Sol Ring', 1), entry('Island', 2)]
+    const dest: MoveDestination = {
+      target: { type: 'wanted', name: 'To Buy', file: '/wanted/to-buy.md' },
+      printing: null,
+    }
+
+    test('the reusing entry is discarded, and its id returns to the pool', () => {
+      const h = harness(onDisk.map((e) => ({ ...e })))
+      simulateAdd(h, 'Brainstorm', NONFOIL)
+      performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+      expect(simulateAdd(h, 'Counterspell', NONFOIL)).toBe(1)
+      discardFlatListAdd(h.list, h.ctx, 1)
+      // Brainstorm was added before the removal, so it must not move onto &1.
+      expect(findFlatListEntry(h.list, 3)!.name).toBe('Brainstorm')
+      expectSessionIsReplay(onDisk, h)
+      expect(allocateId(h.session.pool)).toBe(1)
+    })
+
+    test('the reusing entry is moved out, the move undone, and the entry removed', () => {
+      const h = harness(onDisk.map((e) => ({ ...e })))
+      performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+      expect(simulateAdd(h, 'Brainstorm', NONFOIL)).toBe(1)
+      performFlatListMove(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1, dest)
+      expectSessionIsReplay(onDisk, h)
+      undoFlatListEdit(h.list, h.ctx)
+      expectSessionIsReplay(onDisk, h)
+      expect(h.list.sessionAdds).toEqual([1])
+      performFlatListRemoval(h.list, h.ctx, findFlatListEntry(h.list, 1)!, 1)
+      expect(h.ctx.sessionChanges).toMatchObject([{ action: 'remove', cardName: 'Sol Ring' }])
+    })
+  })
+
   test('the newer entry never moves onto the id of a card removed this session', () => {
     const onDisk = [entry('Sol Ring', 1), entry('Island', 2)]
     const h = harness(onDisk.map((e) => ({ ...e })))

@@ -117,7 +117,7 @@ ${sessionSemantics({
   changeKinds: 'adds, edits, and removals',
   discardTarget: 'same-card changes',
   discardAddEffect:
-    "Discarding an add frees that card's `&N` id and keeps the remaining session ids dense (each later card slides down one).",
+    "Discarding an add frees that card's `&N` id and keeps the remaining session ids dense (each later card slides down one, but never onto an id a card removed this session had held).",
 })}
 
 ## Front matter

@@ -24,6 +24,7 @@ import { editCardArt } from './edit-art'
 import {
   changelogDelta,
   changelogDeltaMany,
+  currentLineEventIds,
   listSessionChangeItems,
   replaceSessionChanges,
   sessionChangeCardId,
@@ -248,26 +249,19 @@ export function freshSessionId(
  * move everything the session files under `from` for that newer line to `to`, so
  * the restored line takes back the number its history, art and cover are filed
  * under. The caller renumbers the line itself and its session-add records. Call
- * it before {@link noteArtLineRestored} and before the undo's inverse.
- *
- * The newer line has no undo entry of its own ({@link targetedUndoBlocker} would
- * have refused this undo), so an event that names `from` and that an undo entry
- * recorded is a departed line's and keeps its number.
+ * it before {@link noteArtLineRestored} and before the undo's inverse. The newer
+ * line has no undo entry to renumber: {@link targetedUndoBlocker} would have
+ * refused this undo.
  */
 export function renumberNewerLine<L, S extends EditSnapshot>(
   model: EditModel<L, S>,
   ctx: CardSessionContext,
-  undo: EditUndoEntry,
   from: number,
   to: number,
 ): void {
-  const recorded = new Set(
-    [undo, ...model.editUndo()].flatMap((entry) => entry.addedToChangelog.map((c) => c.id)),
-  )
+  const current = currentLineEventIds(ctx.sessionChanges, from)
   for (const change of ctx.sessionChanges) {
-    if ('cardId' in change && change.cardId === from && !recorded.has(change.id)) {
-      change.cardId = to
-    }
+    if ('cardId' in change && current.has(change.id)) change.cardId = to
   }
   const snapshot = model.originals.get(from)
   if (snapshot !== undefined) {

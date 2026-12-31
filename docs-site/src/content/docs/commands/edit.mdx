@@ -447,7 +447,7 @@ The two edit rows appear only while the change's card is **still in the list, un
 
 Discarding reverts just that change and keeps the rest of the session:
 
-- **Discarding an add** removes the card and frees its `&N` id. The remaining cards added this session keep dense, in-order ids (each later card slides down one, and the highest id returns to the pool). Because this renumbers ids, it also clears the edit-undo history. On a deck, discarding one copy of a multi-copy line just decrements the quantity and keeps its id.
+- **Discarding an add** removes the card and frees its `&N` id. The remaining cards added this session keep dense, in-order ids (each later card slides down one, and the highest id returns to the pool). An id that a card removed or moved out this session had held is the exception: no other card slides onto it. Because this renumbers ids, it also clears the edit-undo history. On a deck, discarding one copy of a multi-copy line just decrements the quantity and keeps its id.
 - **Discarding an edit or removal** reverts that operation in place. When several changes touch the **same card**, they must be discarded newest-first; the picker tells you which one blocks an older change.
 - **Discarding a list's creation** removes the whole list from the session (see [Creating Lists](#creating-lists)). It is blocked until the list's own card changes are discarded.
 

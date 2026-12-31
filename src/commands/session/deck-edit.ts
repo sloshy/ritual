@@ -80,6 +80,8 @@ import type {
 import {
   foldOutCardChanges,
   type GoneCardName,
+  type DepartedAdds,
+  inAddOrder,
   replaceSessionChanges,
   swapUndoChangelog,
   targetedUndoBlocker,
@@ -602,6 +604,10 @@ export function performDeckLineMove(
   // menus — the move's undo entry owns the whole line now. The line's id is
   // reserved while the move is pending, so a new line cannot take over an id
   // the move-from events still reference.
+  const departedAdds: DepartedAdds = {
+    copies: state.sessionAdds.filter((record) => record.cardId === cardId),
+    createdLine: state.sessionLineIds.includes(cardId),
+  }
   state.sessionAdds = state.sessionAdds.filter((record) => record.cardId !== cardId)
   state.sessionLineIds = state.sessionLineIds.filter((id) => id !== cardId)
   state.pendingMoveIds = [...state.pendingMoveIds, cardId]
@@ -649,6 +655,7 @@ export function performDeckLineMove(
     removedFromChangelog: displaced,
     reclaimId: cardId,
     departedArt,
+    departedAdds,
   })
   resetStaleLastAdded(deckModel(state), ctx, cardId)
   console.log(
@@ -892,6 +899,22 @@ export function undoDeckEditAt(
   // line (and with it the id) back into the deck.
   if (undo.kind === 'move') {
     state.pendingMoveIds = state.pendingMoveIds.filter((id) => id !== undo.cardId)
+    // The copies added this session are discardable as adds again.
+    if (undo.departedAdds) {
+      const { copies, createdLine } = undo.departedAdds
+      state.sessionAdds = inAddOrder(
+        [...state.sessionAdds, ...copies],
+        (record) => record.cardId,
+        ctx.sessionChanges,
+      )
+      if (createdLine) {
+        state.sessionLineIds = inAddOrder(
+          [...state.sessionLineIds, undo.cardId],
+          (id) => id,
+          ctx.sessionChanges,
+        )
+      }
+    }
   }
 
   const model = deckModel(state)
@@ -904,7 +927,7 @@ export function undoDeckEditAt(
     if (findCardById(state.deck, undo.reclaimId) !== null) {
       const used = [...collectDeckCardIds(state.deck), ...state.pendingMoveIds]
       const fresh = freshSessionId(used, ctx.sessionChanges)
-      renumberNewerLine(model, ctx, undo, undo.reclaimId, fresh)
+      renumberNewerLine(model, ctx, undo.reclaimId, fresh)
       renumberDeckLine(state, undo.reclaimId, fresh)
     }
     // The line comes back under its own id, so its custom art comes with it.

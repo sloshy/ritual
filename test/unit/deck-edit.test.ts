@@ -337,6 +337,122 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expect(findCardById(state.deck, 2)?.card.name).toBe('Island')
   })
 
+  describe('an earlier line’s removal stays in the changelog when its id is reused', () => {
+    const onDisk = (): DeckData =>
+      deckOf([
+        { quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 },
+        { quantity: 1, name: 'Island', cardId: 2 },
+      ])
+    const dest: MoveDestination = {
+      target: { type: 'collection', name: 'Binder', file: '/collections/binder.md' },
+      printing: null,
+    }
+
+    test('the reusing line is discarded', () => {
+      const state = stateOf(onDisk())
+      const ctx = contextOf()
+      performDeckLineRemoval(state, ctx, 1)
+      expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(1)
+      discardDeckSessionAdd(state, ctx, 0)
+      expect(ctx.sessionChanges).toMatchObject([{ action: 'remove', cardName: 'Sol Ring' }])
+      expectSessionIsReplay(onDisk, state, ctx)
+    })
+
+    test('the reusing line is moved out, and the move undone', () => {
+      const state = stateOf(onDisk())
+      const ctx = contextOf()
+      performDeckLineRemoval(state, ctx, 1)
+      expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(1)
+      performDeckLineMove(state, ctx, 1, dest)
+      expectSessionIsReplay(onDisk, state, ctx)
+      undoDeckEdit(state, ctx)
+      expectSessionIsReplay(onDisk, state, ctx)
+    })
+
+    test('a discard moves no line added before the removal onto the freed id', () => {
+      const state = stateOf(onDisk())
+      const ctx = contextOf()
+      expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(3)
+      performDeckLineRemoval(state, ctx, 2)
+      expect(trackDeckAdd(state, ctx, 'Counterspell', M10)).toBe(2)
+      discardDeckSessionAdd(state, ctx, 1)
+      expect(findCardById(state.deck, 3)?.card.name).toBe('Brainstorm')
+      expectSessionIsReplay(onDisk, state, ctx)
+    })
+  })
+
+  test('a copy removed before the rest of its line stays in the changelog', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 2, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    performDeckCopyRemoval(state, ctx, 1)
+    performDeckLineRemoval(state, ctx, 1)
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('an edit made before a copy’s removal does not reach the next line on the id', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 2, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    printingEdit(state, ctx, 1, LTC)
+    performDeckCopyRemoval(state, ctx, 1)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Sol Ring', C19)).toBe(1)
+    printingEdit(state, ctx, 1, M10)
+    undoDeckEdit(state, ctx)
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('a copy’s removal keeps its id when the line takes the id back from a newer one', () => {
+    const onDisk = (): DeckData => deckOf([{ quantity: 2, name: 'Sol Ring', ...C19, cardId: 1 }])
+    const state = stateOf(onDisk())
+    const ctx = contextOf()
+    performDeckCopyRemoval(state, ctx, 1)
+    performDeckLineRemoval(state, ctx, 1)
+    expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(1)
+    undoDeckEdit(state, ctx)
+    expect(ctx.sessionChanges).toMatchObject([
+      { action: 'remove', cardId: 1 },
+      { action: 'add', cardId: 2 },
+    ])
+    expectSessionIsReplay(onDisk, state, ctx)
+  })
+
+  test('undoing a move puts the line’s adds back in add order', () => {
+    const state = stateOf(deckOf([]))
+    const ctx = contextOf()
+    for (const name of ['Brainstorm', 'Counterspell', 'Island']) trackDeckAdd(state, ctx, name, M10)
+    const dest: MoveDestination = {
+      target: { type: 'collection', name: 'Binder', file: '/collections/binder.md' },
+      printing: null,
+    }
+    performDeckLineMove(state, ctx, 2, dest)
+    performDeckLineMove(state, ctx, 1, dest)
+    undoDeckEditAt(state, ctx, 0)
+    undoDeckEditAt(state, ctx, 0)
+    expect(state.sessionAdds.map((record) => record.name)).toEqual([
+      'Brainstorm',
+      'Counterspell',
+      'Island',
+    ])
+    expect(state.sessionLineIds).toEqual([1, 2, 3])
+  })
+
+  test('a session line whose move was undone is still a session add', () => {
+    const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
+    const ctx = contextOf()
+    trackDeckAdd(state, ctx, 'Brainstorm', M10)
+    performDeckLineMove(state, ctx, 2, {
+      target: { type: 'collection', name: 'Binder', file: '/collections/binder.md' },
+      printing: null,
+    })
+    undoDeckEdit(state, ctx)
+    expect(state.sessionLineIds).toEqual([2])
+    // Removing it cancels the add rather than recording a removal of a card never on disk.
+    performDeckLineRemoval(state, ctx, 2)
+    expect(ctx.sessionChanges).toEqual([])
+  })
+
   test('the last add stays the one Edit Last and Add Exact Copy reach', () => {
     const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
     const ctx = contextOf()

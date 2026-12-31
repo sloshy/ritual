@@ -189,7 +189,7 @@ ${sessionSemantics({
   changeKinds: 'copy adds, field edits, and removals',
   discardTarget: 'same-line changes',
   discardAddEffect:
-    'Discarding an add decrements or removes the line; a fully removed session line frees its `&N` id and keeps the remaining session ids dense.',
+    'Discarding an add decrements or removes the line; a fully removed session line frees its `&N` id and keeps the remaining session ids dense (none moves onto an id a line removed this session had held).',
 })}
 
 ## Import from a URL or text file

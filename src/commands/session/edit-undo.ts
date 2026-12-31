@@ -8,6 +8,7 @@ import type { CardArtEdit, DepartedArt } from './art'
 import type { CategoryEdit } from './categories'
 import { foldCategoryCardName } from '../../card/card-categories'
 import { t } from '../../i18n/t'
+import type { DeckCopyRecord } from './deck-discard'
 import type { CardSessionContext, SessionAddItem, SessionChangeItem } from './strategy'
 
 /**
@@ -47,6 +48,12 @@ export type EditUndoEntry = {
   /** With {@link reclaimId}: the custom art the line left with. */
   departedArt?: DepartedArt
   /**
+   * For moves: the line's session-add records, which the move takes out of the
+   * discard menus and its undo puts back. Without them a line added this session
+   * would count as one from disk once its move was undone.
+   */
+  departedAdds?: DepartedAdds
+  /**
    * For a Set Custom Art edit: the card's art before it, re-staged on undo
    * (`ref: null` when it had none). The same {@link CardArtEdit} the prompt
    * resolves to — an undo stages a prior state exactly the way the action
@@ -64,6 +71,14 @@ export type EditUndoEntry = {
    * travels outside {@link inverse}.
    */
   restoreCategories?: CategoryEdit
+}
+
+/** The session-add records a moved line leaves with. */
+export type DepartedAdds = {
+  /** The deck copies added this session; empty for a flat list, whose record is the id alone. */
+  copies: DeckCopyRecord[]
+  /** Whether the line itself was created this session. */
+  createdLine: boolean
 }
 
 /** The changelog footprint of one operation, as undo-entry fields. */
@@ -193,6 +208,66 @@ export function sessionChangeCardId(
   return index < adds.length ? adds[index]?.cardId : editUndo[index - adds.length]?.cardId
 }
 
+/**
+ * The ids of the events naming `cardId` since the last `remove` or `move-from`
+ * of it. A freed `&N` is reused, so what comes before may be an earlier line's,
+ * and its departure must stay in the history whatever becomes of the line
+ * holding the id now. For a line added this session these are all its events.
+ * A deck line from disk can also have lost single copies: its own earlier
+ * events then come before the last `remove` ({@link foldOutCardChanges}).
+ */
+export function currentLineEventIds(changes: readonly ChangeEvent[], cardId: number): Set<string> {
+  const departed = changes.findLastIndex(
+    (c) => (c.action === 'remove' || c.action === 'move-from') && c.cardId === cardId,
+  )
+  return new Set(
+    changes
+      .slice(departed + 1)
+      .filter((c) => 'cardId' in c && c.cardId === cardId)
+      .map((c) => c.id),
+  )
+}
+
+/**
+ * The session ids a discard may re-pack: not the ones an earlier line left this
+ * session. Its departure names the number in the changelog, so a line whose add
+ * comes before that departure must not move onto it.
+ */
+export function repackableIds(ids: readonly number[], changes: readonly ChangeEvent[]): number[] {
+  const departed = new Set(
+    changes.flatMap((c) =>
+      (c.action === 'remove' || c.action === 'move-from') && c.cardId !== undefined
+        ? [c.cardId]
+        : [],
+    ),
+  )
+  return ids.filter((id) => !departed.has(id))
+}
+
+/**
+ * Session-add records in the order their `add` events stand in the changelog,
+ * for a line that rejoins them when its move is undone: Undo Last Add takes the
+ * last record. The n-th record of an id is the n-th add of it.
+ */
+export function inAddOrder<T>(
+  records: readonly T[],
+  cardIdOf: (record: T) => number,
+  changes: readonly ChangeEvent[],
+): T[] {
+  const positions = new Map<number, number[]>()
+  changes.forEach((c, index) => {
+    if (c.action !== 'add' || c.cardId === undefined) return
+    positions.set(c.cardId, [...(positions.get(c.cardId) ?? []), index])
+  })
+  return records
+    .map((record) => ({
+      record,
+      position: positions.get(cardIdOf(record))?.shift() ?? changes.length,
+    }))
+    .sort((a, b) => a.position - b.position)
+    .map(({ record }) => record)
+}
+
 /** {@link foldOutCardChanges}' split of a session changelog. */
 export type ChangelogFold = { kept: ChangeEvent[]; displaced: ChangeEvent[] }
 
@@ -237,12 +312,19 @@ export function foldOutCardChanges(
   cardId: number,
   options: FoldOptions,
 ): ChangelogFold {
+  const current = currentLineEventIds(changes, cardId)
   const kept: ChangeEvent[] = []
   const displaced: ChangeEvent[] = []
   const goneName =
     options.goneCardName === undefined ? undefined : foldCategoryCardName(options.goneCardName)
   for (const change of changes) {
-    const targetsCard = 'cardId' in change && change.cardId === cardId
+    // Edits always leave with their line, one made before a deck copy's removal
+    // included: left behind, it would be taken for an edit of the next line of
+    // the card to get this id. An earlier line's went when that line did.
+    const isEdit =
+      change.action !== 'add' && change.action !== 'remove' && change.action !== 'move-from'
+    const targetsCard =
+      current.has(change.id) || (isEdit && 'cardId' in change && change.cardId === cardId)
     const targetsGoneName = goneName !== undefined && isSetCategoriesFor(change, goneName)
     if (targetsGoneName) displaced.push(change)
     else if (targetsCard && !(options.keepAdds && change.action === 'add')) displaced.push(change)
