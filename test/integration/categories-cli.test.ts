@@ -10,7 +10,7 @@ import {
   snapshotTree,
   writeCollectionFile,
 } from '../helpers/workspace'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * `ritual categories` — the scripting surface over a list's categories sidecar.

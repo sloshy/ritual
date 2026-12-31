@@ -10,7 +10,7 @@ import {
   writeDeckFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The shared list loader behind `ritual price` and `ritual sell`, at the one

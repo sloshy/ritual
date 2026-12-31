@@ -14,7 +14,8 @@ import { runCli, withTempDir } from './helpers/cli'
 import { keyedMessage } from '../helpers/api-message'
 import { expectLocaleInForce, pseudoCatalog, withSyntheticLocale } from '../helpers/sync-text'
 import { renderSyncMessage } from '../../src/sync/message'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 // ── Test fixtures ────────────────────────────────────────────────────
 

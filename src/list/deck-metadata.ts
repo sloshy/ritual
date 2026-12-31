@@ -15,7 +15,7 @@ import type { CardLabel } from '../card/card-labels'
 import { serializeListImageRef, type ListImageRef } from './list-image'
 import { parseDeckFrontMatter, writeDeckFrontMatter, type DeckFrontMatter } from './deck-file'
 import type { DeckFormatKey } from './deck-format'
-import { directFiles, diskFiles } from '../save/files'
+import type { ListFiles } from '../save/files'
 
 /** The keys a metadata write accepts, in the order error messages list them. */
 export const DECK_METADATA_KEYS = [
@@ -118,14 +118,15 @@ export type DeckMetadataValidator = (frontMatter: DeckFrontMatter) => SyncMessag
  * — an unparseable `format` included — exactly as a full deck save would drop it.
  */
 export async function applyDeckMetadata(
+  files: ListFiles,
   filePath: string,
   patch: DeckMetadataPatch,
   validate?: DeckMetadataValidator,
 ): Promise<DeckMetadataWrite | SyncMessage> {
-  const existing = await parseDeckFrontMatter(diskFiles, filePath)
+  const existing = await parseDeckFrontMatter(files, filePath)
   const merged = mergeDeckMetadata(existing, patch)
   const invalid = validate?.(merged)
   if (invalid) return invalid
-  const { contentHash, writtenFiles } = await writeDeckFrontMatter(directFiles, filePath, merged)
+  const { contentHash, writtenFiles } = await writeDeckFrontMatter(files, filePath, merged)
   return { frontMatter: merged, contentHash, writtenFiles }
 }

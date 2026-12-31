@@ -11,7 +11,7 @@
 import type { DeckLandingOptions } from '../changes/deck-changes'
 import type { CopyGrowth, DownloadApplied, GrowthTarget } from './diff'
 import type { DecideGrowth } from './types'
-import { combineDeckFile, type DeckFileCombineOptions } from '../list/deck-combine-file'
+import { combineDeckFile, type DeckFileCombine } from '../list/deck-combine-file'
 import { loadLandingArt } from '../list/landing-art'
 import {
   ArchidektClient,
@@ -95,7 +95,8 @@ import {
 } from './describe'
 import { deckSyncCardChanges } from './card-changes'
 import { FLAG } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { saveDraft } from '../save/draft'
+import { diskFiles, type ListFiles } from '../save/files'
 
 export { listSyncableDecks } from './targets'
 
@@ -172,23 +173,23 @@ async function applyPull(
   return applyDownloadDiff(sections, diff, landing, () => answers.shift() ?? 'new-line')
 }
 
-/** Combine a synced deck's identical lines ({@link combineDeckFile}), saying so in the log. */
-async function combineSyncedDeck(
-  target: DeckTarget,
+/** Say in the log what saving a synced deck combined ({@link combineDeckFile}). */
+function logCombine(
+  { linesCombined, notice }: DeckFileCombine,
   item: string,
   emit: DeckSyncEventHandler,
-  options: DeckFileCombineOptions,
-): Promise<string[]> {
-  const { linesCombined, writtenFiles, notice } = await combineDeckFile(
-    directFiles,
-    target.filePath,
-    options,
-  )
-  if (notice !== undefined) {
-    const level = linesCombined.length > 0 ? 'info' : 'warn'
-    emit({ kind: 'log', level, item, ...notice })
-  }
-  return writtenFiles
+): void {
+  if (notice === undefined) return
+  const level = linesCombined.length > 0 ? 'info' : 'warn'
+  emit({ kind: 'log', level, item, ...notice })
+}
+
+/** What a pull's save did besides writing the deck. */
+type PulledDeckSave = {
+  writtenFiles: string[]
+  combine?: DeckFileCombine
+  /** Why the categories were left alone, when their file could not be read. */
+  categoryError?: SyncMessage
 }
 
 /**
@@ -197,6 +198,7 @@ async function combineSyncedDeck(
  * run (the admin endpoints) stage the same set the editors do.
  */
 async function saveDeckWithSyncTimestamp(
+  files: ListFiles,
   target: DeckTarget,
   deck: DeckData,
   remoteUpdatedAt: string | undefined,
@@ -205,7 +207,7 @@ async function saveDeckWithSyncTimestamp(
     deck,
     syncedFrontMatter(target.frontMatter, remoteUpdatedAt),
   )
-  await writeFileWithHash(directFiles, target.filePath, markdown)
+  await writeFileWithHash(files, target.filePath, markdown)
   return [target.filePath, hashPath(target.filePath)]
 }
 
@@ -217,11 +219,12 @@ async function saveDeckWithSyncTimestamp(
  * sidecar, leaving `detect-changes` able to record it.
  */
 async function stampSyncedFrontMatter(
+  files: ListFiles,
   target: DeckTarget,
   remoteUpdatedAt: string | undefined,
 ): Promise<string[]> {
   const write = await writeDeckFrontMatter(
-    directFiles,
+    files,
     target.filePath,
     syncedFrontMatter(target.frontMatter, remoteUpdatedAt),
   )
@@ -626,7 +629,12 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
       // Archidekt's `updatedAt` without giving a pull anything to apply, and the
       // divergence guard's documented remedy — pull first — could never clear it.
       if (!dryRun && target.frontMatter.sourceUpdatedAt !== remoteUpdatedAt) {
-        stage(await stampSyncedFrontMatter(target, remoteUpdatedAt))
+        try {
+          stage(await saveDraft((files) => stampSyncedFrontMatter(files, target, remoteUpdatedAt)))
+        } catch (error: unknown) {
+          failDeck(results, emit, name, errorMessage(error))
+          continue
+        }
       }
       finish(results, emit, {
         name,
@@ -678,77 +686,87 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
       continue
     }
 
-    let updatedDeck: DeckData = target.deck
-    const changes: ChangeEvent[] = []
-    if (cardsChanged) {
-      // Read before the ids are assigned: a card the pull removed frees its `&N`,
-      // and the assigner hands free ids straight to the cards the same pull added,
-      // so comparing against the *finished* deck would miss exactly the lines
-      // whose art would otherwise resurface on a different card.
-      const survivingIds = new Set(collectDeckCardIds({ sections: pulledSections }))
-      const removedCardIds = collectDeckCardIds(target.deck).filter((id) => !survivingIds.has(id))
+    // One commit for the deck and everything that follows from it, so a failure
+    // leaves the deck as it was, to be pulled again.
+    let saved: PulledDeckSave
+    try {
+      saved = await saveDraft(async (files): Promise<PulledDeckSave> => {
+        const writtenFiles: string[] = []
+        const changes: ChangeEvent[] = []
+        let updatedDeck: DeckData = target.deck
+        if (cardsChanged) {
+          // Read before the ids are assigned: a card the pull removed frees its `&N`,
+          // and the assigner hands free ids straight to the cards the same pull added,
+          // so comparing against the *finished* deck would miss exactly the lines
+          // whose art would otherwise resurface on a different card.
+          const survivingIds = new Set(collectDeckCardIds({ sections: pulledSections }))
+          const removed = collectDeckCardIds(target.deck).filter((id) => !survivingIds.has(id))
 
-      // Newly added cards get IDs now so they are persisted with a stable `&N`
-      // rather than being backfilled later.
-      updatedDeck = assignMissingDeckCardIds({
-        ...target.deck,
-        format: formatSync.format ?? undefined,
-        sections: pulledSections,
+          // Newly added cards get IDs now so they are persisted with a stable `&N`
+          // rather than being backfilled later.
+          updatedDeck = assignMissingDeckCardIds({
+            ...target.deck,
+            format: formatSync.format ?? undefined,
+            sections: pulledSections,
+          })
+          writtenFiles.push(
+            ...(await saveDeckWithSyncTimestamp(files, target, updatedDeck, remoteUpdatedAt)),
+          )
+
+          // The deck's custom art and its cover image are filed under its card lines'
+          // `&N`, so a pull that dropped lines must drop them with those lines. Only
+          // pulls need this: a push writes the local deck back unchanged apart from
+          // its sync stamp.
+          const refs = await reconcileListRefs(files, target.filePath, { removed })
+          writtenFiles.push(...refs.writtenFiles)
+
+          // Changes are stamped with their card ID, in the order they were applied.
+          changes.push(
+            ...pullChangeEvents({
+              diff,
+              applied: pulled,
+              saved: updatedDeck.sections,
+              before: target.deck.sections,
+            }),
+          )
+        } else {
+          // Only the categories moved: the card lines are left exactly as written,
+          // and the sync is recorded in the front matter alone.
+          writtenFiles.push(...(await stampSyncedFrontMatter(files, target, remoteUpdatedAt)))
+        }
+
+        // Category events are recorded only when their file takes them. A
+        // categories sync also prunes the entries of cards the pull removed, as
+        // the deck's own save would.
+        let categoryError: SyncMessage | undefined
+        if (flow.syncCategories) {
+          const committed = await commitCategoryChanges(files, target.filePath, categoryChanges, {
+            knownCardNames: deckCardNameSet(updatedDeck),
+            defaultCategories: await loadDefaultCategories(),
+          })
+          writtenFiles.push(...committed.writtenFiles)
+          if (committed.error === undefined) changes.push(...categoryChanges)
+          else categoryError = committed.error
+        }
+
+        if (changes.length > 0) {
+          writtenFiles.push(
+            await appendChangelog(files, target.filePath, target.deck.name, changes),
+          )
+        }
+        if (!cardsChanged) return { writtenFiles, categoryError }
+        const joining = { joinLastEntry: changes.length > 0 }
+        const combine = await combineDeckFile(files, target.filePath, joining)
+        writtenFiles.push(...combine.writtenFiles)
+        return { writtenFiles, combine, categoryError }
       })
-
-      // Write updated deck with lastSynced, THEN record the changelog — the same
-      // ordering `finishListSave` converged the three save routes on, for the same
-      // reason: neither order is atomic, and a crash between the two leaves either
-      // a phantom history entry for an edit the file never received or a correct
-      // file with a gap in its audit trail. `ritual history`, the change-bundle
-      // export, and the editors' undo all *act on* changelog entries, so a phantom
-      // propagates while a gap does not.
-      stage(await saveDeckWithSyncTimestamp(target, updatedDeck, remoteUpdatedAt))
-
-      // The deck's custom art and its cover image are filed under its card lines'
-      // `&N`, so a pull that dropped lines must drop them with those lines. Only
-      // pulls need this: a push writes the local deck back unchanged apart from
-      // its sync stamp.
-      const refs = await reconcileListRefs(directFiles, target.filePath, {
-        removed: removedCardIds,
-      })
-      stage(refs.writtenFiles)
-
-      // Changes are stamped with their card ID, in the order they were applied.
-      changes.push(
-        ...pullChangeEvents({
-          diff,
-          applied: pulled,
-          saved: updatedDeck.sections,
-          before: target.deck.sections,
-        }),
-      )
-    } else {
-      // Only the categories moved: the card lines are left exactly as written,
-      // and the sync is recorded in the front matter alone.
-      stage(await stampSyncedFrontMatter(target, remoteUpdatedAt))
+    } catch (error: unknown) {
+      failDeck(results, emit, name, errorMessage(error))
+      continue
     }
-
-    // The categories file follows the deck file, and its events are recorded
-    // only once it is written. A categories sync also prunes the entries of
-    // cards the pull removed, as the deck's own save would.
-    let categoryError: SyncMessage | undefined
-    if (flow.syncCategories) {
-      const committed = await commitCategoryChanges(directFiles, target.filePath, categoryChanges, {
-        knownCardNames: deckCardNameSet(updatedDeck),
-        defaultCategories: await loadDefaultCategories(),
-      })
-      stage(committed.writtenFiles)
-      if (committed.error === undefined) changes.push(...categoryChanges)
-      else categoryError = committed.error
-    }
-
-    if (changes.length > 0) {
-      stage([await appendChangelog(directFiles, target.filePath, target.deck.name, changes)])
-    }
-    if (cardsChanged) {
-      stage(await combineSyncedDeck(target, name, emit, { joinLastEntry: changes.length > 0 }))
-    }
+    const { categoryError } = saved
+    stage(saved.writtenFiles)
+    if (saved.combine !== undefined) logCombine(saved.combine, name, emit)
     if (categoryError !== undefined) {
       // The cards were written; the categories were not, so the lines and the
       // report list the card changes alone.
@@ -1108,8 +1126,19 @@ async function uploadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<Syn
       plan.entries.length > 0,
       rawDeck.updatedAt,
     )
-    writtenFiles.push(...(await saveDeckWithSyncTimestamp(target, target.deck, pushedUpdatedAt)))
-    writtenFiles.push(...(await combineSyncedDeck(target, name, emit, { joinLastEntry: false })))
+    try {
+      const combine = await saveDraft(async (files) => {
+        const saved = await saveDeckWithSyncTimestamp(files, target, target.deck, pushedUpdatedAt)
+        const combined = await combineDeckFile(files, target.filePath, { joinLastEntry: false })
+        return { ...combined, writtenFiles: [...saved, ...combined.writtenFiles] }
+      })
+      writtenFiles.push(...combine.writtenFiles)
+      logCombine(combine, name, emit)
+    } catch (error: unknown) {
+      // The cards are on Archidekt; only this deck's record of the sync is missing.
+      failDeck(results, emit, name, errorMessage(error), report)
+      continue
+    }
     emit({
       kind: 'log',
       level: 'info',

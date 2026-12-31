@@ -2,13 +2,7 @@ import { Command, Option } from 'commander'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getBaseDir } from '../config/base-dir'
-import {
-  computeHash,
-  isRitualClean,
-  sameFileContent,
-  saveHash,
-  writeListFile,
-} from '../changes/content-hash'
+import { isRitualClean, sameFileContent, writeListFile } from '../changes/content-hash'
 import { listSlug, titleNamesFile, titleSlug } from '../list/list-file-name'
 import { listLocations, type ListLocation } from '../list/resolve-list'
 import type { ListType } from '../list/list-type'
@@ -92,7 +86,8 @@ import {
   type SyncMessage,
 } from '../sync/message'
 import { COMMAND, FLAG, commandLine } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { saveDraft } from '../save/draft'
+import { diskFiles, type ListFiles } from '../save/files'
 
 /**
  * The `ritual cleanup` command: one pass over every deck, collection, and wanted
@@ -197,7 +192,7 @@ export type CleanupResult = {
   rewriteBlocked?: boolean
   /**
    * True when the file could not be read or parsed at all (broken YAML front
-   * matter, an unreadable file). Nothing is rewritten or renamed for it, the
+   * matter, an unreadable file), or its cleanup could not be saved. Nothing is rewritten or renamed for it, the
    * reason is in `warnings`, and the run reports failure — but every other list
    * is still cleaned up, which is the whole point of a per-file failure.
    */
@@ -282,14 +277,6 @@ type ListDocument = {
 
 /** A deck's combined lines, with the title its changelog entry goes under. */
 type DeckCombineRecord = { listName: string; combines: DeckLineCombine[] }
-
-/** What {@link writeCombinedDeck} writes and records. */
-type CombinedDeckWrite = {
-  canonical: string
-  combined: DeckCombineRecord
-  /** Whether Ritual last wrote the file, which decides whether the combine is logged. */
-  wasRitualClean: boolean
-}
 
 /** A parsed card line, reduced to the one field the name fold rewrites. */
 type NamedCardLine = { name: string }
@@ -516,7 +503,6 @@ async function attemptRename(
   }
   if (!isListLifecycleError(renamed)) {
     result.renamedTo = intent.targetBase
-    result.warnings.push(...renamed.warnings)
     return true
   }
   if (renamed.kind === 'already-exists') {
@@ -727,38 +713,44 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
     return { result, location, intent, renameOptions }
   }
 
-  if (result.rewritten) {
-    // Refresh the `.sha256` only when it matched the file before cleanup ran.
-    // Stamping a file that holds unrecorded hand edits would make detect-changes
-    // skip it and drop the edits' changelog entries — cleanup canonicalizes
-    // formatting, it does not get to declare someone else's edits recorded.
-    const wasRitualClean = await isRitualClean(diskFiles, location.filePath, document.original)
-    if (document.combined === undefined) {
-      await writeListFile(directFiles, location.filePath, document.canonical, wasRitualClean)
-    } else {
-      await writeCombinedDeck(result, location.filePath, {
-        canonical: document.canonical,
-        combined: document.combined,
-        wasRitualClean,
-      })
-    }
-  }
+  try {
+    await saveDraft(async (files) => {
+      if (result.rewritten) {
+        // Refresh the `.sha256` only when it matched the file before cleanup ran.
+        // Stamping a file that holds unrecorded hand edits would make detect-changes
+        // skip it and drop the edits' changelog entries — cleanup canonicalizes
+        // formatting, it does not get to declare someone else's edits recorded.
+        const clean = await isRitualClean(files, location.filePath, document.original)
+        await writeListFile(files, location.filePath, document.canonical, clean)
+        if (document.combined !== undefined) {
+          await recordCombine(files, result, location.filePath, document.combined, clean)
+        }
+      }
 
-  // The categories write, in place: a rename below carries the sidecar along.
-  // The stamp gate lives inside `saveCardCategories`, so a hand-edited sidecar
-  // keeps its stale `.sha256` and `detect-changes` still records the edit, the
-  // same rule the list file's rewrite follows.
-  if (categoriesReadable) {
-    const committed = await commitCategoryChanges(directFiles, location.filePath, foldChanges, {
-      knownCardNames,
-      defaultCategories,
-      canonicalize: true,
+      // The categories write, in place: a rename below carries the sidecar along.
+      // The stamp gate lives inside `saveCardCategories`, so a hand-edited sidecar
+      // keeps its stale `.sha256` and `detect-changes` still records the edit, the
+      // same rule the list file's rewrite follows.
+      if (categoriesReadable) {
+        const committed = await commitCategoryChanges(files, location.filePath, foldChanges, {
+          knownCardNames,
+          defaultCategories,
+          canonicalize: true,
+        })
+        if (committed.pruned.length > 0) result.categoriesPruned = committed.pruned
+        else delete result.categoriesPruned
+        result.categoriesRewritten =
+          committed.action !== undefined && categoriesSaveTouchesDisk(committed.action)
+        if (committed.error !== undefined) result.warnings.push(committed.error)
+      }
     })
-    if (committed.pruned.length > 0) result.categoriesPruned = committed.pruned
-    else delete result.categoriesPruned
-    result.categoriesRewritten =
-      committed.action !== undefined && categoriesSaveTouchesDisk(committed.action)
-    if (committed.error !== undefined) result.warnings.push(committed.error)
+  } catch (error) {
+    // Nothing of this file was written, so nothing it would have done is claimed.
+    const { listType, filePath, name } = result
+    const failed: CleanupResult = { listType, filePath, name, rewritten: false, warnings: [] }
+    failed.unreadable = true
+    failed.warnings.push(syncMessage('cli.cleanup.couldNotSave', { reason: errorParam(error) }))
+    return { result: failed, location, renameOptions: {} }
   }
 
   // The rename comes last, in place of the file as cleanup leaves it: the rename
@@ -769,43 +761,28 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
 }
 
 /**
- * Write a rewrite that combined deck lines, and record the combine: its
- * changelog events, and the custom art and cover filed under a folded line's
- * `&N`, which move to the survivor.
+ * Record a rewrite that combined deck lines: its changelog events, and the
+ * custom art and cover filed under a folded line's `&N`, which move to the
+ * survivor.
  *
- * The events are logged only for a file Ritual last wrote. A file holding an
- * unrecorded hand edit keeps its stale `.sha256`, so `detect-changes` records
- * the whole difference — the combine included — and logging it here too would
- * record it twice. For the same reason the hash is refreshed only once the
- * events are in: should the append fail, the file is left unstamped and
- * `detect-changes` records the combine instead. A failure is this file's
- * warning, never a throw that ends the pass.
+ * The events are logged only for a file Ritual last wrote (`clean`). A file
+ * holding an unrecorded hand edit keeps its stale `.sha256`, so `detect-changes`
+ * records the whole difference — the combine included — and logging it here too
+ * would record it twice.
  */
-async function writeCombinedDeck(
+async function recordCombine(
+  files: ListFiles,
   result: CleanupResult,
   filePath: string,
-  write: CombinedDeckWrite,
+  { listName, combines }: DeckCombineRecord,
+  clean: boolean,
 ): Promise<void> {
-  const { canonical, combined, wasRitualClean } = write
-  await writeListFile(directFiles, filePath, canonical, false)
-  try {
-    if (wasRitualClean) {
-      await appendChangelog(
-        directFiles,
-        filePath,
-        combined.listName,
-        deckCombineEvents(combined.combines),
-      )
-      await saveHash(directFiles, filePath, computeHash(canonical))
-    }
-    const refs = await reconcileListRefs(directFiles, filePath, {
-      renumbered: deckCombineRenumbers(combined.combines),
-    })
-    if (!refs.art.ok) result.warnings.push(refs.art.message)
-    if (!refs.image.ok) result.warnings.push(refs.image.message)
-  } catch (error) {
-    result.warnings.push(errorMessage(error))
-  }
+  if (clean) await appendChangelog(files, filePath, listName, deckCombineEvents(combines))
+  const refs = await reconcileListRefs(files, filePath, {
+    renumbered: deckCombineRenumbers(combines),
+  })
+  if (!refs.art.ok) result.warnings.push(refs.art.message)
+  if (!refs.image.ok) result.warnings.push(refs.image.message)
 }
 
 /** Run cleanup across every deck, collection, and wanted list. */

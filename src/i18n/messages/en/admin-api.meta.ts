@@ -38,7 +38,7 @@ export const adminApiMeta = {
   },
   'admin.api.save.categoriesUnreconciled': {
     description:
-      "Warning in an editor save's response when the list's <list>.categories.json sidecar could not be read or written, so the save's category assignments were not recorded. {reason} is untranslated engine prose naming the file and the failure. A warning, never a failure: the card lines were written correctly.",
+      "Warning in an editor save's response when the list's <list>.categories.json sidecar could not be read, so the save's category assignments were not recorded. {reason} is untranslated engine prose naming the file and the failure. A warning, never a failure: the card lines were written correctly.",
   },
   'admin.api.load.categoriesUnreadable': {
     description:

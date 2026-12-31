@@ -32,7 +32,8 @@ import {
   writeDeckFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * Every path that writes a deck combines its identical lines (#61). What counts

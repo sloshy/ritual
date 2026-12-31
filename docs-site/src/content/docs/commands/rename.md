@@ -46,7 +46,7 @@ Rename a collection and capture the result as JSON:
 ritual rename --collection main "Trade Binder" --output json
 ```
 
-The JSON output is `{ listType, slug, name, oldSlug, newFilePath, oldFilePath, warnings }`, the same paths the text output prints. `warnings` is usually empty; it names the old file when the list was renamed but its old file could not be removed (a duplicate to delete by hand), which also prints on stderr.
+The JSON output is `{ listType, slug, name, oldSlug, newFilePath, oldFilePath }`, the same paths the text output prints.
 
 ## Behavior
 

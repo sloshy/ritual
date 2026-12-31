@@ -21,7 +21,6 @@ import {
   listSidecarPath,
   moveListSidecars,
   renameListThroughTemp,
-  type SidecarMove,
 } from './list-sidecars'
 import type { ListType } from './list-type'
 import { isPathWithinDir } from '../util/path-validation'
@@ -32,9 +31,11 @@ import { frontMatterBodyStart, markFencedLines } from './markdown-fence'
 import { titleHeading } from './heading'
 import { singleLineText } from '../util/single-line'
 import { moveToTrash } from '../util/safekeeping'
-import { errorParam, syncMessage, type SyncMessage } from '../sync/message'
-import { hasErrorCode } from '../util/errno'
-import { directFiles, diskFiles } from '../save/files'
+import { syncMessage, type SyncMessage } from '../sync/message'
+import { workspaceRelative } from '../config/base-dir'
+import { SaveConflictError } from '../save/conflict'
+import { saveDraft } from '../save/draft'
+import { diskFiles, readExisting } from '../save/files'
 
 /**
  * Structured failure of a lifecycle operation. `message` is English plus its
@@ -75,34 +76,8 @@ export type RenameListSuccess = {
   /** The display name the list had before the rename (for messages/commits). */
   oldName: string
   touchedFiles: string[]
-  /**
-   * What the rename could not finish, though the list is renamed: the old file
-   * left beside the new one (`domain.list.lifecycle.oldFileLeft`). Usually empty.
-   */
-  warnings: SyncMessage[]
 }
 export type RenameListResult = RenameListSuccess | ListLifecycleError
-
-/**
- * A rename that failed part-way and could not put every file back: `cause` is
- * what failed, `leftovers` the files still at the new name (or the partial new
- * list file) that need moving back, or deleting, by hand.
- */
-export class RenameRollbackError extends Error {
-  readonly leftovers: readonly string[]
-
-  constructor(cause: unknown, leftovers: readonly string[]) {
-    super(
-      syncMessage('domain.list.lifecycle.rollbackFailed', {
-        reason: errorParam(cause),
-        files: leftovers.map((file) => path.basename(file)).join(', '),
-      }).message,
-      { cause },
-    )
-    this.name = 'RenameRollbackError'
-    this.leftovers = leftovers
-  }
-}
 
 /** Seams a rename can be run with; production callers pass none. */
 export type RenameListOptions = {
@@ -332,8 +307,6 @@ export async function createList(
     }
   }
 
-  await fs.mkdir(dir, { recursive: true })
-
   const collision = await listNameCollision(type, trimmedName)
   if (collision) return collision
   // A file the resolver never enumerates (e.g. a deck file it filters out) would
@@ -342,7 +315,7 @@ export async function createList(
     return collisionError(type, slug, { name: slug, filePath })
   }
 
-  await writeFileWithHash(directFiles, filePath, content)
+  await saveDraft((files) => writeFileWithHash(files, filePath, content))
   return { slug, filePath, touchedFiles: [filePath, hashPath(filePath)] }
 }
 
@@ -451,21 +424,24 @@ export async function renameList(
   // that auto-commits runs `git add` per path, which fails on a path that is
   // neither present nor tracked.
   const hadHash = await Bun.file(hashPath(filePath)).exists()
-  const touchedFiles: string[] = []
-  const warnings: SyncMessage[] = []
-  if (isSelfDestination && newFilePath !== filePath) {
+  const touchedFiles: string[] = [filePath]
+  if (newFilePath === filePath) {
+    // Same slug — just update the display name in the file.
+    await saveDraft((files) => writeListFile(files, filePath, updatedContent, wasRitualClean))
+    if (wasRitualClean) touchedFiles.push(hashPath(filePath))
+  } else if (isSelfDestination) {
     // Same file, different spelling: rename it (and every sidecar) through a
     // temporary name, since a direct rename would be a no-op on the file system
     // that produced this case.
     const moves = await renameListThroughTemp(filePath, newFilePath)
-    await writeListFile(directFiles, newFilePath, updatedContent, wasRitualClean)
-    if (!wasRitualClean) {
+    await saveDraft(async (files) => {
+      await writeListFile(files, newFilePath, updatedContent, wasRitualClean)
       // The stale hash rode along with the file. Drop it, exactly as the
       // cross-name branch does — one rename must not leave two different
       // on-disk outcomes.
-      await fs.unlink(hashPath(newFilePath)).catch(() => undefined)
-    }
-    touchedFiles.push(filePath, newFilePath)
+      if (!wasRitualClean) await files.remove(hashPath(newFilePath))
+    })
+    touchedFiles.push(newFilePath)
     if (hadHash) touchedFiles.push(hashPath(filePath))
     if (wasRitualClean) touchedFiles.push(hashPath(newFilePath))
     for (const move of moves) {
@@ -473,56 +449,21 @@ export async function renameList(
       if (move.kind === 'hash') continue
       touchedFiles.push(move.from, move.to)
     }
-  } else if (newFilePath !== filePath) {
-    // Companions first, then the new list file, then the old one goes — the
-    // commit-point order `moveListFileAndSidecars` keeps: an interruption leaves
-    // the list readable where it was with some companions parked at the new
-    // name, never a list at the new name whose changelog stayed behind.
-    const sidecarMoves: SidecarMove[] = []
-    try {
-      await moveListSidecars(filePath, newFilePath, sidecarMoves)
-      await writeListFile(directFiles, newFilePath, updatedContent, wasRitualClean)
-    } catch (error) {
-      // Nothing at the destination was there before (the plan refused that),
-      // so anything there now is this rename's: undo it and leave the list
-      // whole where it was. What cannot be undone is named, never swallowed.
-      const leftovers: string[] = []
-      const undo = async (step: () => Promise<void>, leftover: string): Promise<void> => {
-        try {
-          await step()
-        } catch (undoError) {
-          if (!hasErrorCode(undoError, 'ENOENT')) leftovers.push(leftover)
-        }
-      }
-      await undo(() => fs.unlink(newFilePath), newFilePath)
-      await undo(() => fs.unlink(hashPath(newFilePath)), hashPath(newFilePath))
-      for (const move of [...sidecarMoves].reverse()) {
-        await undo(() => fs.rename(move.to, move.from), move.to)
-      }
-      throw leftovers.length === 0 ? error : new RenameRollbackError(error, leftovers)
-    }
-    if (wasRitualClean) touchedFiles.push(hashPath(newFilePath))
-    try {
-      await fs.unlink(filePath)
-    } catch (error) {
-      // The renamed list is whole at its new name; the old file could not be
-      // removed, so two files now hold the list. Said, not retried.
-      warnings.push(
-        syncMessage('domain.list.lifecycle.oldFileLeft', {
-          file: path.basename(filePath),
-          reason: errorParam(error),
-        }),
-      )
-    }
-    await fs.unlink(hashPath(filePath)).catch(() => undefined)
-    touchedFiles.push(filePath, newFilePath)
-    if (hadHash) touchedFiles.push(hashPath(filePath))
-    for (const { from, to } of sidecarMoves) touchedFiles.push(from, to)
   } else {
-    // Same slug — just update the display name in the file.
-    await writeListFile(directFiles, filePath, updatedContent, wasRitualClean)
-    touchedFiles.push(filePath)
-    if (wasRitualClean) touchedFiles.push(hashPath(filePath))
+    // One commit: the list and its companions are all at the new name or all at the old one.
+    const moves = await saveDraft(async (files) => {
+      if ((await readExisting(files, filePath)) !== existingContent) {
+        throw new SaveConflictError(workspaceRelative(filePath))
+      }
+      await writeListFile(files, newFilePath, updatedContent, wasRitualClean)
+      await files.remove(filePath)
+      await files.remove(hashPath(filePath))
+      return moveListSidecars(files, filePath, newFilePath)
+    })
+    touchedFiles.push(newFilePath)
+    if (hadHash) touchedFiles.push(hashPath(filePath))
+    if (wasRitualClean) touchedFiles.push(hashPath(newFilePath))
+    for (const { from, to } of moves) touchedFiles.push(from, to)
   }
 
   return {
@@ -532,7 +473,6 @@ export async function renameList(
     oldFilePath: filePath,
     oldName,
     touchedFiles,
-    warnings,
   }
 }
 

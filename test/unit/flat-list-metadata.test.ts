@@ -13,7 +13,8 @@ import { readListImageFile, writeListImage } from '../../src/list/list-image-fil
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { keyedMessage } from '../helpers/api-message'
 import { isSyncMessage } from '../../src/sync/message'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The flat-list metadata writer is front-matter only: card lines, `&N` ids and
@@ -82,26 +83,28 @@ describe('applyDescriptionPatch', () => {
 describe('applyFlatListMetadata', () => {
   test('writes a description and leaves the card lines byte-identical', async () => {
     await writeList()
-    await applyFlatListMetadata(listPath, { description: 'Everything I own.' })
+    await applyFlatListMetadata(directFiles, listPath, { description: 'Everything I own.' })
     expect(await fs.readFile(listPath, 'utf-8')).toContain(BODY)
     expect(await readMapping()).toEqual({ description: 'Everything I own.' })
   })
 
   test('a description write leaves labels and image alone, and null clears only it', async () => {
     await writeList('labels:\n  - sale\nimage:\n  card: 2\n')
-    await applyFlatListMetadata(listPath, { description: 'My binder' })
+    await applyFlatListMetadata(directFiles, listPath, { description: 'My binder' })
     expect(await readMapping()).toEqual({
       labels: ['sale'],
       image: { card: 2 },
       description: 'My binder',
     })
-    await applyFlatListMetadata(listPath, { description: null })
+    await applyFlatListMetadata(directFiles, listPath, { description: null })
     expect(await readMapping()).toEqual({ labels: ['sale'], image: { card: 2 } })
   })
 
   test('writes an image and leaves the card lines byte-identical', async () => {
     await writeList()
-    const write = await applyFlatListMetadata(listPath, { image: { file: 'alters/x.png' } })
+    const write = await applyFlatListMetadata(directFiles, listPath, {
+      image: { file: 'alters/x.png' },
+    })
     expect(typeof write).not.toBe('string')
     const content = await fs.readFile(listPath, 'utf-8')
     expect(content).toContain(BODY)
@@ -110,21 +113,21 @@ describe('applyFlatListMetadata', () => {
 
   test('clears the key on null without disturbing the other keys', async () => {
     await writeList('labels:\n  - sale\nimage:\n  card: 2\n')
-    await applyFlatListMetadata(listPath, { image: null })
+    await applyFlatListMetadata(directFiles, listPath, { image: null })
     expect(await readMapping()).toEqual({ labels: ['sale'] })
   })
 
   test('applies labels and image in one patch, each by its own rule', async () => {
     await writeList()
-    await applyFlatListMetadata(listPath, { labels: ['sale'], image: { card: 1 } })
+    await applyFlatListMetadata(directFiles, listPath, { labels: ['sale'], image: { card: 1 } })
     expect(await readMapping()).toEqual({ labels: ['sale'], image: { card: 1 } })
-    await applyFlatListMetadata(listPath, { labels: [], image: { card: 2 } })
+    await applyFlatListMetadata(directFiles, listPath, { labels: [], image: { card: 2 } })
     expect(await readMapping()).toEqual({ image: { card: 2 } })
   })
 
   test('a hand-authored unknown key round-trips through an image write', async () => {
     await writeList('binderOwner: Ryan\n')
-    await applyFlatListMetadata(listPath, { image: { url: 'https://e.com/a.png' } })
+    await applyFlatListMetadata(directFiles, listPath, { image: { url: 'https://e.com/a.png' } })
     expect(await readMapping()).toEqual({
       binderOwner: 'Ryan',
       image: { url: 'https://e.com/a.png' },
@@ -134,7 +137,9 @@ describe('applyFlatListMetadata', () => {
   test('refuses the write when the block is not valid YAML, in its own words', async () => {
     await writeList('labels: [sale\n')
     const before = await fs.readFile(listPath, 'utf-8')
-    const metadata = await applyFlatListMetadata(listPath, { description: 'never written' })
+    const metadata = await applyFlatListMetadata(directFiles, listPath, {
+      description: 'never written',
+    })
     const cover = await writeListImage(directFiles, listPath, { card: 1 })
     if (!isSyncMessage(metadata) || !isSyncMessage(cover)) throw new Error('expected refusals')
     expect(keyedMessage(metadata)).toBe(
@@ -149,7 +154,7 @@ describe('applyFlatListMetadata', () => {
   test('refuses the write when the block is not a readable mapping', async () => {
     await writeList('- just\n- a list\n')
     const before = await fs.readFile(listPath, 'utf-8')
-    const result = await applyFlatListMetadata(listPath, { image: { card: 1 } })
+    const result = await applyFlatListMetadata(directFiles, listPath, { image: { card: 1 } })
     if (!isSyncMessage(result)) throw new Error('expected a refusal')
     expect(keyedMessage(result)).toBe(
       "The file's front matter is not a key/value mapping, so a metadata write would overwrite it. Fix the block by hand first.",

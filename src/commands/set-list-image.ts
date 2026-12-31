@@ -1,3 +1,4 @@
+import { saveDraft } from '../save/draft'
 import { Command, Option } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import type { ListInfo } from '../list/list-identity'
@@ -220,13 +221,15 @@ async function applyListImage(
   if (type === 'deck') {
     const parsed = parseDeckMetadataBody(body)
     if (isSyncMessage(parsed)) throw messageCommandError('usage_error', ExitCode.UsageError, parsed)
-    const write = await applyDeckMetadata(filePath, parsed.patch, checkArchidektLink)
+    const write = await saveDraft((files) =>
+      applyDeckMetadata(files, filePath, parsed.patch, checkArchidektLink),
+    )
     if (isSyncMessage(write)) throw messageCommandError('usage_error', ExitCode.UsageError, write)
     return
   }
   const parsed = parseFlatListMetadataBody(body, type)
   if (isSyncMessage(parsed)) throw messageCommandError('usage_error', ExitCode.UsageError, parsed)
-  const write = await applyFlatListMetadata(filePath, parsed.patch)
+  const write = await saveDraft((files) => applyFlatListMetadata(files, filePath, parsed.patch))
   if (isSyncMessage(write)) throw messageCommandError('usage_error', ExitCode.UsageError, write)
 }
 

@@ -428,10 +428,25 @@ export function applyRemoveFromStaged(staged: StagedFile, card: PhysicalCard): b
   return applyRemoveFromText(staged, card)
 }
 
+/**
+ * Whether a line is the one `card` was picked from. The id alone does not say:
+ * a freed `&N` goes to the next card added, so in a list that changed since the
+ * card was picked it may be another card's.
+ */
+function isPickedLine(line: LineView, card: PhysicalCard): boolean {
+  if (line.cardId !== card.cardId || findMatchKey(line.name) !== findMatchKey(card.name)) {
+    return false
+  }
+  // A line without a printing is moved with the one chosen on the way.
+  if (resolvePrinting(line.set, line.collectorNumber) === undefined) return true
+  const printing = resolvePrinting(card.set, card.collectorNumber)
+  return printing === undefined || sameSetAndNumber(line, printing)
+}
+
 function applyRemoveFromDeck(staged: StagedDeckFile, card: PhysicalCard): boolean {
   const match =
     card.cardId !== undefined
-      ? (c: Card): boolean => c.cardId === card.cardId
+      ? (c: Card): boolean => isPickedLine(c, card)
       : (c: Card): boolean =>
           c.name === card.name &&
           (card.set === undefined || c.set?.toLowerCase() === card.set.toLowerCase()) &&
@@ -547,7 +562,12 @@ function applyRemoveFromText(staged: StagedTextFile, card: PhysicalCard): boolea
   // to the name match on an ID miss could remove a sibling line that shares
   // the printing but differs in finish or condition.
   if (card.cardId !== undefined) {
-    return removeTextLine(staged, (trimmed) => readCardId(trimmed) === card.cardId) !== null
+    const picked = (trimmed: string): boolean => {
+      if (readCardId(trimmed) !== card.cardId) return false
+      const line = textLineFields(staged, trimmed)
+      return line === undefined || isPickedLine(line, card)
+    }
+    return removeTextLine(staged, picked) !== null
   }
   // Fallback: match by name, also using set/collectorNumber when available
   const removed = removeTextLine(staged, (trimmed) => {

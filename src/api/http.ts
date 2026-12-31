@@ -210,6 +210,10 @@ export function disclosedMessage(error: unknown, fallback: ParameterlessKey): Sy
  * it surfaced through.
  */
 export function errorResponse(error: unknown): Response {
+  if (error instanceof SaveConflictError) {
+    const body: ApiConflictResponse = { success: false, ...caughtMessage(error), conflict: true }
+    return Response.json(body, { status: statusForError(error) })
+  }
   return nestedRefusal(caughtMessage(error), statusForError(error))
 }
 

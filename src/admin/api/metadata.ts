@@ -4,11 +4,13 @@ import {
   applyDeckMetadata,
   DECK_METADATA_KEYS,
   type DeckMetadataPatch,
+  type DeckMetadataWrite,
 } from '../../list/deck-metadata'
 import {
   applyFlatListMetadata,
   FLAT_LIST_METADATA_KEYS,
   type FlatListMetadataPatch,
+  type FlatListMetadataWrite,
   type FlatListType,
 } from '../../list/flat-list-metadata'
 import { isListImageRefError, parseListImage, type ListImageRef } from '../../list/list-image'
@@ -29,7 +31,8 @@ import { apiError, errorResponse, nestedRefusal, readJsonObjectBody } from '../.
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
 import { autoCommitAndPush, validateContentHash } from './save-helpers'
 import { MAX_METADATA_BODY_SIZE } from '../validation'
-import { diskFiles } from '../../save/files'
+import { saveDraftRetrying } from '../../save/draft'
+import type { ListFiles } from '../../save/files'
 
 /**
  * `PUT /api/metadata/:type/:slug` — write a list's front matter.
@@ -347,6 +350,31 @@ export function parseFlatListMetadataBody(
   return contentHash === undefined ? { patch } : { patch, contentHash }
 }
 
+/** What a metadata save checks before it writes. */
+type MetadataChecks = { contentHash?: string; patch: { image?: ListImageRef | null } }
+
+/**
+ * Check a metadata write against the file it is about to change, and make it, in
+ * one save: a list that changes in between is judged again, not overwritten.
+ */
+async function saveMetadata<T extends DeckMetadataWrite | FlatListMetadataWrite>(
+  filePath: string,
+  listType: ListType,
+  { contentHash, patch }: MetadataChecks,
+  write: (files: ListFiles) => Promise<T | SyncMessage>,
+): Promise<T | Response> {
+  return saveDraftRetrying(async (files) => {
+    if (contentHash !== undefined) {
+      const validation = await validateContentHash(files, filePath, contentHash, listType)
+      if (!validation.valid) return validation.response
+    }
+    const badCardRef = await checkListImageCardId(files, filePath, patch.image)
+    if (badCardRef !== null) return nestedRefusal(badCardRef)
+    const written = await write(files)
+    return 'frontMatter' in written ? written : nestedRefusal(written)
+  })
+}
+
 /**
  * `PUT /api/metadata/:type/:slug` — replace the given front-matter fields on a
  * list, leaving the card lines untouched. Decks take the deck vocabulary below;
@@ -393,21 +421,10 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
         )
       }
 
-      if (parsed.contentHash !== undefined) {
-        const validation = await validateContentHash(
-          diskFiles,
-          filePath,
-          parsed.contentHash,
-          target.listType,
-        )
-        if (!validation.valid) return validation.response
-      }
-
-      const badCardRef = await checkListImageCardId(diskFiles, filePath, parsed.patch.image)
-      if (badCardRef !== null) return nestedRefusal(badCardRef)
-
-      const write = await applyFlatListMetadata(filePath, parsed.patch)
-      if (isSyncMessage(write)) return nestedRefusal(write)
+      const write = await saveMetadata(filePath, target.listType, parsed, (files) =>
+        applyFlatListMetadata(files, filePath, parsed.patch),
+      )
+      if (write instanceof Response) return write
 
       await autoCommitAndPush(
         getBaseDir(),
@@ -435,18 +452,12 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
       )
     }
 
-    if (parsed.contentHash !== undefined) {
-      const validation = await validateContentHash(diskFiles, filePath, parsed.contentHash, 'deck')
-      if (!validation.valid) return validation.response
-    }
-
-    const badCardRef = await checkListImageCardId(diskFiles, filePath, parsed.patch.image)
-    if (badCardRef !== null) return nestedRefusal(badCardRef)
-
     // The merged result is what is validated, not the patch: a body that sets
     // only `sourceId` still has to agree with the `sourceUrl` already on the file.
-    const write = await applyDeckMetadata(filePath, parsed.patch, checkArchidektLink)
-    if (isSyncMessage(write)) return nestedRefusal(write)
+    const write = await saveMetadata(filePath, 'deck', parsed, (files) =>
+      applyDeckMetadata(files, filePath, parsed.patch, checkArchidektLink),
+    )
+    if (write instanceof Response) return write
     const { frontMatter: merged, contentHash } = write
 
     await autoCommitAndPush(

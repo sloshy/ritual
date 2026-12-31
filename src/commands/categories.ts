@@ -43,7 +43,8 @@ import { ExitCode, localizedCommandError, messageCommandError } from '../util/er
 import { t } from '../i18n/t'
 import { nestSync, syncMessage, type SyncMessage } from '../sync/message'
 import { COMMAND, bareCommandLine } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { saveDraft } from '../save/draft'
+import { diskFiles } from '../save/files'
 
 /**
  * `ritual categories` — inspect and edit a list's card categories, the third
@@ -224,27 +225,29 @@ async function writeCategoryEdit(
   // No `knownCardNames`: this command edits the vocabulary, not the card lines,
   // so it never prunes. A stale entry survives until the list's own save, a move
   // that rewrites it, or `ritual cleanup`.
-  const committed = await commitCategoryChanges(directFiles, target.filePath, events, {
-    defaultCategories,
+  return saveDraft(async (files) => {
+    const committed = await commitCategoryChanges(files, target.filePath, events, {
+      defaultCategories,
+    })
+    if (committed.error !== undefined) {
+      throw messageCommandError(
+        'runtime_error',
+        ExitCode.RuntimeError,
+        syncMessage('cli.categories.sidecarUnreadable', { reason: nestSync(committed.error) }),
+      )
+    }
+    const wouldWrite = committed.action !== undefined && categoriesSaveTouchesDisk(committed.action)
+    // An edit that changed nothing records nothing: `rename Draw Draw` (or an
+    // order equal to the one on disk) leaves the sidecar alone, so appending
+    // `Renamed category "Draw" to "Draw"` to the changelog would claim a change
+    // the run did not make — and would make the real run disagree with its own
+    // `--dry-run`, which `wouldWrite` exists to rule out.
+    if (!wouldWrite && cardsChanged.length === 0) {
+      return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles] }
+    }
+    const changelogPath = await appendChangelog(files, target.filePath, target.list, events)
+    return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles, changelogPath] }
   })
-  if (committed.error !== undefined) {
-    throw messageCommandError(
-      'runtime_error',
-      ExitCode.RuntimeError,
-      syncMessage('cli.categories.sidecarUnreadable', { reason: nestSync(committed.error) }),
-    )
-  }
-  const wouldWrite = committed.action !== undefined && categoriesSaveTouchesDisk(committed.action)
-  // An edit that changed nothing records nothing: `rename Draw Draw` (or an
-  // order equal to the one on disk) leaves the sidecar alone, so appending
-  // `Renamed category "Draw" to "Draw"` to the changelog would claim a change
-  // the run did not make — and would make the real run disagree with its own
-  // `--dry-run`, which `wouldWrite` exists to rule out.
-  if (!wouldWrite && cardsChanged.length === 0) {
-    return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles] }
-  }
-  const changelogPath = await appendChangelog(directFiles, target.filePath, target.list, events)
-  return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles, changelogPath] }
 }
 
 export function registerCategoriesCommand(program: Command): void {

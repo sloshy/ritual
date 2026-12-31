@@ -249,8 +249,12 @@ export const cliInfraMessages = {
   },
   'cli.save.deferred':
     'The save is recorded, but some files are not in place yet: {error}. The next ritual command will finish it.',
-  'cli.save.contentLost':
-    'A save that was cut off could not finish {file}: its new content is gone. The file is as it was before that save.',
+  'cli.save.contentGone': 'The new content of {files} is gone.',
+  'cli.save.abandoned': {
+    $select: 'kept',
+    yes: 'A save that was cut off could not be finished: the new content of {lost} is gone. Your files were left as they are; what was left of the save is in {folder}. Check that these belong together: {files}.',
+    no: 'A save that was cut off could not be finished: the new content of {lost} is gone. Your files were left as they are. Check that these belong together: {files}.',
+  },
   'cli.save.breakingStaleLock': 'Taking over a save lock left by a process that is gone.',
   'cli.save.conflictPrompt':
     '{file} was edited after a save that was cut off. Which version should be kept? The other goes to .backups/.',

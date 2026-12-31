@@ -22,7 +22,8 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { captureConsole } from '../helpers/capture'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The editor's Set Custom Art action end to end: the action stages a reference,

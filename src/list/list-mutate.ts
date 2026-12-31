@@ -22,7 +22,6 @@
  * never claim an edit that did not happen.
  */
 
-import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { parseCollectionFile } from './collection-file'
 import {
@@ -44,7 +43,7 @@ import {
   type UnmatchedChange,
   type UnmatchedTarget,
 } from '../changes/apply-batch'
-import { directFiles } from '../save/files'
+import { readExisting, type ListFiles } from '../save/files'
 
 /** The change kinds this module applies — moves belong to the move engine. */
 export type CardMutationChange = Exclude<ChangeEvent, MoveFromChange | MoveToChange>
@@ -66,6 +65,7 @@ export type MutateListResult = {
  * engine (`move-commit.ts`), which owns both sides of the transfer.
  */
 export async function applyChangesToCollectionFile(
+  files: ListFiles,
   filePath: string,
   changes: CardMutationChange[],
 ): Promise<MutateListResult> {
@@ -78,16 +78,16 @@ export async function applyChangesToCollectionFile(
 
   // The applied changes, not the requested ones: an `add` is stamped with the
   // `&N` it will carry on disk, so the changelog names the same id the line does.
-  const { applied, removedCardIds } = await applyToCollection(filePath, changes)
+  const { applied, removedCardIds } = await applyToCollection(files, filePath, changes)
 
   const slug = path.basename(filePath, '.md')
-  const changelogPath = await appendChangelog(directFiles, filePath, slug, applied)
+  const changelogPath = await appendChangelog(files, filePath, slug, applied)
   const writtenFiles = [filePath, hashPath(filePath), changelogPath]
 
   // A removed line releases its `&N` to the reuse pool, so custom art — or a
   // cover image — left filed under it would surface on whichever card takes the
   // id next.
-  const refs = await reconcileListRefs(directFiles, filePath, { removed: removedCardIds })
+  const refs = await reconcileListRefs(files, filePath, { removed: removedCardIds })
   return { writtenFiles: [...new Set([...writtenFiles, ...refs.writtenFiles])] }
 }
 
@@ -163,13 +163,14 @@ function idsOfAction(changes: readonly CardMutationChange[], action: 'add' | 're
 }
 
 async function applyToCollection(
+  files: ListFiles,
   filePath: string,
   changes: CardMutationChange[],
 ): Promise<AppliedCollectionChanges> {
   const printingError = findCollectionPrintingError(changes)
   // A message, like the miss above, so a pull's report keeps it English plus its key.
   if (printingError) throw new SyncMessageError(printingError)
-  const content = await fs.readFile(filePath, 'utf-8')
+  const content = await readExisting(files, filePath)
   const parsed = parseCollectionFile(content)
   const entries = toCollectionCardEntries(parsed.entries)
   const applied = stampAddIds(changes, entries)
@@ -180,7 +181,7 @@ async function applyToCollection(
   })
   const title = parseTitleFromContent(content) ?? path.basename(filePath, '.md')
   await writeFileWithHash(
-    directFiles,
+    files,
     filePath,
     collectionToMarkdown(title, result.data, parsed.sectionOrder, parsed.frontMatter),
   )

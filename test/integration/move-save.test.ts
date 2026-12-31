@@ -34,7 +34,8 @@ import {
 } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
 import { callJson } from './helpers/request'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 let ws: BoundWorkspace
 let tmpDir: string

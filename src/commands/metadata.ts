@@ -7,11 +7,13 @@ import {
   isDeckMetadataKey,
   type DeckMetadataKey,
   type DeckMetadataPatch,
+  type DeckMetadataWrite,
 } from '../list/deck-metadata'
 import {
   applyFlatListMetadata,
   FLAT_LIST_METADATA_KEYS,
   type FlatListMetadataPatch,
+  type FlatListMetadataWrite,
   type FlatListType,
 } from '../list/flat-list-metadata'
 import { readListDescription } from '../list/list-description'
@@ -24,7 +26,8 @@ import {
   type CardLabel,
 } from '../card/card-labels'
 import { parseDeckMetadataBody, parseFlatListMetadataBody } from '../admin/api/metadata'
-import { isSyncMessage, nestSync, syncMessage } from '../sync/message'
+import { isSyncMessage, nestSync, syncMessage, type SyncMessage } from '../sync/message'
+import { saveDraft } from '../save/draft'
 import { checkArchidektLink } from '../deck-sync/link'
 import {
   CardCommandError,
@@ -332,10 +335,12 @@ function emitSetResult(
 
 /** Apply a validated patch through its type's engine, throwing on refusal. */
 async function applyPatch(apply: MetadataApply): Promise<void> {
-  const outcome =
-    apply.type === 'deck'
-      ? await applyDeckMetadata(apply.filePath, apply.patch, checkArchidektLink)
-      : await applyFlatListMetadata(apply.filePath, apply.patch)
+  const outcome = await saveDraft<DeckMetadataWrite | FlatListMetadataWrite | SyncMessage>(
+    (files) =>
+      apply.type === 'deck'
+        ? applyDeckMetadata(files, apply.filePath, apply.patch, checkArchidektLink)
+        : applyFlatListMetadata(files, apply.filePath, apply.patch),
+  )
   if (isSyncMessage(outcome)) throw messageCommandError('usage_error', ExitCode.UsageError, outcome)
   if (typeof outcome === 'string') {
     throw new CardCommandError('usage_error', outcome, ExitCode.UsageError)

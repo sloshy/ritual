@@ -17,7 +17,6 @@
  * for a wanted list that refuses it at runtime.
  */
 
-import fs from 'node:fs/promises'
 import {
   readFrontMatterMapping,
   unreadableReason,
@@ -28,7 +27,7 @@ import { isListDescriptionError, parseListDescription } from './list-description
 import { serializeListImageRef, type ListImageRef } from './list-image'
 import type { ListType } from './list-type'
 import { syncMessage, type SyncMessage } from '../sync/message'
-import { directFiles } from '../save/files'
+import { readExisting, type ListFiles } from '../save/files'
 
 /** The list types whose files carry a flat card list rather than deck sections. */
 export type FlatListType = Extract<ListType, 'collection' | 'wanted'>
@@ -131,10 +130,11 @@ export type FlatListMetadataWrite = {
  * clears, a `null` image deletes) instead of a shared one that fits neither.
  */
 export async function applyFlatListMetadata(
+  files: ListFiles,
   filePath: string,
   patch: FlatListMetadataPatch,
 ): Promise<FlatListMetadataWrite | SyncMessage> {
-  const original = await fs.readFile(filePath, 'utf-8')
+  const original = await readExisting(files, filePath)
 
   // A merge over keys we cannot see would clobber them, so both read failures
   // refuse the write.
@@ -149,7 +149,7 @@ export async function applyFlatListMetadata(
   if (patch.labels !== undefined) data = applyLabelsPatch(data, patch.labels)
   if (patch.image !== undefined) data = applyImagePatch(data, patch.image)
 
-  const write = await writeListFrontMatter(directFiles, filePath, data, {
+  const write = await writeListFrontMatter(files, filePath, data, {
     blankLineAfterBlock: true,
   })
   return { frontMatter: data, ...write }

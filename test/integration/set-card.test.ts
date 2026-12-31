@@ -1461,8 +1461,10 @@ describe('set-card --art (Integration)', () => {
     // The sidecar rides the `writtenFiles` machine contract, so an auto-commit
     // stages it — and nothing else is claimed.
     expect(json.writtenFiles).toEqual([path.join(dir, 'decks', 'test.art.json')])
-    // Art is list metadata: the sidecar is the only file the run may touch.
+    // Art is list metadata: the sidecar is the only file the run may touch,
+    // beside the empty folder every save leaves.
     const after = await snapshotTree(dir)
+    delete after['.journal/']
     delete after['decks/test.art.json']
     expect(after).toEqual(before)
   })

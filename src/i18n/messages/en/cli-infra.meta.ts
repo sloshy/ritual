@@ -517,9 +517,13 @@ export const cliInfraMeta = {
     description:
       'A save was recorded but some of its files could not be replaced (for example a full disk or a locked file). {error} is the system error. "ritual" is the command name.',
   },
-  'cli.save.contentLost': {
+  'cli.save.contentGone': {
     description:
-      'While completing an interrupted save, the temporary file holding the new content of {file} was missing, so that file keeps its old content.',
+      'Error: while a save was being put in place, the temporary files holding the new content of {files} (comma-separated paths) disappeared.',
+  },
+  'cli.save.abandoned': {
+    description:
+      'Warning: Ritual gave up an interrupted save because the temporary files holding the new content of {lost} were missing. {lost} and {files} are comma-separated paths; {files} is every file the save was changing. In the "yes" branch, the new content that was still there was put in the folder {folder}.',
   },
   'cli.save.breakingStaleLock': {
     description:

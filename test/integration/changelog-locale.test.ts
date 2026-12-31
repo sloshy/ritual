@@ -40,7 +40,7 @@ import { localeTag } from '../../src/i18n/locale-tag-message'
 import { pseudoString } from '../helpers/sync-text'
 import { languageLabel } from '../../src/card/card-language'
 import type { LocaleTag } from '../../src/i18n/types'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * **The regression this file exists for would destroy user data silently.**

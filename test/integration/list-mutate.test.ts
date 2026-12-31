@@ -8,7 +8,8 @@ import { errorParam, syncMessageOf } from '../../src/sync/message'
 import { keyedMessage } from '../helpers/api-message'
 import { withSyntheticLocaleAsync } from '../helpers/sync-text'
 import { artSidecarPath, loadCardArt, saveCardArt, type CardArtRef } from '../../src/list/card-art'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 async function writeList(dir: string, relative: string, content: string): Promise<string> {
   const filePath = path.join(dir, relative)
@@ -29,7 +30,7 @@ describe('applyChangesToCollectionFile (Integration)', () => {
 
       let thrown: unknown
       try {
-        await applyChangesToCollectionFile(filePath, [createRemoveChange('Sol Ring')])
+        await applyChangesToCollectionFile(directFiles, filePath, [createRemoveChange('Sol Ring')])
       } catch (error) {
         thrown = error
       }
@@ -66,9 +67,11 @@ describe('applyChangesToCollectionFile (Integration)', () => {
         }
         return [
           await caught(() =>
-            applyChangesToCollectionFile(filePath, [createRemoveChange('Sol Ring')]),
+            applyChangesToCollectionFile(directFiles, filePath, [createRemoveChange('Sol Ring')]),
           ),
-          await caught(() => applyChangesToCollectionFile(filePath, [createAddChange('Sol Ring')])),
+          await caught(() =>
+            applyChangesToCollectionFile(directFiles, filePath, [createAddChange('Sol Ring')]),
+          ),
         ]
       })
       // Vacuity guard: the error's own text is the process's language.
@@ -92,7 +95,7 @@ describe('applyChangesToCollectionFile (Integration)', () => {
         '# Binder\n\n- Lightning Bolt (LEA:161) &1\n',
       )
 
-      const result = await applyChangesToCollectionFile(filePath, [
+      const result = await applyChangesToCollectionFile(directFiles, filePath, [
         createAddChange('Sol Ring', { set: 'c21', collectorNumber: '263' }),
       ])
 
@@ -107,9 +110,9 @@ describe('applyChangesToCollectionFile (Integration)', () => {
         ...createRemoveChange('Sol Ring', { cardId: 2 }),
         action: 'move-from' as const,
       }
-      await expect(applyChangesToCollectionFile(filePath, [move as never])).rejects.toThrow(
-        'does not handle move events',
-      )
+      await expect(
+        applyChangesToCollectionFile(directFiles, filePath, [move as never]),
+      ).rejects.toThrow('does not handle move events')
     })
   })
 
@@ -119,7 +122,9 @@ describe('applyChangesToCollectionFile (Integration)', () => {
       const filePath = await writeList(dir, 'collections/Binder.md', original)
 
       await expect(
-        applyChangesToCollectionFile(filePath, [createAddChange('Sol Ring', { cardId: 2 })]),
+        applyChangesToCollectionFile(directFiles, filePath, [
+          createAddChange('Sol Ring', { cardId: 2 }),
+        ]),
       ).rejects.toThrow('Cannot add "Sol Ring" to a collection without set and collector number')
 
       expect(await fs.readFile(filePath, 'utf-8')).toBe(original)
@@ -136,7 +141,7 @@ describe('applyChangesToCollectionFile — front matter and labels', () => {
         '---\nlabels: [sale]\n---\n\n# Binder\n\n## Main\n- Lightning Bolt (LEA:161) [keep] &1\n',
       )
 
-      await applyChangesToCollectionFile(filePath, [
+      await applyChangesToCollectionFile(directFiles, filePath, [
         createAddChange('Sol Ring', { set: 'c21', collectorNumber: '263' }),
       ])
 
@@ -165,7 +170,7 @@ describe('applyChangesToCollectionFile — custom art (Integration)', () => {
         ]),
       )
 
-      const result = await applyChangesToCollectionFile(filePath, [
+      const result = await applyChangesToCollectionFile(directFiles, filePath, [
         createRemoveChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 1 }),
       ])
 
@@ -187,7 +192,7 @@ describe('applyChangesToCollectionFile — custom art (Integration)', () => {
         '# Binder\n\n- Lightning Bolt (LEA:161) &1\n',
       )
 
-      const result = await applyChangesToCollectionFile(filePath, [
+      const result = await applyChangesToCollectionFile(directFiles, filePath, [
         createRemoveChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 1 }),
       ])
 

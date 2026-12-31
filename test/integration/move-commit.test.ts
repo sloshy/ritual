@@ -20,7 +20,8 @@ import type { ListEntry } from '../../src/list/list-info'
 import { collectionMarkdown, deckMarkdown, wantedMarkdown } from '../helpers/workspace'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { makeListEntry } from '../test-utils'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────
 

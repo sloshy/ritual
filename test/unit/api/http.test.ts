@@ -8,6 +8,7 @@ import {
   type BodyText,
 } from '../../../src/api/http'
 
+import { SaveConflictError } from '../../../src/save/conflict'
 import { CardCommandError, ExitCode, localizedCommandError } from '../../../src/util/errors'
 import { CacheLockTimeoutError } from '../../../src/cache/lock'
 import type { SyncMessage } from '../../../src/sync/message'
@@ -302,5 +303,16 @@ describe('disclosedMessage', () => {
     const disclosed = disclosedMessage(thrown, 'domain.cache.serverReply.internalError')
     expect(disclosed.messageKey).toBe('domain.cache.lockTimedOut')
     expect(disclosed.messageParams).toMatchObject({ timeout: { durationMs: 300_000 } })
+  })
+})
+
+test('a save that lost a race answers 409 with `conflict`, which clients retry on', async () => {
+  const response = errorResponse(new SaveConflictError('decks/burn.md'))
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({
+    success: false,
+    conflict: true,
+    messageKey: 'domain.list.save.changedOnDisk',
+    messageParams: { file: 'decks/burn.md' },
   })
 })

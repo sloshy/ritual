@@ -9,7 +9,8 @@ import {
   seedCardTargetWorkspace,
   snapshotTree,
 } from '../helpers/workspace'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 type RemoveCardJson = {
   type: string

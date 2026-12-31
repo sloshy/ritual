@@ -272,17 +272,31 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
-- **A save is all or nothing.** Saving a list in `ritual edit`, the web editors, the admin API or MCP,
-  and `ritual move`, writes the list, its changelog, custom art, cover and categories, and every other
-  list its moves touch, in one commit. Before, a failure partway (a full disk, a file another program
-  held open) left some files saved and others not: a moved card could end up in both lists, and in
+- **A save is all or nothing.** Everything that changes a list (`ritual edit`, the one-shot card
+  commands, `move`, `cleanup`, `rename`, imports, both syncs, the web editors, the admin API and MCP)
+  now writes the list, its changelog, the art, cover and category entries that follow its cards, and
+  every other list its moves touch, in one commit. An import of several lists and a sync of several
+  decks make one commit per list. Before, a failure partway (a full disk, a file another program held
+  open) left some files saved and others not: a moved card could end up in both lists, and in
   `ritual edit` undoing or saving again afterwards could lose a card's art and categories or give them
-  to another card. If Ritual itself is stopped in the middle, the next command finishes the save.
-  Ritual keeps track of a save in a `.journal/` folder in the workspace, so the generated `.gitignore`
-  has two new entries: answer yes when Ritual offers `ritual migrate`, or run it. In Docker, mount
-  `./.journal` to `/app/.journal`.
-- A list that another program changes while a web, MCP or `ritual move` save is being prepared is no
-  longer overwritten: the save works from the new file, or is refused.
+  to another card. A file that cannot be replaced (locked, or read-only) now fails the save, which
+  names it and changes nothing.
+- If Ritual itself is stopped in the middle of a save, the next command finishes it first. When one of
+  its files was edited by hand since, Ritual asks which version to keep; without a terminal the command
+  stops with exit code `1` and names the file. `--dry-run`, `migrate --check` and `detect-changes` write
+  nothing, so they stop too until `ritual lists` has finished the save. Ritual keeps track of a save in a
+  `.journal/` folder in the workspace, so the generated `.gitignore` has two new entries: answer yes when
+  Ritual offers `ritual migrate`, or run it. In Docker, mount `./.journal` to `/app/.journal`.
+- A list that another program changes while a save of it is being prepared is no longer overwritten: the
+  save works from the new file, or is refused (over HTTP a `409` with `conflict: true`, keyed
+  `domain.list.save.changedOnDisk`).
+- `ritual move` no longer removes a different card when the list changed while the move was being put
+  together and the card's `&N` had gone to another card: that move is skipped.
+- `PUT /api/art` can no longer file art under an `&N` that goes to another card at the same moment.
+- A deck pulled with `deck-sync` that cannot be saved is reported as failed, and the run goes on with the
+  other decks. `ritual cleanup` does the same for a list it cannot save.
+- A list file that starts with a byte order mark (some Windows editors add one) is read without it, so
+  its front matter and title are recognized everywhere a list is saved.
 - `deck-sync pull`: the changelog names the lines that gave up copies. For a card on several lines the
   file took them from the last line and the changelog named the first, so a rebuilt history kept the
   wrong line. A repinned card that also gained copies could log a printing change against another line.
@@ -536,13 +550,7 @@ release changes a file format or a generated file, it ships the change as a
   refuses a new name whose companion file (`<name>.changes.md`, `.art.json`,
   `.categories.json`, `.primer.md`, `.sha256`) is already on disk with no list of its own,
   instead of overwriting or adopting it. The refusal is a `409` keyed
-  `domain.list.lifecycle.sidecarInTheWay`, and names the file. A rename to a new file name
-  also moves the companion files before it writes the renamed list, and a failure part-way
-  moves them back and removes the partial new file, so an interruption leaves the list whole
-  where it was; a file that cannot be put back is named in the error. When the old file
-  cannot be removed after a successful rename, the rename now says so
-  (`domain.list.lifecycle.oldFileLeft`) instead of failing: `ritual rename` prints it and its
-  JSON, the admin rename routes and MCP `rename_list` carry it in a new `warnings` array.
+  `domain.list.lifecycle.sidecarInTheWay`, and names the file.
 - A list name whose file name would end like a companion file (`Burn.changes`,
   `X.Primer`, in any case) is refused by `new`, `rename`, the editors and the importers
   (`domain.list.name.reservedEnding`), and `ritual cleanup` and `ritual doctor` report an

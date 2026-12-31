@@ -12,8 +12,6 @@
  */
 
 import fs from 'node:fs/promises'
-import path from 'node:path'
-import { writeFileAtomic } from '../util/atomic-write'
 import { hasErrorCode } from '../util/errno'
 
 /** The reading half, for steps and callers that write nothing. */
@@ -38,34 +36,19 @@ export async function readExisting(files: ReadFiles, filePath: string): Promise<
   throw Object.assign(missing, { code: 'ENOENT' })
 }
 
+/** `content` without the byte order mark some Windows editors put first: it is no part of a list. */
+export function withoutBom(content: string): string {
+  return content.startsWith('\uFEFF') ? content.slice(1) : content
+}
+
 /** The files as they are on disk. */
 export const diskFiles: ReadFiles = {
   read: async (filePath) => {
     try {
-      return await fs.readFile(filePath, 'utf-8')
+      return withoutBom(await fs.readFile(filePath, 'utf-8'))
     } catch (error) {
       if (hasErrorCode(error, 'ENOENT')) return null
       throw error
-    }
-  },
-}
-
-/**
- * Files written straight to disk, one at a time: a failure partway through a
- * chain of steps leaves the earlier ones written. A save runs over a draft
- * instead (`saveDraft`).
- */
-export const directFiles: ListFiles = {
-  read: diskFiles.read,
-  write: async (filePath, content) => {
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
-    await writeFileAtomic(filePath, content)
-  },
-  remove: async (filePath) => {
-    try {
-      await fs.unlink(filePath)
-    } catch (error) {
-      if (!hasErrorCode(error, 'ENOENT')) throw error
     }
   },
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { failCalls } from '../helpers/fail-calls'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { setBaseDir } from '../../src/config/base-dir'
 import { SaveConflictError } from '../../src/save/conflict'
 import { saveDraft } from '../../src/save/draft'
 import type { ListFiles } from '../../src/save/files'
@@ -222,6 +223,126 @@ describe('an interrupted save', () => {
     await expect(saveDraft(save)).rejects.toThrow('commit.json')
     expect(await fs.readFile(journalPath(), 'utf-8')).toBe('{"version":99}')
   })
+})
+
+describe('a file that can never be replaced', () => {
+  function lock(name: string): void {
+    const { rename, rm } = fs
+    const denied = (): Error => Object.assign(new Error('EPERM: locked'), { code: 'EPERM' })
+    spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === at(name)) throw denied()
+      await rename(from, to)
+    })
+    spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (String(target) === at(name)) throw denied()
+      await rm(target, options)
+    })
+  }
+
+  test.each(Object.keys(OLD))('fails the save of %s and undoes the rest', async (name) => {
+    await put(OLD)
+    lock(name)
+    const error: unknown = await saveDraft(save).catch((e: unknown) => e)
+    expect(String(error)).toContain(name)
+    expect(String(error)).toContain('nothing was saved')
+    expect(await onDisk()).toEqual(OLD)
+    expect(await leftovers()).toEqual([])
+    // Nothing is left to block other saves.
+    await saveDraft((files) => files.write(at('decks/c.md'), 'c'))
+  })
+
+  test('is named, with what to do, when an interrupted save needs it', async () => {
+    await interrupt()
+    lock('decks/a.md')
+    const error: unknown = await recoverSave().catch((e: unknown) => e)
+    expect(String(error)).toContain('decks/a.md could not be replaced')
+    expect(await hasUnfinishedSave()).toBeTrue()
+    mock.restore()
+    await recoverSave()
+    expect(await onDisk()).toEqual(NEW)
+  })
+})
+
+describe('an interrupted save that changed under its recovery', () => {
+  test('a second file edited while the first is being asked about is asked about too', async () => {
+    await interrupt()
+    await fs.writeFile(at('decks/a.md'), 'edited a')
+    const asked: string[] = []
+    await recoverSave(async (file) => {
+      asked.push(file)
+      if (asked.length === 1) await fs.writeFile(at('decks/b.md'), 'edited b')
+      return 'edited'
+    })
+    expect(asked).toEqual(['decks/a.md', 'decks/b.md'])
+    expect(await onDisk()).toEqual({ ...NEW, 'decks/a.md': 'edited a', 'decks/b.md': 'edited b' })
+  })
+
+  test('an answer does not cover an edit made after it was asked', async () => {
+    await interrupt()
+    await fs.writeFile(at('decks/a.md'), 'first edit')
+    let asked = 0
+    await recoverSave(async () => {
+      asked++
+      if (asked > 1) return 'edited'
+      await fs.writeFile(at('decks/a.md'), 'second edit')
+      return 'saved'
+    })
+    expect(asked).toBe(2)
+    expect((await onDisk())['decks/a.md']).toBe('second edit')
+  })
+
+  test('is given up, touching nothing, when part of its new content is gone', async () => {
+    await interrupt()
+    const staged = (await fs.readdir(at('decks'))).find((name) => name.startsWith('a.md.'))
+    await fs.rm(at(`decks/${staged}`))
+    await recoverSave()
+    expect(await onDisk()).toEqual(OLD)
+    expect(await leftovers()).toEqual([])
+    expect(JSON.stringify(logger.entries)).toContain('could not be finished')
+    const [folder] = await fs.readdir(at('.backups'))
+    const [copy] = await fs.readdir(at(`.backups/${folder}/decks`))
+    expect(await fs.readFile(at(`.backups/${folder}/decks/${copy}`), 'utf-8')).toBe('new')
+  })
+
+  test.skipIf(process.platform === 'win32')(
+    'is finished where the workspace is now, though it was saved through a symlink',
+    async () => {
+      const real = at('real')
+      await fs.mkdir(path.join(real, 'decks'), { recursive: true })
+      await fs.symlink(real, at('link'))
+      setBaseDir(at('link'))
+      await fs.writeFile(at('link/decks/a.md'), 'old')
+      const { rename } = fs
+      spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+        if (String(to).endsWith('a.md')) throw new Error('disk error')
+        await rename(from, to)
+      })
+      const { rm } = fs
+      spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+        if (String(target) === journalPath()) throw new Error('disk error')
+        await rm(target, options)
+      })
+      await saveDraft((files) => files.write(at('link/decks/a.md'), 'new'))
+      mock.restore()
+      await fs.rename(real, at('moved'))
+      setBaseDir(at('moved'))
+      await recoverSave()
+      expect(await fs.readFile(at('moved/decks/a.md'), 'utf-8')).toBe('new')
+      setBaseDir(ws.dir)
+    },
+  )
+})
+
+test("another workspace's staged files are left alone until they are a day old", async () => {
+  await put(OLD)
+  const fresh = at('decks/x.md.ritual-save-00000000-11111111')
+  const old = at('decks/y.md.ritual-save-00000000-22222222')
+  await fs.writeFile(fresh, 'x')
+  await fs.writeFile(old, 'y')
+  const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60_000)
+  await fs.utimes(old, twoDaysAgo, twoDaysAgo)
+  await saveDraft(save)
+  expect(await leftovers()).toEqual([path.basename(fresh)])
 })
 
 describe('the files a save replaces', () => {

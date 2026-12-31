@@ -73,10 +73,6 @@ export const domainListFilesMessages = {
     collection: "A collection named '{name}' already exists.",
     wanted: "A wanted list named '{name}' already exists.",
   },
-  'domain.list.lifecycle.rollbackFailed':
-    'The rename failed ({reason}) and could not put back {files}: move them back beside the list, or delete them, by hand.',
-  'domain.list.lifecycle.oldFileLeft':
-    "Renamed, but the old file '{file}' could not be removed ({reason}): it is now a duplicate of the list. Delete it by hand.",
   'domain.list.lifecycle.sidecarInTheWay':
     "Cannot rename the list to '{name}': '{file}' is already there with no list of its own. It may be left from an interrupted rename of this list, or belong to a list deleted by hand; move it back beside its list, or delete it, then rename again.",
   'domain.list.lifecycle.existsFolded': {
@@ -195,7 +191,11 @@ export const domainListFilesMessages = {
   'domain.list.save.journalUnreadable':
     'An earlier save was cut off, and its record {file} cannot be read. Check your lists, then delete that file.',
   'domain.list.save.recoveryConflict':
-    'An earlier save was cut off, and these files were edited since: {files}. Run any ritual command in a terminal to choose which version to keep.',
+    'An earlier save was cut off, and these files were edited since: {files}. Run {command} in a terminal to choose which version to keep.',
+  'domain.list.save.recoveryFailed':
+    'An earlier save was cut off, and finishing it failed because {file} could not be replaced: {error}. Check that the file is not locked, read-only or open in another program, then run {command}.',
+  'domain.list.save.notReplaceable':
+    '{file} could not be replaced ({error}), so nothing was saved. Check that the file is not locked, read-only or open in another program, then try again.',
   'domain.list.save.unfinished':
     'An earlier save was cut off before its files were all in place. Run {command} to finish it, then try again.',
 } as const satisfies MessageCatalogShape

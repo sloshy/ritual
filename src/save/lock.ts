@@ -10,8 +10,11 @@ import { journalDir } from './journal'
 
 const LOCK_FILE = 'lock'
 // A commit takes milliseconds, so a longer wait means a holder that hangs.
-const TIMEOUT_MS = 30_000
+const TIMEOUT_MS = 90_000
 const STALE_MAX_AGE_MS = 10 * 60_000
+// A container that was replaced leaves a lock whose process nobody can ask after:
+// well under the timeout, so the next command takes it over instead of failing.
+const FOREIGN_STALE_MS = 60_000
 const POLL_INTERVAL_MS = 25
 
 /** Run `fn` holding the save lock. Must not nest. */
@@ -23,6 +26,7 @@ export async function withSaveLock<T>(fn: () => Promise<T>): Promise<T> {
     timeoutMs: TIMEOUT_MS,
     pollIntervalMs: POLL_INTERVAL_MS,
     staleMaxAgeMs: STALE_MAX_AGE_MS,
+    foreignStaleMaxAgeMs: FOREIGN_STALE_MS,
     onBreak: () => {
       getLogger().warn(t('cli.save.breakingStaleLock'))
     },

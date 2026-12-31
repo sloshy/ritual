@@ -85,12 +85,6 @@ export const domainListFilesMeta = {
     description:
       "A list's file name quoted inside a sentence, as one item of a list of file names (\"'Burn.md' and 'burn.md'\"). {file} is the file name; never translate it. Only the quotation marks are yours to change.",
   },
-  'domain.list.lifecycle.rollbackFailed': {
-    description: `${LIFECYCLE} A rename failed part-way and undoing it failed too, so some files were left at the new name. {reason} is the error that stopped the rename; {files} is the left-over file names, joined with commas (never translate them).`,
-  },
-  'domain.list.lifecycle.oldFileLeft': {
-    description: `${LIFECYCLE} A warning after a successful rename: the list is at its new name, but its old file could not be deleted, so the list now exists twice. {file} is the old file name (never translate it); {reason} is the system's error.`,
-  },
   'domain.list.lifecycle.sidecarInTheWay': {
     description: `${LIFECYCLE} A rename would land a list in a file name whose companion file (its change history, custom art, categories or primer, named after the list) is already on disk without a list of its own, so renaming would overwrite or adopt it. {name} is the requested name; {file} is the companion file's name, never translate it.`,
   },
@@ -237,7 +231,15 @@ export const domainListFilesMeta = {
   },
   'domain.list.save.recoveryConflict': {
     description:
-      'Ritual cannot complete an interrupted save without asking, because {files} (comma-separated paths) were edited by hand since. "ritual" is the command name.',
+      'Ritual cannot complete an interrupted save without asking, because {files} (comma-separated paths) were edited by hand since. {command} is a literal command line such as "ritual lists".',
+  },
+  'domain.list.save.recoveryFailed': {
+    description:
+      'Error: Ritual tried to complete an interrupted save, but the system refused to replace {file}. {error} is the system error; {command} is a literal command line such as "ritual lists".',
+  },
+  'domain.list.save.notReplaceable': {
+    description:
+      'Error: a save failed because the system refused to replace {file}, and every other file of the save was put back. {error} is the system error.',
   },
   'domain.list.save.unfinished': {
     description:

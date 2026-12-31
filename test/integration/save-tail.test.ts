@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { loadDeck } from '../../src/list/deck-io'
-import { ensureDeckFile } from '../../src/list/ensure-list-file'
+import { newDeckFile } from '../helpers/deck-files'
 import {
   createAddChange,
   createMoveFromChange,
@@ -23,6 +23,8 @@ import {
 import type { ListSaveResponse } from '../../src/admin/api/list-save'
 import { computeHash } from '../../src/changes/content-hash'
 import { bindWorkspace, writeDeckFile, type BoundWorkspace } from '../helpers/workspace'
+import { validateContentHash } from '../../src/admin/api/save-helpers'
+import { diskFiles } from '../../src/save/files'
 import { saveList } from '../helpers/list-save'
 
 let ws: BoundWorkspace
@@ -37,7 +39,7 @@ afterEach(async () => {
 
 describe('a list save that cannot write its changelog (Integration)', () => {
   test('leaves the list as it was', async () => {
-    const filePath = await ensureDeckFile('Ordering Deck', 'commander')
+    const filePath = await newDeckFile('Ordering Deck', 'commander')
     const before = await fs.readFile(filePath, 'utf-8')
     await fs.mkdir(filePath.replace(/\.md$/, '.changes.md'))
 
@@ -104,8 +106,18 @@ describe('a list changed while a save of it is being prepared (Integration)', ()
     expect(saved).toContain('1 Sol Ring &2')
   })
 
+  test('a list that starts with a byte order mark can be saved', async () => {
+    const filePath = await newDeckFile('Marked', 'commander')
+    await fs.writeFile(filePath, `\uFEFF${await fs.readFile(filePath, 'utf-8')}`)
+    const loaded = await Bun.file(filePath).text()
+    const validation = await validateContentHash(diskFiles, filePath, computeHash(loaded), 'deck')
+    expect(validation.valid).toBe(true)
+    // What the save works from has no mark, so the front matter is still the first line.
+    expect(await diskFiles.read(filePath)).toStartWith('---')
+  })
+
   test('the saved list itself is refused as a conflict, keeping the change', async () => {
-    const filePath = await ensureDeckFile('Edited', 'commander')
+    const filePath = await newDeckFile('Edited', 'commander')
     beforeCommit(() => fs.appendFile(filePath, '\n'))
     const resp = await saveList('deck', 'Edited', filePath, [
       createAddChange('Sol Ring', { section: 'Main' }),
@@ -128,7 +140,7 @@ describe('a list save — categories sidecar (Integration)', () => {
   }
 
   test('a set-categories writes the sidecar and its hash, and a later removal prunes it', async () => {
-    const filePath = await ensureDeckFile('Categorized', 'commander')
+    const filePath = await newDeckFile('Categorized', 'commander')
     const sidecarPath = filePath.replace(/\.md$/, '.categories.json')
 
     await save(
@@ -167,7 +179,7 @@ describe('a list save — categories sidecar (Integration)', () => {
   })
 
   test('clearing the last assignment removes the sidecar and its hash', async () => {
-    const filePath = await ensureDeckFile('Cleared', 'commander')
+    const filePath = await newDeckFile('Cleared', 'commander')
     const sidecarPath = filePath.replace(/\.md$/, '.categories.json')
     await save(
       filePath,
@@ -193,7 +205,7 @@ describe('a list save — categories sidecar (Integration)', () => {
   })
 
   test('an unreadable sidecar warns, writes the card lines, and records no category history', async () => {
-    const filePath = await ensureDeckFile('Broken Sidecar', 'commander')
+    const filePath = await newDeckFile('Broken Sidecar', 'commander')
     const sidecarPath = filePath.replace(/\.md$/, '.categories.json')
     const malformed = '{ nope'
     await fs.writeFile(sidecarPath, malformed)
@@ -219,7 +231,7 @@ describe('a list save — categories sidecar (Integration)', () => {
   })
 
   test('a save touching no category leaves a hand-edited sidecar byte-identical', async () => {
-    const filePath = await ensureDeckFile('Untouched', 'commander')
+    const filePath = await newDeckFile('Untouched', 'commander')
     const sidecarPath = filePath.replace(/\.md$/, '.categories.json')
     await save(filePath, [createAddChange('Sol Ring', { section: 'Main' })], 'Untouched')
 

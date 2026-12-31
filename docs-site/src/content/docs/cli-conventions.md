@@ -103,6 +103,8 @@ Where a question has a documented default, that default is used instead of faili
 
 Ritual's [update notice](/commands/self-update/#update-notice) is never a question either: a release build prints one stderr line (after the command's output; at startup for `serve` and `admin`) when a newer release exists. It is off without a terminal on stderr, under `--output json`/`ndjson`/`csv` or `--quiet`, when `CI` is set, with `RITUAL_NO_UPDATE_CHECK` set (the same on/off spellings as `RITUAL_NO_INPUT`), or with [`updateCheck: false`](/configuration/#update-check), and it never changes the exit code.
 
+If an earlier save was [interrupted](/reference/troubleshooting/#a-save-was-interrupted) and one of its files was edited since, Ritual asks which version to keep before the command runs. Without a prompt the command stops with exit `1` and names the file.
+
 One question is never required: when a workspace has [pending updates](/commands/migrate/#when-ritual-offers-to-migrate), Ritual offers to run `ritual migrate` before the command. Without a prompt (and also when stdout is not a terminal, under `--output json`/`ndjson`/`csv`, `--dry-run`, `--yes`, or a set `CI` variable) it prints one line on stderr instead and runs the command. That line never changes the exit code or stdout, so scripts can ignore it; run `ritual migrate --check` to test for pending updates explicitly.
 
 ### `--locale`
@@ -187,7 +189,7 @@ Every card line in a list file ends in a stable internal ID, the `&N` suffix (`-
 - the whole-workspace passes: `cleanup` and `build-site`;
 - [`set-list-image`](/commands/set-list-image/), whenever the run can name an `&N`: `--card`, or no mode flag at all (the wizard). Never for `--file`, `--url`, or `--default`.
 
-No other command triggers the backfill, so no other command rewrites the card lines in your list files:
+No other command triggers the backfill, so no other command rewrites the card lines in your list files (except to finish a save that was [interrupted](/reference/troubleshooting/#a-save-was-interrupted)):
 
 - the read-only commands (`lists`, `where`, `diff`, `price`, `sell`, `export`, `get-primer`, `history --show`, `list-all-cards`, `scry`, `card`, ...);
 - the lifecycle commands `new`, `rename`, and `delete`, which create, move, or trash list files but never touch card lines;
@@ -195,6 +197,6 @@ No other command triggers the backfill, so no other command rewrites the card li
 - the [`categories`](/commands/categories/) command, which writes only the categories file;
 - `detect-changes`, in all three of its modes, since a backfill would rewrite the files it is inspecting (`--hash-only` still writes `.sha256` files, as that is its job).
 
-`-n`/`--dry-run` also skips the backfill: a dry run writes nothing.
+`-n`/`--dry-run` also skips the backfill: a dry run writes nothing. For the same reason it stops with exit `1` while an interrupted save is unfinished.
 
 The backfill never hides a hand edit from change tracking. It refreshes a file's `.sha256` companion file only when that hash already matched the file, so [`detect-changes`](/commands/detect-changes/) still sees your edits and records their changelog entries.

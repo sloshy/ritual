@@ -2,9 +2,10 @@
  * The record that a save is done but its files are not all in place yet
  * (`.journal/commit.json` in the workspace). Its existence is the commit point:
  * before it, nothing the user can see has changed; from it on, the save stands
- * and `commit.ts` or the next Ritual process finishes it.
+ * and `draft.ts` or the next Ritual process finishes it.
  */
 
+import { realpathSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getBaseDir, workspaceRelative } from '../config/base-dir'
@@ -50,10 +51,21 @@ export function journalPath(): string {
  * container is finished as well from the host, where the workspace is elsewhere.
  */
 function storedPath(file: string): string {
-  return isPathWithinDir(file, getBaseDir())
-    ? workspaceRelative(file).replaceAll(path.sep, '/')
-    : file
+  // A target is a real path, and the workspace may be reached through a symlink.
+  const root = [getBaseDir(), realBaseDir()].find((dir) => isPathWithinDir(file, dir))
+  return root === undefined ? file : path.relative(root, file).replaceAll(path.sep, '/')
 }
+
+function realBaseDir(): string {
+  try {
+    return realpathSync(getBaseDir())
+  } catch {
+    return getBaseDir()
+  }
+}
+
+/** A save's file as a message names it. */
+export const shownPath = storedPath
 
 function isDigest(value: unknown): value is string | null {
   return value === null || typeof value === 'string'

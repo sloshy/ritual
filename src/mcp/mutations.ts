@@ -111,7 +111,7 @@ export interface MutationResult extends ApiMessage {
    */
   artWarnings?: string[]
   /**
-   * Categories sidecars the save could not read or write. Never a failure: the
+   * Categories sidecars the save could not read. Never a failure: the
    * card lines were written and only `<list>.categories.json` stayed as it was.
    * Absent when clean.
    */

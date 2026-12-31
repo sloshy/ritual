@@ -14,7 +14,8 @@ import {
   writeFileWithHash,
   appendFileWithHash,
 } from '../../src/changes/content-hash'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 const tmpDir = path.join(import.meta.dir, '..', 'temp', 'content-hash-test')
 

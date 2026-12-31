@@ -48,7 +48,8 @@ import { appendChangelog } from '../../src/changes/changelog-writer'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { stubTty } from '../test-utils'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 // The language picker goes through `ask`, which refuses to prompt without a
 // terminal; the answers come from prompts.inject, so pretend stdin is a TTY.

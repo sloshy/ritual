@@ -40,7 +40,7 @@ import { parsePositiveInteger } from '../util/parse-number'
 import { t, type MessageRef } from '../i18n/t'
 import { formatDateTimeOr } from '../ui/format'
 import { choiceSearchAliases, type SearchableChoice } from '../cli/menu-search'
-import { writeFileAtomic } from '../util/atomic-write'
+import { saveDraft } from '../save/draft'
 import { renderSyncMessage } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
 
@@ -545,10 +545,8 @@ async function handleExit(state: EditorState, changesPath: string): Promise<bool
   const choice = await promptExitMenu()
 
   if (choice === 'save') {
-    await writeFileAtomic(
-      changesPath,
-      serializeChangeSets({ header: state.header, sets: state.sets }),
-    )
+    const content = serializeChangeSets({ header: state.header, sets: state.sets })
+    await saveDraft((files) => files.write(changesPath, content))
     console.log(t('cli.history.saved', { count: state.sets.length, file: changesPath }))
     return true
   }

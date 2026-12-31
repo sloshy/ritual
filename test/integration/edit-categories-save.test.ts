@@ -16,7 +16,8 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { stubTty } from '../test-utils'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * A `ritual edit` save writes a card's categories to the sidecar and its history

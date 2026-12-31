@@ -1,4 +1,4 @@
-import type { ListFiles, ReadFiles } from '../save/files'
+import { withoutBom, type ListFiles, type ReadFiles } from '../save/files'
 
 /**
  * Centralized SHA-256 content hashing for list files (collections, decks, wanted lists).
@@ -17,11 +17,12 @@ export function hashPath(filePath: string): string {
  * Compute the SHA-256 hex digest of a string, with CRLF line endings read as
  * LF. Line endings are not content: git with `core.autocrlf` (the Windows
  * default) checks a file Ritual wrote with LF out with CRLF, and that file
- * must still match its sidecar rather than look hand-edited everywhere.
+ * must still match its sidecar rather than look hand-edited everywhere. A byte
+ * order mark is not content either: `ReadFiles` drops it.
  */
 export function computeHash(content: string): string {
   const hasher = new Bun.CryptoHasher('sha256')
-  hasher.update(withLfEndings(content))
+  hasher.update(withLfEndings(withoutBom(content)))
   return hasher.digest('hex')
 }
 

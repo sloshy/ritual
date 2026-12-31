@@ -25,7 +25,7 @@ import {
 import type { BoundWorkspace } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
 import { callJson } from './helpers/request'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * `PUT /api/art/:type/:slug` against real list files and a real art directory.

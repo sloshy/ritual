@@ -70,7 +70,7 @@ A few routes carry extra fields on failure where they are part of the wire contr
 - [Card Details](/admin/api/cards/#card-details) adds `card: null`.
 - [Card Search](/admin/api/cards/#card-search) keeps its paging fields and an empty `cards` array.
 - [Card Autocomplete](/admin/api/cards/#card-autocomplete) uses one shape for success and failure. [Card Printings](/admin/api/cards/#card-printings) fails with `printings: []`, [Card Price](/admin/api/cards/#card-price) with `printings: []` and its printing fields `null`, and Cards with `cards: []`, each beside the message triple.
-- A save that loses an optimistic-concurrency race carries `conflict: true` with its `409`.
+- A save that loses an optimistic-concurrency race carries `conflict: true` with its `409`. Any route that writes a list can answer one keyed `domain.list.save.changedOnDisk`, with the `file` that changed on disk while the save was being prepared. Nothing was saved: reload what you sent the request from, and send it again.
 - A [save](/admin/api/lists/#save-a-list) refused because a change missed its card carries `unmatched`, one entry per change.
 
 ### Request size limits

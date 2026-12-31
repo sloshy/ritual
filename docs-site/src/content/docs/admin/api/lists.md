@@ -169,7 +169,7 @@ Create, rename, and delete answer identically for decks, collections, and wanted
 | Rename    | `{ success: true, message, listType, slug, name, oldSlug, newFilePath, oldFilePath }` |
 | Delete    | `{ success: true, message, listType, slug, name, deletedFiles, trashDir }`            |
 
-A rename names the list as it is now, the same `{ listType, slug, name }` every list reference uses (`slug` is the new one, `name` the new title), plus the `oldSlug` it was addressed by. A delete names the list it removed the same way, as it was before the delete. `newFilePath`/`oldFilePath` are the list's paths after and before the rename, and `warnings` (a rename only, usually empty) names an old file that could not be removed after the list was renamed. `deletedFiles` is every path the delete removed: the list plus its sidecar files. They are moved, not erased: `trashDir` is the [trash folder](/commands/delete/#restoring-a-deleted-list) now holding them, where each keeps its workspace-relative path. All of these paths are absolute; `message` names the trash folder relative to the workspace.
+A rename names the list as it is now, the same `{ listType, slug, name }` every list reference uses (`slug` is the new one, `name` the new title), plus the `oldSlug` it was addressed by. A delete names the list it removed the same way, as it was before the delete. `newFilePath`/`oldFilePath` are the list's paths after and before the rename. `deletedFiles` is every path the delete removed: the list plus its sidecar files. They are moved, not erased: `trashDir` is the [trash folder](/commands/delete/#restoring-a-deleted-list) now holding them, where each keeps its workspace-relative path. All of these paths are absolute; `message` names the trash folder relative to the workspace.
 
 A refusal is the shared [error envelope](/admin/api/#error-responses) at one of these statuses:
 
@@ -492,7 +492,7 @@ A save also commits the list's [categories sidecar](/list-format/#categories-nam
 
 | Field              | Type       | Meaning                                                                                                        |
 | ------------------ | ---------- | -------------------------------------------------------------------------------------------------------------- |
-| `categoryWarnings` | `string[]` | The categories sidecar could not be read or written. A warning, never a failure — the card lines were written. |
+| `categoryWarnings` | `string[]` | The categories sidecar could not be read. A warning, never a failure — the card lines were written.            |
 | `prunedCategories` | `string[]` | Card names whose category assignments this save dropped, because the list no longer holds a line of that name. |
 
 Both are omitted when there is nothing to report. A save that carries no category change and prunes nothing leaves the sidecar byte-identical, including a hand-edited one, whose stale `.sha256` survives so [`detect-changes`](/commands/detect-changes/) still records the edit.
@@ -928,7 +928,7 @@ Refusals are `400` for:
 
 Each refusal is keyed (see [Error responses](/admin/api/#error-responses)). A reference the grammar refuses carries its own `domain.list.art.*` key; an unreadable `.art.json` answers `domain.list.sidecar.problem`, whose `file` is the sidecar's path and whose `reason` nests the parse problem (`domain.list.sidecar.invalidJson`, `domain.list.art.sidecarBadEntry` with the entry's own refusal nested again, …).
 
-An unknown list is a `404`.
+An unknown list is a `404`. A list or sidecar that keeps changing on disk during the request is a [`409`](/admin/api/#error-responses) with `conflict: true`.
 
 Clearing the last card's art removes the sidecar rather than writing `{}`. When git auto-commit is enabled the sidecar is committed with the message `Update custom art for <type> <slug>`, but only when a file was written or removed.
 

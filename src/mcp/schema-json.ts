@@ -1175,7 +1175,7 @@ export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
       ),
       categoryWarnings: arr(
         str(),
-        'Categories sidecars this save could not read or write. The card lines were written; ' +
+        'Categories sidecars this save could not read. The card lines were written; ' +
           'only the sidecar did not change. Absent when clean.',
       ),
       prunedCategories: PRUNED_CATEGORIES,
@@ -1243,13 +1243,8 @@ export const RENAME_LIST_OUTPUT: JsonSchemaType = obj(
     oldSlug: str('The slug the list was addressed by before the rename.'),
     newFilePath: str('The list’s file path after the rename.'),
     oldFilePath: str('The path it occupied before the rename.'),
-    warnings: arr(
-      SYNC_MESSAGE,
-      'What the rename could not finish though the list is renamed (its old file left ' +
-        'beside the new one); usually empty.',
-    ),
   } satisfies Properties & Record<keyof RenameListResult, unknown>,
-  ['message', 'listType', 'slug', 'name', 'oldSlug', 'newFilePath', 'oldFilePath', 'warnings'],
+  ['message', 'listType', 'slug', 'name', 'oldSlug', 'newFilePath', 'oldFilePath'],
 )
 
 export const DELETE_LIST_OUTPUT: JsonSchemaType = obj(

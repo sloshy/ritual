@@ -63,7 +63,8 @@ import {
 } from '../cli/output'
 import { failWith, failWithMessage, runCommandAction } from '../cli/action'
 import { COMMAND, FILE, FLAG, commandLine } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { previewDraft, saveDraft } from '../save/draft'
+import { diskFiles, readExisting, type ListFiles } from '../save/files'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -585,103 +586,98 @@ export async function applyDetectedChanges(
 ): Promise<number> {
   const { results, renames } = output
   const { dryRun } = options
-  const log: (message: string) => void = options.quiet
-    ? () => undefined
-    : (message) => console.log(message)
+  const lines: string[] = []
+  const log = (line: string): void => void lines.push(line)
 
-  // First pass: handle renames of .changes.md files
-  for (const [oldPath, newPath] of renames) {
-    const oldChangesPath = path.join(cwd, changesPath(oldPath))
-    const newChangesPath = path.join(cwd, changesPath(newPath))
-
-    try {
-      await fs.access(oldChangesPath)
+  /** One commit for the whole run: a failed one records nothing, and can be run again. */
+  const record = async (files: ListFiles): Promise<number> => {
+    // First pass: changelogs follow their renamed lists.
+    for (const [oldPath, newPath] of renames) {
       const paths = { from: changesPath(oldPath), to: changesPath(newPath) }
-      if (dryRun) {
-        log(`  ${t('cli.detectChanges.wouldRename', paths)}`)
-      } else {
-        await fs.rename(oldChangesPath, newChangesPath)
-        log(`  ${t('cli.detectChanges.renamed', paths)}`)
-      }
-    } catch {
-      // Old changes file doesn't exist — nothing to rename
+      const history = await files.read(path.join(cwd, paths.from))
+      if (history === null) continue
+      await files.write(path.join(cwd, paths.to), history)
+      await files.remove(path.join(cwd, paths.from))
+      log(`  ${t(dryRun ? 'cli.detectChanges.wouldRename' : 'cli.detectChanges.renamed', paths)}`)
     }
+
+    // Second pass: a deleted list's changelog goes with it.
+    for (const result of results) {
+      if (result.status !== 'D') continue
+      const deleted = changesPath(result.file)
+      if ((await files.read(path.join(cwd, deleted))) === null) continue
+      await files.remove(path.join(cwd, deleted))
+      log(
+        `  ${t(dryRun ? 'cli.detectChanges.wouldDelete' : 'cli.detectChanges.deleted', { path: deleted })}`,
+      )
+    }
+
+    // Third pass: append changelog entries for actual card changes
+    let updated = 0
+    for (const result of results) {
+      if (result.status === 'D') continue
+
+      const filePath = path.join(cwd, result.file)
+      const label = `${result.kind}/${path.basename(result.file, '.md')}`
+
+      if (result.ritualClean) {
+        log(`  ${t('cli.detectChanges.upToDate', { label })}`)
+        continue
+      }
+
+      if (result.changes.length === 0) {
+        log(`  ${t('cli.detectChanges.noCardChanges', { label })}`)
+        continue
+      }
+
+      log(`  ${t('cli.detectChanges.changeCount', { label, count: result.changes.length })}`)
+      for (const change of result.changes) {
+        log(`    ${formatChange(change)}`)
+      }
+      updated++
+      await recordListChanges(files, filePath, result, cwd)
+    }
+    return updated
   }
 
-  // Second pass: handle deletes of .changes.md files
-  for (const result of results) {
-    if (result.status !== 'D') continue
-
-    const deletePath = path.join(cwd, changesPath(result.file))
-    try {
-      await fs.access(deletePath)
-      if (dryRun) {
-        log(`  ${t('cli.detectChanges.wouldDelete', { path: changesPath(result.file) })}`)
-      } else {
-        await fs.rm(deletePath)
-        log(`  ${t('cli.detectChanges.deleted', { path: changesPath(result.file) })}`)
-      }
-    } catch {
-      // Changes file doesn't exist — nothing to delete
-    }
-  }
-
-  // Third pass: append changelog entries for actual card changes
-  let updated = 0
-  for (const result of results) {
-    if (result.status === 'D') continue
-
-    const filePath = path.join(cwd, result.file)
-    const label = `${result.kind}/${path.basename(result.file, '.md')}`
-
-    if (result.ritualClean) {
-      log(`  ${t('cli.detectChanges.upToDate', { label })}`)
-      continue
-    }
-
-    if (result.changes.length === 0) {
-      log(`  ${t('cli.detectChanges.noCardChanges', { label })}`)
-      continue
-    }
-
-    log(`  ${t('cli.detectChanges.changeCount', { label, count: result.changes.length })}`)
-    for (const change of result.changes) {
-      log(`    ${formatChange(change)}`)
-    }
-    updated++
-
-    if (!dryRun) {
-      const content = await fs.readFile(filePath, 'utf-8')
-      const entityName = entityNameFromContent(content, result.file)
-      await appendChangelog(directFiles, filePath, entityName, result.changes)
-      // The list file's changes are now recorded, so refresh its sidecar to
-      // match the current content. Subsequent runs will treat it as
-      // Ritual-clean and skip it, keeping detection idempotent.
-      //
-      // Only when this run actually diffed the `.md`. A result the categories
-      // pass invented (the sidecar changed, the list file did not) never looked
-      // at the `.md`, and stamping it would declare any unrecorded hand edit
-      // sitting in the working tree already recorded — the very loss the
-      // ritual-clean skip and `--hash-only`'s stamp warning exist to prevent.
-      if (result.listFileDiffed) await saveHash(directFiles, filePath, computeHash(content))
-      // The categories sidecar's own stamp, so a second run sees it as
-      // ritual-clean. A sidecar the user deleted has no content to hash: drop
-      // its stale `.sha256` instead, which is what keeps the clearing events
-      // from being recorded twice.
-      if (result.categoriesFile !== undefined) {
-        const sidecarPath = path.join(cwd, result.categoriesFile)
-        try {
-          const sidecarContent = await fs.readFile(sidecarPath, 'utf-8')
-          await saveHash(directFiles, sidecarPath, computeHash(sidecarContent))
-        } catch (error) {
-          if (!hasErrorCode(error, 'ENOENT')) throw error
-          await fs.rm(hashPath(sidecarPath), { force: true })
-        }
-      }
-    }
-  }
-
+  const updated = await (dryRun ? previewDraft(record) : saveDraft(record))
+  if (options.quiet !== true) for (const line of lines) console.log(line)
   return updated
+}
+
+/** Append one list's detected changes to its changelog and stamp what they were read from. */
+async function recordListChanges(
+  files: ListFiles,
+  filePath: string,
+  result: DetectResult,
+  cwd: string,
+): Promise<void> {
+  const content = await readExisting(files, filePath)
+  await appendChangelog(
+    files,
+    filePath,
+    entityNameFromContent(content, result.file),
+    result.changes,
+  )
+  // The list file's changes are now recorded, so refresh its sidecar to
+  // match the current content. Subsequent runs will treat it as
+  // Ritual-clean and skip it, keeping detection idempotent.
+  //
+  // Only when this run actually diffed the `.md`. A result the categories
+  // pass invented (the sidecar changed, the list file did not) never looked
+  // at the `.md`, and stamping it would declare any unrecorded hand edit
+  // sitting in the working tree already recorded — the very loss the
+  // ritual-clean skip and `--hash-only`'s stamp warning exist to prevent.
+  if (result.listFileDiffed) await saveHash(files, filePath, computeHash(content))
+  // The categories sidecar's own stamp, so a second run sees it as
+  // ritual-clean. A sidecar the user deleted has no content to hash: drop
+  // its stale `.sha256` instead, which is what keeps the clearing events
+  // from being recorded twice.
+  if (result.categoriesFile === undefined) return
+  const sidecarPath = path.join(cwd, result.categoriesFile)
+  const sidecar = await files.read(sidecarPath)
+  if (sidecar === null) await files.remove(hashPath(sidecarPath))
+  else await saveHash(files, sidecarPath, computeHash(sidecar))
 }
 
 // ── Sidecar inspection (--hash-only / --verify) ──────────────────────
@@ -766,9 +762,11 @@ async function runHashOnly(
     ({ file, state, hash }) => ({ file, priorState: state, hash }),
   )
   if (!dryRun) {
-    for (const inspection of stamped) {
-      await saveHash(directFiles, path.join(baseDir, inspection.file), inspection.hash)
-    }
+    await saveDraft(async (files) => {
+      for (const { file, hash } of stamped) {
+        await saveHash(files, path.join(baseDir, file), hash)
+      }
+    })
   }
 
   // The warning is data-loss reporting, so it precedes the payload and survives

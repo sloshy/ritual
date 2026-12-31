@@ -599,6 +599,7 @@ export const cliCardsMessages = {
 
   // ── cleanup ───────────────────────────────────────────────────────────
   'cli.cleanup.couldNotRead': 'could not be read: {reason}',
+  'cli.cleanup.couldNotSave': 'its cleanup could not be saved, so nothing was changed: {reason}',
   'cli.cleanup.skipped': 'skipped: fix the file and rerun cleanup',
   'cli.cleanup.renameTaken':
     "not renamed to '{file}': '{name}' ('{otherFile}') already goes by this list's title; give one of the two a new title with `{command}`",

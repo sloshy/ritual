@@ -61,9 +61,13 @@ Each line is `ok`, `warn` or `fail`. A line that found a problem ends with a one
 
 ### A save was interrupted
 
-Ritual writes a list and everything that goes with it (its history, custom art, categories, and other lists a card moved to or from) in one commit. If it is stopped in the middle, by a crash or a power cut, the next command finishes the save first and says so. You do not need to do anything.
+Ritual writes a list and everything that goes with it (its history, the art and categories that follow its cards, and other lists a card moved to or from) in one commit. If it is stopped in the middle, by a crash or a power cut, the next command finishes the save first and says so. You do not need to do anything. After a container was replaced in the middle of a save, that command can wait up to a minute for the old one before it goes on.
 
-If you edited one of those files by hand in between, Ritual asks which version to keep and copies the other to `.backups/`. Where it cannot ask (a script, CI, an AI agent), the command stops and names the files: run any `ritual` command in a terminal to choose. `--dry-run` and [`ritual detect-changes`](/commands/detect-changes/) never finish a save themselves; they tell you to run `ritual lists` first.
+If you edited one of those files by hand in between, Ritual asks which version to keep and copies the other to `.backups/`. Where it cannot ask (a script, CI, an AI agent), the command stops with exit code `1` and names the files: run `ritual lists` in a terminal to choose. `--dry-run`, `ritual migrate --check` and [`ritual detect-changes`](/commands/detect-changes/) never finish a save themselves; they stop and tell you to run `ritual lists` first.
+
+If a file cannot be replaced because it is locked, read-only or open in another program, Ritual names it. A new save then changes nothing; an interrupted one stays unfinished until the file can be replaced, so fix that and run `ritual lists`.
+
+If part of the interrupted save is gone (for example, its temporary files were deleted), Ritual leaves your files as they are, puts what is left of the save in `.backups/`, and names the files to check.
 
 Ritual keeps the record of a save in `.journal/`, and the new files beside the old ones as `*.ritual-save-*`, until it is done. Do not delete them.
 

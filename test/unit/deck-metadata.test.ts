@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { directFiles } from '../helpers/direct-files'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -53,7 +54,7 @@ describe('mergeDeckMetadata', () => {
 describe('applyDeckMetadata', () => {
   test('writes an image and leaves the card lines byte-identical', async () => {
     await writeDeck('name: Burn\nformat: commander\n')
-    const write = await applyDeckMetadata(deckPath, { image: { card: 2 } })
+    const write = await applyDeckMetadata(directFiles, deckPath, { image: { card: 2 } })
     expect(typeof write).not.toBe('string')
     const content = await fs.readFile(deckPath, 'utf-8')
     expect(content).toContain('1 Lightning Bolt (LEA:161) &2')
@@ -62,7 +63,7 @@ describe('applyDeckMetadata', () => {
 
   test('clears the key on null, leaving the other keys in place', async () => {
     await writeDeck('name: Burn\nimage:\n  card: 2\n')
-    await applyDeckMetadata(deckPath, { image: null })
+    await applyDeckMetadata(directFiles, deckPath, { image: null })
     const frontMatter = await parseDeckFrontMatter(diskFiles, deckPath)
     expect(frontMatter).not.toHaveProperty('image')
     expect(frontMatter.name).toBe('Burn')
@@ -70,7 +71,7 @@ describe('applyDeckMetadata', () => {
 
   test('a valid cover survives a metadata write of another key unchanged', async () => {
     await writeDeck('name: Burn\nimage:\n  file: alters/x.png\n')
-    await applyDeckMetadata(deckPath, { description: 'Fast red' })
+    await applyDeckMetadata(directFiles, deckPath, { description: 'Fast red' })
     expect((await parseDeckFrontMatter(diskFiles, deckPath)).image).toEqual({
       file: 'alters/x.png',
     })

@@ -12,6 +12,7 @@
  * first.
  */
 
+import { saveDraft } from '../save/draft'
 import { applyDeckMetadata } from '../list/deck-metadata'
 import { matchDeckUrl, resolveImportSourceUrl } from '../importers/url-dispatch'
 import { parseDeckFrontMatter } from '../list/deck-file'
@@ -140,10 +141,9 @@ export async function linkDeckToArchidekt(options: LinkDeckOptions): Promise<Dec
   // The pair is derived from one deck id, so `checkArchidektLink` cannot refuse
   // it — passing it anyway keeps the one write path validating for every caller
   // rather than trusting each to have built a coherent pair.
-  const write = await applyDeckMetadata(
-    filePath,
-    { sourceId: link.sourceId, sourceUrl: link.sourceUrl },
-    checkArchidektLink,
+  const source = { sourceId: link.sourceId, sourceUrl: link.sourceUrl }
+  const write = await saveDraft((files) =>
+    applyDeckMetadata(files, filePath, source, checkArchidektLink),
   )
   if (isSyncMessage(write)) throw new SyncMessageError(write)
   return { ...result, writtenFiles: write.writtenFiles }

@@ -23,7 +23,8 @@ import {
 import { keyedMessage } from '../helpers/api-message'
 import type { SyncMessage } from '../../src/sync/message'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 let testDir: string
 

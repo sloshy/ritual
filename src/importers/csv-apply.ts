@@ -1,6 +1,5 @@
 import { combineDeckFile } from '../list/deck-combine-file'
 import { loadLandingArt } from '../list/landing-art'
-import * as fs from 'node:fs/promises'
 import matter from 'gray-matter'
 import { BOARDS, type Board, type DeckData, type DeckSection } from '../list/deck'
 import type { Card } from '../card/card'
@@ -63,14 +62,14 @@ import { foldCategoryCardName } from '../card/card-categories'
 import { foldedCardNameSet } from '../list/card-names'
 import { appendChangelog } from '../changes/changelog-writer'
 import {
-  dirForType,
   listFilePath,
   isResolveListError,
   resolveList,
   resolveListErrorMessage,
 } from '../list/resolve-list'
 import { nestSync, syncList, syncMessage, type SyncMessage } from '../sync/message'
-import { directFiles, diskFiles } from '../save/files'
+import { previewDraft, saveDraft } from '../save/draft'
+import { readExisting, type ListFiles } from '../save/files'
 
 /**
  * Applies converted card entries to a list on disk: creating a new list file,
@@ -253,6 +252,7 @@ function importedCategoryChanges(entries: ImportCardEntry[]): ChangeEvent[] {
  * (`src/list/line-mutate.ts`).
  */
 async function commitImportedCategories(
+  files: ListFiles,
   filePath: string,
   entries: ImportCardEntry[],
   mode: CsvImportMode,
@@ -267,9 +267,9 @@ async function commitImportedCategories(
   // the empty case to it rather than re-spelling its result keeps one owner of
   // both the rule and the shape.
   if (changes.length === 0 && knownCardNames === undefined) {
-    return commitCategoryChanges(directFiles, filePath, [], {})
+    return commitCategoryChanges(files, filePath, [], {})
   }
-  return commitCategoryChanges(directFiles, filePath, changes, {
+  return commitCategoryChanges(files, filePath, changes, {
     knownCardNames,
     defaultCategories: await loadDefaultCategories(),
   })
@@ -477,12 +477,12 @@ async function defaultCreatePath(target: CsvImportTarget): Promise<string | null
 }
 
 async function createList(
+  files: ListFiles,
   target: CsvImportTarget,
   entries: ImportCardEntry[],
   dryRun: boolean,
   sourceHadCategoriesColumn: boolean,
 ): Promise<CsvImportOutcome> {
-  const targetDir = dirForType(target.listType)
   const filePath = target.filePath ?? (await defaultCreatePath(target))
   if (filePath === null) {
     return { error: unusableFileNameMessage(target.name) }
@@ -504,10 +504,7 @@ async function createList(
   }
 
   /** The file an overwrite replaces, when there is one. */
-  const replaced =
-    target.mode === 'overwrite' && (await Bun.file(filePath).exists())
-      ? await fs.readFile(filePath, 'utf-8')
-      : null
+  const replaced = target.mode === 'overwrite' ? await files.read(filePath) : null
 
   // The list keeps the name of the file it lands in: an overwrite of the file
   // another spelling holds keeps that file's title (see `replacementTitle`).
@@ -564,10 +561,10 @@ async function createList(
   // reappear on whichever card takes the number next. Read before the write, as
   // `saveDeck` does: once the file is replaced, its old ids are gone.
   const retired = replaced === null ? [] : existingCardIds(target.listType, replaced, target.name)
-  await fs.mkdir(targetDir, { recursive: true })
-  await writeFileWithHash(directFiles, filePath, content)
-  if (retired.length > 0) await reconcileListRefs(directFiles, filePath, { removed: retired })
+  await writeFileWithHash(files, filePath, content)
+  if (retired.length > 0) await reconcileListRefs(files, filePath, { removed: retired })
   const categories = await commitImportedCategories(
+    files,
     filePath,
     entries,
     target.mode,
@@ -720,6 +717,7 @@ function appendToFlatList(
 }
 
 async function appendToList(
+  files: ListFiles,
   target: CsvImportTarget,
   entries: ImportCardEntry[],
   dryRun: boolean,
@@ -730,7 +728,7 @@ async function appendToList(
     return { error: resolveListErrorMessage(location, 'none') }
   }
 
-  const content = await Bun.file(location.filePath).text()
+  const content = await readExisting(files, location.filePath)
   const result =
     target.listType === 'deck'
       ? appendToDeck(
@@ -738,7 +736,7 @@ async function appendToList(
           content,
           location.name,
           entries,
-          await loadLandingArt(diskFiles, location.filePath, []),
+          await loadLandingArt(files, location.filePath, []),
         )
       : appendToFlatList(location.filePath, target.listType, content, location.name, entries)
 
@@ -754,12 +752,13 @@ async function appendToList(
     }
   }
 
-  await writeFileWithHash(directFiles, location.filePath, result.content)
+  await writeFileWithHash(files, location.filePath, result.content)
   // The sidecar is committed *before* the changelog is written so the two can
   // never disagree: a sidecar Ritual refuses to overwrite (hand-edited,
   // unparseable) must not leave `set-categories` prose in `.changes.md`
   // describing assignments that were never persisted.
   const categories = await commitImportedCategories(
+    files,
     location.filePath,
     entries,
     'append',
@@ -768,14 +767,14 @@ async function appendToList(
   // An append has a changelog, so the categories it states are recorded there
   // too — create/overwrite have none, and a first snapshot picks their sidecar
   // up through `buildDefaultChangeEvents`.
-  const changelogPath = await appendChangelog(directFiles, location.filePath, location.name, [
+  const changelogPath = await appendChangelog(files, location.filePath, location.name, [
     ...result.changes,
     ...(categories.error === undefined ? importedCategoryChanges(entries) : []),
   ])
 
   const combine =
     target.listType === 'deck'
-      ? await combineDeckFile(directFiles, location.filePath, { joinLastEntry: true })
+      ? await combineDeckFile(files, location.filePath, { joinLastEntry: true })
       : undefined
   const fields = importedCategoryFields(categories)
 
@@ -861,8 +860,9 @@ export async function applyCsvImport(
   const dryRun = options.dryRun === true
   const hadCategoriesColumn = options.sourceHadCategoriesColumn === true
   const withLanguage = await stampDefaultLanguage(entries, options)
+  const run = dryRun ? previewDraft : saveDraft
   if (target.mode === 'append') {
-    return appendToList(target, withLanguage, dryRun, hadCategoriesColumn)
+    return run((files) => appendToList(files, target, withLanguage, dryRun, hadCategoriesColumn))
   }
-  return createList(target, withLanguage, dryRun, hadCategoriesColumn)
+  return run((files) => createList(files, target, withLanguage, dryRun, hadCategoriesColumn))
 }

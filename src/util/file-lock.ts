@@ -48,6 +48,8 @@ export type FileLockOptions = {
   pollIntervalMs: number
   /** Age past which a lock is considered stale even when liveness is unknowable. */
   staleMaxAgeMs: number
+  /** The same for a holder on another host, when that should be shorter. */
+  foreignStaleMaxAgeMs?: number
   /** Record {@link FileLockInfo.instance}. */
   markInstance?: boolean
   isPidAlive?: (pid: number) => boolean
@@ -95,6 +97,11 @@ function defaultIsPidAlive(pid: number): boolean {
   }
 }
 
+type StaleAges = Pick<FileLockOptions, 'staleMaxAgeMs' | 'foreignStaleMaxAgeMs'>
+
+/** How long a malformed lock must stay as it is before it is broken. */
+const MALFORMED_GRACE_MS = 1000
+
 /**
  * Decide whether an existing lock can be broken: its holder process is dead
  * (same-host locks), or it exceeds the stale age bound.
@@ -102,14 +109,15 @@ function defaultIsPidAlive(pid: number): boolean {
 function isLockStale(
   info: FileLockInfo,
   isPidAlive: (pid: number) => boolean,
-  staleMaxAgeMs: number,
+  { staleMaxAgeMs, foreignStaleMaxAgeMs = staleMaxAgeMs }: StaleAges,
 ): boolean {
   if (info.hostname === os.hostname()) {
     if (!isPidAlive(info.pid)) return true
     const wasThisPid = info.pid === process.pid && info.instance !== undefined
     if (wasThisPid && info.instance !== INSTANCE) return true
+    return Date.now() - info.createdAt > staleMaxAgeMs
   }
-  return Date.now() - info.createdAt > staleMaxAgeMs
+  return Date.now() - info.createdAt > foreignStaleMaxAgeMs
 }
 
 /**
@@ -120,7 +128,7 @@ export async function acquireFileLock(
   fs: FileSystemClient,
   options: FileLockOptions,
 ): Promise<FileLockHandle> {
-  const { lockPath, timeoutMs, pollIntervalMs, staleMaxAgeMs } = options
+  const { lockPath, timeoutMs, pollIntervalMs } = options
   const isPidAlive = options.isPidAlive ?? defaultIsPidAlive
   const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms))
 
@@ -129,9 +137,10 @@ export async function acquireFileLock(
   const deadline = Date.now() + timeoutMs
   let announcedWait = false
   // A malformed lock may be one being written right now (the exclusive create
-  // and the write are two steps), so it is broken only when it reads the same
-  // on a second look, a poll later.
+  // and the write are two steps), so it is broken only when it still reads the
+  // same after a grace period, however short the poll.
   let malformedSeen: string | null = null
+  let malformedFor = 0
 
   while (true) {
     const info: FileLockInfo = {
@@ -155,14 +164,18 @@ export async function acquireFileLock(
       throw e
     }
     const parsed = parseFileLockInfo(raw)
-    if (typeof parsed === 'string' && malformedSeen !== raw) {
+    if (typeof parsed === 'string') {
+      if (malformedSeen !== raw) malformedFor = 0
       malformedSeen = raw
-      await sleep(pollIntervalMs)
-      continue
+      if (malformedFor < MALFORMED_GRACE_MS) {
+        malformedFor += pollIntervalMs
+        await sleep(pollIntervalMs)
+        continue
+      }
     }
     malformedSeen = null
 
-    if (typeof parsed === 'string' || isLockStale(parsed, isPidAlive, staleMaxAgeMs)) {
+    if (typeof parsed === 'string' || isLockStale(parsed, isPidAlive, options)) {
       if (await breakLock(fs, lockPath, raw)) {
         options.onBreak(typeof parsed === 'string' ? { problem: parsed } : { holder: parsed })
       }

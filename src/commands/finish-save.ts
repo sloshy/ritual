@@ -39,7 +39,16 @@ async function askWhichToKeep(file: string): Promise<ConflictChoice | undefined>
 }
 
 /** The action command's options the hook reads. */
-type FinishSaveOptions = DryRunOptions & Partial<ScriptingOptions>
+type FinishSaveOptions = DryRunOptions & Partial<ScriptingOptions> & { check?: boolean }
+
+/** Whether the unfinished save is only one another process is in the middle of. */
+async function finishesByItself(): Promise<boolean> {
+  for (let waited = 0; waited < 2000; waited += 100) {
+    await Bun.sleep(100)
+    if (!(await hasUnfinishedSave())) return true
+  }
+  return false
+}
 
 /**
  * Finish the workspace's interrupted save, or fail the command: until it is
@@ -50,7 +59,12 @@ export async function finishInterruptedSave(actionCommand: Command): Promise<voi
   if (isCommandOrSubcommand(command, IGNORES_UNFINISHED_SAVE)) return
   if (!(await hasUnfinishedSave())) return
   const options = actionCommand.opts<FinishSaveOptions>()
-  if (options.dryRun === true || isCommandOrSubcommand(command, WRITES_NOTHING)) {
+  const writesNothing =
+    options.dryRun === true ||
+    options.check === true ||
+    isCommandOrSubcommand(command, WRITES_NOTHING)
+  if (writesNothing) {
+    if (await finishesByItself()) return
     throw new SyncMessageError(
       syncMessage('domain.list.save.unfinished', { command: commandLine(COMMAND.lists) }),
     )

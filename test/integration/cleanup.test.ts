@@ -27,7 +27,8 @@ import {
   writeWantedFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /** A result's warnings as the English a script reads off `--output json`. */
 function warningText(result: CleanupResult, separator = '\n'): string {

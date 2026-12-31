@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import * as fs from 'node:fs/promises'
-import { ensureDeckFile } from '../../src/list/ensure-list-file'
+import { newDeckFile } from '../helpers/deck-files'
 import { createAddChange } from '../../src/changes/change-event'
 import { toWireChange } from '../../src/changes/wire-changes'
 import type { ListSaveResponse } from '../../src/admin/api/list-save'
@@ -25,7 +25,7 @@ const SLUG = 'Session Deck'
  * return the changelog they leave behind.
  */
 async function saveTwice(continueSession: boolean): Promise<string> {
-  const filePath = await ensureDeckFile(SLUG, 'commander')
+  const filePath = await newDeckFile(SLUG, 'commander')
 
   const first = await saveList('deck', SLUG, filePath, [
     toWireChange(createAddChange('Sol Ring', { section: 'Main' })),

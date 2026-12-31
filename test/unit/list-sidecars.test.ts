@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { directFiles } from '../helpers/direct-files'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isSameFile } from '../../src/util/same-file'
@@ -84,7 +85,7 @@ describe('moveListSidecars', () => {
     const from = await seedList('burn')
     const to = path.join(testDir, 'Legacy Burn.md')
 
-    const moves = await moveListSidecars(from, to)
+    const moves = await moveListSidecars(directFiles, from, to)
     const moved = moves.map((move) => path.basename(move.to)).sort()
     expect(moved).toContain('Legacy Burn.categories.json')
     // A rename never rewrites the sidecar, so its hash stays valid and travels.

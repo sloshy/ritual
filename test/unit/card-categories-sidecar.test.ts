@@ -32,7 +32,8 @@ import { localeTag } from '../../src/i18n/locale-tag-message'
 
 import { categoriesOf as cardsOf, categoriesRecord as record } from '../helpers/card-categories'
 import { keyedMessage } from '../helpers/api-message'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 describe('categoriesSidecarPath / categoriesHashPath', () => {
   test('derive the sidecar and its own hash from the list path', () => {

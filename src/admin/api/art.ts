@@ -23,8 +23,8 @@ import { apiError, badRequest, nestedRefusal, readJsonObjectBody } from '../../a
 import { isSyncMessage, type SyncMessage } from '../../sync/message'
 import { autoCommitAndPush } from './save-helpers'
 import { parseListTarget } from './target'
-import { saveDraft } from '../../save/draft'
-import { diskFiles } from '../../save/files'
+import { saveDraftRetrying } from '../../save/draft'
+import { diskFiles, readExisting, type ReadFiles } from '../../save/files'
 
 /**
  * `PUT /api/art/:type/:slug` — set or clear one card's custom art.
@@ -82,12 +82,16 @@ export function parseCardArtSaveBody(
  * The three parsers differ only in shape, so the type switch lives here rather
  * than at the two call sites.
  */
-export async function listCardIds(type: ListType, filePath: string): Promise<Set<number>> {
+export async function listCardIds(
+  files: ReadFiles,
+  type: ListType,
+  filePath: string,
+): Promise<Set<number>> {
   if (type === 'deck') {
-    const { deck } = await loadDeckFile(diskFiles, filePath)
+    const { deck } = await loadDeckFile(files, filePath)
     return new Set(collectDeckCardIds(deck))
   }
-  const content = await Bun.file(filePath).text()
+  const content = await readExisting(files, filePath)
   const parsed = type === 'collection' ? parseCollectionFile(content) : parseWantedListFile(content)
   return new Set(collectExistingIds(parsed.entries))
 }
@@ -174,17 +178,6 @@ export function handleArtSave(req: Request): Promise<Response> {
       )
     }
 
-    const cardIds = await listCardIds(target.listType, filePath)
-    if (!cardIds.has(parsed.cardId)) {
-      return badRequest(
-        apiMessage('admin.api.art.cardNotInList', {
-          listType: target.listType,
-          cardId: parsed.cardId,
-          slug: target.slug,
-        }),
-      )
-    }
-
     // Named with the path that was checked: the art directory is configurable,
     // so "no such file" without it says nothing about where to put the image.
     if (parsed.art !== null && 'file' in parsed.art) {
@@ -197,13 +190,27 @@ export function handleArtSave(req: Request): Promise<Response> {
     // Read-modify-write, refusing on an unreadable sidecar: overwriting it
     // would erase custom art the user still has, for cards this request never
     // mentioned.
-    const written = await saveDraft(async (files) => {
+    //
+    // The card is looked up in the same save: its `&N` could go to another card
+    // in between, which would then wear this one's art.
+    const written = await saveDraftRetrying(async (files) => {
+      const cardIds = await listCardIds(files, target.listType, filePath)
+      if (!cardIds.has(parsed.cardId)) return 'no-card'
       const loaded = await loadCardArt(files, filePath)
       if (!loaded.ok) return loaded
       if (parsed.art === null) loaded.art.delete(parsed.cardId)
       else loaded.art.set(parsed.cardId, parsed.art)
       return saveCardArt(files, filePath, loaded.art)
     })
+    if (written === 'no-card') {
+      return badRequest(
+        apiMessage('admin.api.art.cardNotInList', {
+          listType: target.listType,
+          cardId: parsed.cardId,
+          slug: target.slug,
+        }),
+      )
+    }
     if ('ok' in written) return nestedRefusal(written.message)
     // `absent` means there was no sidecar and none was written — committing a
     // path that does not exist would fail the `git add`. A removal is committed

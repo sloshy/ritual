@@ -114,7 +114,7 @@ export type ListSaveResponse = ApiMessage & {
    */
   artWarnings?: string[]
   /**
-   * The categories sidecar this save could not read or write. The card lines
+   * The categories sidecar this save could not read. The card lines
    * were written either way — a warning channel like {@link artWarnings}.
    * Omitted when the sidecar was written (or left alone) cleanly.
    */

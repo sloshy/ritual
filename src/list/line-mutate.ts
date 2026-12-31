@@ -24,7 +24,6 @@ import type { Card } from '../card/card'
 import { mergesOntoCard, NO_LANDING_ART, type LandingArt } from '../changes/deck-changes'
 import { loadLandingArt } from './landing-art'
 import type { DeckLineCombine } from '../changes/deck-combine'
-import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import {
   checkLabelsForListType,
@@ -73,13 +72,7 @@ import { loadDefaultCategories } from '../config/ritual-config'
 import { headingName, sectionHeading } from './heading'
 import { nestSync, syncMessage, SyncMessageError } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
-
-/** Options for {@link applyTargetedChanges}. */
-export type TargetedMutateOptions = {
-  /** Validate and apply in memory, then stop before any file is touched. */
-  dryRun?: boolean
-}
+import { readExisting, type ListFiles } from '../save/files'
 
 export type TargetedMutateResult = {
   /**
@@ -110,13 +103,13 @@ export type TargetedMutateResult = {
  * report an edit the real run rejects.
  */
 export async function applyTargetedChanges(
+  files: ListFiles,
   type: ListType,
   filePath: string,
   target: EntryRef,
   changes: CardMutationChange[],
-  options: TargetedMutateOptions = {},
 ): Promise<TargetedMutateResult> {
-  const content = await fs.readFile(filePath, 'utf-8')
+  const content = await readExisting(files, filePath)
   // When the target arrived without a cardId, adopt the line's `&N` up front so
   // the changelog names the same id the file line carries.
   const lines = content.split('\n')
@@ -141,25 +134,24 @@ export async function applyTargetedChanges(
   const newContent = applyTargetedChangesToContent(content, type, resolved, stamped)
   const landed = stamped.findLast((change) => change.action === 'set-section')
   const section = landed?.action === 'set-section' ? { section: landed.section } : {}
-  if (options.dryRun === true) return { writtenFiles: [], ...section }
   const writtenFiles: string[] = []
   // A batch whose only events are the name-keyed category ones leaves every card
   // line alone, so the `.md` must not be rewritten: reporting it among the
   // written files would be a lie, and — worse — refreshing a hand-edited file's
   // `.sha256` would launder the user's edit past `detect-changes`.
   if (newContent !== content) {
-    await writeFileWithHash(directFiles, filePath, newContent)
+    await writeFileWithHash(files, filePath, newContent)
     writtenFiles.push(filePath, hashPath(filePath))
   }
   const slug = path.basename(filePath, '.md')
-  writtenFiles.push(await appendChangelog(directFiles, filePath, slug, stamped))
+  writtenFiles.push(await appendChangelog(files, filePath, slug, stamped))
 
   // A deleted line releases its `&N` to the reuse pool, so custom art — or a
   // cover image — left filed under it would surface on whichever card takes the
   // id next.
   const gone = removedLineCardId(newContent, type, resolved, stamped)
   if (gone !== undefined) {
-    const refs = await reconcileListRefs(directFiles, filePath, { removed: [gone] })
+    const refs = await reconcileListRefs(files, filePath, { removed: [gone] })
     writtenFiles.push(...refs.writtenFiles)
   }
 
@@ -167,10 +159,10 @@ export async function applyTargetedChanges(
   // target line, not the list's surviving names, so a category entry left
   // behind by a removal stays until the next editor save or `ritual cleanup`
   // prunes it — which is exactly what a stale sidecar name is for.
-  // The configured vocabulary is passed for the same reason `finishListSave`
+  // The configured vocabulary is passed for the same reason `stageListSave`
   // passes it: it decides the persisted `order`, so two writers that disagreed
   // would churn the sidecar's bytes back and forth on alternating edits.
-  const categories = await commitCategoryChanges(directFiles, filePath, stamped, {
+  const categories = await commitCategoryChanges(files, filePath, stamped, {
     defaultCategories: await loadDefaultCategories(),
   })
   writtenFiles.push(...categories.writtenFiles)
@@ -890,20 +882,21 @@ export function applyDeckAddToContent(
  * `set-commander` event when the add was directed at the commander section.
  */
 export async function applyDeckAdd(
+  files: ListFiles,
   filePath: string,
   card: EntryRef,
   copies: number,
   placement: DeckAddPlacement = {},
 ): Promise<DeckAddOutcome & TargetedMutateResult> {
-  const content = await fs.readFile(filePath, 'utf-8')
+  const content = await readExisting(files, filePath)
   const { content: newContent, outcome } = applyDeckAddToContent(
     content,
     card,
     copies,
     placement,
-    (await loadLandingArt(diskFiles, filePath, [])).onLine,
+    (await loadLandingArt(files, filePath, [])).onLine,
   )
-  await writeFileWithHash(directFiles, filePath, newContent)
+  await writeFileWithHash(files, filePath, newContent)
   const changes: CardMutationChange[] = []
   for (let copy = 0; copy < copies; copy++) {
     changes.push(
@@ -922,7 +915,7 @@ export async function applyDeckAdd(
     changes.push(createSetCommanderChange(card.name, { cardId: outcome.cardId }))
   }
   const slug = path.basename(filePath, '.md')
-  const changelogPath = await appendChangelog(directFiles, filePath, slug, changes)
+  const changelogPath = await appendChangelog(files, filePath, slug, changes)
   return { ...outcome, writtenFiles: [filePath, hashPath(filePath), changelogPath] }
 }
 

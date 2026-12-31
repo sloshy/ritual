@@ -24,6 +24,7 @@ import {
   type ListLocation,
   type ResolveListError,
 } from '../list/resolve-list'
+import { saveDraft } from '../save/draft'
 
 /** A collection list the sync can address, identified by its file basename. */
 export type ResolvedCollectionList = { name: string }
@@ -142,7 +143,9 @@ export function createDiskCollectionListStore(): CollectionListStore {
 
     async apply(name: string, changes: CardMutationChange[]): Promise<string[]> {
       const filePath = await requirePath(name)
-      const result = await applyChangesToCollectionFile(filePath, changes)
+      const result = await saveDraft((files) =>
+        applyChangesToCollectionFile(files, filePath, changes),
+      )
       return result.writtenFiles
     },
 

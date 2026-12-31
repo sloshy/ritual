@@ -29,7 +29,8 @@ import { t } from '../i18n/t'
 import { getCollectionsDir, getDecksDir, getWantedDir } from '../config/ritual-config'
 import { isListMarkdownFile } from './list-file-name'
 import type { ListType } from './list-type'
-import { directFiles, diskFiles } from '../save/files'
+import { saveDraft } from '../save/draft'
+import { readExisting } from '../save/files'
 
 export type EnsureIdsResult = { content: string; added: number }
 
@@ -162,19 +163,20 @@ async function ensureIdsInDir(
       )
       continue
     }
-    const { content: newContent, added } = ensureFn(content)
-    if (added > 0) {
+    if (ensureFn(content).added === 0) continue
+    await saveDraft(async (files) => {
+      const current = await readExisting(files, filePath)
       // The pre-backfill content is what the sidecar has to match: only then
       // are the ID additions Ritual's own write and safe to stamp. Otherwise
       // the file holds an unrecorded hand edit — leave the sidecar stale or
       // absent so detect-changes still records the edit's changelog.
       await writeListFile(
-        directFiles,
+        files,
         filePath,
-        newContent,
-        await isRitualClean(diskFiles, filePath, content),
+        ensureFn(current).content,
+        await isRitualClean(files, filePath, current),
       )
-    }
+    })
   }
 }
 

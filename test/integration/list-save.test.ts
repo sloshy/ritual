@@ -34,7 +34,8 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { hashOf, listSaveRequest, saveList } from '../helpers/list-save'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The save route's contract: a request carries only the changes (in wire form,

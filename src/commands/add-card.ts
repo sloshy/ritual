@@ -1,10 +1,8 @@
-import { loadLandingArt } from '../list/landing-art'
-import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
+import { NO_COMMAND_COMBINE, saveCardEdit } from './save-card-edit'
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { ask, type SuggestCallback } from '../cli/prompts'
 import { cliRefreshPolicy } from '../cli/refresh-policy'
 import path from 'node:path'
-import * as fs from 'node:fs/promises'
 import {
   getAllCardNames,
   getCardPrintings,
@@ -15,7 +13,6 @@ import { printingsAreComplete, dedupePrintingsByKey } from '../card/card-printin
 import {
   appendIntoOpenFence,
   applyDeckAdd,
-  applyDeckAddToContent,
   type DeckAddOutcome,
   type DeckAddPlacement,
 } from '../list/line-mutate'
@@ -58,7 +55,7 @@ import {
 import type { ListInfo } from '../list/list-identity'
 import type { RefreshMode } from '../cache/refresh'
 import { appendChangelog } from '../changes/changelog-writer'
-import { createAddChange, type ConditionUpdate } from '../changes/change-event'
+import { createAddChange, type ChangeEvent, type ConditionUpdate } from '../changes/change-event'
 import { parseLabelOverrideToken, type LabelOverride } from '../card/card-labels'
 import type { CardTag } from '../card/card-tags'
 import { allocateNextIdFromContent } from '../card/card-id'
@@ -108,26 +105,43 @@ import { getDefaultPriceCurrency, getDefaultLanguage } from '../config/ritual-co
 import { t } from '../i18n/t'
 import { sectionDisplayName } from '../list/deck-format'
 import { COMMAND, CONFIG_KEY, FLAG, commandLine } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { previewDraft, saveDraft } from '../save/draft'
+import { readExisting, type ListFiles } from '../save/files'
+
+/** The line a flat-list add writes, and the event that records it, for the `&N` it lands on. */
+type FlatAdd = { line: string; change: ChangeEvent }
+
+/** What {@link saveFlatAdd} appended. */
+type SavedFlatAdd = { cardId: number; line: string }
 
 /**
- * Parse existing &N IDs from a file and allocate the next available ID.
+ * Append one card to a collection or wanted list, creating a missing one, and
+ * record it, in one commit. A dry run works the same steps out and writes nothing.
  *
- * Also the gate on the append itself: flat-list adds append at end of file, and
- * an unclosed code fence runs to end of file, so appending into one would write
- * a card line — with an `&N` and a changelog entry — that no later parse can
- * see. Refuse instead.
+ * Flat-list adds append at end of file, and an unclosed code fence runs to end of
+ * file, so appending into one would write a card line — with an `&N` and a
+ * changelog entry — that no later parse can see. Refuse instead.
  */
-async function allocateNextIdFromFile(filePath: string): Promise<number> {
-  let content = ''
-  try {
-    content = await fs.readFile(filePath, 'utf-8')
-  } catch {
-    // File may not exist yet
+async function saveFlatAdd(
+  target: AddCardTarget,
+  dryRun: boolean,
+  build: (cardId: number) => FlatAdd,
+): Promise<SavedFlatAdd> {
+  let notice: string | undefined
+  const add = async (files: ListFiles): Promise<SavedFlatAdd> => {
+    notice = await ensureTargetFile(files, target)
+    const content = await readExisting(files, target.filePath)
+    if (endsInsideOpenFence(content)) throw appendIntoOpenFence()
+    const cardId = allocateNextIdFromContent(content).nextId
+    const { line, change } = build(cardId)
+    await appendFileWithHash(files, target.filePath, line)
+    await appendChangelog(files, target.filePath, target.name, [change])
+    return { cardId, line }
   }
-  if (endsInsideOpenFence(content)) throw appendIntoOpenFence()
-  const { nextId } = allocateNextIdFromContent(content)
-  return nextId
+  if (dryRun) return previewDraft(add)
+  const saved = await saveDraft(add)
+  if (notice !== undefined) console.log(notice)
+  return saved
 }
 
 type AddCardOptions = {
@@ -513,14 +527,16 @@ async function resolveAddCardTarget(
 }
 
 /**
- * Create the target list file if the resolver found none. Called immediately
- * before the first write, so a failure anywhere earlier — and every `--dry-run`
- * — leaves the workspace untouched.
+ * Create the target list in the save's files if the resolver found none, and
+ * return the line saying so.
  */
-async function ensureTargetFile(target: AddCardTarget): Promise<void> {
-  if (target.requestedName === undefined) return
-  if (target.type === 'collection') await ensureCollectionFile(target.requestedName)
-  else if (target.type === 'wanted') await ensureWantedListFile(target.requestedName)
+async function ensureTargetFile(
+  files: ListFiles,
+  target: AddCardTarget,
+): Promise<string | undefined> {
+  if (target.requestedName === undefined || target.type === 'deck') return undefined
+  const ensure = target.type === 'collection' ? ensureCollectionFile : ensureWantedListFile
+  return (await ensure(files, target.requestedName)).notice
 }
 
 // ── Card name resolution ──────────────────────────────────────────────────────
@@ -691,12 +707,12 @@ async function addToDeck(
   // Same engine as the editors and the admin save: copies merge onto an
   // existing same-printing line, and a new line is appended at the end of the
   // target section — one add change event per copy.
-  const outcome = options.dryRun
-    ? await previewDeckAdd(target.filePath, card, options.quantity, placement)
-    : await applyDeckAdd(target.filePath, card, options.quantity, placement)
-  const combine = options.dryRun
-    ? NO_COMMAND_COMBINE
-    : await combineAfterEdit('deck', target.filePath, { joinLastEntry: true }, scripting)
+  const { filePath } = target
+  const add = (files: ListFiles): Promise<DeckAddOutcome> =>
+    applyDeckAdd(files, filePath, card, options.quantity, placement)
+  const { edited: outcome, combine } = options.dryRun
+    ? { edited: await previewDraft(add), combine: NO_COMMAND_COMBINE }
+    : await saveCardEdit('deck', filePath, { joinLastEntry: true }, scripting, add)
 
   const printingLabel = pinned ? ` (${pinned.set.toUpperCase()}:${pinned.collector_number})` : ''
   const dryRun = options.dryRun ?? false
@@ -729,18 +745,6 @@ async function addToDeck(
   )
 }
 
-/** The outcome a deck add would have, computed without writing anything. */
-async function previewDeckAdd(
-  filePath: string,
-  card: EntryRef,
-  copies: number,
-  placement: DeckAddPlacement,
-): Promise<DeckAddOutcome> {
-  const content = await fs.readFile(filePath, 'utf-8')
-  const { onLine } = await loadLandingArt(diskFiles, filePath, [])
-  return applyDeckAddToContent(content, card, copies, placement, onLine).outcome
-}
-
 async function addToCollection(
   target: AddCardTarget,
   selectedName: string,
@@ -763,34 +767,16 @@ async function addToCollection(
   if (!finishAndCondition) throw cancelledError()
 
   const language = resolveAddLanguage(options.language, resolved.language)
-  const cardId = await allocateNextIdFromFile(target.filePath)
-  const line = formatCollectionLine({
-    cardName: selectedName,
-    set: printing.set,
-    collectorNumber: printing.collector_number,
-    finish: finishAndCondition.finish,
-    condition: finishAndCondition.condition,
-    language,
-    labels: options.label,
-    tags: options.tag,
-    cardId,
+  const { finish, condition } = finishAndCondition
+  const collectorNumber = printing.collector_number
+  const { cardId, line } = await saveFlatAdd(target, options.dryRun ?? false, (cardId) => {
+    const copy = { finish, condition, language, labels: options.label, tags: options.tag, cardId }
+    const set = printing.set.toLowerCase()
+    return {
+      line: formatCollectionLine({ cardName: selectedName, set, collectorNumber, ...copy }),
+      change: createAddChange(selectedName, { set, collectorNumber, ...copy }),
+    }
   })
-  if (!options.dryRun) {
-    await ensureTargetFile(target)
-    await appendFileWithHash(directFiles, target.filePath, line)
-    await appendChangelog(directFiles, target.filePath, target.name, [
-      createAddChange(selectedName, {
-        set: printing.set.toLowerCase(),
-        collectorNumber: printing.collector_number,
-        finish: finishAndCondition.finish,
-        condition: finishAndCondition.condition,
-        language,
-        labels: options.label,
-        tags: options.tag,
-        cardId,
-      }),
-    ])
-  }
 
   emitSuccess(
     {
@@ -894,26 +880,13 @@ async function addToWanted(
 
   if (mode === 'name-only') {
     const language = resolveAddLanguage(options.language, undefined)
-    const cardId = await allocateNextIdFromFile(target.filePath)
-    const line = formatWantedListLine({
-      name: selectedName,
-      finish: options.finish,
-      language,
-      tags: options.tag,
-      cardId,
+    const { cardId, line } = await saveFlatAdd(target, options.dryRun ?? false, (cardId) => {
+      const copy = { finish: options.finish, language, tags: options.tag, cardId }
+      return {
+        line: formatWantedListLine({ name: selectedName, ...copy }),
+        change: createAddChange(selectedName, copy),
+      }
     })
-    if (!options.dryRun) {
-      await ensureTargetFile(target)
-      await appendFileWithHash(directFiles, target.filePath, line)
-      await appendChangelog(directFiles, target.filePath, target.name, [
-        createAddChange(selectedName, {
-          finish: options.finish,
-          language,
-          tags: options.tag,
-          cardId,
-        }),
-      ])
-    }
     emitSuccess(
       {
         ...listTargetInfo(target),
@@ -948,29 +921,14 @@ async function addToWanted(
   const finish = finishResult === 'nopreference' ? undefined : finishResult
 
   const language = resolveAddLanguage(options.language, resolved.language)
-  const cardId = await allocateNextIdFromFile(target.filePath)
-  const line = formatWantedListLine({
-    name: selectedName,
-    printing: { set: printing.set, collectorNumber: printing.collector_number },
-    finish,
-    language,
-    tags: options.tag,
-    cardId,
+  const { cardId, line } = await saveFlatAdd(target, options.dryRun ?? false, (cardId) => {
+    const pinned = { set: printing.set.toLowerCase(), collectorNumber: printing.collector_number }
+    const copy = { finish, language, tags: options.tag, cardId }
+    return {
+      line: formatWantedListLine({ name: selectedName, printing: pinned, ...copy }),
+      change: createAddChange(selectedName, { ...pinned, ...copy }),
+    }
   })
-  if (!options.dryRun) {
-    await ensureTargetFile(target)
-    await appendFileWithHash(directFiles, target.filePath, line)
-    await appendChangelog(directFiles, target.filePath, target.name, [
-      createAddChange(selectedName, {
-        set: printing.set.toLowerCase(),
-        collectorNumber: printing.collector_number,
-        finish,
-        language,
-        tags: options.tag,
-        cardId,
-      }),
-    ])
-  }
 
   emitSuccess(
     {

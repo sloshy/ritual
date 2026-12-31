@@ -143,7 +143,8 @@ stamped, so it keeps showing as drifted under \`--verify\` until
 changelogsUpdated, renames, results, warnings}\`, where each warning is
 \`{kind: 'missing-file' | 'parse', file, revision?, message}\`. Outside a git
 repo, or with an unknown ref, it fails with a named error (exit 1) instead of
-raw git output. A git failure that is neither is reported as such rather than
+raw git output; an unfinished save also exits 1, in every mode (run
+\`ritual lists\`, then retry). A git failure that is neither is reported as such rather than
 as "not a git repository". A file that changed in the range but is gone from
 the working tree is skipped with a \`missing-file\` warning (the rest still
 runs, exit 1); an unparseable line is a \`parse\` warning that does not change

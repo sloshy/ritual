@@ -15,7 +15,7 @@ import {
   writeWantedFile,
 } from '../helpers/workspace'
 import type { ScryfallCard } from '../../src/scryfall/types'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 // ── Synthetic card cache ──────────────────────────────────────────────────────
 // add-card resolves card names and printings from the local Scryfall cache, so

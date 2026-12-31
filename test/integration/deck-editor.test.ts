@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { saveCardSession } from '../../src/commands/session/loop'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { ensureDeckFile } from '../../src/list/ensure-list-file'
+import { newDeckFile } from '../helpers/deck-files'
 import {
   loadDeck,
   writeDeck,
@@ -22,7 +22,8 @@ import { createCardSessionContext } from '../../src/commands/session/strategy'
 import { loadCardCategories, saveCardCategories } from '../../src/list/card-categories-sidecar'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { stubTty } from '../test-utils'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 let ws: BoundWorkspace
 let dir: string
@@ -55,30 +56,8 @@ async function addCardToDeck(
 }
 
 describe('deck editor helpers (Integration)', () => {
-  test('ensureDeckFile names the file as the deck is named', async () => {
-    const filePath = await ensureDeckFile('My Cool Deck', 'commander')
-    expect(filePath).toBe(path.join(dir, 'decks', 'My Cool Deck.md'))
-    const { deck, frontMatter } = await loadDeck(filePath)
-    expect(deck.name).toBe('My Cool Deck')
-    expect(frontMatter.format).toBe('commander')
-  })
-
-  test('ensureDeckFile is idempotent and does not clobber an existing deck', async () => {
-    const filePath = await ensureDeckFile('Keeper', 'commander')
-    const { deck, frontMatter } = await loadDeck(filePath)
-    await addCardToDeck(filePath, deck, frontMatter, 'Sol Ring', 'Main', {
-      set: 'ltc',
-      collectorNumber: '284',
-    })
-    // A second ensureDeckFile must reuse the file, leaving the added card intact.
-    const again = await ensureDeckFile('Keeper', 'commander')
-    expect(again).toBe(filePath)
-    const reloaded = await loadDeck(filePath)
-    expect(reloaded.deck.sections.flatMap((s) => s.cards).map((c) => c.name)).toContain('Sol Ring')
-  })
-
   test('adds a card to a named section, creating the section and assigning an ID', async () => {
-    const filePath = await ensureDeckFile('Lands Deck', 'commander')
+    const filePath = await newDeckFile('Lands Deck', 'commander')
     const { deck, frontMatter } = await loadDeck(filePath)
     await addCardToDeck(filePath, deck, frontMatter, 'Lightning Bolt', 'Burn', {
       set: 'lea',
@@ -101,7 +80,7 @@ describe('deck editor helpers (Integration)', () => {
   })
 
   test('a second copy of the same printing increments quantity, keeping one line and its ID', async () => {
-    const filePath = await ensureDeckFile('Aggro', 'commander')
+    const filePath = await newDeckFile('Aggro', 'commander')
     const { deck: loadedDeck, frontMatter } = await loadDeck(filePath)
     const deck = await addCardToDeck(filePath, loadedDeck, frontMatter, 'Goblin Guide', 'Main', {
       set: 'zen',
@@ -131,7 +110,7 @@ describe('deck editor helpers (Integration)', () => {
   })
 
   test('listExistingDecks reports H1 display names, sorted by name', async () => {
-    await ensureDeckFile('Zephyr Tempo', 'commander')
+    await newDeckFile('Zephyr Tempo', 'commander')
     // A file whose name differs from its H1 display name (as any deck renamed
     // by hand, or created before the naming rule, would be).
     await fs.writeFile(
@@ -149,7 +128,7 @@ describe('deck editor helpers (Integration)', () => {
   })
 
   test('a different printing of the same card is kept as its own entry', async () => {
-    const filePath = await ensureDeckFile('Reprints', 'commander')
+    const filePath = await newDeckFile('Reprints', 'commander')
     const { deck: loadedDeck, frontMatter } = await loadDeck(filePath)
     const deck = await addCardToDeck(filePath, loadedDeck, frontMatter, 'Counterspell', 'Main', {
       set: 'lea',
@@ -181,7 +160,7 @@ describe('deck session categories', () => {
   stubTty({ stdin: true })
 
   test('persist writes the staged edit and prunes only names the deck no longer holds', async () => {
-    const filePath = await ensureDeckFile('Categorized', 'commander')
+    const filePath = await newDeckFile('Categorized', 'commander')
     const deck: DeckData = {
       name: 'Categorized',
       sections: [

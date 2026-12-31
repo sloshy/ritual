@@ -24,7 +24,8 @@ import {
 } from '../../src/list/card-categories-sidecar'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { bindWorkspace } from '../helpers/workspace'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 function deckStaged(deck: DeckData, art: readonly [number, WornArt][] = []): StagedFile {
   return { kind: 'deck', data: { deck, frontMatter: {} }, art: new Map(art) }
@@ -69,6 +70,24 @@ describe('applyRemoveFromStaged (text) line matching', () => {
       type: 'collection',
       content: '# finishes\n\n## Main\n- Sol Ring (C19:221) &1\n',
     })
+  })
+
+  test('an ID that went to another card since the pick removes nothing', () => {
+    const text: StagedFile = {
+      kind: 'text',
+      type: 'collection',
+      content: '# binder\n\n## Main\n- Mana Crypt (2XM:270) &1\n- Sol Ring (LEA:270) &2\n',
+    }
+    const before = text.content
+    const picked = { set: 'c19', collectorNumber: '221' }
+    expect(applyRemoveFromStaged(text, physicalCard('Sol Ring', { ...picked, cardId: 1 }))).toBe(
+      false,
+    )
+    // The same name in another printing is another card too.
+    expect(applyRemoveFromStaged(text, physicalCard('Sol Ring', { ...picked, cardId: 2 }))).toBe(
+      false,
+    )
+    expect(text.content).toBe(before)
   })
 
   test('a card ID present in the source but missing from the file removes nothing', () => {

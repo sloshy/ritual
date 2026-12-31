@@ -1,16 +1,17 @@
 /**
  * Finishing a save that was committed but not completely put in place: the
- * second half of `commit.ts`, which a crash, a full disk or a locked file can
+ * second half of `draft.ts`, which a crash, a full disk or a locked file can
  * leave to a later process.
  */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { workspaceRelative } from '../config/base-dir'
 import { t } from '../i18n/t'
-import { syncMessage, SyncMessageError } from '../sync/message'
+import { errorParam, syncMessage, SyncMessageError } from '../sync/message'
 import { renameWithRetry } from '../util/atomic-write'
+import { COMMAND, commandLine } from '../util/cli-tokens'
 import { hasErrorCode } from '../util/errno'
+import { getErrorMessage } from '../util/errors'
 import { getLogger } from '../util/logger'
 import { backUpFiles } from '../util/safekeeping'
 import { syncDirectory, writeDurably } from './durable'
@@ -19,10 +20,20 @@ import {
   contentDigest,
   readJournal,
   removeJournal,
+  shownPath,
   writeJournal,
   type JournalEntry,
 } from './journal'
 import { withSaveLock } from './lock'
+
+/**
+ * Which version was chosen for files edited since the save, by target. Each
+ * answer holds only for the content that was asked about.
+ */
+type Answers = Map<string, { choice: ConflictChoice; digest: string | null }>
+
+/** A file edited since the save, with the version chosen for it. */
+type AnsweredEdit = { entry: JournalEntry; choice: ConflictChoice }
 
 /** Which version of a file to keep when it was edited after the save that would replace it. */
 export type ConflictChoice = 'edited' | 'saved'
@@ -37,9 +48,8 @@ export async function hasUnfinishedSave(): Promise<boolean> {
 
 type EntryState = 'done' | 'waiting' | 'edited' | 'lost'
 
-/** Where one file of an unfinished save stands. */
-async function entryState(entry: JournalEntry): Promise<EntryState> {
-  const current = contentDigest(await diskFiles.read(entry.target))
+/** Where one file of an unfinished save stands, holding `current` now. */
+async function entryState(entry: JournalEntry, current: string | null): Promise<EntryState> {
   if (entry.temp === null) {
     if (current === null) return 'done'
     return current === entry.before ? 'waiting' : 'edited'
@@ -47,9 +57,11 @@ async function entryState(entry: JournalEntry): Promise<EntryState> {
   const staged = (await diskFiles.read(entry.temp)) !== null
   if (!staged) {
     // The staged file is used up by the rename, so whatever the target holds now
-    // came later, unless it still holds the old content: then the staged file
-    // was deleted by someone else, and the new content with it.
-    return current === entry.before && entry.before !== entry.after ? 'lost' : 'done'
+    // came later. But when it holds the old content, or nothing, the staged file
+    // was deleted by someone else (or the journal's paths lead nowhere), and the
+    // new content is gone with it.
+    const unwritten = current === null || current === entry.before
+    return unwritten && entry.before !== entry.after ? 'lost' : 'done'
   }
   if (current === entry.after) return 'waiting'
   return current === entry.before || entry.inPlace === true ? 'waiting' : 'edited'
@@ -91,37 +103,89 @@ async function settleEdited(entry: JournalEntry, choice: ConflictChoice): Promis
   return false
 }
 
+/** A file of a save that could not be put in place, and why. */
+export class PlacementError extends Error {
+  readonly file: string
+
+  constructor(entry: JournalEntry, cause: unknown) {
+    super(getErrorMessage(cause), { cause })
+    this.name = 'PlacementError'
+    this.file = shownPath(entry.target)
+  }
+}
+
+/** Files of an unfinished save that were edited since, with no answer on which version to keep. */
+export class UndecidedEdits extends SyncMessageError {
+  readonly edited: ReadonlyMap<string, string | null>
+
+  constructor(edited: ReadonlyMap<string, string | null>) {
+    const files = [...edited.keys()].map(shownPath).join(', ')
+    super(
+      syncMessage('domain.list.save.recoveryConflict', {
+        files,
+        command: commandLine(COMMAND.lists),
+      }),
+    )
+    this.name = 'UndecidedEdits'
+    this.edited = edited
+  }
+}
+
+/** Files of an unfinished save whose new content is gone, so the save cannot be finished. */
+export class LostContentError extends Error {
+  readonly files: readonly string[]
+
+  constructor(entries: readonly JournalEntry[]) {
+    const files = entries.map(({ target }) => shownPath(target))
+    super(t('cli.save.contentGone', { files: files.join(', ') }))
+    this.name = 'LostContentError'
+    this.files = files
+  }
+}
+
 /**
  * Put every file of a committed save in place, then drop the journal. The caller
  * holds the save lock. Safe to run again after stopping anywhere.
  *
- * A file edited since the save is never overwritten unasked: without an answer
- * from `resolve` this throws, naming the files, and leaves the save unfinished.
+ * Nothing is put in place unless all of it can be: a file edited since the save
+ * and not answered for throws {@link UndecidedEdits}, and one whose new content
+ * is gone throws {@link LostContentError}.
  */
 export async function finishEntries(
   entries: JournalEntry[],
-  resolve?: ResolveConflict,
+  answers: Answers = new Map(),
 ): Promise<void> {
-  const states = await Promise.all(entries.map(entryState))
-  const undecided: string[] = []
+  const lost: JournalEntry[] = []
+  const undecided = new Map<string, string | null>()
   const pending: JournalEntry[] = []
-  for (const [index, entry] of entries.entries()) {
-    const state = states[index]
+  const answered: AnsweredEdit[] = []
+  const torn: string[] = []
+  for (const entry of entries) {
+    const current = contentDigest(await diskFiles.read(entry.target))
+    const state = await entryState(entry, current)
     if (state === 'waiting') pending.push(entry)
-    if (state === 'lost') {
-      getLogger().warn(t('cli.save.contentLost', { file: workspaceRelative(entry.target) }))
-    }
+    if (state === 'lost') lost.push(entry)
+    // A copy that was cut off and an edit made since look the same.
+    const known = current === null || current === entry.before || current === entry.after
+    if (state === 'waiting' && !known) torn.push(entry.target)
     if (state !== 'edited') continue
-    const choice = await resolve?.(workspaceRelative(entry.target))
-    if (choice === undefined) undecided.push(workspaceRelative(entry.target))
-    else if (await settleEdited(entry, choice)) pending.push(entry)
+    const answer = answers.get(entry.target)
+    if (answer?.digest === current) answered.push({ entry, choice: answer.choice })
+    else undecided.set(entry.target, current)
   }
-  if (undecided.length > 0) {
-    throw new SyncMessageError(
-      syncMessage('domain.list.save.recoveryConflict', { files: undecided.join(', ') }),
-    )
+  if (lost.length > 0) throw new LostContentError(lost)
+  if (undecided.size > 0) throw new UndecidedEdits(undecided)
+  if (torn.length > 0) await backUpFiles(torn, 'save-conflict')
+  for (const { entry, choice } of answered) {
+    if (await settleEdited(entry, choice)) pending.push(entry)
   }
-  for (const entry of pending) await putInPlace(entry, entries)
+  for (const entry of pending) {
+    try {
+      await putInPlace(entry, entries)
+    } catch (error) {
+      throw new PlacementError(entry, error)
+    }
+  }
   await Promise.all(
     [...new Set(entries.map(({ target }) => path.dirname(target)))].map(syncDirectory),
   )
@@ -131,17 +195,65 @@ export async function finishEntries(
 /**
  * Finish the workspace's unfinished save, if there is one, and say so. Runs
  * before anything reads the lists: they hold part of a save until it has.
+ *
+ * The save lock is not held while `resolve` waits for the user, and the files are
+ * looked at again once it has answered.
  */
 export async function recoverSave(resolve?: ResolveConflict): Promise<void> {
-  if (!(await hasUnfinishedSave())) return
-  await withSaveLock(() => recoverHoldingLock(resolve))
+  const answers: Answers = new Map()
+  while (await hasUnfinishedSave()) {
+    try {
+      await withSaveLock(() => recoverHoldingLock(answers))
+      return
+    } catch (error) {
+      if (!(error instanceof UndecidedEdits) || resolve === undefined) throw error
+      for (const [target, digest] of error.edited) {
+        const choice = await resolve(shownPath(target))
+        if (choice === undefined) throw error
+        answers.set(target, { choice, digest })
+      }
+    }
+  }
 }
 
 /** {@link recoverSave} for a caller that holds the save lock. */
-export async function recoverHoldingLock(resolve?: ResolveConflict): Promise<void> {
+export async function recoverHoldingLock(answers?: Answers): Promise<void> {
   // Read again: the process that was saving may have finished meanwhile.
   const entries = await readJournal()
   if (entries === null) return
-  await finishEntries(entries, resolve)
+  try {
+    await finishEntries(entries, answers)
+  } catch (error) {
+    if (error instanceof LostContentError) return abandonSave(entries, error)
+    if (!(error instanceof PlacementError)) throw error
+    throw new SyncMessageError(
+      syncMessage('domain.list.save.recoveryFailed', {
+        file: error.file,
+        error: errorParam(error.cause),
+        command: commandLine(COMMAND.lists),
+      }),
+      { cause: error },
+    )
+  }
   getLogger().warn(t('cli.save.recovered', { count: entries.length }))
+}
+
+/**
+ * Give up a save that can no longer be finished, leaving every file as it is:
+ * installing what is left of it would set, say, a new changelog beside an old
+ * list. What was left goes to `.backups/`.
+ */
+async function abandonSave(entries: JournalEntry[], { files }: LostContentError): Promise<void> {
+  const staged = entries.flatMap(({ temp }) => (temp === null ? [] : [temp]))
+  const folder = await backUpFiles(staged, 'save-unfinished')
+  await removeJournal()
+  for (const temp of staged) await fs.rm(temp, { force: true })
+  getLogger().warn(
+    t('cli.save.abandoned', {
+      lost: files.join(', '),
+      files: entries.map(({ target }) => shownPath(target)).join(', '),
+      kept: folder === null ? 'no' : 'yes',
+      folder: folder === null ? '' : shownPath(folder),
+    }),
+  )
 }

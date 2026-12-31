@@ -116,6 +116,24 @@ describe('cache lock', () => {
     await lock.release()
   })
 
+  test('gives a holder a second to write its lock, however short the poll', async () => {
+    fs.files.set(LOCK_PATH, '')
+    let waited = 0
+    const lock = await acquireCacheLock(
+      fs,
+      'next',
+      fastOptions({
+        isPidAlive: () => true,
+        pollIntervalMs: 25,
+        sleep: async (ms: number) => {
+          waited += ms
+        },
+      }),
+    )
+    expect(waited).toBe(1000)
+    await lock.release()
+  })
+
   test('breaks an over-age lock even when holder liveness is unknowable', async () => {
     // A different hostname means the pid check cannot apply; age decides.
     writeHolder(fs, { hostname: 'some-other-host', createdAt: Date.now() - 60_000 })

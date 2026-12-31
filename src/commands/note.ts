@@ -1,4 +1,4 @@
-import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
+import { NO_COMMAND_COMBINE, saveCardEdit, type CommandCombine } from './save-card-edit'
 import { Command, Option } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import type { ListInfo } from '../list/list-identity'
@@ -106,10 +106,17 @@ async function persistNote(
   filePath: string,
   target: EntryRef,
   noteText: string,
-): Promise<void> {
-  await applyTargetedChanges(type, filePath, target, [
-    createSetNoteChange(target.name, { note: noteText, cardId: target.cardId }),
-  ])
+  scripting: ScriptingOptions,
+): Promise<CommandCombine> {
+  const change = createSetNoteChange(target.name, { note: noteText, cardId: target.cardId })
+  const { combine } = await saveCardEdit(
+    type,
+    filePath,
+    { joinLastEntry: true },
+    scripting,
+    (files) => applyTargetedChanges(files, type, filePath, target, [change]),
+  )
+  return combine
 }
 
 async function runNote(input: RunInput, scripting: ScriptingOptions): Promise<void> {
@@ -129,10 +136,9 @@ async function runNote(input: RunInput, scripting: ScriptingOptions): Promise<vo
 
   // A dry run resolves the list, the target, and the note text, then stops
   // before the first write: no list file, no changelog, no sidecar.
-  if (!input.dryRun) await persistNote(type, filePath, target, noteText)
   const combine = input.dryRun
     ? NO_COMMAND_COMBINE
-    : await combineAfterEdit(type, filePath, { joinLastEntry: true }, scripting)
+    : await persistNote(type, filePath, target, noteText, scripting)
 
   const result: NoteSetResult = {
     ...list,
@@ -183,10 +189,9 @@ async function runClear(
 
   const previousNote = target.note
 
-  if (!dryRun) await persistNote(type, filePath, target, '')
   const combine = dryRun
     ? NO_COMMAND_COMBINE
-    : await combineAfterEdit(type, filePath, { joinLastEntry: true }, scripting)
+    : await persistNote(type, filePath, target, '', scripting)
 
   const result: NoteClearResult = {
     ...list,

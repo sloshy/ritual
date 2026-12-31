@@ -304,11 +304,13 @@ The changelogs are still updated (or previewed under `--dry-run`) exactly as in 
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                                |
-| ---- | ---------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Detection ran (or previewed) successfully / sidecars stamped / `--verify` found every list clean                       |
-| `1`  | `--verify` found drift; or a file was skipped entirely; or the run failed (not a git repo, unknown ref, write failure) |
-| `2`  | Usage error (missing `<commit>`, `--hash-only` with `--verify`, `--verify` with `--dry-run`, invalid `--output`)       |
+| Code | Meaning                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | Detection ran (or previewed) successfully / sidecars stamped / `--verify` found every list clean                                           |
+| `1`  | `--verify` found drift; or a file was skipped entirely; or the run failed (not a git repo, unknown ref, write failure, an unfinished save) |
+| `2`  | Usage error (missing `<commit>`, `--hash-only` with `--verify`, `--verify` with `--dry-run`, invalid `--output`)                           |
+
+Every mode stops with exit `1` while an [interrupted save](/reference/troubleshooting/#a-save-was-interrupted) is unfinished, since the files hold only part of it: run `ritual lists`, then try again.
 
 `--verify`'s exit `1` on drift mirrors [`cleanup --check`](/commands/cleanup/): a nonzero exit means the workspace needs attention, so a CI job or pre-commit hook can gate on it.
 

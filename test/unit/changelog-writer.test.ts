@@ -11,7 +11,7 @@ import {
 } from '../../src/changes/change-event'
 import { parseChangelog } from '../../src/changes/changelog-parser'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
-import { directFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /** Test helper — builds a ChangeEvent with add-change defaults.
  *  Uses assertion since overrides may switch to a different union branch. */

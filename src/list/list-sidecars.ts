@@ -4,6 +4,7 @@ import { artSidecarPath } from './card-art'
 import { categoriesHashPath, categoriesSidecarPath } from './card-categories-sidecar'
 import { hashPath } from '../changes/content-hash'
 import { syncMessage, SyncMessageError } from '../sync/message'
+import type { ListFiles } from '../save/files'
 
 /**
  * The one place a list file's sidecar files are enumerated. A list `<name>.md`
@@ -37,36 +38,29 @@ export function primerSidecarPath(mdPath: string): string {
 export type SidecarMove = { from: string; to: string }
 
 /**
- * Move the changelog, primer, custom-art and categories sidecars of `oldPath`
- * (those that exist) to sit beside `newPath`. Returns the moves performed so
- * callers can track the touched files (e.g. for a git auto-commit).
+ * Move every sidecar of `oldPath` that exists, but the list file's own
+ * `.sha256`, to sit beside `newPath` in a save's files. Returns the moves, for a
+ * caller tracking the touched files (e.g. for a git auto-commit).
  *
- * The list file's own `.sha256` hash sidecar is deliberately not handled here: a
- * caller that rewrites content owns the hash through `writeFileWithHash`, and a
- * caller that moves the file byte-for-byte moves the still-valid hash itself via
- * `hashPath` from `content-hash`. The *categories* sidecar's `.sha256` is a
- * different matter and does move: a rename never rewrites that file, so its hash
- * stays valid and must travel with it, or the next `detect-changes` would read
- * the sidecar as a hand edit.
+ * The list's `.sha256` is left to the caller, which rewrites the content and so
+ * owns the hash. The *categories* sidecar's `.sha256` does move: a rename never
+ * rewrites that file, so its hash stays valid and must travel with it, or the
+ * next `detect-changes` would read the sidecar as a hand edit.
  */
 export async function moveListSidecars(
+  files: ListFiles,
   oldPath: string,
   newPath: string,
-  moves: SidecarMove[] = [],
 ): Promise<SidecarMove[]> {
-  // Derived from the kinds table below rather than restated: this list is
-  // exactly every kind except the list file's own `hash` (see above), so a new
-  // sidecar kind is moved without touching this function.
-  const candidates: readonly SidecarMove[] = LIST_SIDECAR_KINDS.filter(
-    (kind) => kind !== 'hash',
-  ).map((kind) => ({ from: listSidecarPath[kind](oldPath), to: listSidecarPath[kind](newPath) }))
-  // Recorded as each one lands, into the caller's array when it passes one, so
-  // a failure part-way still tells the caller exactly what to move back.
-  for (const move of candidates) {
-    if (await Bun.file(move.from).exists()) {
-      await fs.rename(move.from, move.to)
-      moves.push(move)
-    }
+  const moves: SidecarMove[] = []
+  for (const kind of LIST_SIDECAR_KINDS) {
+    if (kind === 'hash') continue
+    const move = { from: listSidecarPath[kind](oldPath), to: listSidecarPath[kind](newPath) }
+    const content = await files.read(move.from)
+    if (content === null) continue
+    await files.write(move.to, content)
+    await files.remove(move.from)
+    moves.push(move)
   }
   return moves
 }

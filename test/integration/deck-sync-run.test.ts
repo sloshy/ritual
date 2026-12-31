@@ -29,7 +29,8 @@ import { parseChangelog } from '../../src/changes/changelog-parser'
 import type { ChangeEvent } from '../../src/changes/change-event'
 import { runDeckSync as runEngine, type DeckSyncReport } from '../../src/deck-sync/engine'
 import type { SyncMessage } from '../../src/sync/message'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * End-to-end coverage for the `deck-sync` behaviors only the command and engine

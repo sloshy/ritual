@@ -1,4 +1,4 @@
-import { combineAfterEdit, NO_COMMAND_COMBINE } from './combine-lines'
+import { NO_COMMAND_COMBINE, saveCardEdit } from './save-card-edit'
 import { Command, InvalidArgumentError } from 'commander'
 import { loadListInfo } from '../list/list-info'
 import type { Stats } from 'node:fs'
@@ -96,7 +96,8 @@ import {
 } from '../card/finish-condition'
 import type { ListType } from '../list/list-type'
 import { COMMAND, CONFIG_KEY, FLAG, commandLine } from '../util/cli-tokens'
-import { directFiles, diskFiles } from '../save/files'
+import { previewDraft } from '../save/draft'
+import type { ListFiles } from '../save/files'
 
 /**
  * `--art none`: remove whatever custom art the card carries. Spelled as an
@@ -417,8 +418,12 @@ function resolveArtWrite(target: EntryRef, art: CardArtUpdate): ArtWrite {
  * Art is list metadata like the primer: written straight to the sidecar, with
  * no change event and no changelog entry.
  */
-async function writeCardArt(filePath: string, write: ArtWrite): Promise<string[]> {
-  const loaded = await loadCardArt(diskFiles, filePath)
+async function writeCardArt(
+  files: ListFiles,
+  filePath: string,
+  write: ArtWrite,
+): Promise<string[]> {
+  const loaded = await loadCardArt(files, filePath)
   if (!loaded.ok) {
     throw messageCommandError(
       'runtime_error',
@@ -428,7 +433,7 @@ async function writeCardArt(filePath: string, write: ArtWrite): Promise<string[]
   }
   if (isCardArtClear(write.art)) loaded.art.delete(write.cardId)
   else loaded.art.set(write.cardId, write.art)
-  const saved = await saveCardArt(directFiles, filePath, loaded.art)
+  const saved = await saveCardArt(files, filePath, loaded.art)
   // `absent` means there was nothing to remove: no path was touched, and
   // reporting one would hand an auto-commit a `git add` of a missing file.
   return saved.action === 'written' || saved.action === 'removed' ? [saved.path] : []
@@ -720,15 +725,18 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
   // a preview that skipped it would report an edit the real run rejects.
   // `--art` alone leaves no line change to apply, and an empty batch would
   // still rewrite the list file and open a changelog entry for nothing.
-  const mutation: TargetedMutateResult =
-    changes.length > 0
-      ? await applyTargetedChanges(type, filePath, target, changes, { dryRun: input.dryRun })
-      : { writtenFiles: [] }
-  const artFiles =
-    !input.dryRun && artWrite !== undefined ? await writeCardArt(filePath, artWrite) : []
-  const combine = input.dryRun
-    ? NO_COMMAND_COMBINE
-    : await combineAfterEdit(type, filePath, { joinLastEntry: changes.length > 0 }, scripting)
+  const edit = async (files: ListFiles): Promise<TargetedMutateResult> => {
+    const mutation: TargetedMutateResult =
+      changes.length > 0
+        ? await applyTargetedChanges(files, type, filePath, target, changes)
+        : { writtenFiles: [] }
+    const artFiles = artWrite === undefined ? [] : await writeCardArt(files, filePath, artWrite)
+    return { ...mutation, writtenFiles: [...mutation.writtenFiles, ...artFiles] }
+  }
+  const joining = { joinLastEntry: changes.length > 0 }
+  const { edited: mutation, combine } = input.dryRun
+    ? { edited: await previewDraft(edit), combine: NO_COMMAND_COMBINE }
+    : await saveCardEdit(type, filePath, joining, scripting, edit)
 
   const landed = mutation.section ?? input.section
   if (landed !== undefined) {
@@ -741,7 +749,9 @@ async function runSetCard(input: RunInput, scripting: ScriptingOptions): Promise
     cardName: target.name,
     cardId: target.cardId,
     applied: applied.map(toSyncMessage),
-    writtenFiles: [...new Set([...mutation.writtenFiles, ...artFiles, ...combine.writtenFiles])],
+    writtenFiles: input.dryRun
+      ? []
+      : [...new Set([...mutation.writtenFiles, ...combine.writtenFiles])],
     ...combine.fields,
   }
   const line = t('cli.setCard.updated', {

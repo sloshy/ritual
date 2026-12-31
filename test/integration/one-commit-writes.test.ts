@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { cleanupAllLists } from '../../src/commands/cleanup'
+import { saveCardEdit } from '../../src/commands/save-card-edit'
+import { createRemoveChange } from '../../src/changes/change-event'
+import { applyCsvImport } from '../../src/importers/csv-apply'
+import { applyTargetedChanges } from '../../src/list/line-mutate'
+import { listSidecarPath } from '../../src/list/list-sidecars'
+import {
+  bindWorkspace,
+  snapshotTree,
+  writeDeckFile,
+  type BoundWorkspace,
+} from '../helpers/workspace'
+
+/**
+ * Each writer outside the editors saves everything it does in one commit: with
+ * its last file impossible to replace, nothing at all is written.
+ */
+
+let ws: BoundWorkspace
+let deck: string
+
+beforeEach(async () => {
+  ws = await bindWorkspace({ init: true })
+  deck = await writeDeckFile(ws.dir, 'burn', {
+    name: 'Burn',
+    cards: [
+      { quantity: 1, name: 'Sol Ring', cardId: 1 },
+      { quantity: 1, name: 'Opt', cardId: 2 },
+      { quantity: 1, name: 'Opt', cardId: 3 },
+    ],
+  })
+  await fs.writeFile(listSidecarPath.art(deck), '{\n  "1": { "file": "a.jpg" }\n}\n')
+})
+
+afterEach(async () => {
+  mock.restore()
+  await ws.dispose()
+})
+
+/** Make `file` impossible to replace while `run` runs, and check that it changed no list file. */
+async function expectNothingWritten(file: string, run: () => Promise<unknown>): Promise<void> {
+  const lists = path.join(ws.dir, 'decks')
+  const before = await snapshotTree(lists)
+  const { rename, rm } = fs
+  let refused = 0
+  const guard = (target: unknown): void => {
+    if (String(target) !== file) return
+    refused++
+    throw Object.assign(new Error('EPERM: locked'), { code: 'EPERM' })
+  }
+  spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    guard(to)
+    await rename(from, to)
+  })
+  spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+    guard(target)
+    await rm(target, options)
+  })
+  await run()
+  mock.restore()
+  expect(refused).toBeGreaterThan(0)
+  expect(await snapshotTree(lists)).toEqual(before)
+}
+
+describe('a write that cannot be finished changes nothing', () => {
+  const remove = (): Promise<unknown> => {
+    const target = { name: 'Sol Ring', cardId: 1 }
+    const change = createRemoveChange('Sol Ring', { cardId: 1 })
+    return saveCardEdit(
+      'deck',
+      deck,
+      { joinLastEntry: true },
+      { output: 'text', quiet: true },
+      (files) => applyTargetedChanges(files, 'deck', deck, target, [change]),
+    )
+  }
+
+  test.each(['changelog', 'art'] as const)('a one-shot card edit, at its %s', async (kind) => {
+    await expectNothingWritten(listSidecarPath[kind](deck), () =>
+      expect(remove()).rejects.toThrow('nothing was saved'),
+    )
+  })
+
+  test('an append import, at its changelog', async () => {
+    const append = applyCsvImport.bind(null, { listType: 'deck', name: 'burn', mode: 'append' }, [
+      { name: 'Ponder', quantity: 1, section: 'Main' },
+    ])
+    await expectNothingWritten(listSidecarPath.changelog(deck), () =>
+      expect(append()).rejects.toThrow('nothing was saved'),
+    )
+  })
+
+  test('cleanup, which reports the list and goes on', async () => {
+    await fs.appendFile(deck, '1 Ponder\n')
+    await expectNothingWritten(deck, async () => {
+      const [result] = await cleanupAllLists({ chooseFormat: async () => 'commander' })
+      expect(result).toMatchObject({ rewritten: false, unreadable: true })
+      expect(result?.linesCombined).toBeUndefined()
+      expect(JSON.stringify(result?.warnings)).toContain('cli.cleanup.couldNotSave')
+    })
+  })
+})

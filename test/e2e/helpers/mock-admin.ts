@@ -637,7 +637,6 @@ export async function mockListManagerApi(page: Page, state: ListManagerState): P
         oldSlug: slug,
         newFilePath: `/workspace/${trimmed}.md`,
         oldFilePath: `/workspace/${slug}.md`,
-        warnings: [],
       } satisfies ListRenameResponse)
     })
 

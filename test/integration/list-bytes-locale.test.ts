@@ -43,7 +43,8 @@ import {
 } from '../../src/sync/message'
 import { bindWorkspace, snapshotTree } from '../helpers/workspace'
 import { expectLocaleInForce, foreignLocales, withSyntheticLocaleAsync } from '../helpers/sync-text'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * What the list-file engines write is the same bytes in every UI language.
@@ -132,17 +133,22 @@ async function writeEverything(): Promise<ListRun> {
     if (isListLifecycleError(deleted)) throw new Error(deleted.message.message)
 
     // ── Card lines ──
-    await applyDeckAdd(deckPath, { name: 'Rift Bolt', set: 'tsp', collectorNumber: '176' }, 2)
+    await applyDeckAdd(
+      directFiles,
+      deckPath,
+      { name: 'Rift Bolt', set: 'tsp', collectorNumber: '176' },
+      2,
+    )
     // A four-digit quantity: a number `Intl` would group (`1.000` in German) if
     // one ever reached a card line or the changelog.
-    await applyDeckAdd(deckPath, { name: 'Mountain' }, 1000)
+    await applyDeckAdd(directFiles, deckPath, { name: 'Mountain' }, 1000)
     // Targets are resolved entries, as every caller hands them over.
     const signet = { name: 'Arcane Signet', set: 'fdn', collectorNumber: '266' }
-    await applyTargetedChanges('collection', tradePath, signet, [
+    await applyTargetedChanges(directFiles, 'collection', tradePath, signet, [
       createSetNoteChange('Arcane Signet', { note: 'from the precon' }),
     ])
     try {
-      await applyTargetedChanges('collection', tradePath, signet, [
+      await applyTargetedChanges(directFiles, 'collection', tradePath, signet, [
         createSetSectionChange('Arcane Signet', 'Sideboard'),
       ])
       throw new Error('expected an engine guard')
@@ -166,14 +172,16 @@ async function writeEverything(): Promise<ListRun> {
     const cover = await writeListImage(directFiles, deckPath, { card: 2 })
     if (isSyncMessage(cover)) throw new Error(cover.message)
     refuse(await checkListImageCardId(diskFiles, deckPath, { card: 99 }))
-    const metadata = await applyFlatListMetadata(tradePath, {
+    const metadata = await applyFlatListMetadata(directFiles, tradePath, {
       description: 'Cards for trade.',
       labels: ['trade'],
       image: { url: 'https://example.test/binder.png' },
     })
     if (isSyncMessage(metadata)) throw new Error(metadata.message)
     const oddPath = path.join(wanted, 'Odd.md')
-    const unmapped = await applyFlatListMetadata(oddPath, { description: 'never written' })
+    const unmapped = await applyFlatListMetadata(directFiles, oddPath, {
+      description: 'never written',
+    })
     if (!isSyncMessage(unmapped)) throw new Error('expected a metadata refusal')
     refusals.push(unmapped)
     const unmappedCover = await writeListImage(directFiles, oddPath, {
@@ -186,10 +194,10 @@ async function writeEverything(): Promise<ListRun> {
     // Two categories: a list `Intl` would join (`Removal und Burn`) if one ever
     // reached the sidecar or the changelog line this edit records.
     const bolt = { name: 'Lightning Bolt', set: 'm10', collectorNumber: '146' }
-    await applyTargetedChanges('deck', deckPath, bolt, [
+    await applyTargetedChanges(directFiles, 'deck', deckPath, bolt, [
       createSetCategoriesChange('Lightning Bolt', ['Removal', 'Burn']),
     ])
-    const deckMetadata = await applyDeckMetadata(deckPath, {
+    const deckMetadata = await applyDeckMetadata(directFiles, deckPath, {
       description: 'Burn them out.',
       tags: ['aggro', 'red'],
     })

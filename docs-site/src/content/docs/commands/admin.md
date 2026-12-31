@@ -35,6 +35,8 @@ ritual admin disable-totp
 | `--mcp-oauth`            | (Beta) Let MCP clients such as Claude sign in with OAuth as the admin user on the embedded endpoint (with `--mcp`; requires `--mcp-public-url` and an admin account). See [Embedded MCP Server](#embedded-mcp-server)                               |           |
 | `--sell-mode`            | (Beta) Offer [sell mode](/public-site/sell/) for this run even when `site.sellMode` is off (enable-only). See [Sell mode](#sell-mode).                                                                                                              |           |
 
+Before anything else, `admin` finishes a save that was [interrupted](/reference/troubleshooting/#a-save-was-interrupted). If a file of that save was edited since and there is no terminal to ask in (a service or container), it stops with exit `1` and names the file.
+
 On startup, `admin`:
 
 1. Runs the [card-ID backfill](/cli-conventions/#the-card-id-backfill), writing any missing `&N` card IDs into the list files, since the editors rely on them.

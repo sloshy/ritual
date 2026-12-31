@@ -53,11 +53,21 @@ describe('a save whose process was killed', () => {
     })
   })
 
-  test('stops a command that promises to write nothing', async () => {
+  test.each(['detect-changes --verify', 'migrate --check', 'remove-card burn Opt --dry-run'])(
+    'stops a command that promises to write nothing: %s',
+    async (command) => {
+      await withInterruptedSave(async (dir, deck, saved) => {
+        const run = await runCli(command.split(' '), dir)
+        expect(run.exitCode).not.toBe(0)
+        expect(run.stderr).toContain('ritual lists')
+        expect(await fs.readFile(deck, 'utf-8')).not.toBe(saved)
+      })
+    },
+  )
+
+  test('does not stop a command that must work in any workspace', async () => {
     await withInterruptedSave(async (dir, deck, saved) => {
-      const run = await runCli(['detect-changes', '--verify'], dir)
-      expect(run.exitCode).not.toBe(0)
-      expect(run.stderr).toContain('ritual lists')
+      expect((await runCli(['config', 'list'], dir)).exitCode).toBe(0)
       expect(await fs.readFile(deck, 'utf-8')).not.toBe(saved)
     })
   })

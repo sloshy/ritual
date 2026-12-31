@@ -28,7 +28,8 @@ import { bindWorkspace, type BoundWorkspace } from '../helpers/workspace'
 import { captureConsole } from '../helpers/capture'
 import { stubTty } from '../test-utils'
 import { syncText } from '../../src/sync/message'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The session wrapper around the phase-1 sidecar engine. Only what the wrapper

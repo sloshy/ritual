@@ -8,7 +8,6 @@ import {
   listDisplayName,
   listLifecycleErrorStatus,
   renameList,
-  RenameRollbackError,
   type CreateListSuccess,
   type DeleteListSuccess,
   type ListLifecycleError,
@@ -299,18 +298,16 @@ describe('list-lifecycle engine', () => {
       expect(error.kind).toBe('already-exists')
     })
 
-    test('a rename that fails after moving a companion file moves it back', async () => {
+    test('a rename that cannot be saved leaves every file where it was', async () => {
       const filePath = path.join(collectionsDir, 'Spares.md')
       await fs.writeFile(filePath, '# Spares\n\n')
       await fs.writeFile(listSidecarPath.changelog(filePath), 'history\n')
       await fs.writeFile(listSidecarPath.art(filePath), '{}\n')
       const before = await snapshotTree(collectionsDir)
       const realRename = fs.rename
-      let calls = 0
-      // The first companion moves; the second one's move fails.
+      // The art never lands at the new name, however often it is tried.
       const spy = spyOn(fs, 'rename').mockImplementation(async (from, to) => {
-        calls += 1
-        if (calls === 2) throw new Error('EIO: disk gone')
+        if (String(to).endsWith('Binder.art.json')) throw new Error('EIO: disk gone')
         return realRename(from, to)
       })
       try {
@@ -319,56 +316,6 @@ describe('list-lifecycle engine', () => {
         spy.mockRestore()
       }
       expect(await snapshotTree(collectionsDir)).toEqual(before)
-    })
-
-    test('a rollback that cannot move a file back names it, the original error as its cause', async () => {
-      const filePath = path.join(collectionsDir, 'Spares.md')
-      await fs.writeFile(filePath, '# Spares\n\n')
-      await fs.writeFile(listSidecarPath.changelog(filePath), 'history\n')
-      await fs.writeFile(listSidecarPath.art(filePath), '{}\n')
-      const realRename = fs.rename
-      let calls = 0
-      // The first companion moves, the second fails, and moving the first back fails too.
-      const spy = spyOn(fs, 'rename').mockImplementation(async (from, to) => {
-        calls += 1
-        if (calls === 2) throw new Error('EIO: disk gone')
-        if (calls === 3) throw new Error('EIO: still gone')
-        return realRename(from, to)
-      })
-      let thrown: unknown
-      try {
-        await renameList('collection', filePath, 'Binder')
-      } catch (error) {
-        thrown = error
-      } finally {
-        spy.mockRestore()
-      }
-      expect(thrown).toBeInstanceOf(RenameRollbackError)
-      const rollback = thrown as RenameRollbackError
-      expect(rollback.leftovers.map((file) => path.basename(file))).toEqual(['Binder.changes.md'])
-      expect((rollback.cause as Error).message).toBe('EIO: disk gone')
-      expect(rollback.message).toContain('Binder.changes.md')
-    })
-
-    test('an old file that cannot be removed after the rename is a warning naming it', async () => {
-      const filePath = path.join(collectionsDir, 'Spares.md')
-      await fs.writeFile(filePath, '# Spares\n\n')
-      const realUnlink = fs.unlink
-      const spy = spyOn(fs, 'unlink').mockImplementation(async (target) => {
-        if (target === filePath) throw new Error('EBUSY: in use')
-        return realUnlink(target)
-      })
-      let result: RenameListSuccess
-      try {
-        result = unwrap<RenameListSuccess>(await renameList('collection', filePath, 'Binder'))
-      } finally {
-        spy.mockRestore()
-      }
-      expect(result.newFilePath).toBe(path.join(collectionsDir, 'Binder.md'))
-      expect(result.warnings.map((warning) => warning.messageKey)).toEqual([
-        'domain.list.lifecycle.oldFileLeft',
-      ])
-      expect(result.warnings[0]?.message).toContain("'Spares.md'")
     })
 
     test('a name ending like a companion file is refused as invalid', async () => {

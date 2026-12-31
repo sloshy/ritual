@@ -49,10 +49,10 @@ import {
 } from '../list/card-categories-sidecar'
 import { loadDefaultCategories } from '../config/ritual-config'
 import { deckCardNames, deckCardNameSet } from '../list/card-names'
-import { writeFileAtomic } from '../util/atomic-write'
 import { primerSidecarPath } from '../list/list-sidecars'
 import { COMMAND, FLAG, commandLine, shellQuote } from '../util/cli-tokens'
-import { directFiles } from '../save/files'
+import { saveDraft } from '../save/draft'
+import type { ListFiles } from '../save/files'
 
 /**
  * An existing list an import would replace, and how it was matched. Only a
@@ -345,8 +345,7 @@ export async function scanNameConflict(
 }
 
 /** The `&N` ids a deck file holds, so an overwrite can retire what it replaces. */
-async function readDeckCardIds(filePath: string, fallbackName: string): Promise<number[]> {
-  const content = await Bun.file(filePath).text()
+function deckCardIds(content: string, fallbackName: string): number[] {
   return collectDeckCardIds(parseDeckText(content, fallbackName).deck)
 }
 
@@ -480,19 +479,22 @@ export async function saveDeck(
   // The replaced deck's `&N` ids are retired: the new lines are numbered from
   // scratch, so custom art or a cover filed under an old id would otherwise
   // reappear on whichever card takes the number next.
-  const retired = action === 'overwritten' ? await readDeckCardIds(filePath, deckData.name) : []
-  await writeFileWithHash(directFiles, filePath, fileContent)
-  if (retired.length > 0) await reconcileListRefs(directFiles, filePath, { removed: retired })
+  const retired = replaced === null ? [] : deckCardIds(replaced, deckData.name)
+  const committed = await saveDraft(async (files) => {
+    await writeFileWithHash(files, filePath, fileContent)
+    if (retired.length > 0) await reconcileListRefs(files, filePath, { removed: retired })
+    if (primerMarkdown) await files.write(primerPath, primerMarkdown + '\n')
+    return categories === undefined
+      ? undefined
+      : commitImportedDeckCategories(files, filePath, deckData, categories)
+  })
   saveInfo(resolvedOptions, t('cli.import.savedDeck', { path: filePath }))
-
   if (primerMarkdown) {
-    await writeFileAtomic(primerPath, primerMarkdown + '\n')
     outcome.writtenFiles.push(primerPath)
     saveInfo(resolvedOptions, t('cli.import.savedPrimer', { path: primerPath }))
   }
 
-  if (categories !== undefined) {
-    const committed = await commitImportedDeckCategories(filePath, deckData, categories)
+  if (categories !== undefined && committed !== undefined) {
     outcome.writtenFiles.push(...committed.writtenFiles)
     if (committed.error !== undefined) {
       outcome.categoryError = committed.error
@@ -519,6 +521,7 @@ export async function saveDeck(
  * failure is reported, never thrown.
  */
 async function commitImportedDeckCategories(
+  files: ListFiles,
   filePath: string,
   deck: DeckData,
   categories: readonly CardCategoryEntry[],
@@ -532,7 +535,7 @@ async function commitImportedDeckCategories(
       createSetCategoriesChange(name, byName.get(foldCategoryCardName(name)) ?? []),
     ),
   ]
-  return commitCategoryChanges(directFiles, filePath, changes, {
+  return commitCategoryChanges(files, filePath, changes, {
     knownCardNames: deckCardNameSet(deck),
     defaultCategories: await loadDefaultCategories(),
   })

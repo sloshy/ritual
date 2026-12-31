@@ -64,7 +64,7 @@ import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-d
 import { loadLandingArt } from '../../list/landing-art'
 import { resolveDeckFilePath } from '../../list/deck-file'
 import { MAX_EDIT_BODY_SIZE, MAX_UPLOAD_BODY_SIZE } from '../validation'
-import { saveDraft } from '../../save/draft'
+import { saveDraftRetrying } from '../../save/draft'
 import { diskFiles } from '../../save/files'
 
 /** Origin for synthetic in-process request URLs; nothing leaves the process. */
@@ -472,7 +472,7 @@ async function combineImportedDecks(
   if (decks.size === 0) return
   const written = (await loadAllLists()).filter(({ filePath }) => decks.has(filePath))
   for (const { filePath, ref } of written) {
-    const combine = await saveDraft((files) =>
+    const combine = await saveDraftRetrying((files) =>
       combineDeckFile(files, filePath, { joinLastEntry: true }),
     )
     if (combine.linesCombined.length === 0) continue

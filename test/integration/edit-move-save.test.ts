@@ -24,7 +24,8 @@ import {
 import { captureConsole } from '../helpers/capture'
 import prompts from 'prompts'
 import { stubTty } from '../test-utils'
-import { directFiles, diskFiles } from '../../src/save/files'
+import { diskFiles } from '../../src/save/files'
+import { directFiles } from '../helpers/direct-files'
 
 /**
  * The unified editor's save path for cross-list moves (`saveOpenList`): a saved
