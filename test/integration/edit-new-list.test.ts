@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createAddChange } from '../../src/changes/change-event'
 import { buildInitialSessionConfig } from '../../src/commands/session/config'
-import { resetCardSessionTracking, saveCardSession } from '../../src/commands/session/loop'
+import { saveCardSession } from '../../src/commands/session/loop'
 import {
   newListSession,
   pendingListCollision,
@@ -111,7 +111,6 @@ describe('creating a list in the edit command (Integration)', () => {
   test('saving twice keeps the list, and it is no longer unsaved or new', async () => {
     const open = createList('collection', 'New Binder')
     await saveCardSession(open.strategy, open.ctx)
-    resetCardSessionTracking(open.strategy, open.ctx)
 
     // Persisting clears the dirty flag, so a second save has nothing to write,
     // and the creation is committed rather than still pending.

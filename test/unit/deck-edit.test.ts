@@ -74,6 +74,7 @@ function contextOf(): CardSessionContext {
     lastAdded: null,
     lastAddedCount: 0,
     hasSavedChangelog: false,
+    unlogged: [],
   }
 }
 

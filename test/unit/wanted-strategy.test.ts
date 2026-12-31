@@ -23,6 +23,7 @@ function makeCtx(): CardSessionContext {
     lastAdded: null,
     lastAddedCount: 0,
     hasSavedChangelog: false,
+    unlogged: [],
   }
 }
 

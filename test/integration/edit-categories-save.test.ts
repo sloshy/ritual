@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import prompts from 'prompts'
 import { createAddChange, type ChangeEvent } from '../../src/changes/change-event'
@@ -199,25 +198,5 @@ describe.each(LISTS)('categories saved from a %s', (type, name, file, removal) =
     }
     const history = logged.filter((change) => change.action === 'set-categories')
     if (island === undefined) expect(history.map((c) => c.cardName)).not.toContain('Island')
-  })
-  test('an edit undone after its changelog could not be written is undone on disk', async () => {
-    const listFile = path.join(ws.dir, file)
-    const changelog = listFile.replace(/\.md$/, '.changes.md')
-    const list = await openListSession(
-      { type, name, file: listFile },
-      buildInitialSessionConfig({}, undefined),
-      true,
-    )
-    // A directory in the changelog's place makes the save fail after the sidecar.
-    await fs.mkdir(changelog)
-    await captureConsole(['log', 'warn', 'error'], async () => {
-      await gestures(list, removal).categorize(2, 'Blue')
-      expect(await saveOpenList(list, () => [list])).toBe(false)
-      await fs.rm(changelog, { recursive: true })
-      await list.strategy.undoLastEdit(list.ctx)
-      expect(await saveOpenList(list, () => [list])).toBe(true)
-    })
-    const loaded = await loadCardCategories(listFile)
-    expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({})
   })
 })

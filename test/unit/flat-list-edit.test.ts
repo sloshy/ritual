@@ -104,6 +104,7 @@ function harness(entries: CollectionCardEntry[]): Harness {
     lastAdded: null,
     lastAddedCount: 0,
     hasSavedChangelog: false,
+    unlogged: [],
   }
   return { list, ctx, session }
 }

@@ -135,10 +135,20 @@ export type CardSessionResult = { reason: 'exit' | 'switch'; cardNames: string[]
 
 /** How many changes a save of the session would log. */
 export function pendingChangeCount(strategy: CardSessionStrategy, ctx: CardSessionContext): number {
-  return liveSessionChanges(ctx.sessionChanges, strategy.cardNames()).length
+  return ctx.unlogged.length + liveSessionChanges(ctx.sessionChanges, strategy.cardNames()).length
 }
 
-/** Persist the in-memory list model and append the session changelog, when either is pending. */
+/** Whether a save has anything to write: pending events, unlogged ones, or a dirty model. */
+export function hasPendingSave(strategy: CardSessionStrategy, ctx: CardSessionContext): boolean {
+  return ctx.sessionChanges.length > 0 || ctx.unlogged.length > 0 || strategy.hasUnsavedChanges()
+}
+
+/**
+ * Persist the in-memory list model and append the session changelog, when either
+ * is pending. Once the list is written the session tracking resets, whether or not
+ * the changelog can be: the changes are on disk, and undoing or saving them again
+ * would work from a state the files have left.
+ */
 export async function saveCardSession(
   strategy: CardSessionStrategy,
   ctx: CardSessionContext,
@@ -151,10 +161,13 @@ export async function saveCardSession(
     await strategy.persist(ctx)
     console.log(t('cli.session.changesSaved'))
   }
-  if (ctx.sessionChanges.length > 0) {
-    await appendChangelog(saveTarget.filePath, saveTarget.listName, ctx.sessionChanges, {
+  ctx.unlogged.push(...ctx.sessionChanges)
+  resetCardSessionTracking(strategy, ctx)
+  if (ctx.unlogged.length > 0) {
+    await appendChangelog(saveTarget.filePath, saveTarget.listName, ctx.unlogged, {
       continueSession: ctx.hasSavedChangelog,
     })
+    ctx.unlogged = []
     ctx.hasSavedChangelog = true
     console.log(t('cli.session.changelogSaved'))
   }
@@ -165,10 +178,7 @@ export async function saveCardSession(
  * so the undo/discard menus must not be able to claw back changes that are
  * already on disk.
  */
-export function resetCardSessionTracking(
-  strategy: CardSessionStrategy,
-  ctx: CardSessionContext,
-): void {
+function resetCardSessionTracking(strategy: CardSessionStrategy, ctx: CardSessionContext): void {
   strategy.sessionSaved()
   ctx.sessionChanges = []
   ctx.lastChangeIndex = null
@@ -393,7 +403,7 @@ export async function runCardSession(options: CardSessionOptions): Promise<CardS
         if (!(await confirmMultiListExit(multiList))) continue
         return { reason: 'exit', cardNames }
       }
-      if (ctx.sessionChanges.length > 0 || strategy.hasUnsavedChanges()) {
+      if (hasPendingSave(strategy, ctx)) {
         const choice = await promptExitMenu(pendingChangeCount(strategy, ctx))
         if (choice === 'cancel') continue
         if (choice === 'save') await saveCardSession(strategy, ctx)
@@ -420,9 +430,6 @@ export async function runCardSession(options: CardSessionOptions): Promise<CardS
     // The single-list Save (no multi-list controls present).
     if (menuAction === '__SAVE__' || menuAction === '__SAVE_CURRENT__') {
       await saveCardSession(strategy, ctx)
-      // Everything up to here is committed: the undo/discard menus reset so a
-      // later undo can never claw back changes that are already on disk.
-      resetCardSessionTracking(strategy, ctx)
       continue
     }
 

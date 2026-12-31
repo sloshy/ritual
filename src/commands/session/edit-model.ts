@@ -290,8 +290,6 @@ export function restoreUndoSidecars<L, S extends EditSnapshot>(
     const categories = restoredCategories(undo.restoreCategories, undo.cardName, ctx.sessionChanges)
     logCardCategories(ctx, model.categories, undo.cardName, categories)
   }
-  // Nothing on a line changed, so no `apply` marked the session: the save must still run.
-  if (undo.restoreArt || undo.restoreCategories) model.markDirty()
 }
 
 /**

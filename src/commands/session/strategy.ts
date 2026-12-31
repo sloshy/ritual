@@ -38,6 +38,12 @@ export type ListSaveTarget = { filePath: string; listName: string }
 export type CardSessionContext = {
   /** Change events accumulated for the session changelog. */
   sessionChanges: ChangeEvent[]
+  /**
+   * Changes a save has written to the list but not yet to its changelog: empty
+   * unless the changelog write failed. The next save logs them first. They are on
+   * disk, so nothing undoes them or writes them again.
+   */
+  unlogged: ChangeEvent[]
   /** Index into {@link sessionChanges} of the entry an edit would update in place. */
   lastChangeIndex: number | null
   lastAdded: LastAdded | null
@@ -55,6 +61,7 @@ export type CardSessionContext = {
 export function createCardSessionContext(): CardSessionContext {
   return {
     sessionChanges: [],
+    unlogged: [],
     lastChangeIndex: null,
     lastAdded: null,
     lastAddedCount: 0,

@@ -313,8 +313,11 @@ release changes a file format or a generated file, it ships the change as a
   after it as well.
 - `ritual edit`: a cover that a save dropped or moved to another line is no longer written back by the
   session's next save.
-- `ritual edit`: undoing a category edit keeps a category renamed since under its new name, and
-  undoing an art or category edit after a save that failed at the changelog reaches the file.
+- `ritual edit`: undoing a category edit keeps a category renamed since under its new name.
+- `ritual edit`: when a save writes a list but not its changelog, the changes count as saved, and the
+  next save logs them. Before, undoing or discarding one afterwards could lose the card's art and
+  categories or give its art to another card. After a save that fails while writing the list, its art
+  or its cover, saving again now writes the rest.
 - `ritual edit`: `.changes.md` records the categories a save writes. They could differ when a card
   whose categories you had edited was removed and added back, when undoing a removal followed a newer
   category edit, or when a category was renamed between an edit and an undo. If the categories file

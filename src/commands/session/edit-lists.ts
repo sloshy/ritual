@@ -14,7 +14,7 @@ import {
   type SessionChangeEditAction,
   type SessionChangeItem,
 } from './strategy'
-import { resetCardSessionTracking, saveCardSession } from './loop'
+import { hasPendingSave, saveCardSession } from './loop'
 import {
   mirrorMoveTo,
   sameListRef,
@@ -327,9 +327,9 @@ function newListStrategy(
   return createWantedStrategy(session, sessionConfig, ref.name, excludeDigitalOnly, moveTargets)
 }
 
-/** Whether an open list has anything unsaved (pending events or a dirty model). */
+/** Whether an open list has anything unsaved. */
 export function hasUnsavedChanges(open: OpenList): boolean {
-  return open.ctx.sessionChanges.length > 0 || open.strategy.hasUnsavedChanges()
+  return hasPendingSave(open.strategy, open.ctx)
 }
 
 /** One list's pending moves, split by whether their destination is open in the editor. */
@@ -479,7 +479,6 @@ export async function saveOpenList(
     for (const list of [...queue].reverse()) {
       if (list !== open) console.log(t('cli.edit.savingMoveDest', { name: list.ref.name }))
       await saveCardSession(list.strategy, list.ctx)
-      resetCardSessionTracking(list.strategy, list.ctx)
     }
   } catch (error) {
     // Unlike a staging failure, a failure here may leave some destinations

@@ -7,7 +7,12 @@ import { readListImageFile, writeListImage } from '../../src/list/list-image-fil
 import { loadCardArt, saveCardArt, type CardArtRef } from '../../src/list/card-art'
 import { buildInitialSessionConfig } from '../../src/commands/session/config'
 import type { SessionConfig } from '../../src/commands/session/config'
-import { openListSession, saveOpenList, type OpenList } from '../../src/commands/session/edit-lists'
+import {
+  hasUnsavedChanges,
+  openListSession,
+  saveOpenList,
+  type OpenList,
+} from '../../src/commands/session/edit-lists'
 import type { ListType } from '../../src/list/list-type'
 import { makeScryfallCard, stubTty } from '../test-utils'
 import {
@@ -251,6 +256,28 @@ describe('the list’s cover and the editor’s art edits', () => {
 
       expect(await fs.readFile(listFile, 'utf-8')).toContain('Island (M10:234) &1')
       expect((await readListImageFile(listFile)).image).toBeUndefined()
+    },
+  )
+
+  test.each(COVER_LISTS)(
+    'a %s saved without its changelog is saved: nothing to undo, and the next save logs it once',
+    async (type, name, file, removal) => {
+      const listFile = path.join(tmpDir, file)
+      const changelog = listFile.replace(/\.md$/, '.changes.md')
+      const open = await openList(type, name, file)
+      prompts.inject([removal, true])
+      await open.strategy.editEntry(open.ctx, 1)
+      // A directory in the changelog's place fails the save after the list is written.
+      await fs.mkdir(changelog)
+      const failed = await captureConsole(['error', 'log'], () => saveOpenList(open, () => [open]))
+      expect(failed.result).toBe(false)
+      expect(open.strategy.lastEditUndoLabel()).toBeNull()
+      expect(hasUnsavedChanges(open)).toBe(true)
+
+      await fs.rm(changelog, { recursive: true })
+      expect(await saveOpenList(open, () => [open])).toBe(true)
+      expect(hasUnsavedChanges(open)).toBe(false)
+      expect((await fs.readFile(changelog, 'utf-8')).match(/Removed/g)).toHaveLength(1)
     },
   )
 

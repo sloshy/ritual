@@ -120,8 +120,8 @@ export async function currentSessionCategories(
  * the undo of one alike. The card's earlier `set-categories` gives way, and the
  * new one goes last, after any rename it must not be caught by. Nothing is
  * recorded when the other events already leave the card with those categories, so
- * restoring what the file had leaves no trace. Without a baseline the file is not
- * known (a save wrote it, then failed at the changelog), so everything is recorded.
+ * restoring what the file had leaves no trace. Without a baseline (a save that
+ * failed partway drops it) the file is not known, so everything is recorded.
  */
 export function logCardCategories(
   ctx: CardSessionContext,
