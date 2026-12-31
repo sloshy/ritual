@@ -62,6 +62,7 @@ import { listDefaultLabels, type CardLabel } from '../../card/card-labels'
 import type { ListType } from '../../list/list-type'
 import type { FlatListEntry, ParsedFlatListFile } from '../../list/flat-list-read'
 import { readCollectionFile, readWantedFile } from '../../list/flat-list-read'
+import { directFiles } from '../../save/files'
 
 /**
  * In-memory session model for the flat list types (collections and wanted
@@ -280,6 +281,7 @@ export async function persistFlatListSession<E extends NamedFlatListEntry>(
 ): Promise<void> {
   await fs.mkdir(path.dirname(session.filePath), { recursive: true })
   await writeFileWithHash(
+    directFiles,
     session.filePath,
     session.serialize(session.title, session.entries, session.sectionOrder, session.frontMatter),
   )

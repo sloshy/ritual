@@ -1,5 +1,4 @@
-import fs from 'node:fs/promises'
-import { writeFileAtomic } from '../util/atomic-write'
+import type { ListFiles, ReadFiles } from '../save/files'
 
 /**
  * Centralized SHA-256 content hashing for list files (collections, decks, wanted lists).
@@ -96,10 +95,9 @@ export function isHashCurrent(content: string, storedHash: string | null): boole
  * Load the precomputed hash from the `.sha256` sidecar file.
  * Returns `null` if the sidecar doesn't exist or can't be read.
  */
-export async function loadHash(filePath: string): Promise<string | null> {
+export async function loadHash(files: ReadFiles, filePath: string): Promise<string | null> {
   try {
-    const hash = await fs.readFile(hashPath(filePath), 'utf-8')
-    return hash.trim()
+    return (await files.read(hashPath(filePath)))?.trim() ?? null
   } catch {
     return null
   }
@@ -108,8 +106,8 @@ export async function loadHash(filePath: string): Promise<string | null> {
 /**
  * Save a hash to the `.sha256` sidecar file.
  */
-export async function saveHash(filePath: string, hash: string): Promise<void> {
-  await writeFileAtomic(hashPath(filePath), hash + '\n')
+export async function saveHash(files: ListFiles, filePath: string, hash: string): Promise<void> {
+  await files.write(hashPath(filePath), hash + '\n')
 }
 
 /**
@@ -119,18 +117,25 @@ export async function saveHash(filePath: string, hash: string): Promise<void> {
  * case, or `detect-changes` would treat the file as already recorded and
  * drop the edit's changelog entries.
  */
-export async function isRitualClean(filePath: string, content: string): Promise<boolean> {
-  return isHashCurrent(content, await loadHash(filePath))
+export async function isRitualClean(
+  files: ReadFiles,
+  filePath: string,
+  content: string,
+): Promise<boolean> {
+  return isHashCurrent(content, await loadHash(files, filePath))
 }
 
 /**
- * Write file content and its hash sidecar atomically (as much as the FS allows).
- * Returns the new content hash.
+ * Write file content and its hash sidecar. Returns the new content hash.
  */
-export async function writeFileWithHash(filePath: string, content: string): Promise<string> {
+export async function writeFileWithHash(
+  files: ListFiles,
+  filePath: string,
+  content: string,
+): Promise<string> {
   const hash = computeHash(content)
-  await writeFileAtomic(filePath, content)
-  await saveHash(filePath, hash)
+  await files.write(filePath, content)
+  await saveHash(files, filePath, hash)
   return hash
 }
 
@@ -141,12 +146,13 @@ export async function writeFileWithHash(filePath: string, content: string): Prom
  * stale or absent sidecar, so `detect-changes` still records the edit.
  */
 export async function writeListFile(
+  files: ListFiles,
   filePath: string,
   content: string,
   stamp: boolean,
 ): Promise<void> {
-  if (stamp) await writeFileWithHash(filePath, content)
-  else await writeFileAtomic(filePath, content)
+  if (stamp) await writeFileWithHash(files, filePath, content)
+  else await files.write(filePath, content)
 }
 
 /**
@@ -154,13 +160,11 @@ export async function writeListFile(
  * Reads the existing content, appends, writes, and saves the new hash.
  * Returns the new content hash.
  */
-export async function appendFileWithHash(filePath: string, data: string): Promise<string> {
-  let existing = ''
-  try {
-    existing = await fs.readFile(filePath, 'utf-8')
-  } catch {
-    // File may not exist yet
-  }
-  const newContent = existing + data
-  return writeFileWithHash(filePath, newContent)
+export async function appendFileWithHash(
+  files: ListFiles,
+  filePath: string,
+  data: string,
+): Promise<string> {
+  const newContent = ((await files.read(filePath)) ?? '') + data
+  return writeFileWithHash(files, filePath, newContent)
 }

@@ -13,6 +13,7 @@ import { readListImageFile, writeListImage } from '../../src/list/list-image-fil
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { keyedMessage } from '../helpers/api-message'
 import { isSyncMessage } from '../../src/sync/message'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * The flat-list metadata writer is front-matter only: card lines, `&N` ids and
@@ -134,7 +135,7 @@ describe('applyFlatListMetadata', () => {
     await writeList('labels: [sale\n')
     const before = await fs.readFile(listPath, 'utf-8')
     const metadata = await applyFlatListMetadata(listPath, { description: 'never written' })
-    const cover = await writeListImage(listPath, { card: 1 })
+    const cover = await writeListImage(directFiles, listPath, { card: 1 })
     if (!isSyncMessage(metadata) || !isSyncMessage(cover)) throw new Error('expected refusals')
     expect(keyedMessage(metadata)).toBe(
       "The file's front matter could not be read as YAML, so a metadata write would overwrite it. Fix the block by hand first.",
@@ -160,22 +161,22 @@ describe('applyFlatListMetadata', () => {
 describe('readListImageFile and writeListImage', () => {
   test('round-trip a cover through the file', async () => {
     await writeList()
-    const written = await writeListImage(listPath, { card: 2 })
+    const written = await writeListImage(directFiles, listPath, { card: 2 })
     expect(isSyncMessage(written)).toBe(false)
-    expect(await readListImageFile(listPath)).toEqual({ image: { card: 2 } })
-    await writeListImage(listPath, null)
-    expect(await readListImageFile(listPath)).toEqual({})
+    expect(await readListImageFile(diskFiles, listPath)).toEqual({ image: { card: 2 } })
+    await writeListImage(directFiles, listPath, null)
+    expect(await readListImageFile(diskFiles, listPath)).toEqual({})
   })
 
   test('a missing file reads as no cover with an advisory rather than throwing', async () => {
-    const read = await readListImageFile(path.join(testDir, 'nope.md'))
+    const read = await readListImageFile(diskFiles, path.join(testDir, 'nope.md'))
     expect(read.image).toBeUndefined()
     expect(read.advisory && keyedMessage(read.advisory)).toContain('could not be read')
   })
 
   test('an unusable value reads as an advisory, matching readListImage', async () => {
     await writeList('image: alters/x.png\n')
-    const read = await readListImageFile(listPath)
+    const read = await readListImageFile(diskFiles, listPath)
     expect(read.image).toBeUndefined()
     // The literal, not the delegate's own return: asserting the two match would
     // track a wording bug in lockstep. Delegation is what the neighbouring
@@ -186,7 +187,7 @@ describe('readListImageFile and writeListImage', () => {
   test('refuses to write over a block it cannot read', async () => {
     await writeList('- just\n- a list\n')
     const before = await fs.readFile(listPath, 'utf-8')
-    const refused = await writeListImage(listPath, { card: 1 })
+    const refused = await writeListImage(directFiles, listPath, { card: 1 })
     if (!isSyncMessage(refused)) throw new Error('expected a refusal')
     expect(keyedMessage(refused)).toBe(
       "The file's front matter is not a key/value mapping, so a list image write would overwrite it. Fix the block by hand first.",

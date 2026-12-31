@@ -22,6 +22,7 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { captureConsole } from '../helpers/capture'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * The editor's Set Custom Art action end to end: the action stages a reference,
@@ -71,11 +72,15 @@ describe('the editor’s Set Custom Art action', () => {
     prompts.inject(['art', 'url', 'https://example.test/bolt.png'])
     await binder.strategy.editEntry(binder.ctx, 1)
     // Nothing on disk yet — the sidecar rides the session's save.
-    expect(await loadCardArt(binderFile())).toEqual({ ok: true, art: new Map(), warnings: [] })
+    expect(await loadCardArt(diskFiles, binderFile())).toEqual({
+      ok: true,
+      art: new Map(),
+      warnings: [],
+    })
 
     expect(await saveOpenList(binder, () => [binder])).toBe(true)
 
-    const saved = await loadCardArt(binderFile())
+    const saved = await loadCardArt(diskFiles, binderFile())
     expect(saved.ok && [...saved.art.entries()]).toEqual([
       [1, { url: 'https://example.test/bolt.png' }],
     ])
@@ -87,7 +92,11 @@ describe('the editor’s Set Custom Art action', () => {
   })
 
   test('clearing a deck line’s art deletes the sidecar it emptied', async () => {
-    await saveCardArt(deckFile(), new Map<number, CardArtRef>([[1, { file: 'proxies/ring.png' }]]))
+    await saveCardArt(
+      directFiles,
+      deckFile(),
+      new Map<number, CardArtRef>([[1, { file: 'proxies/ring.png' }]]),
+    )
     const deck = await openList('deck', 'My Deck', 'decks/my-deck.md')
 
     // The clear row is offered because the card already has art — read from the
@@ -120,7 +129,7 @@ describe('the editor’s Set Custom Art action', () => {
     expect(await saveOpenList(deck, () => [deck])).toBe(true)
 
     expect(await fs.readFile(deckFile(), 'utf-8')).toContain('Opt (DOM:61) &3')
-    const saved = await loadCardArt(deckFile())
+    const saved = await loadCardArt(diskFiles, deckFile())
     const opt = { url: 'https://example.test/opt.png' }
     expect(saved.ok && [...saved.art.entries()]).toEqual([
       [2, opt],
@@ -146,7 +155,7 @@ describe('the editor’s Set Custom Art action', () => {
     await deck.strategy.editEntry(deck.ctx, 1)
     expect(await saveOpenList(deck, () => [deck])).toBe(true)
 
-    const saved = await loadCardArt(deckFile())
+    const saved = await loadCardArt(diskFiles, deckFile())
     expect(saved.ok && [...saved.art.entries()]).toEqual([
       [1, { file: 'proxies/mono/sol-ring.jpg' }],
     ])
@@ -167,7 +176,11 @@ describe('the editor’s Set Custom Art action', () => {
   test('submitting the URL prompt empty backs out rather than refusing a blank URL', async () => {
     // The parser would report `"" is not a valid URL`, which reads as a typo
     // rather than as the "never mind" it was; dropping art is the Clear row's job.
-    await saveCardArt(binderFile(), new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]))
+    await saveCardArt(
+      directFiles,
+      binderFile(),
+      new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]),
+    )
     const binder = await openList('collection', 'Binder', 'collections/binder.md')
 
     const { lines } = await captureConsole(['error'], () => {
@@ -178,7 +191,7 @@ describe('the editor’s Set Custom Art action', () => {
     expect(lines.error).toEqual([])
     expect(binder.strategy.hasUnsavedChanges()).toBeFalse()
     expect(await saveOpenList(binder, () => [binder])).toBe(true)
-    const saved = await loadCardArt(binderFile())
+    const saved = await loadCardArt(diskFiles, binderFile())
     expect(saved.ok && [...saved.art.entries()]).toEqual([[1, { file: 'alters/one.png' }]])
   })
 
@@ -209,7 +222,11 @@ describe('the editor’s Set Custom Art action', () => {
     'a %s art edit taken back before the save leaves the sidecar as it was',
     async (type, name, file) => {
       const listFile = path.join(tmpDir, file)
-      await saveCardArt(listFile, new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]))
+      await saveCardArt(
+        directFiles,
+        listFile,
+        new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]),
+      )
       const open = await openList(type, name, file)
 
       prompts.inject(['art', 'url', 'https://example.test/other.png'])
@@ -217,7 +234,7 @@ describe('the editor’s Set Custom Art action', () => {
       await open.strategy.undoLastEdit(open.ctx)
       expect(await saveOpenList(open, () => [open])).toBe(true)
 
-      const saved = await loadCardArt(listFile)
+      const saved = await loadCardArt(diskFiles, listFile)
       expect(saved.ok && [...saved.art.entries()]).toEqual([[1, { file: 'alters/one.png' }]])
     },
   )
@@ -238,7 +255,7 @@ describe('the list’s cover and the editor’s art edits', () => {
     'the session’s next save of a %s does not bring back a cover the last one dropped',
     async (type, name, file, removal) => {
       const listFile = path.join(tmpDir, file)
-      await writeListImage(listFile, { card: 1 })
+      await writeListImage(directFiles, listFile, { card: 1 })
       const open = await openList(type, name, file)
       prompts.inject([removal, true])
       await open.strategy.editEntry(open.ctx, 1)
@@ -255,7 +272,7 @@ describe('the list’s cover and the editor’s art edits', () => {
       expect(await saveOpenList(open, () => [open])).toBe(true)
 
       expect(await fs.readFile(listFile, 'utf-8')).toContain('Island (M10:234) &1')
-      expect((await readListImageFile(listFile)).image).toBeUndefined()
+      expect((await readListImageFile(diskFiles, listFile)).image).toBeUndefined()
     },
   )
 
@@ -290,14 +307,14 @@ describe('the list’s cover and the editor’s art edits', () => {
         { ...ring, cardId: 2 },
       ],
     })
-    await writeListImage(deckFile(), { card: 2 })
+    await writeListImage(directFiles, deckFile(), { card: 2 })
     const deck = await openList('deck', 'My Deck', 'decks/my-deck.md')
     for (const cardId of [3, 4]) {
       const added = createAddChange('Island', { cardId, section: 'Main' })
       deck.strategy.applyChange(added)
       deck.ctx.sessionChanges.push(added)
       expect(await saveOpenList(deck, () => [deck])).toBe(true)
-      expect((await readListImageFile(deckFile())).image).toEqual({ card: 1 })
+      expect((await readListImageFile(diskFiles, deckFile())).image).toEqual({ card: 1 })
     }
   })
 
@@ -305,16 +322,20 @@ describe('the list’s cover and the editor’s art edits', () => {
     'clearing the cover card’s art keeps it the cover of a %s',
     async (type, name, file) => {
       const listFile = path.join(tmpDir, file)
-      await writeListImage(listFile, { card: 1 })
-      await saveCardArt(listFile, new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]))
+      await writeListImage(directFiles, listFile, { card: 1 })
+      await saveCardArt(
+        directFiles,
+        listFile,
+        new Map<number, CardArtRef>([[1, { file: 'alters/one.png' }]]),
+      )
       const open = await openList(type, name, file)
 
       prompts.inject(['art', 'clear'])
       await open.strategy.editEntry(open.ctx, 1)
       expect(await saveOpenList(open, () => [open])).toBe(true)
 
-      expect((await readListImageFile(listFile)).image).toEqual({ card: 1 })
-      const saved = await loadCardArt(listFile)
+      expect((await readListImageFile(diskFiles, listFile)).image).toEqual({ card: 1 })
+      const saved = await loadCardArt(diskFiles, listFile)
       expect(saved.ok && saved.art.size).toBe(0)
     },
   )
@@ -323,7 +344,7 @@ describe('the list’s cover and the editor’s art edits', () => {
     'a card with art on the removed cover card’s number is not the cover of a %s',
     async (type, name, file, removal) => {
       const listFile = path.join(tmpDir, file)
-      await writeListImage(listFile, { card: 1 })
+      await writeListImage(directFiles, listFile, { card: 1 })
       const open = await openList(type, name, file)
 
       prompts.inject([removal, true])
@@ -340,8 +361,8 @@ describe('the list’s cover and the editor’s art edits', () => {
       await open.strategy.editEntry(open.ctx, 1)
       expect(await saveOpenList(open, () => [open])).toBe(true)
 
-      expect((await readListImageFile(listFile)).image).toBeUndefined()
-      const saved = await loadCardArt(listFile)
+      expect((await readListImageFile(diskFiles, listFile)).image).toBeUndefined()
+      const saved = await loadCardArt(diskFiles, listFile)
       expect(saved.ok && [...saved.art.entries()]).toEqual([
         [1, { url: 'https://example.test/brainstorm.png' }],
       ])
@@ -398,7 +419,7 @@ describe('art of a card moved to another list before the save', () => {
 
   for (const destination of ['closed', 'open'] as const) {
     test.each(CASES)(`takes $what to a list that is ${destination}`, async (moveCase) => {
-      await saveCardArt(binderFile(), new Map([[1, BOLT_ART]]))
+      await saveCardArt(directFiles, binderFile(), new Map([[1, BOLT_ART]]))
       const target = {
         type: 'deck' as const,
         name: 'My Deck',
@@ -417,9 +438,9 @@ describe('art of a card moved to another list before the save', () => {
       await act(binder, 'move-list', target)
       expect(await saveOpenList(binder, () => open)).toBe(true)
 
-      const arrived = await loadCardArt(deckFile())
+      const arrived = await loadCardArt(diskFiles, deckFile())
       expect(arrived.ok && [...arrived.art.values()]).toEqual(moveCase.arrives)
-      const left = await loadCardArt(binderFile())
+      const left = await loadCardArt(diskFiles, binderFile())
       expect(left.ok && left.art.size).toBe(0)
     })
   }

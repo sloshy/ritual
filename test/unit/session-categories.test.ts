@@ -28,6 +28,7 @@ import { bindWorkspace, type BoundWorkspace } from '../helpers/workspace'
 import { captureConsole } from '../helpers/capture'
 import { stubTty } from '../test-utils'
 import { syncText } from '../../src/sync/message'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * The session wrapper around the phase-1 sidecar engine. Only what the wrapper
@@ -62,7 +63,11 @@ describe('currentSessionCategories', () => {
   })
 
   test('logged events replay over the on-disk baseline, which stays as loaded', async () => {
-    await saveCardCategories(listFile(ws.dir), categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
+    await saveCardCategories(
+      directFiles,
+      listFile(ws.dir),
+      categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }),
+    )
     const state = createSessionCategories()
     const lookup = await currentSessionCategories(listFile(ws.dir), state, [
       createSetCategoriesChange('Sol Ring', ['Draw']),
@@ -72,10 +77,18 @@ describe('currentSessionCategories', () => {
   })
 
   test('the sidecar is read once per save cycle', async () => {
-    await saveCardCategories(listFile(ws.dir), categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
+    await saveCardCategories(
+      directFiles,
+      listFile(ws.dir),
+      categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }),
+    )
     const state = createSessionCategories()
     await currentSessionCategories(listFile(ws.dir), state, [])
-    await saveCardCategories(listFile(ws.dir), categoriesRecord(['Draw'], { Ponder: ['Draw'] }))
+    await saveCardCategories(
+      directFiles,
+      listFile(ws.dir),
+      categoriesRecord(['Draw'], { Ponder: ['Draw'] }),
+    )
     const again = await currentSessionCategories(listFile(ws.dir), state, [])
     expect(again.ok && categoriesOf(again.record)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
@@ -90,6 +103,7 @@ describe('currentSessionCategories', () => {
 describe('commitSessionCategories', () => {
   test('passes knownCardNames through, so a save prunes what the list no longer holds', async () => {
     await saveCardCategories(
+      directFiles,
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'], 'Rhystic Study': ['Draw'] }),
     )
@@ -101,7 +115,7 @@ describe('commitSessionCategories', () => {
       new Set(['sol ring']),
     )
     expect(result.pruned).toEqual(['Rhystic Study'])
-    const loaded = await loadCardCategories(listFile(ws.dir))
+    const loaded = await loadCardCategories(diskFiles, listFile(ws.dir))
     expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
 
@@ -113,7 +127,7 @@ describe('commitSessionCategories', () => {
     await currentSessionCategories(listFile(ws.dir), state, ctx.sessionChanges)
     await commitSessionCategories(listFile(ws.dir), state, ctx, new Set(['sol ring']))
 
-    const loaded = await loadCardCategories(listFile(ws.dir))
+    const loaded = await loadCardCategories(diskFiles, listFile(ws.dir))
     expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Draw'] })
     expect(ctx.sessionChanges).toEqual([kept])
     expect(state.baseline).toBeNull()
@@ -208,6 +222,7 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
 
   test('rename records the event in the changelog and marks dirty', async () => {
     await saveCardCategories(
+      directFiles,
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'] }),
     )
@@ -234,6 +249,7 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
 
   test('renaming a category to a case variant of itself stages nothing', async () => {
     await saveCardCategories(
+      directFiles,
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'] }),
     )
@@ -257,6 +273,7 @@ describe('categoryMenuItems / handleCategoryMenuSentinel', () => {
 
   test('reorder records the order event in the changelog and marks dirty', async () => {
     await saveCardCategories(
+      directFiles,
       listFile(ws.dir),
       categoriesRecord(['Ramp', 'Draw'], { 'Sol Ring': ['Ramp'] }),
     )

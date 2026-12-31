@@ -28,6 +28,7 @@ import { isListDescriptionError, parseListDescription } from './list-description
 import { serializeListImageRef, type ListImageRef } from './list-image'
 import type { ListType } from './list-type'
 import { syncMessage, type SyncMessage } from '../sync/message'
+import { directFiles } from '../save/files'
 
 /** The list types whose files carry a flat card list rather than deck sections. */
 export type FlatListType = Extract<ListType, 'collection' | 'wanted'>
@@ -148,6 +149,8 @@ export async function applyFlatListMetadata(
   if (patch.labels !== undefined) data = applyLabelsPatch(data, patch.labels)
   if (patch.image !== undefined) data = applyImagePatch(data, patch.image)
 
-  const write = await writeListFrontMatter(filePath, data, { blankLineAfterBlock: true })
+  const write = await writeListFrontMatter(directFiles, filePath, data, {
+    blankLineAfterBlock: true,
+  })
   return { frontMatter: data, ...write }
 }

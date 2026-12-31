@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import matter from 'gray-matter'
 import type { DeckData } from './deck'
@@ -20,6 +19,7 @@ import { writeListFrontMatter, type ListFrontMatterWrite } from './front-matter-
 import { isListImageRefError, parseListImage, type ListImageRef } from './list-image'
 import { serializeCardLine } from './deck-text'
 import { sectionHeading, titleHeading } from './heading'
+import { readExisting, type ListFiles, type ReadFiles } from '../save/files'
 
 // Re-exported from `deck-text` (a browser-safe, type-only module) so existing
 // importers of `deck-file` keep working while the public site reuses the pure
@@ -233,8 +233,11 @@ export function validateDeckFrontMatter(raw: Record<string, unknown>): DeckFront
  * deck then falls back to section detection), the rest against their declared
  * types. Unknown and user-authored keys round-trip untouched.
  */
-export async function parseDeckFrontMatter(filePath: string): Promise<DeckFrontMatter> {
-  return deckFrontMatterFromText(await fs.readFile(filePath, 'utf-8'))
+export async function parseDeckFrontMatter(
+  files: ReadFiles,
+  filePath: string,
+): Promise<DeckFrontMatter> {
+  return deckFrontMatterFromText(await readExisting(files, filePath))
 }
 
 /**
@@ -274,8 +277,9 @@ export type DeckFrontMatterWrite = ListFrontMatterWrite
  * live in {@link writeListFrontMatter}, shared with the flat-list metadata path.
  */
 export async function writeDeckFrontMatter(
+  files: ListFiles,
   filePath: string,
   frontMatter: DeckFrontMatter,
 ): Promise<DeckFrontMatterWrite> {
-  return writeListFrontMatter(filePath, frontMatter)
+  return writeListFrontMatter(files, filePath, frontMatter)
 }

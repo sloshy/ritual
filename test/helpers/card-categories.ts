@@ -7,6 +7,7 @@ import {
   type CardCategoriesRecord,
   emptyCardCategoriesRecord,
 } from '../../src/list/card-categories-sidecar'
+import { diskFiles } from '../../src/save/files'
 
 /**
  * Build a categories record from a plain description, keyed exactly as the
@@ -70,7 +71,7 @@ export async function readCategoriesSidecar(
 ): Promise<Record<string, string[]> | null> {
   const sidecarPath = categoriesSidecarPath(listFilePath)
   if (!(await Bun.file(sidecarPath).exists())) return null
-  const loaded = await loadCardCategories(listFilePath)
+  const loaded = await loadCardCategories(diskFiles, listFilePath)
   if (!loaded.ok) throw new Error(`categories sidecar unreadable: ${loaded.message.message}`)
   return categoriesOf(loaded.categories)
 }

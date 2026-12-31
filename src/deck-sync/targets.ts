@@ -34,6 +34,7 @@ import type {
   SyncableDeck,
   DeckTarget,
 } from './types'
+import { diskFiles } from '../save/files'
 
 // ── Deck resolution ───────────────────────────────────────────────────
 
@@ -72,7 +73,7 @@ async function readDeckLink(decksDir: string, file: string): Promise<DeckLink> {
   let frontMatter: DeckFrontMatter
   let name: string
   try {
-    frontMatter = await parseDeckFrontMatter(filePath)
+    frontMatter = await parseDeckFrontMatter(diskFiles, filePath)
     name = await readDeckName(filePath)
   } catch (error: unknown) {
     return { kind: 'unreadable', name: slug, error: errorParam(error) }

@@ -55,6 +55,7 @@ import {
 import { buildPriceReportFromInputs } from '../pricing/price-runtime'
 import { sourceCurrency, type PriceSource } from '../pricing/price-source'
 import { errorMessage, isSyncMessage, syncMessage, type SyncMessage } from '../sync/message'
+import { diskFiles } from '../save/files'
 
 /** The orders rows can be returned in, in the order a refusal lists them. */
 export const LISTS_SUMMARY_SORTS = ['name', 'quantity', 'value'] as const
@@ -619,7 +620,7 @@ async function priceRows(
   }
   const memo = createNamePricingMemo(priced.pricing)
   for (const read of selected) {
-    const art = await loadListArtOrWarn(read.location.filePath, (cause) => {
+    const art = await loadListArtOrWarn(diskFiles, read.location.filePath, (cause) => {
       warnings.push(listWarning('domain.list.summary.artUnreadable', read.row, cause))
     })
     try {

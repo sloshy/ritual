@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { writeFileAtomic } from '../util/atomic-write'
 import { hasErrorCode } from '../util/errno'
 
@@ -26,6 +27,15 @@ export interface ListFiles extends ReadFiles {
   write(filePath: string, content: string): Promise<void>
   /** Delete a file; one that is not there is left at that. */
   remove(filePath: string): Promise<void>
+}
+
+/** Read a file that must exist, failing as the file system does when it does not. */
+export async function readExisting(files: ReadFiles, filePath: string): Promise<string> {
+  const content = await files.read(filePath)
+  if (content !== null) return content
+  // i18n-exempt: Node's own wording of a missing file
+  const missing = new Error(`ENOENT: no such file or directory, open '${filePath}'`)
+  throw Object.assign(missing, { code: 'ENOENT' })
 }
 
 /** The files as they are on disk. */
@@ -47,7 +57,10 @@ export const diskFiles: ReadFiles = {
  */
 export const directFiles: ListFiles = {
   read: diskFiles.read,
-  write: (filePath, content) => writeFileAtomic(filePath, content),
+  write: async (filePath, content) => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await writeFileAtomic(filePath, content)
+  },
   remove: async (filePath) => {
     try {
       await fs.unlink(filePath)

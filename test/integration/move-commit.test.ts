@@ -20,6 +20,7 @@ import type { ListEntry } from '../../src/list/list-info'
 import { collectionMarkdown, deckMarkdown, wantedMarkdown } from '../helpers/workspace'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { makeListEntry } from '../test-utils'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────
 
@@ -89,6 +90,7 @@ describe('commitAllMoves', () => {
     // Categories are keyed by card name and never follow a move, so the source
     // that lost its only Lightning Bolt drops that entry on this write.
     await saveCardCategories(
+      directFiles,
       srcList.filePath,
       categoriesRecord(['Burn'], { 'Lightning Bolt': ['Burn'] }),
     )
@@ -98,10 +100,10 @@ describe('commitAllMoves', () => {
 
     expect(prunedCategories).toEqual(['Lightning Bolt'])
     expect(writtenFiles).toContain(categoriesSidecarPath(srcList.filePath))
-    const srcCategories = await loadCardCategories(srcList.filePath)
+    const srcCategories = await loadCardCategories(diskFiles, srcList.filePath)
     expect(srcCategories.ok && categoriesOf(srcCategories.categories)).toEqual({})
     // The destination inherits nothing.
-    const dstCategories = await loadCardCategories(dstList.filePath)
+    const dstCategories = await loadCardCategories(diskFiles, dstList.filePath)
     expect(dstCategories.ok && categoriesOf(dstCategories.categories)).toEqual({})
 
     // The written-files set covers both list files and both changelogs (for git staging).
@@ -296,7 +298,7 @@ describe('commitAllMoves', () => {
 describe('custom art follows a committed move', () => {
   /** The sidecar's art map, or a thrown failure naming the parse error. */
   async function artOf(listPath: string): Promise<Map<number, unknown>> {
-    const loaded = await loadCardArt(listPath)
+    const loaded = await loadCardArt(diskFiles, listPath)
     if (!loaded.ok) throw new Error(`expected readable art, got: ${loaded.message.message}`)
     return loaded.art
   }
@@ -315,7 +317,7 @@ describe('custom art follows a committed move', () => {
       }),
     )
     await fs.writeFile(dstList.filePath, collectionMarkdown({ title: 'Dest', entries: [] }))
-    await saveCardArt(srcList.filePath, new Map([[4, { file: 'proxies/bolt.png' }]]))
+    await saveCardArt(directFiles, srcList.filePath, new Map([[4, { file: 'proxies/bolt.png' }]]))
 
     const card = makeCard('Lightning Bolt', srcList, { collectorNumber: '161', cardId: 4 })
     const state = buildVirtualState([card])
@@ -374,7 +376,11 @@ describe('custom art follows a committed move', () => {
       }),
     )
     await fs.writeFile(dstList.filePath, collectionMarkdown({ title: 'Dest', entries: [] }))
-    await saveCardArt(srcList.filePath, new Map([[1, { url: 'https://example.test/ring.png' }]]))
+    await saveCardArt(
+      directFiles,
+      srcList.filePath,
+      new Map([[1, { url: 'https://example.test/ring.png' }]]),
+    )
 
     const card = makeCard('Sol Ring', srcList, { set: 'c21', collectorNumber: '263' })
     const state = buildVirtualState([card])
@@ -405,6 +411,7 @@ describe('custom art follows a committed move', () => {
       }),
     )
     await saveCardArt(
+      directFiles,
       srcList.filePath,
       new Map([
         [1, { file: 'proxies/bolt.png' }],
@@ -417,6 +424,7 @@ describe('custom art follows a committed move', () => {
     applyVirtualRemove(state, card.key)
 
     await saveCardCategories(
+      directFiles,
       srcList.filePath,
       categoriesRecord(['Burn', 'Ramp'], { 'Lightning Bolt': ['Burn'], 'Sol Ring': ['Ramp'] }),
     )
@@ -428,7 +436,7 @@ describe('custom art follows a committed move', () => {
     // The same prune on the removal path, reported the same way.
     expect(prunedCategories).toEqual(['Lightning Bolt'])
     expect(writtenFiles).toContain(categoriesSidecarPath(srcList.filePath))
-    const remaining = await loadCardCategories(srcList.filePath)
+    const remaining = await loadCardCategories(diskFiles, srcList.filePath)
     expect(remaining.ok && categoriesOf(remaining.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
   })
 })

@@ -78,6 +78,7 @@ import {
 } from './list-file'
 import { parseSlugFromUrl } from './target'
 import { MAX_EDIT_BODY_SIZE } from '../validation'
+import { directFiles, diskFiles } from '../../save/files'
 
 export type { ListSaveRequest }
 
@@ -464,7 +465,7 @@ async function combineFinalized<TData>(
   if (combine === undefined) return { finalized }
   const probe = combine({ before, finalized, options: { listLabels, art: undefined } })
   if (probe.combines === undefined) return { finalized }
-  const loaded = await loadCardArt(filePath)
+  const loaded = await loadCardArt(diskFiles, filePath)
   if (!loaded.ok) {
     const { message } = syncMessage('domain.list.linesNotCombined', {
       reason: nestSync(loaded.message),
@@ -587,6 +588,7 @@ async function saveList<TData>(
   // take aborts before this list is written.
   const previousLineQuantities = adapter.lineQuantities(baseline.data)
   const moves = await applyCrossListMoves(
+    directFiles,
     { type, name: baseline.displayName },
     filePath,
     changes,

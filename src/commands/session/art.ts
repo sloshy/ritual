@@ -11,6 +11,7 @@ import type { MovedArt } from '../../list/move-prepare'
 import { t } from '../../i18n/t'
 import { renderSyncMessage } from '../../sync/message'
 import { reconcileListRefs, type ListRefsReconcile } from '../../list/list-refs'
+import { directFiles, diskFiles } from '../../save/files'
 
 /** What the Set Custom Art prompt resolved to: a reference, or `null` to clear. */
 export type CardArtEdit = { ref: CardArtRef | null }
@@ -235,7 +236,7 @@ export async function currentSessionArt(
   if (arrived !== undefined) return { ok: true, ref: arrived }
   if (art.removed.has(cardId)) return { ok: true, ref: null }
   if (art.baseline === null) {
-    const loaded = await loadCardArt(listFilePath)
+    const loaded = await loadCardArt(diskFiles, listFilePath)
     // Rendered for the session's own console, in the CLI's language.
     if (!loaded.ok) return { ok: false, message: renderSyncMessage(loaded.message) }
     art.baseline = loaded.art
@@ -255,7 +256,7 @@ export async function sessionLandingArt(
   arriving?: WornArt,
 ): Promise<LandingArt> {
   if (art.baseline === null) {
-    const loaded = await loadCardArt(listFilePath)
+    const loaded = await loadCardArt(diskFiles, listFilePath)
     if (loaded.ok) art.baseline = loaded.art
   }
   return {
@@ -297,7 +298,7 @@ export async function commitSessionArt(
   art.baseline = null
   const pending = art.removed.size > 0 || art.added.size > 0 || art.edited.size > 0
   const refs: SessionRefsCommit = pending
-    ? await reconcileListRefs(listFilePath, pendingSessionArt(art))
+    ? await reconcileListRefs(directFiles, listFilePath, pendingSessionArt(art))
     : { art: { ok: true, changed: false }, image: { ok: true, changed: false } }
   art.removed.clear()
   art.added.clear()

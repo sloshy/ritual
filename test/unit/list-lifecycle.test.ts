@@ -21,6 +21,7 @@ import { bindWorkspace, snapshotTree, type BoundWorkspace } from '../helpers/wor
 import { keyedMessage } from '../helpers/api-message'
 import { fileExistsExactly } from '../../src/util/fs'
 import { syncMessage } from '../../src/sync/message'
+import { diskFiles } from '../../src/save/files'
 
 let ws: BoundWorkspace
 let decksDir: string
@@ -93,7 +94,7 @@ describe('list-lifecycle engine', () => {
       expect(result.filePath).toBe(path.join(decksDir, 'My Deck.md'))
       expect(result.touchedFiles).toEqual([result.filePath, `${result.filePath}.sha256`])
 
-      const frontMatter = await parseDeckFrontMatter(result.filePath)
+      const frontMatter = await parseDeckFrontMatter(diskFiles, result.filePath)
       expect(frontMatter.format).toBe('modern')
       expect(await listDisplayName('deck', result.filePath)).toBe('My Deck')
       expect(await fs.readFile(result.filePath, 'utf-8')).toContain('# My Deck\n\n## Main')

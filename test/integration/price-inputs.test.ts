@@ -10,6 +10,7 @@ import {
   writeDeckFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
+import { directFiles } from '../../src/save/files'
 
 /**
  * The shared list loader behind `ritual price` and `ritual sell`, at the one
@@ -92,10 +93,15 @@ describe('loadPriceListInputs label resolution', () => {
 describe('loadPriceListInputs custom art', () => {
   test('flags the entries the list’s art sidecar names, by card id', async () => {
     await saveCardArt(
+      directFiles,
       collectionFile,
       new Map<number, CardArtRef>([[3, { url: 'https://example.com/mox.png' }]]),
     )
-    await saveCardArt(deckFile, new Map<number, CardArtRef>([[2, { file: 'bolt.png' }]]))
+    await saveCardArt(
+      directFiles,
+      deckFile,
+      new Map<number, CardArtRef>([[2, { file: 'bolt.png' }]]),
+    )
 
     const { inputs, warnings } = await loadPriceListInputs(undefined, locations)
     expect(warnings).toEqual([])
@@ -155,7 +161,11 @@ describe('loadSellListInputs proxy exclusion', () => {
     // Card 1 is the real Sol Ring the first test keeps; giving it custom art
     // must drop it and leave the *other* Sol Ring (the proxy) dropped too, so
     // the binder is down to the one card that is still sellable.
-    await saveCardArt(collectionFile, new Map<number, CardArtRef>([[1, { file: 'sol-ring.png' }]]))
+    await saveCardArt(
+      directFiles,
+      collectionFile,
+      new Map<number, CardArtRef>([[1, { file: 'sol-ring.png' }]]),
+    )
     const { inputs } = await loadSellListInputs({ locations })
     expect(entriesOf(inputs, 'binder').map((entry) => [entry.name, entry.quantity])).toEqual([
       ['Mox Ruby', 1],

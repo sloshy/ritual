@@ -8,7 +8,6 @@
  * the file.
  */
 
-import fs from 'node:fs/promises'
 import { parseCardIdsFromContent } from '../card/card-id'
 import {
   readFrontMatterMapping,
@@ -25,6 +24,7 @@ import {
   type ListImageReconcileInput,
   type ListImageRef,
 } from './list-image'
+import { readExisting, type ListFiles, type ReadFiles } from '../save/files'
 
 /**
  * Read a list file's cover override by path — for callers holding nothing but
@@ -33,10 +33,13 @@ import {
  * reads as no cover with an advisory: this is a display detail, and refusing to
  * load a list over it would be out of proportion.
  */
-export async function readListImageFile(listFilePath: string): Promise<ListImageRead> {
+export async function readListImageFile(
+  files: ReadFiles,
+  listFilePath: string,
+): Promise<ListImageRead> {
   let content: string
   try {
-    content = await fs.readFile(listFilePath, 'utf-8')
+    content = await readExisting(files, listFilePath)
   } catch (error) {
     return {
       advisory: syncMessage('domain.list.image.fileUnreadable', { error: errorParam(error) }),
@@ -82,10 +85,11 @@ export type ListImageWrite = {
  * teaching this writer which type of list it was handed.
  */
 export async function writeListImage(
+  files: ListFiles,
   listFilePath: string,
   image: ListImageRef | null,
 ): Promise<ListImageWrite | SyncMessage> {
-  const original = await fs.readFile(listFilePath, 'utf-8')
+  const original = await readExisting(files, listFilePath)
   const mapping = readFrontMatterMapping(original)
   if (!mapping.ok) {
     return syncMessage('domain.list.image.frontMatterUnreadable', {
@@ -96,7 +100,7 @@ export async function writeListImage(
   if (image === null) delete data.image
   else data.image = serializeListImageRef(image)
 
-  const { writtenFiles, contentHash } = await writeListFrontMatter(listFilePath, data, {
+  const { writtenFiles, contentHash } = await writeListFrontMatter(files, listFilePath, data, {
     blankLineAfterBlock: true,
   })
   return { writtenFiles, contentHash }
@@ -128,6 +132,7 @@ export type ListImageReconcileFileResult =
  * already landed would be out of proportion.
  */
 export async function reconcileListImageFile(
+  files: ListFiles,
   listFilePath: string,
   input: ListImageReconcileInput,
 ): Promise<ListImageReconcileFileResult> {
@@ -140,14 +145,14 @@ export async function reconcileListImageFile(
   // list with no cover at all is the common case besides.
   if (nothingToDo) return { ok: true, changed: false }
 
-  const current = await readListImageFile(listFilePath)
+  const current = await readListImageFile(files, listFilePath)
   if (current.image === undefined || !isListImageCardRef(current.image)) {
     return { ok: true, changed: false }
   }
   const reconciled = reconcileListImageRef(current.image, { ...input, removed })
   if (!reconciled.changed) return { ok: true, changed: false }
 
-  const written = await writeListImage(listFilePath, reconciled.image)
+  const written = await writeListImage(files, listFilePath, reconciled.image)
   if (isSyncMessage(written)) return { ok: false, message: written }
   return { ok: true, changed: true, image: reconciled.image, ...written }
 }
@@ -170,11 +175,12 @@ export async function reconcileListImageFile(
  * depending on the HTTP layer.
  */
 export async function checkListImageCardId(
+  files: ReadFiles,
   listFilePath: string,
   image: ListImageRef | null | undefined,
 ): Promise<SyncMessage | null> {
   if (image === null || image === undefined || !isListImageCardRef(image)) return null
-  const ids = parseCardIdsFromContent(await fs.readFile(listFilePath, 'utf-8'))
+  const ids = parseCardIdsFromContent(await readExisting(files, listFilePath))
   if (ids.includes(image.card)) return null
   // As a string: the `&N` is the line's own token, never a formatted number.
   return syncMessage('domain.list.image.cardNotInList', { card: String(image.card) })

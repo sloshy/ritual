@@ -63,6 +63,7 @@ import {
 } from '../cli/output'
 import { failWith, failWithMessage, runCommandAction } from '../cli/action'
 import { COMMAND, FILE, FLAG, commandLine } from '../util/cli-tokens'
+import { directFiles, diskFiles } from '../save/files'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -333,7 +334,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
     // loadDeckFile, not importFromTextFile: a line the deck parser could not
     // read must be reported, since the sidecar refresh below will otherwise
     // declare it recorded forever.
-    const newDeck = await loadDeckFile(newTmp)
+    const newDeck = await loadDeckFile(diskFiles, newTmp)
     for (const w of rewriteBlockingMessages(newDeck)) report('working-tree', w)
 
     if (!oldContent) {
@@ -342,7 +343,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
 
     const oldTmp = path.join(tempDir, `old-deck-${suffix}.md`)
     await fs.writeFile(oldTmp, oldContent)
-    const oldDeck = await loadDeckFile(oldTmp)
+    const oldDeck = await loadDeckFile(diskFiles, oldTmp)
     for (const w of rewriteBlockingMessages(oldDeck)) report('committed', w)
 
     const aligned = alignSectionIds(oldDeck.deck.sections, newDeck.deck.sections)
@@ -422,7 +423,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
       // sidecar, Ritual itself last wrote this exact state and already recorded
       // the corresponding changelog entries locally. Re-diffing would
       // double-record those changes, so skip detection for this file.
-      if (await isRitualClean(newPath, newContent)) {
+      if (await isRitualClean(diskFiles, newPath, newContent)) {
         results.push({
           file: fc.path,
           kind,
@@ -490,7 +491,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
         // one is still there, Ritual has an unreconciled record of the file, so
         // the clearing events are news. `applyDetectedChanges` removes it once
         // they are written, which is what makes a repeat run a no-op.
-        if ((await loadHash(sidecarAbsPath)) === null) continue
+        if ((await loadHash(diskFiles, sidecarAbsPath)) === null) continue
       } else {
         try {
           afterContent = await fs.readFile(sidecarAbsPath, 'utf-8')
@@ -501,7 +502,7 @@ export async function detectChanges(commit: string, cwd: string): Promise<Detect
         }
         // Hash-aware skip, exactly as for the list file: Ritual itself last
         // wrote this exact sidecar and already recorded its events.
-        if (await isRitualClean(sidecarAbsPath, afterContent)) continue
+        if (await isRitualClean(diskFiles, sidecarAbsPath, afterContent)) continue
       }
 
       // A deleted sidecar means "clear every category", so the committed side is
@@ -652,7 +653,7 @@ export async function applyDetectedChanges(
     if (!dryRun) {
       const content = await fs.readFile(filePath, 'utf-8')
       const entityName = entityNameFromContent(content, result.file)
-      await appendChangelog(filePath, entityName, result.changes)
+      await appendChangelog(directFiles, filePath, entityName, result.changes)
       // The list file's changes are now recorded, so refresh its sidecar to
       // match the current content. Subsequent runs will treat it as
       // Ritual-clean and skip it, keeping detection idempotent.
@@ -662,7 +663,7 @@ export async function applyDetectedChanges(
       // at the `.md`, and stamping it would declare any unrecorded hand edit
       // sitting in the working tree already recorded — the very loss the
       // ritual-clean skip and `--hash-only`'s stamp warning exist to prevent.
-      if (result.listFileDiffed) await saveHash(filePath, computeHash(content))
+      if (result.listFileDiffed) await saveHash(directFiles, filePath, computeHash(content))
       // The categories sidecar's own stamp, so a second run sees it as
       // ritual-clean. A sidecar the user deleted has no content to hash: drop
       // its stale `.sha256` instead, which is what keeps the clearing events
@@ -671,7 +672,7 @@ export async function applyDetectedChanges(
         const sidecarPath = path.join(cwd, result.categoriesFile)
         try {
           const sidecarContent = await fs.readFile(sidecarPath, 'utf-8')
-          await saveHash(sidecarPath, computeHash(sidecarContent))
+          await saveHash(directFiles, sidecarPath, computeHash(sidecarContent))
         } catch (error) {
           if (!hasErrorCode(error, 'ENOENT')) throw error
           await fs.rm(hashPath(sidecarPath), { force: true })
@@ -709,7 +710,7 @@ export async function inspectListSidecars(baseDir: string): Promise<SidecarInspe
       if (!hasErrorCode(error, 'ENOENT')) throw error
       return null
     }
-    const classification = classifySidecarWithHash(content, await loadHash(filePath))
+    const classification = classifySidecarWithHash(content, await loadHash(diskFiles, filePath))
     return {
       file: path.relative(baseDir, filePath),
       state: classification.state,
@@ -766,7 +767,7 @@ async function runHashOnly(
   )
   if (!dryRun) {
     for (const inspection of stamped) {
-      await saveHash(path.join(baseDir, inspection.file), inspection.hash)
+      await saveHash(directFiles, path.join(baseDir, inspection.file), inspection.hash)
     }
   }
 

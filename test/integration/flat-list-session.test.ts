@@ -45,6 +45,7 @@ import { appendChangelog } from '../../src/changes/changelog-writer'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
 import { stubTty } from '../test-utils'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 // The language picker goes through `ask`, which refuses to prompt without a
 // terminal; the answers come from prompts.inject, so pretend stdin is a TTY.
@@ -268,6 +269,7 @@ describe('session custom art', () => {
       '# Binder\n\n## Main\n- Sol Ring (C21:263) &1\n- Lightning Bolt (LEA:161) &2\n',
     )
     await saveCardArt(
+      directFiles,
       filePath,
       new Map<number, CardArtRef>([
         [1, { file: 'proxies/ring.png' }],
@@ -294,7 +296,7 @@ describe('session custom art', () => {
 
   /** The sidecar as it stands on disk, as plain pairs. */
   async function artOnDisk(filePath: string): Promise<[number, CardArtRef][]> {
-    const loaded = await loadCardArt(filePath)
+    const loaded = await loadCardArt(diskFiles, filePath)
     if (!loaded.ok) throw new Error(loaded.message.message)
     return [...loaded.art.entries()]
   }
@@ -542,7 +544,11 @@ describe('session categories', () => {
       filePath,
       '# Binder\n\n## Main\n- Sol Ring (C21:263) &1\n- Lightning Bolt (LEA:161) &2\n',
     )
-    await saveCardCategories(filePath, categoriesRecord(['Burn'], { 'Lightning Bolt': ['Burn'] }))
+    await saveCardCategories(
+      directFiles,
+      filePath,
+      categoriesRecord(['Burn'], { 'Lightning Bolt': ['Burn'] }),
+    )
 
     const session = await loadCollectionSession(filePath)
     const list = contextFor(session)
@@ -560,7 +566,7 @@ describe('session categories', () => {
     performFlatListRemoval(list, ctx, session.entries[1]!, 2)
 
     // Deferred like every other session edit: nothing is on disk until the save.
-    const before = await loadCardCategories(filePath)
+    const before = await loadCardCategories(diskFiles, filePath)
     expect(before.ok && categoriesOf(before.categories)).toEqual({ 'Lightning Bolt': ['Burn'] })
     const hashBefore = await fs.readFile(categoriesHashPath(filePath), 'utf-8')
 
@@ -569,7 +575,7 @@ describe('session categories', () => {
     const saved = await captureConsole(['warn'], () => persistFlatListSession(session, ctx))
     expect(saved.all.join('\n')).toContain('Lightning Bolt')
 
-    const after = await loadCardCategories(filePath)
+    const after = await loadCardCategories(diskFiles, filePath)
     expect(after.ok && categoriesOf(after.categories)).toEqual({
       'Sol Ring': ['Ramp', 'Artifacts'],
     })
@@ -584,7 +590,7 @@ describe('session categories', () => {
     // by hand: this suite drives the model, not the loop. It pins that the
     // staged event reached `ctx.sessionChanges` in a writable shape — the prose
     // itself belongs to `formatChangeCore`'s own unit tests.
-    await appendChangelog(filePath, 'Binder', ctx.sessionChanges)
+    await appendChangelog(directFiles, filePath, 'Binder', ctx.sessionChanges)
     expect(await fs.readFile(filePath.replace(/\.md$/, '.changes.md'), 'utf-8')).toContain(
       '- Set categories of "Sol Ring" to Ramp, Artifacts',
     )

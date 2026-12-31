@@ -14,6 +14,7 @@
 import { reconcileCardArt, reconciledArtPath, type CardArtReconcileInput } from './card-art'
 import type { CardArtReconcileResult } from './card-art'
 import { reconcileListImageFile, type ListImageReconcileFileResult } from './list-image-file'
+import type { ListFiles } from '../save/files'
 
 /**
  * What {@link reconcileListRefs} did to both stores.
@@ -43,14 +44,15 @@ export type ListRefsReconcile = {
  * input are about art alone, and the cover half ignores them.
  */
 export async function reconcileListRefs(
+  files: ListFiles,
   listFilePath: string,
   input: CardArtReconcileInput,
 ): Promise<ListRefsReconcile> {
   // Drained once here rather than in each half: `removed` is an iterable, and
   // two consumers reading the same generator would leave the second empty.
   const drained: CardArtReconcileInput = { ...input, removed: new Set(input.removed ?? []) }
-  const art = await reconcileCardArt(listFilePath, drained)
-  const image = await reconcileListImageFile(listFilePath, drained)
+  const art = await reconcileCardArt(files, listFilePath, drained)
+  const image = await reconcileListImageFile(files, listFilePath, drained)
 
   const writtenFiles = new Set<string>()
   const artPath = reconciledArtPath(art)

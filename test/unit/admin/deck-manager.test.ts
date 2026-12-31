@@ -11,6 +11,7 @@ import {
 import { resolveDeckFile } from '../../../src/admin/api/list-file'
 import { parseDeckFrontMatter, type DeckFrontMatter } from '../../../src/list/deck-file'
 import { bindWorkspace, type BoundWorkspace } from '../../helpers/workspace'
+import { diskFiles } from '../../../src/save/files'
 
 let ws: BoundWorkspace
 let decksDir: string
@@ -35,7 +36,7 @@ type CreatedDeck = { frontMatter: DeckFrontMatter; content: string }
 async function readCreatedDeck(slug: string): Promise<CreatedDeck> {
   const filePath = path.join(decksDir, `${slug}.md`)
   return {
-    frontMatter: await parseDeckFrontMatter(filePath),
+    frontMatter: await parseDeckFrontMatter(diskFiles, filePath),
     content: await fs.readFile(filePath, 'utf-8'),
   }
 }

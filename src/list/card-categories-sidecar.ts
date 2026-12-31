@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises'
 import type { CardCategory } from '../card/card-categories'
 import type { ChangeEvent } from '../changes/change-event'
 import {
@@ -8,7 +7,6 @@ import {
   sameFileContent,
   saveHash,
 } from '../changes/content-hash'
-import { hasErrorCode } from '../util/errors'
 import { errorMessage, errorParam, nestSync, type SyncMessage } from '../sync/message'
 import { sidecarProblem } from './sidecar-message'
 import {
@@ -24,7 +22,7 @@ import {
   type CardCategoriesWarning,
   type CardCategoriesRecord,
 } from './card-categories-record'
-import { writeFileAtomic } from '../util/atomic-write'
+import type { ListFiles, ReadFiles } from '../save/files'
 
 /**
  * The pure record half, re-exported so every existing importer of this module —
@@ -133,18 +131,19 @@ export function categoriesHashPath(mdPath: string): string {
  * save delete assignments the user still has on disk.
  */
 export async function loadCardCategories(
+  files: ReadFiles,
   listFilePath: string,
   options: CardCategoriesParseOptions = {},
 ): Promise<CardCategoriesParseResult> {
   const sidecarPath = categoriesSidecarPath(listFilePath)
-  let content: string
+  let content: string | null
   try {
-    content = await fs.readFile(sidecarPath, 'utf-8')
+    content = await files.read(sidecarPath)
   } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) {
-      return { ok: true, categories: emptyCardCategoriesRecord(), warnings: [] }
-    }
     return { ok: false, message: sidecarProblem(sidecarPath, errorParam(error)) }
+  }
+  if (content === null) {
+    return { ok: true, categories: emptyCardCategoriesRecord(), warnings: [] }
   }
   const parsed = parseCardCategoriesSidecar(content, options)
   if (!parsed.ok)
@@ -152,25 +151,11 @@ export async function loadCardCategories(
   return parsed
 }
 
-/** Remove a path, treating "it was not there" as success. */
-async function unlinkIfPresent(filePath: string): Promise<boolean> {
-  try {
-    await fs.unlink(filePath)
-    return true
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return false
-    throw error
-  }
-}
-
-/** The sidecar's current bytes, or `null` when it is not there. */
-async function readSidecarContent(sidecarPath: string): Promise<string | null> {
-  try {
-    return await fs.readFile(sidecarPath, 'utf-8')
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return null
-    throw error
-  }
+/** Remove a path; whether there was anything to remove. */
+async function removeIfPresent(files: ListFiles, filePath: string): Promise<boolean> {
+  if ((await files.read(filePath)) === null) return false
+  await files.remove(filePath)
+  return true
 }
 
 /** What a save would do, plus the bytes it would write. */
@@ -208,12 +193,13 @@ export function categoriesSaveTouchesDisk(action: CardCategoriesSaveAction): boo
  * the answer `cleanup --dry-run` previews.
  */
 export async function previewCategoriesSaveAction(
+  files: ReadFiles,
   listFilePath: string,
   record: CardCategoriesRecord,
   defaults: readonly CardCategory[] = [],
 ): Promise<CardCategoriesSaveAction> {
   const sidecarPath = categoriesSidecarPath(listFilePath)
-  const prior = await readSidecarContent(sidecarPath)
+  const prior = await files.read(sidecarPath)
   return decideCategoriesSave(prior, record, defaults).action
 }
 
@@ -234,12 +220,13 @@ export async function previewCategoriesSaveAction(
  * same rule the list file's own writers follow.
  */
 export async function saveCardCategories(
+  files: ListFiles,
   listFilePath: string,
   record: CardCategoriesRecord,
   defaults: readonly CardCategory[] = [],
 ): Promise<CardCategoriesSaveResult> {
   const sidecarPath = categoriesSidecarPath(listFilePath)
-  const prior = await readSidecarContent(sidecarPath)
+  const prior = await files.read(sidecarPath)
   const decision = decideCategoriesSave(prior, record, defaults)
 
   if (decision.action === 'absent' || decision.action === 'unchanged') {
@@ -247,8 +234,8 @@ export async function saveCardCategories(
   }
 
   if (decision.action === 'removed') {
-    const removedSidecar = await unlinkIfPresent(sidecarPath)
-    const removedHash = await unlinkIfPresent(hashPath(sidecarPath))
+    const removedSidecar = await removeIfPresent(files, sidecarPath)
+    const removedHash = await removeIfPresent(files, hashPath(sidecarPath))
     return {
       path: sidecarPath,
       action: 'removed',
@@ -261,12 +248,12 @@ export async function saveCardCategories(
   }
 
   const next = decision.next
-  const stamped = prior === null ? true : await isRitualClean(sidecarPath, prior)
-  await writeFileAtomic(sidecarPath, next)
+  const stamped = prior === null ? true : await isRitualClean(files, sidecarPath, prior)
+  await files.write(sidecarPath, next)
   if (!stamped) {
     return { path: sidecarPath, action: 'written', writtenFiles: [sidecarPath], stamped: false }
   }
-  await saveHash(sidecarPath, computeHash(next))
+  await saveHash(files, sidecarPath, computeHash(next))
   return {
     path: sidecarPath,
     action: 'written',
@@ -285,6 +272,7 @@ export async function saveCardCategories(
  * assignments the user still has).
  */
 export async function commitCategoryChanges(
+  files: ListFiles,
   listFilePath: string,
   changes: readonly ChangeEvent[],
   options: CommitCategoryChangesOptions = {},
@@ -298,7 +286,7 @@ export async function commitCategoryChanges(
     return { writtenFiles: [], pruned: [], warnings: [] }
   }
   try {
-    const loaded = await loadCardCategories(listFilePath, {
+    const loaded = await loadCardCategories(files, listFilePath, {
       knownCardNames: options.knownCardNames,
     })
     if (!loaded.ok) {
@@ -311,7 +299,12 @@ export async function commitCategoryChanges(
       record = result.categories
       pruned = result.pruned
     }
-    const saved = await saveCardCategories(listFilePath, record, options.defaultCategories ?? [])
+    const saved = await saveCardCategories(
+      files,
+      listFilePath,
+      record,
+      options.defaultCategories ?? [],
+    )
     return {
       writtenFiles: saved.writtenFiles,
       pruned,

@@ -21,6 +21,7 @@ import { createCardSessionContext } from '../../src/commands/session/strategy'
 import { loadCardCategories, saveCardCategories } from '../../src/list/card-categories-sidecar'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { stubTty } from '../test-utils'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 let ws: BoundWorkspace
 let dir: string
@@ -48,7 +49,7 @@ async function addCardToDeck(
       listLabels: undefined,
     }),
   )
-  await writeDeck(filePath, next, frontMatter)
+  await writeDeck(directFiles, filePath, next, frontMatter)
   return next
 }
 
@@ -188,10 +189,11 @@ describe('deck session categories', () => {
       ],
     }
     const { frontMatter } = await loadDeck(filePath)
-    await writeDeck(filePath, deck, frontMatter)
+    await writeDeck(directFiles, filePath, deck, frontMatter)
     // 'Ponder' is not in the deck, so the save prunes it; 'Atraxa' is in the
     // OTHER section and must survive.
     await saveCardCategories(
+      directFiles,
       filePath,
       categoriesRecord(['Ramp', 'Draw'], { Atraxa: ['Ramp'], Ponder: ['Draw'] }),
     )
@@ -210,7 +212,7 @@ describe('deck session categories', () => {
     await strategy.editEntry(ctx, 2)
     await strategy.persist(ctx)
 
-    const saved = await loadCardCategories(filePath)
+    const saved = await loadCardCategories(diskFiles, filePath)
     expect(saved.ok && categoriesOf(saved.categories)).toEqual({
       Atraxa: ['Ramp'],
       'Sol Ring': ['Ramp', 'Artifacts'],

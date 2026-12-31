@@ -15,6 +15,7 @@ import { parseWantedListFile } from './wanted-file'
 import { isCommanderSection } from './deck-format'
 import type { EntryRef } from './entry-ref'
 import type { ListType } from './list-type'
+import { diskFiles } from '../save/files'
 
 /** An {@link EntryRef} plus the placement fields every list type carries. */
 export type ListEntryRef = EntryRef & {
@@ -47,7 +48,7 @@ export async function loadListEntries(
   filePath: string,
 ): Promise<LoadedListEntries> {
   if (type === 'deck') {
-    const parsed = await loadDeckFile(filePath)
+    const parsed = await loadDeckFile(diskFiles, filePath)
     const deck = parsed.deck
     const entries: ListEntryRef[] = []
     for (const section of deck.sections) {

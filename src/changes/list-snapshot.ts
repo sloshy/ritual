@@ -27,6 +27,7 @@ import {
   type ChangeEvent,
 } from './change-event'
 import { formatChangelogLine } from './changelog-blocks'
+import { diskFiles } from '../save/files'
 
 /** A single list entry, normalized across decks, collections, and wanted lists. */
 export type SnapshotEntry = ListEntryRef
@@ -120,7 +121,7 @@ export async function buildDefaultChangeEventsForList(
   filePath: string,
 ): Promise<ListDefaultEvents> {
   const snapshot = await loadListEntries(type, filePath)
-  const categories = await loadCardCategories(filePath)
+  const categories = await loadCardCategories(diskFiles, filePath)
   if (!categories.ok) {
     return { events: buildDefaultChangeEvents(snapshot), categoriesWarning: categories.message }
   }

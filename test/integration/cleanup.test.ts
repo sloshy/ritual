@@ -27,6 +27,7 @@ import {
   writeWantedFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /** A result's warnings as the English a script reads off `--output json`. */
 function warningText(result: CleanupResult, separator = '\n'): string {
@@ -71,7 +72,7 @@ describe('cleanup (Integration)', () => {
   test('refreshes the hash sidecar of a file that was already Ritual-clean', async () => {
     const filePath = path.join(dir(), 'collections', 'Binder.md')
     const original = '# Binder\n\n## Main\n- Sol Ring (ltc:284) [nonfoil] &1\n'
-    await writeFileWithHash(filePath, original)
+    await writeFileWithHash(directFiles, filePath, original)
 
     const results = await cleanupAllLists()
 
@@ -137,7 +138,8 @@ describe('cleanup (Integration)', () => {
           { quantity: 2, name: 'Sol Ring', ...LTC, note: 'signed', cardId: 3 },
         ],
       })
-      if (stamped) await writeFileWithHash(filePath, await fs.readFile(filePath, 'utf-8'))
+      if (stamped)
+        await writeFileWithHash(directFiles, filePath, await fs.readFile(filePath, 'utf-8'))
       await fs.writeFile(
         artSidecarPath(filePath),
         serializeCardArtSidecar(
@@ -178,7 +180,7 @@ describe('cleanup (Integration)', () => {
         ['add', 1],
         ['add', 1],
       ])
-      const art = await loadCardArt(filePath)
+      const art = await loadCardArt(diskFiles, filePath)
       expect(art.ok && [...art.art]).toEqual([[1, ART]])
       // Logged here, so the refreshed hash keeps detect-changes from logging it again.
       const content = await fs.readFile(filePath, 'utf-8')
@@ -197,7 +199,7 @@ describe('cleanup (Integration)', () => {
       expect(await loggedEvents(filePath)).toEqual([])
       // No hash either, so detect-changes still sees, and records, the combine.
       expect(await Bun.file(hashPath(filePath)).exists()).toBeFalse()
-      const art = await loadCardArt(filePath)
+      const art = await loadCardArt(diskFiles, filePath)
       expect(art.ok && [...art.art]).toEqual([[1, ART]])
     })
 
@@ -245,7 +247,7 @@ describe('cleanup (Integration)', () => {
 
       await cleanupAllLists()
 
-      expect((await parseDeckFrontMatter(filePath)).image).toEqual({ card: 1 })
+      expect((await parseDeckFrontMatter(diskFiles, filePath)).image).toEqual({ card: 1 })
       expect(resultFor(await cleanupAllLists({ dryRun: true }), 'Burn.md').rewritten).toBeFalse()
     })
 
@@ -623,7 +625,7 @@ describe('cleanup (Integration)', () => {
       formatSet: 'commander',
       rewritten: true,
     })
-    expect((await parseDeckFrontMatter(filePath)).format).toBe('commander')
+    expect((await parseDeckFrontMatter(diskFiles, filePath)).format).toBe('commander')
   })
 
   test('each deck in one pass gets its own signal', async () => {
@@ -657,7 +659,7 @@ describe('cleanup (Integration)', () => {
 
     expect(asked).toEqual(['Jank'])
     expect(resultFor(results, 'Jank.md')).toMatchObject({ formatSet: 'modern', rewritten: true })
-    expect((await parseDeckFrontMatter(filePath)).format).toBe('modern')
+    expect((await parseDeckFrontMatter(diskFiles, filePath)).format).toBe('modern')
   })
 
   test('a declined prompt leaves the deck file untouched — no inferred format stamped', async () => {
@@ -1514,7 +1516,7 @@ describe('cleanup — list-format migration', () => {
   test('the sidecar of a file holding unrecorded hand edits is left stale, never stamped', async () => {
     const filePath = path.join(dir(), 'decks', 'Winota Stax.md')
     // Ritual's last write, hashed — then a hand edit (an added Plains) on top of it.
-    await writeFileWithHash(filePath, OLDER_SHAPE_DECK.replace('1 Plains &3\n', ''))
+    await writeFileWithHash(directFiles, filePath, OLDER_SHAPE_DECK.replace('1 Plains &3\n', ''))
     const staleHash = await Bun.file(hashPath(filePath)).text()
     await fs.writeFile(filePath, OLDER_SHAPE_DECK)
 
@@ -1531,7 +1533,7 @@ describe('cleanup — list-format migration', () => {
 
   test('the sidecar of a Ritual-clean older-shape file is refreshed to the canonical content', async () => {
     const filePath = path.join(dir(), 'decks', 'Winota Stax.md')
-    await writeFileWithHash(filePath, OLDER_SHAPE_DECK)
+    await writeFileWithHash(directFiles, filePath, OLDER_SHAPE_DECK)
 
     await cleanupAllLists()
 
@@ -1584,10 +1586,12 @@ describe('cleanup CLI — list-format migration', () => {
     await withWorkspace(async (dir) => {
       // Every file is Ritual's own last write (hashed), in an older shape.
       await writeFileWithHash(
+        directFiles,
         path.join(dir, 'decks', 'Winota Stax.md'),
         '---\nformat: commander\n---\n\n## Main\n1 Plains &1\n',
       )
       await writeFileWithHash(
+        directFiles,
         path.join(dir, 'collections', 'Binder.md'),
         '# Binder\n\n## Main\n- 2 Sol Ring (ltc:284) &1\n',
       )

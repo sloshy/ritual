@@ -64,6 +64,7 @@ import type { CollectionCardEntry, WantedListCardEntry } from '../../list/site-d
 import { loadLandingArt } from '../../list/landing-art'
 import { resolveDeckFilePath } from '../../list/deck-file'
 import { MAX_EDIT_BODY_SIZE, MAX_UPLOAD_BODY_SIZE } from '../validation'
+import { directFiles } from '../../save/files'
 
 /** Origin for synthetic in-process request URLs; nothing leaves the process. */
 const SYNTHETIC_ORIGIN = 'http://ritual-import'
@@ -470,7 +471,7 @@ async function combineImportedDecks(
   if (decks.size === 0) return
   const written = (await loadAllLists()).filter(({ filePath }) => decks.has(filePath))
   for (const { filePath, ref } of written) {
-    const combine = await combineDeckFile(filePath, { joinLastEntry: true })
+    const combine = await combineDeckFile(directFiles, filePath, { joinLastEntry: true })
     if (combine.linesCombined.length === 0) continue
     const slug = path.basename(filePath, '.md')
     const result = results.find(

@@ -48,6 +48,7 @@ import {
 } from './card-art'
 import { reconcileListRefs } from './list-refs'
 import type { ListEntry } from './list-info'
+import { directFiles, diskFiles, type ListFiles } from '../save/files'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -134,7 +135,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
   for (const listEntry of lists) {
     const type = listEntry.ref.type
     if (type === 'deck') {
-      const loaded = await loadDeckFile(listEntry.filePath).catch(() => null)
+      const loaded = await loadDeckFile(diskFiles, listEntry.filePath).catch(() => null)
       if (!loaded) {
         warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
         continue
@@ -143,7 +144,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
       // inherits — and which a move therefore carries for it. Unreadable front
       // matter loses them, which changes every line's effective labels, so it
       // is reported rather than read as "no default".
-      const listLabels = await parseDeckFrontMatter(listEntry.filePath).then(
+      const listLabels = await parseDeckFrontMatter(diskFiles, listEntry.filePath).then(
         (frontMatter) => frontMatter.labels,
         (error: unknown) => {
           warnings.push(
@@ -324,12 +325,13 @@ export type ArtCommitResult = {
  * from a partial read — see {@link reconcileListRefs}.
  */
 export async function commitArtReconciles(
+  files: ListFiles,
   byFile: Map<string, ArtReconcile>,
 ): Promise<ArtCommitResult> {
   const written: string[] = []
   const failures: CardArtReconcileFailure[] = []
   for (const [filePath, entry] of byFile) {
-    const reconciled = await reconcileListRefs(filePath, entry)
+    const reconciled = await reconcileListRefs(files, filePath, entry)
     if (!reconciled.art.ok) failures.push(reconciled.art)
     written.push(...reconciled.writtenFiles)
   }
@@ -464,7 +466,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
     if (staged.has(listEntry.filePath)) continue
     staged.set(
       listEntry.filePath,
-      await loadStagedOrThrow(listEntry, {
+      await loadStagedOrThrow(diskFiles, listEntry, {
         missingKey: 'domain.list.move.abortDestinationMissing',
         abortKey: 'domain.list.move.abortMove',
       }),
@@ -475,7 +477,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
     if (staged.has(listEntry.filePath)) continue
     staged.set(
       listEntry.filePath,
-      await loadStagedOrThrow(listEntry, {
+      await loadStagedOrThrow(diskFiles, listEntry, {
         missingKey: 'domain.list.move.abortSourceUnreadable',
         abortKey: 'domain.list.move.abortMove',
       }),
@@ -510,7 +512,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   const survivingBySource = snapshotSurvivingIds(bySource, staged)
 
   // --- APPLY: Additions in memory (only for successfully removed cards) ---
-  const sourceArt = createCardArtCache()
+  const sourceArt = createCardArtCache(diskFiles)
   /** Where each moved card landed, so its custom art can follow it. */
   const landed = new Map<string, StagedAddResult>()
   for (const { listEntry, adds } of byDest.values()) {
@@ -534,7 +536,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   const artByFile = await planMovedArt(bySource, survivingBySource, removedKeys, landed, sourceArt)
 
   // --- WRITE: All modified files to disk in a single pass ---
-  const writtenFiles = await writeStagedFiles(staged)
+  const writtenFiles = await writeStagedFiles(directFiles, staged)
   const logged = new Set<string>()
 
   // --- CHANGELOG: Write entries only for successfully moved cards ---
@@ -554,7 +556,9 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
     const changes = removes.filter((vc) => removedKeys.has(vc.physicalKey)).map(departureOf)
     if (changes.length > 0) {
       logged.add(listEntry.filePath)
-      writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
+      writtenFiles.push(
+        await appendChangelog(directFiles, listEntry.filePath, listEntry.ref.name, changes),
+      )
     }
   }
 
@@ -569,7 +573,9 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
       )
     if (changes.length > 0) {
       logged.add(listEntry.filePath)
-      writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
+      writtenFiles.push(
+        await appendChangelog(directFiles, listEntry.filePath, listEntry.ref.name, changes),
+      )
     }
   }
 
@@ -577,10 +583,10 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
   // Failures are not surfaced here: a sidecar this cannot read keeps its own
   // art untouched, and every read path already reports it — the moves
   // themselves are complete either way.
-  writtenFiles.push(...(await commitArtReconciles(artByFile)).writtenFiles)
+  writtenFiles.push(...(await commitArtReconciles(directFiles, artByFile)).writtenFiles)
 
   // --- CATEGORIES: prune the entries of names a list no longer holds ---
-  const categoryPrunes = await commitStagedCategoryPrunes(staged)
+  const categoryPrunes = await commitStagedCategoryPrunes(directFiles, staged)
   writtenFiles.push(...categoryPrunes.writtenFiles)
 
   // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
@@ -590,7 +596,7 @@ export async function commitAllMoves(state: Map<string, VirtualCard>): Promise<C
       listEntry,
     ]),
   )
-  const combine = await combineWrittenDecks(written.values(), logged)
+  const combine = await combineWrittenDecks(directFiles, written.values(), logged)
   writtenFiles.push(...combine.writtenFiles)
 
   return {
@@ -645,7 +651,7 @@ export async function commitAllRemovals(
     if (staged.has(listEntry.filePath)) continue
     staged.set(
       listEntry.filePath,
-      await loadStagedOrThrow(listEntry, {
+      await loadStagedOrThrow(diskFiles, listEntry, {
         missingKey: 'domain.list.move.abortRemoveSourceUnreadable',
         abortKey: 'domain.list.move.abortRemove',
       }),
@@ -670,11 +676,11 @@ export async function commitAllRemovals(
     snapshotSurvivingIds(bySource, staged),
     removedKeys,
     new Map(),
-    createCardArtCache(),
+    createCardArtCache(diskFiles),
   )
 
   // --- WRITE: All modified files to disk in a single pass ---
-  const writtenFiles = await writeStagedFiles(staged)
+  const writtenFiles = await writeStagedFiles(directFiles, staged)
   const logged = new Set<string>()
 
   // --- CHANGELOG: One `remove` entry per successfully removed card ---
@@ -693,19 +699,22 @@ export async function commitAllRemovals(
       )
     if (changes.length > 0) {
       logged.add(listEntry.filePath)
-      writtenFiles.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, changes))
+      writtenFiles.push(
+        await appendChangelog(directFiles, listEntry.filePath, listEntry.ref.name, changes),
+      )
     }
   }
 
   // --- ART: drop the departed cards' sidecar entries (failures as above) ---
-  writtenFiles.push(...(await commitArtReconciles(artByFile)).writtenFiles)
+  writtenFiles.push(...(await commitArtReconciles(directFiles, artByFile)).writtenFiles)
 
   // --- CATEGORIES: prune the entries of names the list no longer holds ---
-  const categoryPrunes = await commitStagedCategoryPrunes(staged)
+  const categoryPrunes = await commitStagedCategoryPrunes(directFiles, staged)
   writtenFiles.push(...categoryPrunes.writtenFiles)
 
   // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
   const combine = await combineWrittenDecks(
+    directFiles,
     [...bySource.values()].map(({ listEntry }) => listEntry),
     logged,
   )

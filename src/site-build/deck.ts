@@ -51,6 +51,7 @@ import type {
 import { deckCardNameSet } from '../list/card-names'
 import type { CardCategoriesRecord } from '../list/card-categories-sidecar'
 import type { DeckArtifacts, SiteDetailContext } from './types'
+import { diskFiles } from '../save/files'
 
 export type LoadedDeck = {
   data: DeckData
@@ -91,14 +92,14 @@ export async function loadDeckSource(
   let image: ListImageRef | undefined
   let droppedAdvisories: string[] = []
   try {
-    const parsed = await loadDeckFile(filePath)
+    const parsed = await loadDeckFile(diskFiles, filePath)
     data = parsed.deck
     warnings = parsed.warnings
     // The deck's label default and its cover override both live in front
     // matter, which the deck parser does not project onto DeckData; the site
     // resolves each line against the labels and picks the cover below. Read
     // once — the file is already on disk and validated by the same call.
-    const frontMatter = await parseDeckFrontMatter(filePath)
+    const frontMatter = await parseDeckFrontMatter(diskFiles, filePath)
     labels = frontMatter.labels
     image = frontMatter.image
     // `validateDeckFrontMatter` drops an `image:` or a `description:` its

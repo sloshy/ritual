@@ -19,11 +19,10 @@
  *   either way.
  */
 
-import fs from 'node:fs/promises'
 import matter from 'gray-matter'
 import { computeHash, hashPath, isRitualClean, writeFileWithHash } from '../changes/content-hash'
 import { isRecord } from '../util/json'
-import { writeFileAtomic } from '../util/atomic-write'
+import { readExisting, type ListFiles } from '../save/files'
 
 /** The outcome of reading a front-matter block's YAML as a key/value mapping. */
 export type FrontMatterMappingResult =
@@ -114,12 +113,13 @@ export function dumpFrontMatterBlock(data: Record<string, unknown>): string | un
  * and value the caller passes is.
  */
 export async function writeListFrontMatter(
+  files: ListFiles,
   filePath: string,
   frontMatter: Record<string, unknown>,
   options?: WriteListFrontMatterOptions,
 ): Promise<ListFrontMatterWrite> {
-  const original = await fs.readFile(filePath, 'utf-8')
-  const wasRitualClean = await isRitualClean(filePath, original)
+  const original = await readExisting(files, filePath)
+  const wasRitualClean = await isRitualClean(files, filePath, original)
   const parsed = matter(original)
   let body = parsed.content
   if (options?.blankLineAfterBlock) {
@@ -133,11 +133,11 @@ export async function writeListFrontMatter(
   const content = matter.stringify(source, frontMatter)
   if (wasRitualClean) {
     return {
-      contentHash: await writeFileWithHash(filePath, content),
+      contentHash: await writeFileWithHash(files, filePath, content),
       writtenFiles: [filePath, hashPath(filePath)],
     }
   }
-  await writeFileAtomic(filePath, content)
+  await files.write(filePath, content)
   return { contentHash: computeHash(content), writtenFiles: [filePath] }
 }
 

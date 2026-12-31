@@ -17,6 +17,7 @@ import {
 } from '../../src/importers/archidekt-types'
 import { MemoryLogger, resetLogger, setLogger } from '../test-utils'
 import { withTempDir } from './helpers/cli'
+import { diskFiles } from '../../src/save/files'
 
 /** The path saveDeck writes a deck to, mirroring its filename derivation. */
 function deckPath(dir: string, name: string): string {
@@ -171,7 +172,7 @@ describe('saveDeck (Integration)', () => {
       await saveDeck(sampleDeck, dir, { assumeYes: true })
 
       expect(await readDeckName(conflictPath)).toBe('Integration Deck')
-      expect((await parseDeckFrontMatter(conflictPath)).sourceId).toBe('source-123')
+      expect((await parseDeckFrontMatter(diskFiles, conflictPath)).sourceId).toBe('source-123')
       expect(await Bun.file(conflictPath).text()).toContain('1 Sol Ring')
     })
   })
@@ -196,7 +197,7 @@ describe('saveDeck (Integration)', () => {
         'domain.import.titleKept',
       ])
       // What the user set on the deck survives; what the source states wins.
-      const frontMatter = await parseDeckFrontMatter(existing)
+      const frontMatter = await parseDeckFrontMatter(diskFiles, existing)
       expect(frontMatter).toMatchObject({
         sourceId: 'source-123',
         description: 'Mine',
@@ -249,14 +250,14 @@ describe('saveDeck (Integration)', () => {
 
       await Bun.write(existing, stamped('other-deck'))
       await saveDeck(sampleDeck, dir, { assumeYes: true })
-      const relinked = await parseDeckFrontMatter(existing)
+      const relinked = await parseDeckFrontMatter(diskFiles, existing)
       expect(relinked.sourceId).toBe('source-123')
       expect(relinked.lastSynced).toBeUndefined()
       expect(relinked.sourceUpdatedAt).toBeUndefined()
 
       await Bun.write(existing, stamped('source-123'))
       await saveDeck(sampleDeck, dir, { assumeYes: true })
-      expect((await parseDeckFrontMatter(existing)).sourceUpdatedAt).toBe('2026-01-01')
+      expect((await parseDeckFrontMatter(diskFiles, existing)).sourceUpdatedAt).toBe('2026-01-01')
     })
   })
 
@@ -265,7 +266,7 @@ describe('saveDeck (Integration)', () => {
       const deck: DeckData = { ...sampleDeck, format: 'modern' }
       await saveDeck(deck, dir)
 
-      const frontMatter = await parseDeckFrontMatter(deckPath(dir, deck.name))
+      const frontMatter = await parseDeckFrontMatter(diskFiles, deckPath(dir, deck.name))
       expect(frontMatter.format).toBe('modern')
     })
   })
@@ -284,7 +285,7 @@ describe('saveDeck (Integration)', () => {
       }
       await saveDeck(deck, dir)
 
-      const frontMatter = await parseDeckFrontMatter(deckPath(dir, deck.name))
+      const frontMatter = await parseDeckFrontMatter(diskFiles, deckPath(dir, deck.name))
       expect(frontMatter.format).toBe('commander')
     })
   })

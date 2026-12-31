@@ -21,6 +21,7 @@ import {
 } from '../cli/output'
 import type { DeckData } from '../list/deck'
 import { isListMarkdownFile } from '../list/list-file-name'
+import { diskFiles } from '../save/files'
 
 export type UniqueCardEntry = {
   name: string
@@ -105,7 +106,7 @@ async function collectFromDecks(dir: string, ctx: CollectContext): Promise<void>
     const filePath = path.join(dir, fileName)
     let deck: DeckData
     try {
-      const loaded = await loadDeckFile(filePath)
+      const loaded = await loadDeckFile(diskFiles, filePath)
       deck = loaded.deck
       ctx.warnings.push(...loaded.warnings.map((w) => `${relativeToBase(filePath)}: ${w}`))
     } catch (err) {

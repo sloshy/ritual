@@ -47,6 +47,7 @@ import type { ListType } from '../list/list-type'
 import type { ListTypeFlags } from '../list/resolve-list'
 import { emitOutput, type ScriptingOptions } from '../cli/output'
 import { COMMAND, FLAG, commandLine } from '../util/cli-tokens'
+import { diskFiles } from '../save/files'
 
 /**
  * `ritual metadata` — inspect and modify a list's front-matter metadata from
@@ -375,7 +376,7 @@ function registerSetSubcommand(metadata: Command): void {
         const data = await readFrontMatterData(target)
 
         if (target.type === 'deck') {
-          const current = await parseDeckFrontMatter(target.filePath)
+          const current = await parseDeckFrontMatter(diskFiles, target.filePath)
           const body = buildDeckSetBody(
             property,
             values,
@@ -454,7 +455,7 @@ async function readMetadataValue(target: ListTarget, property: string): Promise<
   const data = await readFrontMatterData(target)
   let value: unknown
   if (target.type === 'deck') {
-    const frontMatter = await parseDeckFrontMatter(target.filePath)
+    const frontMatter = await parseDeckFrontMatter(diskFiles, target.filePath)
     value = isDeckMetadataKey(property) ? frontMatter[property] : undefined
   } else if (property === 'description') {
     // An unusable stored value is reported, never answered as "unset": that is
@@ -491,7 +492,7 @@ function registerListSubcommand(metadata: Command): void {
       // a raw parse error past the scripting error envelope on unreadable YAML.
       const data = await readFrontMatterData(target)
       const frontMatter: Record<string, unknown> =
-        target.type === 'deck' ? await parseDeckFrontMatter(target.filePath) : data
+        target.type === 'deck' ? await parseDeckFrontMatter(diskFiles, target.filePath) : data
 
       if (scripting.output === 'text') {
         const keys: readonly string[] =

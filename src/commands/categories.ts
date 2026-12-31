@@ -43,6 +43,7 @@ import { ExitCode, localizedCommandError, messageCommandError } from '../util/er
 import { t } from '../i18n/t'
 import { nestSync, syncMessage, type SyncMessage } from '../sync/message'
 import { COMMAND, bareCommandLine } from '../util/cli-tokens'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * `ritual categories` — inspect and edit a list's card categories, the third
@@ -129,7 +130,7 @@ async function loadTargetCategories(
   target: ListTarget,
   knownCardNames?: ReadonlySet<string>,
 ): Promise<CardCategoriesParseSuccess> {
-  const loaded = await loadCardCategories(target.filePath, { knownCardNames })
+  const loaded = await loadCardCategories(diskFiles, target.filePath, { knownCardNames })
   if (!loaded.ok) {
     throw messageCommandError(
       'runtime_error',
@@ -211,14 +212,21 @@ async function writeCategoryEdit(
   }
 
   if (dryRun) {
-    const preview = await previewCategoriesSaveAction(target.filePath, next, defaultCategories)
+    const preview = await previewCategoriesSaveAction(
+      diskFiles,
+      target.filePath,
+      next,
+      defaultCategories,
+    )
     return { ...edit, wouldWrite: categoriesSaveTouchesDisk(preview), writtenFiles: [] }
   }
 
   // No `knownCardNames`: this command edits the vocabulary, not the card lines,
   // so it never prunes. A stale entry survives until the list's own save, a move
   // that rewrites it, or `ritual cleanup`.
-  const committed = await commitCategoryChanges(target.filePath, events, { defaultCategories })
+  const committed = await commitCategoryChanges(directFiles, target.filePath, events, {
+    defaultCategories,
+  })
   if (committed.error !== undefined) {
     throw messageCommandError(
       'runtime_error',
@@ -235,7 +243,7 @@ async function writeCategoryEdit(
   if (!wouldWrite && cardsChanged.length === 0) {
     return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles] }
   }
-  const changelogPath = await appendChangelog(target.filePath, target.list, events)
+  const changelogPath = await appendChangelog(directFiles, target.filePath, target.list, events)
   return { ...edit, wouldWrite, writtenFiles: [...committed.writtenFiles, changelogPath] }
 }
 

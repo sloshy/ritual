@@ -95,6 +95,7 @@ import {
 } from './describe'
 import { deckSyncCardChanges } from './card-changes'
 import { FLAG } from '../util/cli-tokens'
+import { directFiles } from '../save/files'
 
 export { listSyncableDecks } from './targets'
 
@@ -178,7 +179,11 @@ async function combineSyncedDeck(
   emit: DeckSyncEventHandler,
   options: DeckFileCombineOptions,
 ): Promise<string[]> {
-  const { linesCombined, writtenFiles, notice } = await combineDeckFile(target.filePath, options)
+  const { linesCombined, writtenFiles, notice } = await combineDeckFile(
+    directFiles,
+    target.filePath,
+    options,
+  )
   if (notice !== undefined) {
     const level = linesCombined.length > 0 ? 'info' : 'warn'
     emit({ kind: 'log', level, item, ...notice })
@@ -200,7 +205,7 @@ async function saveDeckWithSyncTimestamp(
     deck,
     syncedFrontMatter(target.frontMatter, remoteUpdatedAt),
   )
-  await writeFileWithHash(target.filePath, markdown)
+  await writeFileWithHash(directFiles, target.filePath, markdown)
   return [target.filePath, hashPath(target.filePath)]
 }
 
@@ -216,6 +221,7 @@ async function stampSyncedFrontMatter(
   remoteUpdatedAt: string | undefined,
 ): Promise<string[]> {
   const write = await writeDeckFrontMatter(
+    directFiles,
     target.filePath,
     syncedFrontMatter(target.frontMatter, remoteUpdatedAt),
   )
@@ -703,7 +709,9 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
       // `&N`, so a pull that dropped lines must drop them with those lines. Only
       // pulls need this: a push writes the local deck back unchanged apart from
       // its sync stamp.
-      const refs = await reconcileListRefs(target.filePath, { removed: removedCardIds })
+      const refs = await reconcileListRefs(directFiles, target.filePath, {
+        removed: removedCardIds,
+      })
       stage(refs.writtenFiles)
 
       // Changes are stamped with their card ID, in the order they were applied.
@@ -726,7 +734,7 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     // cards the pull removed, as the deck's own save would.
     let categoryError: SyncMessage | undefined
     if (flow.syncCategories) {
-      const committed = await commitCategoryChanges(target.filePath, categoryChanges, {
+      const committed = await commitCategoryChanges(directFiles, target.filePath, categoryChanges, {
         knownCardNames: deckCardNameSet(updatedDeck),
         defaultCategories: await loadDefaultCategories(),
       })
@@ -736,7 +744,7 @@ async function downloadChanges(targets: DeckTarget[], flow: SyncFlow): Promise<S
     }
 
     if (changes.length > 0) {
-      stage([await appendChangelog(target.filePath, target.deck.name, changes)])
+      stage([await appendChangelog(directFiles, target.filePath, target.deck.name, changes)])
     }
     if (cardsChanged) {
       stage(await combineSyncedDeck(target, name, emit, { joinLastEntry: changes.length > 0 }))

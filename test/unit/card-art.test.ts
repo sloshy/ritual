@@ -23,6 +23,7 @@ import {
 import { keyedMessage } from '../helpers/api-message'
 import type { SyncMessage } from '../../src/sync/message'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 let testDir: string
 
@@ -292,37 +293,37 @@ describe('loadCardArt / saveCardArt', () => {
   })
 
   test('an absent sidecar loads as empty art', async () => {
-    const result = await loadCardArt(listPath)
+    const result = await loadCardArt(diskFiles, listPath)
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.art.size).toBe(0)
   })
 
   test('saves and reloads the sidecar beside the list', async () => {
     const art: CardArtMap = new Map([[3, { file: 'bolt.png' }]])
-    const saved = await saveCardArt(listPath, art)
+    const saved = await saveCardArt(directFiles, listPath, art)
 
     expect(saved).toEqual({ path: artSidecarPath(listPath), action: 'written' })
-    const reloaded = await loadCardArt(listPath)
+    const reloaded = await loadCardArt(diskFiles, listPath)
     expect(reloaded.ok).toBe(true)
     if (reloaded.ok) expect(reloaded.art).toEqual(art)
   })
 
   test('saving empty art removes the sidecar instead of writing an empty object', async () => {
-    await saveCardArt(listPath, new Map([[3, { file: 'bolt.png' }]]))
+    await saveCardArt(directFiles, listPath, new Map([[3, { file: 'bolt.png' }]]))
 
-    expect(await saveCardArt(listPath, new Map())).toEqual({
+    expect(await saveCardArt(directFiles, listPath, new Map())).toEqual({
       path: artSidecarPath(listPath),
       action: 'removed',
     })
     expect(await exists(artSidecarPath(listPath))).toBe(false)
     // Nothing to remove the second time round.
-    expect((await saveCardArt(listPath, new Map())).action).toBe('absent')
+    expect((await saveCardArt(directFiles, listPath, new Map())).action).toBe('absent')
   })
 
   test('a malformed sidecar is reported, not silently read as no art', async () => {
     await fs.writeFile(artSidecarPath(listPath), '{"1":{"file":"../escape.png"}}\n')
 
-    const result = await loadCardArt(listPath)
+    const result = await loadCardArt(diskFiles, listPath)
     const text = failureText(result)
     expect(text).toContain(artSidecarPath(listPath))
     expect(text).toContain('escapes the art directory')
@@ -335,14 +336,14 @@ describe('loadCardArt / saveCardArt', () => {
     // next save delete the lot.
     await fs.mkdir(artSidecarPath(listPath), { recursive: true })
 
-    const result = await loadCardArt(listPath)
+    const result = await loadCardArt(diskFiles, listPath)
     expect(failureText(result)).toContain(artSidecarPath(listPath))
   })
 
   test('passes the known-id check through to the parser', async () => {
-    await saveCardArt(listPath, new Map([[7, { file: 'bolt.png' }]]))
+    await saveCardArt(directFiles, listPath, new Map([[7, { file: 'bolt.png' }]]))
 
-    const result = await loadCardArt(listPath, { knownCardIds: new Set([1]) })
+    const result = await loadCardArt(diskFiles, listPath, { knownCardIds: new Set([1]) })
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.warnings).toEqual([{ kind: 'unknown-card-ids', ids: [7] }])
   })
@@ -438,7 +439,7 @@ describe('reconcileCardArt', () => {
   })
 
   test('an empty reconcile touches nothing at all', async () => {
-    const result = await reconcileCardArt(listPath, {})
+    const result = await reconcileCardArt(directFiles, listPath, {})
 
     expect(result).toEqual({ ok: true, changed: false })
     expect(reconciledArtPath(result)).toBeUndefined()
@@ -448,6 +449,7 @@ describe('reconcileCardArt', () => {
 
   test('a removal rewrites the sidecar and reports the path written', async () => {
     await saveCardArt(
+      directFiles,
       listPath,
       new Map<number, CardArtRef>([
         [1, { file: 'bolt.png' }],
@@ -455,17 +457,21 @@ describe('reconcileCardArt', () => {
       ]),
     )
 
-    const result = await reconcileCardArt(listPath, { removed: [1] })
+    const result = await reconcileCardArt(directFiles, listPath, { removed: [1] })
 
     expect(reconciledArtPath(result)).toBe(artSidecarPath(listPath))
-    const reloaded = await loadCardArt(listPath)
+    const reloaded = await loadCardArt(diskFiles, listPath)
     expect(reloaded.ok && [...reloaded.art.keys()]).toEqual([2])
   })
 
   test('removing the last entry deletes the sidecar', async () => {
-    await saveCardArt(listPath, new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]))
+    await saveCardArt(
+      directFiles,
+      listPath,
+      new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]),
+    )
 
-    const result = await reconcileCardArt(listPath, { removed: [1] })
+    const result = await reconcileCardArt(directFiles, listPath, { removed: [1] })
 
     expect(result).toEqual({
       ok: true,
@@ -476,10 +482,14 @@ describe('reconcileCardArt', () => {
   })
 
   test('a reconcile that changes nothing does not rewrite the file', async () => {
-    await saveCardArt(listPath, new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]))
+    await saveCardArt(
+      directFiles,
+      listPath,
+      new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]),
+    )
     const before = await fs.stat(artSidecarPath(listPath))
 
-    const result = await reconcileCardArt(listPath, { removed: [7] })
+    const result = await reconcileCardArt(directFiles, listPath, { removed: [7] })
 
     expect(result).toEqual({ ok: true, changed: false })
     expect((await fs.stat(artSidecarPath(listPath))).mtimeMs).toBe(before.mtimeMs)
@@ -488,7 +498,7 @@ describe('reconcileCardArt', () => {
   test('an unreadable sidecar is reported and left exactly as it was', async () => {
     await fs.writeFile(artSidecarPath(listPath), '{ not json')
 
-    const result = await reconcileCardArt(listPath, { removed: [1] })
+    const result = await reconcileCardArt(directFiles, listPath, { removed: [1] })
 
     expect(failureText(result)).toContain(artSidecarPath(listPath))
     expect(await fs.readFile(artSidecarPath(listPath), 'utf-8')).toBe('{ not json')
@@ -509,9 +519,13 @@ describe('loadListArtOrWarn', () => {
   })
 
   test('a readable sidecar is the art, and nothing is said', async () => {
-    await saveCardArt(listPath, new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]))
+    await saveCardArt(
+      directFiles,
+      listPath,
+      new Map<number, CardArtRef>([[1, { file: 'bolt.png' }]]),
+    )
     const warned: SyncMessage[] = []
-    const art = await loadListArtOrWarn(listPath, (cause) => warned.push(cause))
+    const art = await loadListArtOrWarn(diskFiles, listPath, (cause) => warned.push(cause))
     expect(art.get(1)).toEqual({ file: 'bolt.png' })
     expect(warned).toEqual([])
   })
@@ -519,7 +533,7 @@ describe('loadListArtOrWarn', () => {
   test('an unreadable sidecar is said once and reads as no art', async () => {
     await fs.writeFile(artSidecarPath(listPath), '{ not json')
     const warned: SyncMessage[] = []
-    const art = await loadListArtOrWarn(listPath, (cause) => warned.push(cause))
+    const art = await loadListArtOrWarn(diskFiles, listPath, (cause) => warned.push(cause))
     expect(art.size).toBe(0)
     expect(warned).toHaveLength(1)
     expect(warned[0]?.message).toContain(artSidecarPath(listPath))

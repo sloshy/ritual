@@ -3,6 +3,7 @@ import { emitWarnings, type ScriptingOptions } from '../cli/output'
 import { combineDeckFile, type DeckFileCombineOptions } from '../list/deck-combine-file'
 import type { ListType } from '../list/list-type'
 import { renderSyncMessage } from '../sync/message'
+import { directFiles } from '../save/files'
 
 /** A one-shot command's combine step, as its result and its text line show it. */
 export type CommandCombine = {
@@ -25,7 +26,11 @@ export async function combineAfterEdit(
   scripting: ScriptingOptions,
 ): Promise<CommandCombine> {
   if (type !== 'deck') return NO_COMMAND_COMBINE
-  const { linesCombined, writtenFiles, notice } = await combineDeckFile(filePath, options)
+  const { linesCombined, writtenFiles, notice } = await combineDeckFile(
+    directFiles,
+    filePath,
+    options,
+  )
   if (notice === undefined) return NO_COMMAND_COMBINE
   const sentence = renderSyncMessage(notice)
   if (linesCombined.length === 0) {

@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises'
 import type { ChangeEvent } from './change-event'
 import {
   changeSetFromEvents,
@@ -9,7 +8,7 @@ import {
 } from './changelog-blocks'
 import { createFenceTracker } from '../list/markdown-fence'
 import { singleLineText } from '../util/single-line'
-import { writeFileAtomic } from '../util/atomic-write'
+import type { ListFiles } from '../save/files'
 
 /** Options controlling how {@link appendChangelog} writes a block. */
 export type AppendChangelogOptions = {
@@ -70,6 +69,7 @@ function lastEntry(content: string): LastEntry {
  * @returns The path to the changelog file (for auto-commit use).
  */
 export async function appendChangelog(
+  files: ListFiles,
   filePath: string,
   entityName: string,
   changes: readonly ChangeEvent[],
@@ -82,14 +82,9 @@ export async function appendChangelog(
   const timestamp = new Date().toISOString()
   const fresh = changeSetFromEvents(timestamp, changes)
 
-  let existingContent: string | null
-  try {
-    // Read as LF, the line ending Ritual writes, so a CRLF checkout still
-    // merges into its final entry and the file is not left half CRLF.
-    existingContent = (await fs.readFile(changelogPath, 'utf-8')).replaceAll('\r\n', '\n')
-  } catch {
-    existingContent = null
-  }
+  // Read as LF, the line ending Ritual writes, so a CRLF checkout still
+  // merges into its final entry and the file is not left half CRLF.
+  const existingContent = (await files.read(changelogPath))?.replaceAll('\r\n', '\n') ?? null
 
   if (options.continueSession && existingContent) {
     const { preceding, set } = lastEntry(existingContent)
@@ -104,13 +99,13 @@ export async function appendChangelog(
         events: [...set.events, ...fresh.events],
         ...(set.trailing !== undefined ? { trailing: set.trailing } : {}),
       }
-      await writeFileAtomic(changelogPath, preceding + serializeChangeSet(merged))
+      await files.write(changelogPath, preceding + serializeChangeSet(merged))
       return changelogPath
     }
   }
 
   // i18n-exempt: the `.changes.md` header line, persisted data hashed by the `.sha256` sidecar
   const baseContent = existingContent ?? `# Changelog for ${singleLineText(entityName)}\n`
-  await writeFileAtomic(changelogPath, baseContent + serializeChangeSet(fresh))
+  await files.write(changelogPath, baseContent + serializeChangeSet(fresh))
   return changelogPath
 }

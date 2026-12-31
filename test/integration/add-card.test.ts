@@ -15,6 +15,7 @@ import {
   writeWantedFile,
 } from '../helpers/workspace'
 import type { ScryfallCard } from '../../src/scryfall/types'
+import { directFiles } from '../../src/save/files'
 
 // ── Synthetic card cache ──────────────────────────────────────────────────────
 // add-card resolves card names and printings from the local Scryfall cache, so
@@ -813,7 +814,7 @@ describe('add-card CLI (Integration)', () => {
         name: 'Worn Deck',
         cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
       })
-      await saveCardArt(file, new Map([[1, { file: 'ring.png' }]]))
+      await saveCardArt(directFiles, file, new Map([[1, { file: 'ring.png' }]]))
       const result = await runCli(['add-card', '--deck', 'worn', 'Sol', 'Ring', '--exact'], dir)
       expect(result.exitCode).toBe(0)
       const deck = await fs.readFile(file, 'utf-8')

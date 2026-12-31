@@ -49,6 +49,7 @@ import {
   type StagedFile,
 } from './move-staging'
 import { replayLineCopies, type LineQuantities } from '../changes/line-copies'
+import type { ListFiles } from '../save/files'
 
 /** The list a save is writing, as its cross-list moves know it. */
 type SavedList = {
@@ -337,6 +338,7 @@ export type PreparedOutgoingMoves = {
  * lines, for a caller that does so itself once it is done.
  */
 export async function prepareCrossListMoves(
+  files: ListFiles,
   batches: readonly MoveBatch[],
   deferCombine?: Set<string>,
 ): Promise<PreparedMoves> {
@@ -408,7 +410,7 @@ export async function prepareCrossListMoves(
   const prepared: StagedOther[] = []
   for (const other of byFile.values()) {
     const { listEntry } = other
-    const file = await loadStagedOrThrow(listEntry, {
+    const file = await loadStagedOrThrow(files, listEntry, {
       missingKey:
         other.incoming.length > 0
           ? 'domain.list.move.abortSourceUnreadable'
@@ -497,7 +499,7 @@ export async function prepareCrossListMoves(
   // Read here, in the staging phase: a saved list's own save re-files its
   // sidecar against the ids its removal freed, and by then the departed entry
   // is gone. Other lists' sidecars are read before their own write below.
-  const art = createCardArtCache()
+  const art = createCardArtCache(files)
 
   // ART (incoming): the departed copy's reference leaves the source sidecar
   // once its line is gone — left there, the next card to take that `&N` would
@@ -588,18 +590,20 @@ export async function prepareCrossListMoves(
     // WRITE: files, then one changelog entry per other list. Each mirrored
     // line names its own counterpart, so attribution survives the merged entry.
     const written = await writeStagedFiles(
+      files,
       prepared.map(({ listEntry, file }) => [listEntry.filePath, file] as const),
     )
     // A sidecar this could not read keeps its own art, and the moving cards'
     // art is what is lost — reported, never swallowed. The list's cover
     // follows the same ids and is re-pointed in the same step.
-    const artCommit = await commitArtReconciles(artByFile)
+    const artCommit = await commitArtReconciles(files, artByFile)
     written.push(...artCommit.writtenFiles)
     const artFailures: CardArtReconcileFailure[] = [...unfiled, ...artCommit.failures]
     // Categories are keyed by card name, so a list that lost its last copy of a
     // name prunes that entry on this write and a destination that
     // gained one keeps whatever it already had — categories never follow a move.
     const categoryPrunes = await commitStagedCategoryPrunes(
+      files,
       prepared.map(({ listEntry, file }) => [listEntry.filePath, file] as const),
     )
     written.push(...categoryPrunes.writtenFiles)
@@ -613,14 +617,14 @@ export async function prepareCrossListMoves(
         ...arrivals.map(({ dest, line }) => mirrorMoveFrom(line, dest.ref)),
         ...(replacementAdds.get(listEntry.filePath) ?? []),
       ].sort((a, b) => a.timestamp - b.timestamp)
-      written.push(await appendChangelog(listEntry.filePath, listEntry.ref.name, events))
+      written.push(await appendChangelog(files, listEntry.filePath, listEntry.ref.name, events))
     }
     const others = prepared.map(({ listEntry }) => listEntry)
     if (deferCombine === undefined) {
       // Not reported: a save answers for its own list, and each of these decks
       // records its combine in its own changelog.
       const logged = new Set(others.map(({ filePath }) => filePath))
-      written.push(...(await combineWrittenDecks(others, logged)).writtenFiles)
+      written.push(...(await combineWrittenDecks(files, others, logged)).writtenFiles)
     } else {
       for (const { ref, filePath } of others) if (ref.type === 'deck') deferCombine.add(filePath)
     }
@@ -642,13 +646,18 @@ export async function prepareCrossListMoves(
  * stands on disk (see {@link MoveBatch.baseline}).
  */
 export async function applyCrossListMoves(
+  files: ListFiles,
   ref: ListRef,
   file: string,
   changes: readonly ChangeEvent[],
   baseline: LineQuantities,
   deferCombine?: Set<string>,
 ): Promise<ListMovesResult> {
-  const prepared = await prepareCrossListMoves([{ ref, file, changes, baseline }], deferCombine)
+  const prepared = await prepareCrossListMoves(
+    files,
+    [{ ref, file, changes, baseline }],
+    deferCombine,
+  )
   const { adoptedArt, ...result } = await prepared.commit()
   return { ...result, adoptedArt: adoptedArt.get(file) ?? new Map() }
 }
@@ -660,9 +669,11 @@ export async function applyCrossListMoves(
  * sessions never hold a `move-to` that a file has not already absorbed.
  */
 export async function prepareOutgoingMoves(
+  files: ListFiles,
   batches: readonly OutgoingMoveBatch[],
 ): Promise<PreparedOutgoingMoves> {
   const prepared = await prepareCrossListMoves(
+    files,
     batches.map(({ sourceRef, sourceFile, changes, movedArt }): MoveBatch => ({
       ref: sourceRef,
       file: sourceFile,
@@ -680,9 +691,10 @@ export async function prepareOutgoingMoves(
 
 /** Stage and immediately commit a single source's outgoing moves. */
 export async function applyOutgoingMoves(
+  files: ListFiles,
   sourceRef: ListRef,
   sourceFile: string,
   changes: readonly ChangeEvent[],
 ): Promise<OutgoingMovesResult> {
-  return (await prepareOutgoingMoves([{ sourceRef, sourceFile, changes }])).commit()
+  return (await prepareOutgoingMoves(files, [{ sourceRef, sourceFile, changes }])).commit()
 }

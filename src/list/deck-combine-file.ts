@@ -1,5 +1,4 @@
 import type { WornArt } from '../changes/deck-changes'
-import { writeFileAtomic } from '../util/atomic-write'
 import type { ListInfo } from './list-identity'
 import { listInfoOf, type ListEntry } from './list-info'
 import path from 'node:path'
@@ -19,6 +18,7 @@ import { parseDeckText } from '../importers/text-file'
 import { listDefaultLabelsInLines } from './flat-list-front-matter'
 import { foldDeckLinesInContent, refusedLabelIds } from './line-mutate'
 import { reconcileListRefs } from './list-refs'
+import { readExisting, type ListFiles } from '../save/files'
 
 /** What {@link combineDeckFile} did. */
 export type DeckFileCombine = {
@@ -56,10 +56,11 @@ export type DeckFileCombineOptions = {
  * `detect-changes`.
  */
 export async function combineDeckFile(
+  files: ListFiles,
   filePath: string,
   { joinLastEntry }: DeckFileCombineOptions,
 ): Promise<DeckFileCombine> {
-  const content = await Bun.file(filePath).text()
+  const content = await readExisting(files, filePath)
   const { deck } = parseDeckText(content, path.basename(filePath, '.md'))
   const listLabels = listDefaultLabelsInLines('deck', content.split('\n'))
   // A line whose labels token is refused reads as if it had none: it is never
@@ -69,9 +70,9 @@ export async function combineDeckFile(
   // neither the sidecar nor the hash is worth reading.
   const candidates = combineIdenticalDeckLines(deck, { listLabels, art: new Map(refused) })
   if (candidates.combines.length === 0) return NOTHING
-  if (!(await isRitualClean(filePath, content))) return NOTHING
+  if (!(await isRitualClean(files, filePath, content))) return NOTHING
 
-  const art = await loadCardArt(filePath)
+  const art = await loadCardArt(files, filePath)
   if (!art.ok) {
     const notice = syncMessage('domain.list.linesNotCombined', { reason: nestSync(art.message) })
     return { ...NOTHING, notice }
@@ -82,15 +83,15 @@ export async function combineDeckFile(
   })
   if (combines.length === 0) return NOTHING
 
-  // Hash last: until the combine is logged, a run cut short leaves a file
-  // `detect-changes` still sees as changed.
   const combined = foldDeckLinesInContent(content, combines)
-  await writeFileAtomic(filePath, combined)
-  const changelog = await appendChangelog(filePath, deck.name, deckCombineEvents(combines), {
+  await files.write(filePath, combined)
+  const changelog = await appendChangelog(files, filePath, deck.name, deckCombineEvents(combines), {
     continueSession: joinLastEntry,
   })
-  await saveHash(filePath, computeHash(combined))
-  const refs = await reconcileListRefs(filePath, { renumbered: deckCombineRenumbers(combines) })
+  await saveHash(files, filePath, computeHash(combined))
+  const refs = await reconcileListRefs(files, filePath, {
+    renumbered: deckCombineRenumbers(combines),
+  })
   const linesCombined = lineCombines(combines)
   return {
     linesCombined,
@@ -115,13 +116,14 @@ export type WrittenDecksCombine = {
  * holds the files that write appended a changelog entry to.
  */
 export async function combineWrittenDecks(
+  files: ListFiles,
   lists: Iterable<ListEntry>,
   logged: ReadonlySet<string>,
 ): Promise<WrittenDecksCombine> {
   const all: WrittenDecksCombine = { linesCombined: [], writtenFiles: [], leftApart: [] }
   for (const entry of lists) {
     if (entry.ref.type !== 'deck') continue
-    const combine = await combineDeckFile(entry.filePath, {
+    const combine = await combineDeckFile(files, entry.filePath, {
       joinLastEntry: logged.has(entry.filePath),
     })
     const list = listInfoOf(entry)

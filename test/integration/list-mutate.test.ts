@@ -8,6 +8,7 @@ import { errorParam, syncMessageOf } from '../../src/sync/message'
 import { keyedMessage } from '../helpers/api-message'
 import { withSyntheticLocaleAsync } from '../helpers/sync-text'
 import { artSidecarPath, loadCardArt, saveCardArt, type CardArtRef } from '../../src/list/card-art'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 async function writeList(dir: string, relative: string, content: string): Promise<string> {
   const filePath = path.join(dir, relative)
@@ -156,6 +157,7 @@ describe('applyChangesToCollectionFile — custom art (Integration)', () => {
         '# Binder\n\n- Lightning Bolt (LEA:161) &1\n- Sol Ring (C21:263) &2\n',
       )
       await saveCardArt(
+        directFiles,
         filePath,
         new Map<number, CardArtRef>([
           [1, { file: 'proxies/bolt.png' }],
@@ -167,7 +169,7 @@ describe('applyChangesToCollectionFile — custom art (Integration)', () => {
         createRemoveChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 1 }),
       ])
 
-      const art = await loadCardArt(filePath)
+      const art = await loadCardArt(diskFiles, filePath)
       expect(art.ok && [...art.art.entries()]).toEqual([
         [2, { url: 'https://example.test/ring.png' }],
       ])

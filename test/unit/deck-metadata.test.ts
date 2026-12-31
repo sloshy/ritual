@@ -8,6 +8,7 @@ import {
 } from '../../src/list/deck-metadata'
 import { parseDeckFrontMatter } from '../../src/list/deck-file'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
+import { diskFiles } from '../../src/save/files'
 
 /**
  * The deck metadata write is front-matter only, so a cover image lands in the
@@ -56,13 +57,13 @@ describe('applyDeckMetadata', () => {
     expect(typeof write).not.toBe('string')
     const content = await fs.readFile(deckPath, 'utf-8')
     expect(content).toContain('1 Lightning Bolt (LEA:161) &2')
-    expect((await parseDeckFrontMatter(deckPath)).image).toEqual({ card: 2 })
+    expect((await parseDeckFrontMatter(diskFiles, deckPath)).image).toEqual({ card: 2 })
   })
 
   test('clears the key on null, leaving the other keys in place', async () => {
     await writeDeck('name: Burn\nimage:\n  card: 2\n')
     await applyDeckMetadata(deckPath, { image: null })
-    const frontMatter = await parseDeckFrontMatter(deckPath)
+    const frontMatter = await parseDeckFrontMatter(diskFiles, deckPath)
     expect(frontMatter).not.toHaveProperty('image')
     expect(frontMatter.name).toBe('Burn')
   })
@@ -70,6 +71,8 @@ describe('applyDeckMetadata', () => {
   test('a valid cover survives a metadata write of another key unchanged', async () => {
     await writeDeck('name: Burn\nimage:\n  file: alters/x.png\n')
     await applyDeckMetadata(deckPath, { description: 'Fast red' })
-    expect((await parseDeckFrontMatter(deckPath)).image).toEqual({ file: 'alters/x.png' })
+    expect((await parseDeckFrontMatter(diskFiles, deckPath)).image).toEqual({
+      file: 'alters/x.png',
+    })
   })
 })

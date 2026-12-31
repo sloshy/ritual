@@ -92,6 +92,7 @@ import {
   type SyncMessage,
 } from '../sync/message'
 import { COMMAND, FLAG, commandLine } from '../util/cli-tokens'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * The `ritual cleanup` command: one pass over every deck, collection, and wanted
@@ -341,9 +342,9 @@ async function readDeckDocument(location: ListLocation): Promise<ParsedDeckDocum
   const warnings = unreadableMessages(parsedDeck)
   // Copy before mutating: gray-matter caches parses by content string, so the
   // parsed front matter object is shared between byte-identical files.
-  const frontMatter = { ...(await parseDeckFrontMatter(location.filePath)) }
+  const frontMatter = { ...(await parseDeckFrontMatter(diskFiles, location.filePath)) }
   const foldedNames = foldCardLineNames(deck.sections.flatMap((section) => section.cards))
-  const art = await loadCardArt(location.filePath)
+  const art = await loadCardArt(diskFiles, location.filePath)
   return {
     original,
     deck,
@@ -660,7 +661,9 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
       const names = (await listCardNameSet(location.type, location.filePath)).names
       knownCardNames = namesFold ? new Set([...names].map(foldRepeatedFaceNames)) : names
     }
-    const loadedCategories = await loadCardCategories(location.filePath, { knownCardNames })
+    const loadedCategories = await loadCardCategories(diskFiles, location.filePath, {
+      knownCardNames,
+    })
     if (!loadedCategories.ok) {
       categoriesReadable = false
       result.warnings.push(loadedCategories.message)
@@ -678,7 +681,7 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
         record = prune.categories
       }
       result.categoriesRewritten = categoriesSaveTouchesDisk(
-        await previewCategoriesSaveAction(location.filePath, record, defaultCategories),
+        await previewCategoriesSaveAction(diskFiles, location.filePath, record, defaultCategories),
       )
     }
   } catch (error) {
@@ -729,9 +732,9 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
     // Stamping a file that holds unrecorded hand edits would make detect-changes
     // skip it and drop the edits' changelog entries — cleanup canonicalizes
     // formatting, it does not get to declare someone else's edits recorded.
-    const wasRitualClean = await isRitualClean(location.filePath, document.original)
+    const wasRitualClean = await isRitualClean(diskFiles, location.filePath, document.original)
     if (document.combined === undefined) {
-      await writeListFile(location.filePath, document.canonical, wasRitualClean)
+      await writeListFile(directFiles, location.filePath, document.canonical, wasRitualClean)
     } else {
       await writeCombinedDeck(result, location.filePath, {
         canonical: document.canonical,
@@ -746,7 +749,7 @@ async function cleanupFile(location: ListLocation, options: CleanupOptions): Pro
   // keeps its stale `.sha256` and `detect-changes` still records the edit, the
   // same rule the list file's rewrite follows.
   if (categoriesReadable) {
-    const committed = await commitCategoryChanges(location.filePath, foldChanges, {
+    const committed = await commitCategoryChanges(directFiles, location.filePath, foldChanges, {
       knownCardNames,
       defaultCategories,
       canonicalize: true,
@@ -784,13 +787,18 @@ async function writeCombinedDeck(
   write: CombinedDeckWrite,
 ): Promise<void> {
   const { canonical, combined, wasRitualClean } = write
-  await writeListFile(filePath, canonical, false)
+  await writeListFile(directFiles, filePath, canonical, false)
   try {
     if (wasRitualClean) {
-      await appendChangelog(filePath, combined.listName, deckCombineEvents(combined.combines))
-      await saveHash(filePath, computeHash(canonical))
+      await appendChangelog(
+        directFiles,
+        filePath,
+        combined.listName,
+        deckCombineEvents(combined.combines),
+      )
+      await saveHash(directFiles, filePath, computeHash(canonical))
     }
-    const refs = await reconcileListRefs(filePath, {
+    const refs = await reconcileListRefs(directFiles, filePath, {
       renumbered: deckCombineRenumbers(combined.combines),
     })
     if (!refs.art.ok) result.warnings.push(refs.art.message)

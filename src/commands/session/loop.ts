@@ -34,6 +34,7 @@ import {
   type SessionChangeItem,
   type SessionMode,
 } from './strategy'
+import { directFiles } from '../../save/files'
 
 /**
  * Shared engine for the unified `edit` command's interactive card-entry
@@ -164,7 +165,7 @@ export async function saveCardSession(
   ctx.unlogged.push(...ctx.sessionChanges)
   resetCardSessionTracking(strategy, ctx)
   if (ctx.unlogged.length > 0) {
-    await appendChangelog(saveTarget.filePath, saveTarget.listName, ctx.unlogged, {
+    await appendChangelog(directFiles, saveTarget.filePath, saveTarget.listName, ctx.unlogged, {
       continueSession: ctx.hasSavedChangelog,
     })
     ctx.unlogged = []

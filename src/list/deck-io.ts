@@ -22,6 +22,7 @@ import { listDeckFiles, loadDeckFile, readDeckName } from '../importers/text-fil
 import { assignMissingDeckCardIds } from '../card/card-id'
 import { unreadableMessages } from './unreadable-content'
 import { renderSyncMessage } from '../sync/message'
+import { diskFiles, type ListFiles } from '../save/files'
 
 /** A loaded deck file: its parsed structure plus the front matter needed to round-trip it. */
 export type LoadedDeck = {
@@ -31,7 +32,7 @@ export type LoadedDeck = {
 
 /** Load a deck file into structured data plus its front matter for later re-serialization. */
 export async function loadDeck(filePath: string): Promise<LoadedDeck> {
-  const parseResult = await loadDeckFile(filePath)
+  const parseResult = await loadDeckFile(diskFiles, filePath)
   const { deck: parsed } = parseResult
   // Parity with the flat-list sessions: a session save re-serializes the whole
   // file, so any line the parser skipped — and any fenced code block, which the
@@ -46,7 +47,7 @@ export async function loadDeck(filePath: string): Promise<LoadedDeck> {
     )
   }
   const deck = assignMissingDeckCardIds(parsed)
-  const frontMatter = await parseDeckFrontMatter(filePath)
+  const frontMatter = await parseDeckFrontMatter(diskFiles, filePath)
   return { deck, frontMatter }
 }
 
@@ -56,12 +57,12 @@ export async function loadDeck(filePath: string): Promise<LoadedDeck> {
  * whose file has never existed.
  */
 export async function writeDeck(
+  files: ListFiles,
   filePath: string,
   deck: DeckData,
   frontMatter: DeckFrontMatter,
 ): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true })
-  await writeFileWithHash(filePath, serializeDeckToMarkdown(deck, frontMatter))
+  await writeFileWithHash(files, filePath, serializeDeckToMarkdown(deck, frontMatter))
 }
 
 /** List the section names currently present in a deck, in file order. */

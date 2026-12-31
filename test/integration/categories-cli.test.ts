@@ -10,6 +10,7 @@ import {
   snapshotTree,
   writeCollectionFile,
 } from '../helpers/workspace'
+import { directFiles } from '../../src/save/files'
 
 /**
  * `ritual categories` — the scripting surface over a list's categories sidecar.
@@ -52,6 +53,7 @@ describe('ritual categories (Integration)', () => {
     // card the list does not hold: the stale name `list` must report and
     // nothing in this command may prune.
     await writeFileWithHash(
+      directFiles,
       sidecar(),
       `${JSON.stringify(
         {
@@ -274,7 +276,7 @@ describe('ritual categories (Integration)', () => {
     // without one, the hash half of this assertion could only ever catch a hash
     // being created, never one being rewritten.
     const listBefore = await fs.readFile(listFile(), 'utf-8')
-    await writeFileWithHash(listFile(), listBefore)
+    await writeFileWithHash(directFiles, listFile(), listBefore)
     const hashBefore = await fs.readFile(`${listFile()}.sha256`, 'utf-8')
     const result = await runCli(
       ['categories', 'order', 'binder', '--collection', 'Removal, Ramp, Draw'],

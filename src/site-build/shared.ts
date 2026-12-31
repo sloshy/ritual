@@ -44,6 +44,7 @@ import type { FlatListEntry, ParsedFlatListFile } from '../list/flat-list-read'
 import { listDisplayNameFromContent } from '../list/list-display-name'
 import { hasErrorCode } from '../util/errno'
 import type { CardKingdomCardData, SiteDetailContext } from './types'
+import { diskFiles } from '../save/files'
 
 /**
  * Why a list file could not be read, as the `Failed to load <kind> '<name>':`
@@ -191,7 +192,9 @@ export async function loadListSidecars(
     // The caller already loaded the list file; ignore stat errors.
   }
 
-  const loadedArt = await loadCardArt(listFilePath, { knownCardIds: options.knownCardIds })
+  const loadedArt = await loadCardArt(diskFiles, listFilePath, {
+    knownCardIds: options.knownCardIds,
+  })
   const artWarnings: string[] = []
   if (!loadedArt.ok) {
     artWarnings.push(
@@ -207,7 +210,7 @@ export async function loadListSidecars(
     }
   }
 
-  const loadedCategories = await loadCardCategories(listFilePath, {
+  const loadedCategories = await loadCardCategories(diskFiles, listFilePath, {
     ...(options.knownCardNames === undefined ? {} : { knownCardNames: options.knownCardNames }),
   })
   const categoryWarnings: string[] = []

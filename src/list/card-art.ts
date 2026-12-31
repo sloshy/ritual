@@ -1,11 +1,9 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
-import { hasErrorCode } from '../util/errors'
 import { isRecord } from '../util/json'
 import { parseHttpUrl } from '../util/http-url'
-import { writeFileAtomic } from '../util/atomic-write'
 import { errorParam, nestSync, syncList, syncMessage, type SyncMessage } from '../sync/message'
 import { invalidJsonMessage, sidecarProblem } from './sidecar-message'
+import type { ListFiles, ReadFiles } from '../save/files'
 
 /**
  * Custom card art: a per-list `<name>.art.json` sidecar mapping a card's `&N` id
@@ -323,17 +321,18 @@ export function serializeCardArtSidecar(art: CardArtMap): string {
  * next save delete art the user still has on disk.
  */
 export async function loadCardArt(
+  files: ReadFiles,
   listFilePath: string,
   options: CardArtParseOptions = {},
 ): Promise<CardArtParseResult> {
   const sidecarPath = artSidecarPath(listFilePath)
-  let content: string
+  let content: string | null
   try {
-    content = await fs.readFile(sidecarPath, 'utf-8')
+    content = await files.read(sidecarPath)
   } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return { ok: true, art: new Map(), warnings: [] }
     return { ok: false, message: sidecarProblem(sidecarPath, errorParam(error)) }
   }
+  if (content === null) return { ok: true, art: new Map(), warnings: [] }
   const parsed = parseCardArtSidecar(content, options)
   if (!parsed.ok)
     return { ok: false, message: sidecarProblem(sidecarPath, nestSync(parsed.message)) }
@@ -346,10 +345,11 @@ export async function loadCardArt(
  * still prices — every card priced as if it carried none.
  */
 export async function loadListArtOrWarn(
+  files: ReadFiles,
   listFilePath: string,
   warn: (cause: SyncMessage) => void,
 ): Promise<CardArtMap> {
-  const loaded = await loadCardArt(listFilePath)
+  const loaded = await loadCardArt(files, listFilePath)
   if (loaded.ok) return loaded.art
   warn(loaded.message)
   return new Map()
@@ -391,13 +391,13 @@ export type CardArtCache = {
  * a file, and a move that carries no art is a smaller loss than a save that
  * cannot complete.
  */
-export function createCardArtCache(): CardArtCache {
+export function createCardArtCache(files: ReadFiles): CardArtCache {
   const byFile = new Map<string, CardArtMap>()
   const unreadable = new Set<string>()
   const load = async (listFilePath: string): Promise<CardArtMap> => {
     const cached = byFile.get(listFilePath)
     if (cached !== undefined) return cached
-    const loaded = await loadCardArt(listFilePath)
+    const loaded = await loadCardArt(files, listFilePath)
     const art: CardArtMap = loaded.ok ? loaded.art : new Map()
     if (!loaded.ok) unreadable.add(listFilePath)
     byFile.set(listFilePath, art)
@@ -429,20 +429,17 @@ export type CardArtSaveResult = {
  * before any art was set.
  */
 export async function saveCardArt(
+  files: ListFiles,
   listFilePath: string,
   art: CardArtMap,
 ): Promise<CardArtSaveResult> {
   const sidecarPath = artSidecarPath(listFilePath)
   if (art.size === 0) {
-    try {
-      await fs.unlink(sidecarPath)
-      return { path: sidecarPath, action: 'removed' }
-    } catch (error) {
-      if (hasErrorCode(error, 'ENOENT')) return { path: sidecarPath, action: 'absent' }
-      throw error
-    }
+    if ((await files.read(sidecarPath)) === null) return { path: sidecarPath, action: 'absent' }
+    await files.remove(sidecarPath)
+    return { path: sidecarPath, action: 'removed' }
   }
-  await writeFileAtomic(sidecarPath, serializeCardArtSidecar(art))
+  await files.write(sidecarPath, serializeCardArtSidecar(art))
   return { path: sidecarPath, action: 'written' }
 }
 
@@ -567,6 +564,7 @@ export type CardArtReconcileFailure = Extract<CardArtReconcileResult, { ok: fals
  * is free to ignore the failure.
  */
 export async function reconcileCardArt(
+  files: ListFiles,
   listFilePath: string,
   input: CardArtReconcileInput,
 ): Promise<CardArtReconcileResult> {
@@ -581,11 +579,11 @@ export async function reconcileCardArt(
   // sidecar is not worth a stat for them.
   if (nothingToDo) return { ok: true, changed: false }
 
-  const loaded = await loadCardArt(listFilePath)
+  const loaded = await loadCardArt(files, listFilePath)
   if (!loaded.ok) return { ok: false, message: loaded.message }
   const reconciled = reconcileCardArtMap(loaded.art, { ...input, removed, cleared: [] })
   if (!reconciled.changed) return { ok: true, changed: false }
-  return { ok: true, changed: true, saved: await saveCardArt(listFilePath, reconciled.art) }
+  return { ok: true, changed: true, saved: await saveCardArt(files, listFilePath, reconciled.art) }
 }
 
 /**

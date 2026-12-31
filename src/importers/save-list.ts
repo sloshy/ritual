@@ -52,6 +52,7 @@ import { deckCardNames, deckCardNameSet } from '../list/card-names'
 import { writeFileAtomic } from '../util/atomic-write'
 import { primerSidecarPath } from '../list/list-sidecars'
 import { COMMAND, FLAG, commandLine, shellQuote } from '../util/cli-tokens'
+import { directFiles } from '../save/files'
 
 /**
  * An existing list an import would replace, and how it was matched. Only a
@@ -480,8 +481,8 @@ export async function saveDeck(
   // scratch, so custom art or a cover filed under an old id would otherwise
   // reappear on whichever card takes the number next.
   const retired = action === 'overwritten' ? await readDeckCardIds(filePath, deckData.name) : []
-  await writeFileWithHash(filePath, fileContent)
-  if (retired.length > 0) await reconcileListRefs(filePath, { removed: retired })
+  await writeFileWithHash(directFiles, filePath, fileContent)
+  if (retired.length > 0) await reconcileListRefs(directFiles, filePath, { removed: retired })
   saveInfo(resolvedOptions, t('cli.import.savedDeck', { path: filePath }))
 
   if (primerMarkdown) {
@@ -531,7 +532,7 @@ async function commitImportedDeckCategories(
       createSetCategoriesChange(name, byName.get(foldCategoryCardName(name)) ?? []),
     ),
   ]
-  return commitCategoryChanges(filePath, changes, {
+  return commitCategoryChanges(directFiles, filePath, changes, {
     knownCardNames: deckCardNameSet(deck),
     defaultCategories: await loadDefaultCategories(),
   })

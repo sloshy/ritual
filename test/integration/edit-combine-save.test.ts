@@ -16,6 +16,7 @@ import { loadDeck } from '../../src/list/deck-io'
 import { stubTty } from '../test-utils'
 import { bindWorkspace, writeDeckFile, type BoundWorkspace } from '../helpers/workspace'
 import { captureConsole } from '../helpers/capture'
+import { diskFiles } from '../../src/save/files'
 
 /**
  * A `ritual edit` deck save combines the identical lines the session left
@@ -94,7 +95,7 @@ async function savedLines(): Promise<[number | undefined, number][]> {
 }
 
 async function savedArt(): Promise<[number, CardArtRef][]> {
-  const art = await loadCardArt(deckFile())
+  const art = await loadCardArt(diskFiles, deckFile())
   if (!art.ok) throw new Error('art sidecar unreadable')
   return [...art.art]
 }

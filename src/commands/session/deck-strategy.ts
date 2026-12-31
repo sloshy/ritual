@@ -90,6 +90,7 @@ import { trackAdd, trackAnotherCopy, trackEdit } from '../../changes/session-cha
 import { splitCommaTokens } from '../../config/config-fields'
 import { formatSpecificPrintingPrice } from '../../pricing/price-currency'
 import { getDefaultPriceCurrency } from '../../config/ritual-config'
+import { directFiles } from '../../save/files'
 
 export type DeckStrategyArgs = {
   deckFile: string
@@ -373,7 +374,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       // Planned before the write and adopted only after it, so a failed write
       // leaves the session as it was.
       const combine = await planDeckSessionCombine(state, ctx.sessionChanges)
-      await writeDeck(deckFile, combine?.deck ?? state.deck, frontMatter)
+      await writeDeck(directFiles, deckFile, combine?.deck ?? state.deck, frontMatter)
       if (combine) adoptDeckSessionCombine(state, ctx, combine)
       const refs = await commitSessionArt(deckFile, state.art)
       warnUnreconciledArt(refs.art)
@@ -382,7 +383,7 @@ export function createDeckStrategy(args: DeckStrategyArgs): CardSessionStrategy 
       // by: a folded line's art and cover then follow it onto its survivor.
       if (combine) {
         const { renumbered } = combine
-        const folded = await reconcileListRefs(deckFile, { renumbered })
+        const folded = await reconcileListRefs(directFiles, deckFile, { renumbered })
         warnUnreconciledArt(folded.art)
         adoptCover(folded.image)
       }

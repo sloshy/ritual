@@ -22,6 +22,7 @@ import {
 } from '../helpers/workspace'
 import { hashOf, listSaveRequest, saveList } from '../helpers/list-save'
 import { loadHash } from '../../src/changes/content-hash'
+import { diskFiles } from '../../src/save/files'
 
 /** The binder file once both its cards are removed. */
 const EMPTIED = '# Binder\n\n## Main\n'
@@ -147,7 +148,7 @@ describe('POST /api/collection/:slug/save', () => {
     expect(changelog).toContain('- Removed "Counterspell" &2')
     // The sidecar and the answer both hash the bytes on disk.
     expect(body.contentHash).toBe(await hashOf(filePath))
-    expect(await loadHash(filePath)).toBe(body.contentHash)
+    expect(await loadHash(diskFiles, filePath)).toBe(body.contentHash)
 
     const again = await saveList(
       'collection',

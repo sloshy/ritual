@@ -32,6 +32,7 @@ import {
   writeDeckFile,
   type BoundWorkspace,
 } from '../helpers/workspace'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * Every path that writes a deck combines its identical lines (#61). What counts
@@ -72,7 +73,7 @@ async function loggedEvents(): Promise<ChangeEvent[]> {
 }
 
 async function savedArt(): Promise<[number, CardArtRef][]> {
-  const art = await loadCardArt(deckFile())
+  const art = await loadCardArt(diskFiles, deckFile())
   if (!art.ok) throw new Error('art sidecar unreadable')
   return [...art.art]
 }
@@ -165,6 +166,7 @@ describe('one-shot commands combine identical deck lines', () => {
     await writeRings(true)
     await fs.writeFile(deckFile(), (await readDeck()).replace('LTC:284', 'C21:263'))
     await saveCardArt(
+      directFiles,
       deckFile(),
       new Map([
         [1, ART],
@@ -216,7 +218,7 @@ describe('one-shot commands combine identical deck lines', () => {
     await writeRings()
     await fs.writeFile(hashPath(deckFile()), 'stale')
     // The command gives `&1` the art `&2` wears: only the hand edit keeps them apart.
-    await saveCardArt(deckFile(), new Map([[2, ART]]))
+    await saveCardArt(directFiles, deckFile(), new Map([[2, ART]]))
     const edited = (await readDeck()).replace('LTC:284', 'C21:263')
     await fs.writeFile(deckFile(), edited)
     expect(
@@ -313,10 +315,11 @@ describe('the save route combines identical deck lines', () => {
 
   test('the same art combines, other art and art still to be written do not', async () => {
     await writeRings()
-    await saveCardArt(deckFile(), new Map([[1, ART]]))
+    await saveCardArt(directFiles, deckFile(), new Map([[1, ART]]))
     expect((await save(matchPrintings)).linesCombined).toBeUndefined()
     const other: CardArtRef = { url: 'https://example.test/other.png' }
     await saveCardArt(
+      directFiles,
       deckFile(),
       new Map([
         [1, ART],
@@ -327,6 +330,7 @@ describe('the save route combines identical deck lines', () => {
     expect((await save(note)).linesCombined).toBeUndefined()
 
     await saveCardArt(
+      directFiles,
       deckFile(),
       new Map([
         [1, ART],
@@ -341,12 +345,16 @@ describe('the save route combines identical deck lines', () => {
 
   test('an arriving copy that wears the deck line’s art joins it', async () => {
     await writeRings()
-    await saveCardArt(deckFile(), new Map([[1, ART]]))
+    await saveCardArt(directFiles, deckFile(), new Map([[1, ART]]))
     await writeCollectionFile(ws.dir, 'binder', {
       title: 'Binder',
       entries: [{ name: 'Sol Ring', ...C21, cardId: 5 }],
     })
-    await saveCardArt(path.join(ws.dir, 'collections', 'binder.md'), new Map([[5, ART]]))
+    await saveCardArt(
+      directFiles,
+      path.join(ws.dir, 'collections', 'binder.md'),
+      new Map([[5, ART]]),
+    )
     // As an editor that could not compare the art sends it: under an id of its own.
     const arriving = createMoveToChange('Sol Ring', {
       ...C21,
@@ -362,12 +370,16 @@ describe('the save route combines identical deck lines', () => {
   test('a copy aimed at a line wearing other art keeps its own, on its own line', async () => {
     await writeRings()
     const other: CardArtRef = { url: 'https://example.test/other.png' }
-    await saveCardArt(deckFile(), new Map([[1, ART]]))
+    await saveCardArt(directFiles, deckFile(), new Map([[1, ART]]))
     await writeCollectionFile(ws.dir, 'binder', {
       title: 'Binder',
       entries: [{ name: 'Sol Ring', ...C21, cardId: 5 }],
     })
-    await saveCardArt(path.join(ws.dir, 'collections', 'binder.md'), new Map([[5, other]]))
+    await saveCardArt(
+      directFiles,
+      path.join(ws.dir, 'collections', 'binder.md'),
+      new Map([[5, other]]),
+    )
     const arriving = createMoveToChange('Sol Ring', {
       ...C21,
       cardId: 1,
@@ -388,7 +400,7 @@ describe('the save route combines identical deck lines', () => {
 
   test('art and cover of a card this save removed do not follow a line that reused its number', async () => {
     await writeRings(true)
-    await saveCardArt(deckFile(), new Map([[2, ART]]))
+    await saveCardArt(directFiles, deckFile(), new Map([[2, ART]]))
     const { linesCombined } = await save([
       createRemoveChange('Sol Ring', { ...LTC, cardId: 2 }),
       createRemoveChange('Sol Ring', { ...LTC, cardId: 2 }),

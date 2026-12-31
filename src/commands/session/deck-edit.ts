@@ -112,6 +112,7 @@ import {
   type FieldEdit,
 } from './edit-model'
 import { hasSpecificPrinting } from '../../card/card-printing'
+import { diskFiles } from '../../save/files'
 
 /**
  * Edit-mode operations for the deck session: changing a line's printing,
@@ -847,7 +848,7 @@ export async function planDeckSessionCombine(
   sessionChanges: readonly ChangeEvent[],
 ): Promise<DeckSessionCombine | null> {
   const listLabels = state.listLabels()
-  const loaded = await loadCardArt(state.filePath)
+  const loaded = await loadCardArt(diskFiles, state.filePath)
   if (!loaded.ok) {
     const probe = combineIdenticalDeckLines(state.deck, { listLabels, art: undefined })
     if (probe.combines.length > 0) {

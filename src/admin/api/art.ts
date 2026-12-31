@@ -23,6 +23,7 @@ import { apiError, badRequest, nestedRefusal, readJsonObjectBody } from '../../a
 import { isSyncMessage, type SyncMessage } from '../../sync/message'
 import { autoCommitAndPush } from './save-helpers'
 import { parseListTarget } from './target'
+import { directFiles, diskFiles } from '../../save/files'
 
 /**
  * `PUT /api/art/:type/:slug` — set or clear one card's custom art.
@@ -82,7 +83,7 @@ export function parseCardArtSaveBody(
  */
 export async function listCardIds(type: ListType, filePath: string): Promise<Set<number>> {
   if (type === 'deck') {
-    const { deck } = await loadDeckFile(filePath)
+    const { deck } = await loadDeckFile(diskFiles, filePath)
     return new Set(collectDeckCardIds(deck))
   }
   const content = await Bun.file(filePath).text()
@@ -132,7 +133,7 @@ export async function listArtRecord(
   filePath: string,
   options: ListArtRecordOptions,
 ): Promise<ListArtRecord> {
-  const loaded = await loadCardArt(filePath, { knownCardIds: options.knownCardIds })
+  const loaded = await loadCardArt(diskFiles, filePath, { knownCardIds: options.knownCardIds })
   if (!loaded.ok) return { artWarnings: [loaded.message.message] }
   // English, like every warning a load body carries: the field is a list of
   // sentences with no room for a key, and MCP reads it as it stands.
@@ -195,12 +196,12 @@ export function handleArtSave(req: Request): Promise<Response> {
     // Read-modify-write, refusing on an unreadable sidecar: overwriting it
     // would erase custom art the user still has, for cards this request never
     // mentioned.
-    const loaded = await loadCardArt(filePath)
+    const loaded = await loadCardArt(diskFiles, filePath)
     if (!loaded.ok) return nestedRefusal(loaded.message)
     if (parsed.art === null) loaded.art.delete(parsed.cardId)
     else loaded.art.set(parsed.cardId, parsed.art)
 
-    const written = await saveCardArt(filePath, loaded.art)
+    const written = await saveCardArt(directFiles, filePath, loaded.art)
     // `absent` means there was no sidecar and none was written — committing a
     // path that does not exist would fail the `git add`. A removal is committed
     // (git stages a deletion of a tracked file).

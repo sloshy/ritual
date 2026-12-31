@@ -96,6 +96,7 @@ import {
 } from '../card/finish-condition'
 import type { ListType } from '../list/list-type'
 import { COMMAND, CONFIG_KEY, FLAG, commandLine } from '../util/cli-tokens'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * `--art none`: remove whatever custom art the card carries. Spelled as an
@@ -417,7 +418,7 @@ function resolveArtWrite(target: EntryRef, art: CardArtUpdate): ArtWrite {
  * no change event and no changelog entry.
  */
 async function writeCardArt(filePath: string, write: ArtWrite): Promise<string[]> {
-  const loaded = await loadCardArt(filePath)
+  const loaded = await loadCardArt(diskFiles, filePath)
   if (!loaded.ok) {
     throw messageCommandError(
       'runtime_error',
@@ -427,7 +428,7 @@ async function writeCardArt(filePath: string, write: ArtWrite): Promise<string[]
   }
   if (isCardArtClear(write.art)) loaded.art.delete(write.cardId)
   else loaded.art.set(write.cardId, write.art)
-  const saved = await saveCardArt(filePath, loaded.art)
+  const saved = await saveCardArt(directFiles, filePath, loaded.art)
   // `absent` means there was nothing to remove: no path was touched, and
   // reporting one would hand an auto-commit a `git add` of a missing file.
   return saved.action === 'written' || saved.action === 'removed' ? [saved.path] : []

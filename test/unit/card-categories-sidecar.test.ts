@@ -32,6 +32,7 @@ import { localeTag } from '../../src/i18n/locale-tag-message'
 
 import { categoriesOf as cardsOf, categoriesRecord as record } from '../helpers/card-categories'
 import { keyedMessage } from '../helpers/api-message'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 describe('categoriesSidecarPath / categoriesHashPath', () => {
   test('derive the sidecar and its own hash from the list path', () => {
@@ -306,7 +307,7 @@ describe('the sidecar on disk', () => {
 
   test('saveCardCategories writes the sidecar and stamps its own .sha256', async () => {
     const value = record(['Ramp'], { 'Sol Ring': ['Ramp'] })
-    const saved = await saveCardCategories(listPath, value)
+    const saved = await saveCardCategories(directFiles, listPath, value)
     expect(saved.action).toBe('written')
     expect(saved.stamped).toBe(true)
     expect(saved.writtenFiles).toEqual([sidecarPath, hashFilePath])
@@ -316,22 +317,22 @@ describe('the sidecar on disk', () => {
 
   test('a CRLF checkout of the same sidecar writes nothing either', async () => {
     const value = record(['Ramp'], { 'Sol Ring': ['Ramp'] })
-    await saveCardCategories(listPath, value)
+    await saveCardCategories(directFiles, listPath, value)
     const crlf = (await fs.readFile(sidecarPath, 'utf-8')).replaceAll('\n', '\r\n')
     await fs.writeFile(sidecarPath, crlf)
 
-    const again = await saveCardCategories(listPath, value)
+    const again = await saveCardCategories(directFiles, listPath, value)
     expect(again.action).toBe('unchanged')
     expect(await fs.readFile(sidecarPath, 'utf-8')).toBe(crlf)
   })
 
   test('a second identical save writes nothing at all', async () => {
     const value = record(['Ramp'], { 'Sol Ring': ['Ramp'] })
-    await saveCardCategories(listPath, value)
+    await saveCardCategories(directFiles, listPath, value)
     const before = await fs.readFile(sidecarPath, 'utf-8')
     const beforeHash = await fs.readFile(hashFilePath, 'utf-8')
 
-    const again = await saveCardCategories(listPath, value)
+    const again = await saveCardCategories(directFiles, listPath, value)
     expect(again.action).toBe('unchanged')
     expect(again.writtenFiles).toEqual([])
     expect(await fs.readFile(sidecarPath, 'utf-8')).toBe(before)
@@ -339,8 +340,8 @@ describe('the sidecar on disk', () => {
   })
 
   test('an empty record unlinks the sidecar and its hash, and reports both paths', async () => {
-    await saveCardCategories(listPath, record(['Ramp'], { 'Sol Ring': ['Ramp'] }))
-    const removed = await saveCardCategories(listPath, emptyCardCategoriesRecord())
+    await saveCardCategories(directFiles, listPath, record(['Ramp'], { 'Sol Ring': ['Ramp'] }))
+    const removed = await saveCardCategories(directFiles, listPath, emptyCardCategoriesRecord())
     expect(removed.action).toBe('removed')
     // A deletion has to be staged like any other change, so the caller's commit
     // set must learn about both paths.
@@ -350,7 +351,7 @@ describe('the sidecar on disk', () => {
   })
 
   test('an empty record with no file on disk reports absent and creates nothing', async () => {
-    const absent = await saveCardCategories(listPath, emptyCardCategoriesRecord())
+    const absent = await saveCardCategories(directFiles, listPath, emptyCardCategoriesRecord())
     expect(absent.action).toBe('absent')
     expect(absent.writtenFiles).toEqual([])
     expect(await Bun.file(sidecarPath).exists()).toBe(false)
@@ -361,7 +362,11 @@ describe('the sidecar on disk', () => {
     await fs.writeFile(hashFilePath, `${computeHash('stale bytes')}\n`)
     const staleHash = await fs.readFile(hashFilePath, 'utf-8')
 
-    const saved = await saveCardCategories(listPath, record([], { 'Sol Ring': ['Ramp'] }))
+    const saved = await saveCardCategories(
+      directFiles,
+      listPath,
+      record([], { 'Sol Ring': ['Ramp'] }),
+    )
     expect(saved.action).toBe('written')
     expect(saved.stamped).toBe(false)
     expect(saved.writtenFiles).toEqual([sidecarPath])
@@ -374,13 +379,13 @@ describe('the sidecar on disk', () => {
     await fs.writeFile(hashFilePath, `${computeHash('stale bytes')}\n`)
     const staleHash = await fs.readFile(hashFilePath, 'utf-8')
 
-    const saved = await saveCardCategories(listPath, value)
+    const saved = await saveCardCategories(directFiles, listPath, value)
     expect(saved.action).toBe('unchanged')
     expect(await fs.readFile(hashFilePath, 'utf-8')).toBe(staleHash)
   })
 
   test('loadCardCategories reads an absent sidecar as an empty record', async () => {
-    const loaded = await loadCardCategories(listPath)
+    const loaded = await loadCardCategories(diskFiles, listPath)
     expect(loaded.ok).toBe(true)
     if (!loaded.ok) return
     expect(loaded.categories.cards.size).toBe(0)
@@ -389,17 +394,19 @@ describe('the sidecar on disk', () => {
 
   test('loadCardCategories reports a malformed sidecar, naming the path', async () => {
     await fs.writeFile(sidecarPath, '{ nope')
-    const loaded = await loadCardCategories(listPath)
+    const loaded = await loadCardCategories(diskFiles, listPath)
     expect(loaded.ok).toBe(false)
     if (!loaded.ok) expect(keyedMessage(loaded.message)).toContain(sidecarPath)
   })
 
   test('commitCategoryChanges replays, prunes and writes in one call', async () => {
     await saveCardCategories(
+      directFiles,
       listPath,
       record([], { 'Sol Ring': ['Ramp'], 'Rhystic Study': ['Draw'] }),
     )
     const committed = await commitCategoryChanges(
+      directFiles,
       listPath,
       [createSetCategoriesChange('Brainstorm', ['Draw'])],
       { knownCardNames: new Set(['sol ring', 'brainstorm']) },
@@ -411,7 +418,7 @@ describe('the sidecar on disk', () => {
     // The load's own warning names the stale entry the commit is about to drop.
     expect(committed.warnings).toEqual([{ kind: 'unknown-card-names', names: ['Rhystic Study'] }])
 
-    const loaded = await loadCardCategories(listPath)
+    const loaded = await loadCardCategories(diskFiles, listPath)
     expect(loaded.ok && cardsOf(loaded.categories)).toEqual({
       'Sol Ring': ['Ramp'],
       Brainstorm: ['Draw'],
@@ -421,6 +428,7 @@ describe('the sidecar on disk', () => {
   test('commitCategoryChanges reports a malformed sidecar and writes nothing', async () => {
     await fs.writeFile(sidecarPath, '{ nope')
     const committed = await commitCategoryChanges(
+      directFiles,
       listPath,
       [createSetCategoriesChange('Sol Ring', ['Ramp'])],
       { knownCardNames: new Set(['sol ring']) },
@@ -431,7 +439,7 @@ describe('the sidecar on disk', () => {
   })
 
   test('commitCategoryChanges short-circuits when there is nothing to do', async () => {
-    const committed = await commitCategoryChanges(listPath, [
+    const committed = await commitCategoryChanges(directFiles, listPath, [
       createAddChange('Sol Ring', { cardId: 1 }),
     ])
     expect(committed).toEqual({ writtenFiles: [], pruned: [], warnings: [] })

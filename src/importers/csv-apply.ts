@@ -70,6 +70,7 @@ import {
   resolveListErrorMessage,
 } from '../list/resolve-list'
 import { nestSync, syncList, syncMessage, type SyncMessage } from '../sync/message'
+import { directFiles } from '../save/files'
 
 /**
  * Applies converted card entries to a list on disk: creating a new list file,
@@ -266,9 +267,9 @@ async function commitImportedCategories(
   // the empty case to it rather than re-spelling its result keeps one owner of
   // both the rule and the shape.
   if (changes.length === 0 && knownCardNames === undefined) {
-    return commitCategoryChanges(filePath, [], {})
+    return commitCategoryChanges(directFiles, filePath, [], {})
   }
-  return commitCategoryChanges(filePath, changes, {
+  return commitCategoryChanges(directFiles, filePath, changes, {
     knownCardNames,
     defaultCategories: await loadDefaultCategories(),
   })
@@ -564,8 +565,8 @@ async function createList(
   // `saveDeck` does: once the file is replaced, its old ids are gone.
   const retired = replaced === null ? [] : existingCardIds(target.listType, replaced, target.name)
   await fs.mkdir(targetDir, { recursive: true })
-  await writeFileWithHash(filePath, content)
-  if (retired.length > 0) await reconcileListRefs(filePath, { removed: retired })
+  await writeFileWithHash(directFiles, filePath, content)
+  if (retired.length > 0) await reconcileListRefs(directFiles, filePath, { removed: retired })
   const categories = await commitImportedCategories(
     filePath,
     entries,
@@ -753,7 +754,7 @@ async function appendToList(
     }
   }
 
-  await writeFileWithHash(location.filePath, result.content)
+  await writeFileWithHash(directFiles, location.filePath, result.content)
   // The sidecar is committed *before* the changelog is written so the two can
   // never disagree: a sidecar Ritual refuses to overwrite (hand-edited,
   // unparseable) must not leave `set-categories` prose in `.changes.md`
@@ -767,14 +768,14 @@ async function appendToList(
   // An append has a changelog, so the categories it states are recorded there
   // too — create/overwrite have none, and a first snapshot picks their sidecar
   // up through `buildDefaultChangeEvents`.
-  const changelogPath = await appendChangelog(location.filePath, location.name, [
+  const changelogPath = await appendChangelog(directFiles, location.filePath, location.name, [
     ...result.changes,
     ...(categories.error === undefined ? importedCategoryChanges(entries) : []),
   ])
 
   const combine =
     target.listType === 'deck'
-      ? await combineDeckFile(location.filePath, { joinLastEntry: true })
+      ? await combineDeckFile(directFiles, location.filePath, { joinLastEntry: true })
       : undefined
   const fields = importedCategoryFields(categories)
 

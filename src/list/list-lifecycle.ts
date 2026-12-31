@@ -34,6 +34,7 @@ import { singleLineText } from '../util/single-line'
 import { moveToTrash } from '../util/safekeeping'
 import { errorParam, syncMessage, type SyncMessage } from '../sync/message'
 import { hasErrorCode } from '../util/errno'
+import { directFiles, diskFiles } from '../save/files'
 
 /**
  * Structured failure of a lifecycle operation. `message` is English plus its
@@ -341,7 +342,7 @@ export async function createList(
     return collisionError(type, slug, { name: slug, filePath })
   }
 
-  await writeFileWithHash(filePath, content)
+  await writeFileWithHash(directFiles, filePath, content)
   return { slug, filePath, touchedFiles: [filePath, hashPath(filePath)] }
 }
 
@@ -445,7 +446,7 @@ export async function renameList(
   // Refresh the .sha256 sidecar only when it matched the file before the rename
   // — stamping a file that holds unrecorded hand edits would make
   // detect-changes skip it and drop the edits' changelog entries.
-  const wasRitualClean = await isRitualClean(filePath, existingContent)
+  const wasRitualClean = await isRitualClean(diskFiles, filePath, existingContent)
   // A `.sha256` that never existed must not be reported as touched: a caller
   // that auto-commits runs `git add` per path, which fails on a path that is
   // neither present nor tracked.
@@ -457,7 +458,7 @@ export async function renameList(
     // temporary name, since a direct rename would be a no-op on the file system
     // that produced this case.
     const moves = await renameListThroughTemp(filePath, newFilePath)
-    await writeListFile(newFilePath, updatedContent, wasRitualClean)
+    await writeListFile(directFiles, newFilePath, updatedContent, wasRitualClean)
     if (!wasRitualClean) {
       // The stale hash rode along with the file. Drop it, exactly as the
       // cross-name branch does — one rename must not leave two different
@@ -480,7 +481,7 @@ export async function renameList(
     const sidecarMoves: SidecarMove[] = []
     try {
       await moveListSidecars(filePath, newFilePath, sidecarMoves)
-      await writeListFile(newFilePath, updatedContent, wasRitualClean)
+      await writeListFile(directFiles, newFilePath, updatedContent, wasRitualClean)
     } catch (error) {
       // Nothing at the destination was there before (the plan refused that),
       // so anything there now is this rename's: undo it and leave the list
@@ -519,7 +520,7 @@ export async function renameList(
     for (const { from, to } of sidecarMoves) touchedFiles.push(from, to)
   } else {
     // Same slug — just update the display name in the file.
-    await writeListFile(filePath, updatedContent, wasRitualClean)
+    await writeListFile(directFiles, filePath, updatedContent, wasRitualClean)
     touchedFiles.push(filePath)
     if (wasRitualClean) touchedFiles.push(hashPath(filePath))
   }

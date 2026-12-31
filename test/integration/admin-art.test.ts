@@ -25,6 +25,7 @@ import {
 import type { BoundWorkspace } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
 import { callJson } from './helpers/request'
+import { directFiles } from '../../src/save/files'
 
 /**
  * `PUT /api/art/:type/:slug` against real list files and a real art directory.
@@ -399,7 +400,7 @@ describe('list loads carry the raw references', () => {
   test('art filed under a card the list no longer has is an art warning', async () => {
     // Written straight to the sidecar: the route refuses an unknown id, so an
     // orphan can only arrive by a hand edit or a card removed behind Ritual's back.
-    await saveCardArt(collectionPath, new Map([[99, { file: IMAGE }]]))
+    await saveCardArt(directFiles, collectionPath, new Map([[99, { file: IMAGE }]]))
 
     const { status, body } = await callJson<CollectionCardsLoadResult>(
       handleCollectionLoad,

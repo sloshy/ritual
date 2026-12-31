@@ -6,7 +6,6 @@
  * these before anything reaches disk.
  */
 
-import * as fs from 'node:fs/promises'
 import { hashPath, writeFileWithHash } from '../changes/content-hash'
 import { findOrCreateSection, resolveDefaultAddSection } from './deck-format'
 import { loadDeckFile } from '../importers/text-file'
@@ -55,6 +54,7 @@ import { loadCardArt } from './card-art'
 import { listDefaultLabelsInLines } from './flat-list-front-matter'
 import type { ListEntry } from './list-info'
 import { readCardId } from '../card/card-line-grammar'
+import type { ListFiles, ReadFiles } from '../save/files'
 
 /**
  * A single movable card. For deck entries with quantity > 1, multiple PhysicalCards
@@ -179,9 +179,9 @@ export type LoadStagedResult =
   | { ok: true; file: StagedFile }
   | { ok: false; reason: 'unreadable-file' | 'unreadable-lines'; message: SyncMessage }
 
-async function loadStagedDeck(filePath: string): Promise<LoadStagedResult> {
-  const fm = await parseDeckFrontMatter(filePath).catch(() => null)
-  const parsed = await loadDeckFile(filePath).catch(() => null)
+async function loadStagedDeck(files: ReadFiles, filePath: string): Promise<LoadStagedResult> {
+  const fm = await parseDeckFrontMatter(files, filePath).catch(() => null)
+  const parsed = await loadDeckFile(files, filePath).catch(() => null)
   if (fm === null || parsed === null) {
     return {
       ok: false,
@@ -194,7 +194,7 @@ async function loadStagedDeck(filePath: string): Promise<LoadStagedResult> {
   // would be deleted by the write. Refuse the move instead.
   const refusal = rewriteRefusal(filePath, parsed, 'moving')
   if (refusal) return { ok: false, reason: 'unreadable-lines', message: refusal }
-  const art = await loadCardArt(filePath)
+  const art = await loadCardArt(files, filePath)
   return {
     ok: true,
     file: {
@@ -207,11 +207,12 @@ async function loadStagedDeck(filePath: string): Promise<LoadStagedResult> {
 
 /** Load a file into staged in-memory state. */
 export async function loadStagedFile(
+  files: ReadFiles,
   filePath: string,
   type: ListRef['type'],
 ): Promise<LoadStagedResult> {
-  if (type === 'deck') return loadStagedDeck(filePath)
-  const content = await fs.readFile(filePath, 'utf-8').catch(() => null)
+  if (type === 'deck') return loadStagedDeck(files, filePath)
+  const content = await files.read(filePath).catch(() => null)
   if (content === null) {
     return {
       ok: false,
@@ -241,10 +242,11 @@ export type StagedAbortKeys = {
  * returning a refusal to thread through.
  */
 export async function loadStagedOrThrow(
+  files: ReadFiles,
   entry: ListEntry,
   keys: StagedAbortKeys,
 ): Promise<StagedFile> {
-  const loaded = await loadStagedFile(entry.filePath, entry.ref.type)
+  const loaded = await loadStagedFile(files, entry.filePath, entry.ref.type)
   if (loaded.ok) return loaded.file
   // English plus its key, so the admin save path (and MCP behind it) answers
   // in English while the CLI renders it in its own language.
@@ -260,11 +262,12 @@ export async function loadStagedOrThrow(
  * hash sidecar so the caller can stage them.
  */
 export async function writeStagedFiles(
+  files: ListFiles,
   staged: Iterable<readonly [string, StagedFile]>,
 ): Promise<string[]> {
   const written: string[] = []
   for (const [filePath, file] of staged) {
-    await writeStagedFile(filePath, file)
+    await writeStagedFile(files, filePath, file)
     written.push(filePath, hashPath(filePath))
   }
   return written
@@ -375,6 +378,7 @@ export type StagedCategoryPrunes = {
 }
 
 export async function commitStagedCategoryPrunes(
+  files: ListFiles,
   staged: Iterable<readonly [string, StagedFile]>,
 ): Promise<StagedCategoryPrunes> {
   const defaultCategories = await loadDefaultCategories()
@@ -386,7 +390,7 @@ export async function commitStagedCategoryPrunes(
     // A sidecar this cannot read keeps its own contents untouched: the move
     // itself is complete either way, and every read path already reports an
     // unreadable sidecar — the same choice `commitArtReconciles` makes here.
-    const result = await commitCategoryChanges(filePath, [], {
+    const result = await commitCategoryChanges(files, filePath, [], {
       knownCardNames: names,
       defaultCategories,
     })
@@ -397,12 +401,16 @@ export async function commitStagedCategoryPrunes(
 }
 
 /** Write a staged file back to disk. */
-export async function writeStagedFile(filePath: string, staged: StagedFile): Promise<void> {
+export async function writeStagedFile(
+  files: ListFiles,
+  filePath: string,
+  staged: StagedFile,
+): Promise<void> {
   if (staged.kind === 'deck') {
     const content = serializeDeckToMarkdown(staged.data.deck, staged.data.frontMatter)
-    await writeFileWithHash(filePath, content)
+    await writeFileWithHash(files, filePath, content)
   } else {
-    await writeFileWithHash(filePath, staged.content)
+    await writeFileWithHash(files, filePath, staged.content)
   }
 }
 

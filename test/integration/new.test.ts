@@ -8,6 +8,7 @@ import { CASE_INSENSITIVE_FS } from '../helpers/fs-case'
 import { withWorkspace } from '../helpers/workspace'
 import { t } from '../../src/i18n/t'
 import { FILE } from '../../src/util/cli-tokens'
+import { diskFiles } from '../../src/save/files'
 
 describe('new CLI (Integration)', () => {
   test('names the file as the deck is named, with the default commander format and its sections', async () => {
@@ -18,7 +19,7 @@ describe('new CLI (Integration)', () => {
       // The file is named exactly as entered — case and spaces preserved, not
       // lowercased or kebab-cased.
       const filePath = path.join(dir, 'decks', 'My Cool Deck.md')
-      const frontMatter = await parseDeckFrontMatter(filePath)
+      const frontMatter = await parseDeckFrontMatter(diskFiles, filePath)
       expect(frontMatter.format).toBe('commander')
       // A command-zone format starts with its Commander section.
       expect(await fs.readFile(filePath, 'utf-8')).toContain(
@@ -99,7 +100,10 @@ describe('new CLI (Integration)', () => {
       const result = await runCli(['new', 'deck', 'Stompy', '--format', 'modern'], dir)
       expect(result.exitCode).toBe(0)
 
-      const frontMatter = await parseDeckFrontMatter(path.join(dir, 'decks', 'Stompy.md'))
+      const frontMatter = await parseDeckFrontMatter(
+        diskFiles,
+        path.join(dir, 'decks', 'Stompy.md'),
+      )
       expect(frontMatter.format).toBe('modern')
     })
   })
@@ -109,7 +113,10 @@ describe('new CLI (Integration)', () => {
       const result = await runCli(['new', 'deck', 'Kenrith', '--format', 'EDH'], dir)
       expect(result.exitCode).toBe(0)
 
-      const frontMatter = await parseDeckFrontMatter(path.join(dir, 'decks', 'Kenrith.md'))
+      const frontMatter = await parseDeckFrontMatter(
+        diskFiles,
+        path.join(dir, 'decks', 'Kenrith.md'),
+      )
       expect(frontMatter.format).toBe('commander')
     })
   })

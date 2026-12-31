@@ -23,6 +23,7 @@ import type {
   DeckLoadData,
   ListSummaryLoadResult,
 } from './load-results'
+import { diskFiles } from '../../save/files'
 
 /**
  * Attach each card's own categories, resolved by name from the list's sidecar,
@@ -81,7 +82,7 @@ export function handleDeckLoad(req: Request): Promise<Response> {
     // reading of the file, so a concurrent write cannot pair one version's hash
     // with another's lines.
     const rawContent = await Bun.file(filePath).text()
-    const parsed = await parseDeckFileContent(filePath, rawContent)
+    const parsed = await parseDeckFileContent(diskFiles, filePath, rawContent)
     const loaded = parsed.deck
     // Fenced code blocks join the parse warnings: the save routes refuse a
     // baseline carrying either, so a load must report both.

@@ -108,6 +108,7 @@ import { getDefaultPriceCurrency, getDefaultLanguage } from '../config/ritual-co
 import { t } from '../i18n/t'
 import { sectionDisplayName } from '../list/deck-format'
 import { COMMAND, CONFIG_KEY, FLAG, commandLine } from '../util/cli-tokens'
+import { directFiles } from '../save/files'
 
 /**
  * Parse existing &N IDs from a file and allocate the next available ID.
@@ -776,8 +777,8 @@ async function addToCollection(
   })
   if (!options.dryRun) {
     await ensureTargetFile(target)
-    await appendFileWithHash(target.filePath, line)
-    await appendChangelog(target.filePath, target.name, [
+    await appendFileWithHash(directFiles, target.filePath, line)
+    await appendChangelog(directFiles, target.filePath, target.name, [
       createAddChange(selectedName, {
         set: printing.set.toLowerCase(),
         collectorNumber: printing.collector_number,
@@ -903,8 +904,8 @@ async function addToWanted(
     })
     if (!options.dryRun) {
       await ensureTargetFile(target)
-      await appendFileWithHash(target.filePath, line)
-      await appendChangelog(target.filePath, target.name, [
+      await appendFileWithHash(directFiles, target.filePath, line)
+      await appendChangelog(directFiles, target.filePath, target.name, [
         createAddChange(selectedName, {
           finish: options.finish,
           language,
@@ -958,8 +959,8 @@ async function addToWanted(
   })
   if (!options.dryRun) {
     await ensureTargetFile(target)
-    await appendFileWithHash(target.filePath, line)
-    await appendChangelog(target.filePath, target.name, [
+    await appendFileWithHash(directFiles, target.filePath, line)
+    await appendChangelog(directFiles, target.filePath, target.name, [
       createAddChange(selectedName, {
         set: printing.set.toLowerCase(),
         collectorNumber: printing.collector_number,

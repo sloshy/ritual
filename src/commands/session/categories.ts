@@ -47,6 +47,7 @@ import { t } from '../../i18n/t'
 import { formatUnitList } from '../../i18n/format'
 import { currentLocale } from '../../i18n/runtime'
 import { renderSyncMessage } from '../../sync/message'
+import { directFiles, diskFiles } from '../../save/files'
 
 /** What a CLI edit session remembers about its list's categories; the edits are in its changelog. */
 export type SessionCategories = {
@@ -107,7 +108,7 @@ export async function currentSessionCategories(
   changes: readonly ChangeEvent[],
 ): Promise<SessionCategoriesLookup> {
   if (state.baseline === null) {
-    const loaded = await loadCardCategories(listFilePath)
+    const loaded = await loadCardCategories(diskFiles, listFilePath)
     // Rendered for the session's own console, in the CLI's language.
     if (!loaded.ok) return { ok: false, message: renderSyncMessage(loaded.message) }
     state.baseline = loaded.categories
@@ -198,7 +199,7 @@ export async function commitSessionCategories(
 ): Promise<CommitCategoryChangesResult> {
   state.baseline = null
   const live = liveSessionChanges(ctx.sessionChanges, knownCardNames)
-  const result = await commitCategoryChanges(listFilePath, live, {
+  const result = await commitCategoryChanges(directFiles, listFilePath, live, {
     knownCardNames,
     defaultCategories: await loadDefaultCategories(),
   })

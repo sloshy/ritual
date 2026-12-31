@@ -26,6 +26,7 @@ import {
 import type { DeckData } from '../list/deck'
 import { deckCardNames, deckCardNameSet } from '../list/card-names'
 import type { LocalCategoriesOf } from './upload-plan'
+import { diskFiles } from '../save/files'
 
 /**
  * A deck's categories sidecar, or why it cannot be read. Read before a sync
@@ -35,7 +36,7 @@ import type { LocalCategoriesOf } from './upload-plan'
 export async function loadDeckCategories(
   filePath: string,
 ): Promise<CardCategoriesRecord | SyncMessage> {
-  const loaded = await loadCardCategories(filePath)
+  const loaded = await loadCardCategories(diskFiles, filePath)
   return loaded.ok ? loaded.categories : loaded.message
 }
 

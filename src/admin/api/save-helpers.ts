@@ -27,6 +27,7 @@ import { findLineBreak } from '../../util/single-line'
 import type { ListSaveResponse } from './list-save'
 import type { MovesOutcome } from '../../list/move-prepare'
 import { COMMAND, commandLine } from '../../util/cli-tokens'
+import { directFiles } from '../../save/files'
 
 /** What a cache-only route needs the card cache for — the refusal's wording follows it. */
 export type CardCacheNeed = SelectBranch<'admin.api.cache.empty'>
@@ -304,14 +305,14 @@ export function artReconcile(
  * propagates while a gap does not. The deck-sync engine writes in the same order.
  */
 export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailResult> {
-  const written = await writeFileWithHash(tail.filePath, tail.content)
+  const written = await writeFileWithHash(directFiles, tail.filePath, tail.content)
 
   const filesToCommit = [tail.filePath, hashPath(tail.filePath), ...(tail.extraFiles ?? [])]
   // Custom art and the list's cover image are both filed under a card line's
   // `&N`, and this save may have freed ids (a removed or moved-out line, whose
   // number the pool hands to the next card added) or renumbered them. Re-file
   // before the commit, so both travel with the list file they describe.
-  const refs = await reconcileListRefs(tail.filePath, artReconcile(tail))
+  const refs = await reconcileListRefs(directFiles, tail.filePath, artReconcile(tail))
   const art = refs.art
   filesToCommit.push(...refs.writtenFiles)
   // A cover rewrite re-serializes the front matter, so the hash the client is
@@ -328,7 +329,7 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
   // `saveCardCategories` is byte-identity-guarded: a save that touches no
   // category loads, replays nothing, serializes, finds the bytes identical and
   // writes nothing, leaving a hand-edited sidecar (and its stale hash) alone.
-  const categories = await commitCategoryChanges(tail.filePath, tail.changes, {
+  const categories = await commitCategoryChanges(directFiles, tail.filePath, tail.changes, {
     knownCardNames: tail.cardNames === undefined ? undefined : foldedCardNameSet(tail.cardNames),
     defaultCategories: await loadDefaultCategories(),
   })
@@ -346,9 +347,15 @@ export async function finishListSave(tail: ListSaveTail): Promise<ListSaveTailRe
     ...deckCombineEvents(tail.combines ?? []),
   ]
   if (loggable.length > 0) {
-    const changelogPath = await appendChangelog(tail.filePath, tail.changelogName, loggable, {
-      continueSession: tail.continueSession,
-    })
+    const changelogPath = await appendChangelog(
+      directFiles,
+      tail.filePath,
+      tail.changelogName,
+      loggable,
+      {
+        continueSession: tail.continueSession,
+      },
+    )
     filesToCommit.push(changelogPath)
   }
 

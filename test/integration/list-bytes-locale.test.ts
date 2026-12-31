@@ -43,6 +43,7 @@ import {
 } from '../../src/sync/message'
 import { bindWorkspace, snapshotTree } from '../helpers/workspace'
 import { expectLocaleInForce, foreignLocales, withSyntheticLocaleAsync } from '../helpers/sync-text'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * What the list-file engines write is the same bytes in every UI language.
@@ -151,18 +152,20 @@ async function writeEverything(): Promise<ListRun> {
     }
 
     // ── Custom art: filed, then re-filed after a renumber ──
-    await saveCardArt(deckPath, new Map([[1, { file: 'alters/bolt.png' }]]))
-    await reconcileCardArt(deckPath, { renumbered: new Map([[1, 2]]) })
+    await saveCardArt(directFiles, deckPath, new Map([[1, { file: 'alters/bolt.png' }]]))
+    await reconcileCardArt(directFiles, deckPath, { renumbered: new Map([[1, 2]]) })
     await fs.writeFile(path.join(decks, 'Broken.art.json'), '{ nope')
     await fs.writeFile(path.join(decks, 'Broken.md'), '# Broken\n\n## Main\n')
-    const broken = await reconcileCardArt(path.join(decks, 'Broken.md'), { removed: [1] })
+    const broken = await reconcileCardArt(directFiles, path.join(decks, 'Broken.md'), {
+      removed: [1],
+    })
     if (broken.ok) throw new Error('expected an unreadable art sidecar')
     refusals.push(broken.message)
 
     // ── Covers, metadata and categories ──
-    const cover = await writeListImage(deckPath, { card: 2 })
+    const cover = await writeListImage(directFiles, deckPath, { card: 2 })
     if (isSyncMessage(cover)) throw new Error(cover.message)
-    refuse(await checkListImageCardId(deckPath, { card: 99 }))
+    refuse(await checkListImageCardId(diskFiles, deckPath, { card: 99 }))
     const metadata = await applyFlatListMetadata(tradePath, {
       description: 'Cards for trade.',
       labels: ['trade'],
@@ -173,10 +176,12 @@ async function writeEverything(): Promise<ListRun> {
     const unmapped = await applyFlatListMetadata(oddPath, { description: 'never written' })
     if (!isSyncMessage(unmapped)) throw new Error('expected a metadata refusal')
     refusals.push(unmapped)
-    const unmappedCover = await writeListImage(oddPath, { url: 'https://example.test/x.png' })
+    const unmappedCover = await writeListImage(directFiles, oddPath, {
+      url: 'https://example.test/x.png',
+    })
     if (!isSyncMessage(unmappedCover)) throw new Error('expected a cover refusal')
     refusals.push(unmappedCover)
-    const coverRead = await readListImageFile(oddPath)
+    const coverRead = await readListImageFile(diskFiles, oddPath)
     refuse(coverRead.advisory ?? null)
     // Two categories: a list `Intl` would join (`Removal und Burn`) if one ever
     // reached the sidecar or the changelog line this edit records.
@@ -191,7 +196,11 @@ async function writeEverything(): Promise<ListRun> {
     if (isSyncMessage(deckMetadata)) throw new Error(deckMetadata.message)
 
     // ── A cross-list move, through the admin save: its art follows the card ──
-    await saveCardArt(tradePath, new Map([[3, { url: 'https://example.test/signet.png' }]]))
+    await saveCardArt(
+      directFiles,
+      tradePath,
+      new Map([[3, { url: 'https://example.test/signet.png' }]]),
+    )
     const moved = await saveList('collection', 'Trade Binder', tradePath, [
       createMoveFromChange('Arcane Signet', {
         set: 'fdn',

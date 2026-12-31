@@ -73,6 +73,7 @@ import { loadDefaultCategories } from '../config/ritual-config'
 import { headingName, sectionHeading } from './heading'
 import { nestSync, syncMessage, SyncMessageError } from '../sync/message'
 import { FLAG } from '../util/cli-tokens'
+import { directFiles } from '../save/files'
 
 /** Options for {@link applyTargetedChanges}. */
 export type TargetedMutateOptions = {
@@ -147,18 +148,18 @@ export async function applyTargetedChanges(
   // written files would be a lie, and — worse — refreshing a hand-edited file's
   // `.sha256` would launder the user's edit past `detect-changes`.
   if (newContent !== content) {
-    await writeFileWithHash(filePath, newContent)
+    await writeFileWithHash(directFiles, filePath, newContent)
     writtenFiles.push(filePath, hashPath(filePath))
   }
   const slug = path.basename(filePath, '.md')
-  writtenFiles.push(await appendChangelog(filePath, slug, stamped))
+  writtenFiles.push(await appendChangelog(directFiles, filePath, slug, stamped))
 
   // A deleted line releases its `&N` to the reuse pool, so custom art — or a
   // cover image — left filed under it would surface on whichever card takes the
   // id next.
   const gone = removedLineCardId(newContent, type, resolved, stamped)
   if (gone !== undefined) {
-    const refs = await reconcileListRefs(filePath, { removed: [gone] })
+    const refs = await reconcileListRefs(directFiles, filePath, { removed: [gone] })
     writtenFiles.push(...refs.writtenFiles)
   }
 
@@ -169,7 +170,7 @@ export async function applyTargetedChanges(
   // The configured vocabulary is passed for the same reason `finishListSave`
   // passes it: it decides the persisted `order`, so two writers that disagreed
   // would churn the sidecar's bytes back and forth on alternating edits.
-  const categories = await commitCategoryChanges(filePath, stamped, {
+  const categories = await commitCategoryChanges(directFiles, filePath, stamped, {
     defaultCategories: await loadDefaultCategories(),
   })
   writtenFiles.push(...categories.writtenFiles)
@@ -902,7 +903,7 @@ export async function applyDeckAdd(
     placement,
     (await loadLandingArt(filePath, [])).onLine,
   )
-  await writeFileWithHash(filePath, newContent)
+  await writeFileWithHash(directFiles, filePath, newContent)
   const changes: CardMutationChange[] = []
   for (let copy = 0; copy < copies; copy++) {
     changes.push(
@@ -921,7 +922,7 @@ export async function applyDeckAdd(
     changes.push(createSetCommanderChange(card.name, { cardId: outcome.cardId }))
   }
   const slug = path.basename(filePath, '.md')
-  const changelogPath = await appendChangelog(filePath, slug, changes)
+  const changelogPath = await appendChangelog(directFiles, filePath, slug, changes)
   return { ...outcome, writtenFiles: [filePath, hashPath(filePath), changelogPath] }
 }
 

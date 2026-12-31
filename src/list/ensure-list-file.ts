@@ -11,6 +11,7 @@ import { dirForType } from './resolve-list'
 import { ExitCode, messageCommandError } from '../util/errors'
 import { titleHeading } from './heading'
 import { fileExistsExactly } from '../util/fs'
+import { directFiles } from '../save/files'
 
 /**
  * Ensure `fileName` exists in `dir`, creating it (and the directory) with
@@ -25,7 +26,7 @@ export async function ensureListFile(
   await fs.mkdir(dir, { recursive: true })
   const filePath = path.join(dir, fileName)
   if (!(await Bun.file(filePath).exists())) {
-    await writeFileWithHash(filePath, initialContent)
+    await writeFileWithHash(directFiles, filePath, initialContent)
     console.log(t('cli.session.createdFile', { label, file: fileName }))
   } else {
     console.log(t('cli.session.usingFile', { label, file: fileName }))

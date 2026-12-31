@@ -16,6 +16,7 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { stubTty } from '../test-utils'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * A `ritual edit` save writes a card's categories to the sidecar and its history
@@ -171,7 +172,7 @@ const LISTS: [ListType, string, string, string][] = [
 describe.each(LISTS)('categories saved from a %s', (type, name, file, removal) => {
   test.each(CASES)('$what: the changelog replays to the sidecar', async ({ steps, island }) => {
     const listFile = path.join(ws.dir, file)
-    await saveCardCategories(listFile, ON_FILE)
+    await saveCardCategories(directFiles, listFile, ON_FILE)
     const list = await openListSession(
       { type, name, file: listFile },
       buildInitialSessionConfig({}, undefined),
@@ -189,7 +190,7 @@ describe.each(LISTS)('categories saved from a %s', (type, name, file, removal) =
       expect(await saveOpenList(list, () => [list])).toBe(true)
     })
 
-    const loaded = await loadCardCategories(listFile)
+    const loaded = await loadCardCategories(diskFiles, listFile)
     const saved = loaded.ok ? categoriesOf(loaded.categories) : {}
     expect(saved.Island).toEqual(island)
     const replayed = categoriesOf(applyCategoryChangesToRecord(ON_FILE, logged))

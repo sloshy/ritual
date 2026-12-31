@@ -40,6 +40,7 @@ import { localeTag } from '../../src/i18n/locale-tag-message'
 import { pseudoString } from '../helpers/sync-text'
 import { languageLabel } from '../../src/card/card-language'
 import type { LocaleTag } from '../../src/i18n/types'
+import { directFiles } from '../../src/save/files'
 
 /**
  * **The regression this file exists for would destroy user data silently.**
@@ -97,7 +98,7 @@ function changeLines(content: string): string[] {
 async function writeChangelogUnder(locale: LocaleTag, dir: string, label: string): Promise<string> {
   setLocale(locale)
   const listPath = path.join(dir, `${label}.md`)
-  const changelogPath = await appendChangelog(listPath, 'My Deck', changeSet())
+  const changelogPath = await appendChangelog(directFiles, listPath, 'My Deck', changeSet())
   return await fs.readFile(changelogPath, 'utf-8')
 }
 
@@ -195,9 +196,12 @@ describe('.changes.md is byte-identical under any UI locale', () => {
       const listPath = path.join(dir, 'merged.md')
 
       setLocale(localeTag('en'))
-      await appendChangelog(listPath, 'My Deck', [createAddChange('Sol Ring', { cardId: 1 })])
+      await appendChangelog(directFiles, listPath, 'My Deck', [
+        createAddChange('Sol Ring', { cardId: 1 }),
+      ])
       setLocale(PSEUDO_LOCALE)
       const changelogPath = await appendChangelog(
+        directFiles,
         listPath,
         'My Deck',
         [createRemoveChange('Sol Ring', { cardId: 1 })],
@@ -452,7 +456,12 @@ describe('every persisted line shape is pinned English', () => {
       const events = pinned.map((entry) => entry.event)
       const write = async (locale: LocaleTag, name: string): Promise<string> => {
         setLocale(locale)
-        const changelogPath = await appendChangelog(path.join(dir, name), 'My Deck', events)
+        const changelogPath = await appendChangelog(
+          directFiles,
+          path.join(dir, name),
+          'My Deck',
+          events,
+        )
         return await fs.readFile(changelogPath, 'utf-8')
       }
       const english = await write(localeTag('en'), 'english.md')

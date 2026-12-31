@@ -24,6 +24,7 @@ import {
 } from '../../src/list/card-categories-sidecar'
 import { categoriesOf, categoriesRecord } from '../helpers/card-categories'
 import { bindWorkspace } from '../helpers/workspace'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 function deckStaged(deck: DeckData, art: readonly [number, WornArt][] = []): StagedFile {
   return { kind: 'deck', data: { deck, frontMatter: {} }, art: new Map(art) }
@@ -955,6 +956,7 @@ describe('loadStagedOrThrow', () => {
     const filePath = scratchListPath('absent-binder.md')
     await expect(
       loadStagedOrThrow(
+        diskFiles,
         { ref: { type: 'collection', name: 'Binder' }, filePath },
         {
           missingKey: 'domain.list.move.abortDestinationMissing',
@@ -968,6 +970,7 @@ describe('loadStagedOrThrow', () => {
     const filePath = scratchListPath('absent-deck.md')
     await expect(
       loadStagedOrThrow(
+        diskFiles,
         { ref: { type: 'deck', name: 'Deck' }, filePath },
         {
           missingKey: 'domain.list.move.abortRemoveSourceUnreadable',
@@ -1055,10 +1058,16 @@ describe('stagedCardNames', () => {
     const ws = await bindWorkspace()
     try {
       const listFilePath = path.join(ws.dir, 'collections', 'Binder.md')
-      await saveCardCategories(listFilePath, categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }))
-      const result = await commitStagedCategoryPrunes([[listFilePath, staged] as const])
+      await saveCardCategories(
+        directFiles,
+        listFilePath,
+        categoriesRecord(['Ramp'], { 'Sol Ring': ['Ramp'] }),
+      )
+      const result = await commitStagedCategoryPrunes(directFiles, [
+        [listFilePath, staged] as const,
+      ])
       expect(result.pruned).toEqual([])
-      const loaded = await loadCardCategories(listFilePath)
+      const loaded = await loadCardCategories(diskFiles, listFilePath)
       expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
     } finally {
       await ws.dispose()
@@ -1070,7 +1079,7 @@ describe('commitStagedCategoryPrunes', () => {
   const listFile = (dir: string): string => path.join(dir, 'collections', 'Binder.md')
 
   async function seedSidecar(dir: string, record: CardCategoriesRecord): Promise<void> {
-    await saveCardCategories(listFile(dir), record)
+    await saveCardCategories(directFiles, listFile(dir), record)
   }
 
   test('a name the staged file no longer holds loses its entry', async () => {
@@ -1085,7 +1094,9 @@ describe('commitStagedCategoryPrunes', () => {
         type: 'collection',
         content: '# Binder\n\n## Main\n- Sol Ring (C19:221) &1\n',
       }
-      const result = await commitStagedCategoryPrunes([[listFile(ws.dir), staged] as const])
+      const result = await commitStagedCategoryPrunes(directFiles, [
+        [listFile(ws.dir), staged] as const,
+      ])
       expect(result.writtenFiles).toEqual([
         categoriesSidecarPath(listFile(ws.dir)),
         categoriesHashPath(listFile(ws.dir)),
@@ -1093,7 +1104,7 @@ describe('commitStagedCategoryPrunes', () => {
       // The dropped assignment is reported, not swallowed: `ritual move` warns
       // it and the move/remove routes carry it as `prunedCategories`.
       expect(result.pruned).toEqual(['Rhystic Study'])
-      const loaded = await loadCardCategories(listFile(ws.dir))
+      const loaded = await loadCardCategories(diskFiles, listFile(ws.dir))
       expect(loaded.ok && categoriesOf(loaded.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
     } finally {
       await ws.dispose()
@@ -1113,9 +1124,11 @@ describe('commitStagedCategoryPrunes', () => {
         type: 'collection',
         content: '# Binder\n\n## Main\n- Sol Ring (C19:221) &1\n- ((not a card line))\n',
       }
-      const result = await commitStagedCategoryPrunes([[listFile(ws.dir), staged] as const])
+      const result = await commitStagedCategoryPrunes(directFiles, [
+        [listFile(ws.dir), staged] as const,
+      ])
       expect(result).toEqual({ writtenFiles: [], pruned: [] })
-      const loaded = await loadCardCategories(listFile(ws.dir))
+      const loaded = await loadCardCategories(diskFiles, listFile(ws.dir))
       // Rhystic Study's assignment survives: the unreadable bullet may well be it.
       expect(loaded.ok && categoriesOf(loaded.categories)).toEqual(categoriesOf(record))
     } finally {

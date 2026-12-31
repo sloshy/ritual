@@ -40,6 +40,7 @@ import {
   type ExportWarning,
   type LabelsProblem,
 } from './text'
+import { diskFiles } from '../save/files'
 
 /**
  * One flattened card entry assembled for export, unified across deck,
@@ -132,20 +133,20 @@ export async function loadExportEntries(locations: ListLocation[]): Promise<Load
     // The sidecar is read once per list and joined by name below. `knownCardNames`
     // is deliberately not passed: an export never prunes, and the stale-name
     // report belongs to the read API, which gates it on a lossless parse.
-    const loadedCategories = await loadCardCategories(location.filePath)
+    const loadedCategories = await loadCardCategories(diskFiles, location.filePath)
     if (!loadedCategories.ok) warnings.push(listWarning(location, loadedCategories.message))
     const categoriesRecord: CardCategoriesRecord = loadedCategories.ok
       ? loadedCategories.categories
       : emptyCardCategoriesRecord()
 
     if (location.type === 'deck') {
-      const { deck, notices } = await loadDeckFile(location.filePath)
+      const { deck, notices } = await loadDeckFile(diskFiles, location.filePath)
       warnings.push(...warningMessages(notices).map((w) => listWarning(location, w)))
       // The deck's `labels:` default lives in front matter, which the deck
       // parser does not project onto DeckData — read separately, exactly as the
       // site's deck baker does, so an export resolves the same effective labels
       // the site displays.
-      const listLabels = (await parseDeckFrontMatter(location.filePath)).labels
+      const listLabels = (await parseDeckFrontMatter(diskFiles, location.filePath)).labels
       let fileOrder = 0
       for (const section of deck.sections) {
         for (const card of section.cards) {

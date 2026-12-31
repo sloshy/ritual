@@ -6,6 +6,7 @@ import { readListImageFile } from '../list/list-image-file'
 import { SITE_ART_DIR } from '../list/art-url'
 import { getErrorMessage, hasErrorCode } from '../util/errors'
 import { renderSyncMessage } from '../sync/message'
+import { diskFiles } from '../save/files'
 
 /**
  * Copies the local images a build's lists reference into the site tree.
@@ -135,10 +136,10 @@ export async function deployCardArt(options: CardArtDeployOptions): Promise<Card
     // A `card:` or `url:` cover names no local file and contributes nothing
     // here; an unreadable `image:` value is the detail loader's advisory, not a
     // deploy warning, so it is silently nothing to copy.
-    const cover = await readListImageFile(listFilePath)
+    const cover = await readListImageFile(diskFiles, listFilePath)
     if (cover.image && isListImageFileRef(cover.image)) await deployRef(cover.image.file)
 
-    const loaded = await loadCardArt(listFilePath)
+    const loaded = await loadCardArt(diskFiles, listFilePath)
     if (!loaded.ok) {
       // Rendered for the build's console, like the other deploy warnings.
       warnings.push({

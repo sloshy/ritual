@@ -44,6 +44,7 @@ import {
   type UnmatchedChange,
   type UnmatchedTarget,
 } from '../changes/apply-batch'
+import { directFiles } from '../save/files'
 
 /** The change kinds this module applies — moves belong to the move engine. */
 export type CardMutationChange = Exclude<ChangeEvent, MoveFromChange | MoveToChange>
@@ -80,13 +81,13 @@ export async function applyChangesToCollectionFile(
   const { applied, removedCardIds } = await applyToCollection(filePath, changes)
 
   const slug = path.basename(filePath, '.md')
-  const changelogPath = await appendChangelog(filePath, slug, applied)
+  const changelogPath = await appendChangelog(directFiles, filePath, slug, applied)
   const writtenFiles = [filePath, hashPath(filePath), changelogPath]
 
   // A removed line releases its `&N` to the reuse pool, so custom art — or a
   // cover image — left filed under it would surface on whichever card takes the
   // id next.
-  const refs = await reconcileListRefs(filePath, { removed: removedCardIds })
+  const refs = await reconcileListRefs(directFiles, filePath, { removed: removedCardIds })
   return { writtenFiles: [...new Set([...writtenFiles, ...refs.writtenFiles])] }
 }
 
@@ -179,6 +180,7 @@ async function applyToCollection(
   })
   const title = parseTitleFromContent(content) ?? path.basename(filePath, '.md')
   await writeFileWithHash(
+    directFiles,
     filePath,
     collectionToMarkdown(title, result.data, parsed.sectionOrder, parsed.frontMatter),
   )

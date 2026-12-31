@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { loadStagedOrThrow } from '../../src/list/move-staging'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
+import { diskFiles } from '../../src/save/files'
 
 let tmpDir: string
 
@@ -23,6 +24,7 @@ describe('loadStagedOrThrow', () => {
     )
     await expect(
       loadStagedOrThrow(
+        diskFiles,
         { ref: { type: 'deck', name: 'Fenced' }, filePath },
         {
           missingKey: 'domain.list.move.abortDestinationMissing',

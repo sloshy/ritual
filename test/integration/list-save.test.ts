@@ -34,6 +34,7 @@ import {
   type BoundWorkspace,
 } from '../helpers/workspace'
 import { hashOf, listSaveRequest, saveList } from '../helpers/list-save'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * The save route's contract: a request carries only the changes (in wire form,
@@ -100,7 +101,7 @@ describe('POST /api/:type/:slug/save', () => {
     // Front matter is the file's own: nothing in the request could carry it —
     // including the cover and the default labels the metadata route writes
     // mid-session, which a stale client snapshot would otherwise delete.
-    expect(await parseDeckFrontMatter(filePath)).toMatchObject({
+    expect(await parseDeckFrontMatter(diskFiles, filePath)).toMatchObject({
       description: 'Go face.',
       image: { card: 1 },
       labels: ['proxy'],
@@ -561,6 +562,7 @@ describe('cross-list moves through the save route', () => {
     // The prune happens on the *other* list's write; the response is still the
     // one place the client learns of it.
     await saveCardCategories(
+      directFiles,
       binderPath,
       categoriesRecord(['Burn', 'Control'], {
         'Lightning Bolt': ['Burn'],

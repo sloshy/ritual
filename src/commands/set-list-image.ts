@@ -41,6 +41,7 @@ import { describeEntry, loadEntryRefs, type EntryRef } from '../list/entry-ref'
 import { resolveListSelection } from './card-target'
 import { cancelledError, runCommandAction } from '../cli/action'
 import { emitOutput, normalizeScriptingOptions, type ScriptingOptions } from '../cli/output'
+import { diskFiles } from '../save/files'
 
 /**
  * `ritual set-list-image` — choose the cover image a deck, collection or wanted
@@ -249,13 +250,13 @@ export async function runSetListImage(
   if (input.image !== undefined) {
     image = input.image
   } else {
-    const current = await readListImageFile(filePath)
+    const current = await readListImageFile(diskFiles, filePath)
     const chosen = await promptListImage(type, list, filePath, current.image ?? null)
     if (chosen === undefined) throw cancelledError()
     image = chosen
   }
 
-  const badCardRef = await checkListImageCardId(filePath, image)
+  const badCardRef = await checkListImageCardId(diskFiles, filePath, image)
   if (badCardRef !== null) throw messageCommandError('usage_error', ExitCode.UsageError, badCardRef)
 
   if (!input.dryRun) await applyListImage(type, filePath, image)

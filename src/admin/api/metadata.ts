@@ -29,6 +29,7 @@ import { apiError, errorResponse, nestedRefusal, readJsonObjectBody } from '../.
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
 import { autoCommitAndPush, validateContentHash } from './save-helpers'
 import { MAX_METADATA_BODY_SIZE } from '../validation'
+import { diskFiles } from '../../save/files'
 
 /**
  * `PUT /api/metadata/:type/:slug` — write a list's front matter.
@@ -397,7 +398,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
         if (!validation.valid) return validation.response
       }
 
-      const badCardRef = await checkListImageCardId(filePath, parsed.patch.image)
+      const badCardRef = await checkListImageCardId(diskFiles, filePath, parsed.patch.image)
       if (badCardRef !== null) return nestedRefusal(badCardRef)
 
       const write = await applyFlatListMetadata(filePath, parsed.patch)
@@ -434,7 +435,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
       if (!validation.valid) return validation.response
     }
 
-    const badCardRef = await checkListImageCardId(filePath, parsed.patch.image)
+    const badCardRef = await checkListImageCardId(diskFiles, filePath, parsed.patch.image)
     if (badCardRef !== null) return nestedRefusal(badCardRef)
 
     // The merged result is what is validated, not the patch: a body that sets

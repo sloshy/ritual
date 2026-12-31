@@ -91,6 +91,7 @@ import {
   type SyncMessage,
 } from '../sync/message'
 import { COMMAND, commandLine, ENV_VAR, FLAG, shellQuote } from '../util/cli-tokens'
+import { diskFiles } from '../save/files'
 
 type ImportCommandOptions = {
   type?: string
@@ -944,7 +945,7 @@ export function registerImportCommand(program: Command): void {
         deck: deckData,
         notices,
         defaultLabels,
-      } = await loadDeckFile(source, { ...IMPORT_TEXT_PARSE_OPTIONS, listType })
+      } = await loadDeckFile(diskFiles, source, { ...IMPORT_TEXT_PARSE_OPTIONS, listType })
       const warnings = importParseWarnings(notices)
       const parsedAdvisories = advisoryMessages({ notices })
 

@@ -34,6 +34,7 @@ import {
 } from '../helpers/workspace'
 import { saveList } from '../helpers/list-save'
 import { callJson } from './helpers/request'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 let ws: BoundWorkspace
 let tmpDir: string
@@ -85,6 +86,7 @@ function saveBinder(changes: ChangeEvent[]): Promise<Response> {
 describe('applyOutgoingMoves', () => {
   test('no moves returns no written files', async () => {
     const result = await applyOutgoingMoves(
+      directFiles,
       { type: 'collection', name: 'Binder' },
       binderPath(),
       [],
@@ -103,9 +105,12 @@ describe('applyOutgoingMoves', () => {
       cardId: 1,
       to: { type: 'deck', name: 'My Deck' },
     })
-    const result = await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [
-      change,
-    ])
+    const result = await applyOutgoingMoves(
+      directFiles,
+      { type: 'collection', name: 'Binder' },
+      binderPath(),
+      [change],
+    )
 
     const deckPath = path.join(tmpDir, 'decks', 'my-deck.md')
     const deckContent = await fs.readFile(deckPath, 'utf-8')
@@ -129,7 +134,9 @@ describe('applyOutgoingMoves', () => {
       cardId: 2,
       to: { type: 'deck', name: 'My Deck' },
     })
-    await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [change])
+    await applyOutgoingMoves(directFiles, { type: 'collection', name: 'Binder' }, binderPath(), [
+      change,
+    ])
 
     const deckContent = await fs.readFile(path.join(tmpDir, 'decks', 'my-deck.md'), 'utf-8')
     expect(deckContent).toContain('1 Sol Ring (C19:221) &1')
@@ -149,7 +156,7 @@ describe('applyOutgoingMoves', () => {
       cardId: 1,
       to: MY_DECK,
     })
-    await applyOutgoingMoves(BINDER, binderPath(), [proxy])
+    await applyOutgoingMoves(directFiles, BINDER, binderPath(), [proxy])
 
     expect(await fs.readFile(deckPath(), 'utf-8')).toContain(
       '1 Lightning Bolt (LEA:161) [proxy] {printed at home} &2',
@@ -159,6 +166,7 @@ describe('applyOutgoingMoves', () => {
 
   test('carries the moved card’s custom art onto the destination line’s new id', async () => {
     await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -169,20 +177,23 @@ describe('applyOutgoingMoves', () => {
       to: { type: 'deck', name: 'My Deck' },
     })
 
-    const result = await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [
-      change,
-    ])
+    const result = await applyOutgoingMoves(
+      directFiles,
+      { type: 'collection', name: 'Binder' },
+      binderPath(),
+      [change],
+    )
 
     // The deck's own Sol Ring holds &1, so the arriving line took &2 — which is
     // the id the art has to be re-filed under.
     expect(await fs.readFile(deckPath(), 'utf-8')).toMatch(/1 Lightning Bolt \(LEA:161\) &2/)
-    const deckArt = await loadCardArt(deckPath())
+    const deckArt = await loadCardArt(diskFiles, deckPath())
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([[2, { file: 'proxies/bolt.png' }]])
     expect(result.writtenFiles).toContain(artSidecarPath(deckPath()))
 
     // The source side is the save tail's job (it reconciles against the save's
     // `removed` effects), so this path leaves the source sidecar alone.
-    const sourceArt = await loadCardArt(binderPath())
+    const sourceArt = await loadCardArt(diskFiles, binderPath())
     expect(sourceArt.ok && [...sourceArt.art.keys()]).toEqual([1])
   })
 
@@ -191,6 +202,7 @@ describe('applyOutgoingMoves', () => {
     // the refusal travels back to the caller (the admin save renders it into
     // `artWarnings`, the CLI editor prints it) instead of failing the move.
     await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -202,9 +214,12 @@ describe('applyOutgoingMoves', () => {
       to: { type: 'deck', name: 'My Deck' },
     })
 
-    const result = await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [
-      change,
-    ])
+    const result = await applyOutgoingMoves(
+      directFiles,
+      { type: 'collection', name: 'Binder' },
+      binderPath(),
+      [change],
+    )
 
     expect(result.artFailures.map((failure) => failure.message.message).join('\n')).toContain(
       'not valid JSON',
@@ -218,8 +233,13 @@ describe('applyOutgoingMoves', () => {
   test('a copy with other art than the destination line keeps its own, on its own line', async () => {
     // Art is part of what a card is: the deck's Sol Ring wears another image, so
     // the copy is not that card and must not repaint it.
-    await saveCardArt(deckPath(), new Map<number, CardArtRef>([[1, { file: 'deck/own.png' }]]))
     await saveCardArt(
+      directFiles,
+      deckPath(),
+      new Map<number, CardArtRef>([[1, { file: 'deck/own.png' }]]),
+    )
+    await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[2, { file: 'proxies/ring.png' }]]),
     )
@@ -230,14 +250,17 @@ describe('applyOutgoingMoves', () => {
       to: { type: 'deck', name: 'My Deck' },
     })
 
-    const result = await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [
-      change,
-    ])
+    const result = await applyOutgoingMoves(
+      directFiles,
+      { type: 'collection', name: 'Binder' },
+      binderPath(),
+      [change],
+    )
 
     const deck = await fs.readFile(deckPath(), 'utf-8')
     expect(deck).toContain('1 Sol Ring (C19:221) &1')
     expect(deck).toContain('1 Sol Ring (C19:221) &2')
-    const deckArt = await loadCardArt(deckPath())
+    const deckArt = await loadCardArt(diskFiles, deckPath())
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([
       [1, { file: 'deck/own.png' }],
       [2, { file: 'proxies/ring.png' }],
@@ -252,7 +275,7 @@ describe('applyOutgoingMoves', () => {
     })
     let threw = false
     try {
-      await applyOutgoingMoves({ type: 'deck', name: 'My Deck' }, deckPath(), [change])
+      await applyOutgoingMoves(directFiles, { type: 'deck', name: 'My Deck' }, deckPath(), [change])
     } catch {
       threw = true
     }
@@ -271,7 +294,9 @@ describe('applyOutgoingMoves', () => {
     })
     let threw = false
     try {
-      await applyOutgoingMoves({ type: 'collection', name: 'Binder' }, binderPath(), [change])
+      await applyOutgoingMoves(directFiles, { type: 'collection', name: 'Binder' }, binderPath(), [
+        change,
+      ])
     } catch {
       threw = true
     }
@@ -379,6 +404,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
 
   test('the departed copy’s custom art leaves the source sidecar and lands on the destination line', async () => {
     await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -392,9 +418,9 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const resp = await saveDeck([change])
     expect(resp.status).toBe(200)
 
-    const deckArt = await loadCardArt(deckPath())
+    const deckArt = await loadCardArt(diskFiles, deckPath())
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([[2, { file: 'proxies/bolt.png' }]])
-    const binderArt = await loadCardArt(binderPath())
+    const binderArt = await loadCardArt(diskFiles, binderPath())
     expect(binderArt.ok && binderArt.art.size).toBe(0)
   })
 
@@ -409,7 +435,13 @@ describe('incoming moves (move-to saved on the destination)', () => {
       from: BINDER,
     })
     const wishlistBefore = await fs.readFile(wishlistPath(), 'utf-8')
-    const result = await applyCrossListMoves(WISHLIST, wishlistPath(), [change], new Map())
+    const result = await applyCrossListMoves(
+      directFiles,
+      WISHLIST,
+      wishlistPath(),
+      [change],
+      new Map(),
+    )
 
     expect(result.writtenFiles).toContain(binderPath())
     expect(result.writtenFiles).not.toContain(wishlistPath())
@@ -466,6 +498,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       ],
     })
     await saveCardCategories(
+      directFiles,
       binderPath(),
       categoriesRecord(['Ramp', 'Burn'], {
         'Lightning Bolt': ['Burn'],
@@ -475,10 +508,15 @@ describe('incoming moves (move-to saved on the destination)', () => {
     // The destination has categories of its own, so "inherits nothing" is
     // falsifiable in both directions: neither an inherited entry nor a prune of
     // what it already had may appear.
-    await saveCardCategories(wishlistPath(), categoriesRecord(['Draw'], { Brainstorm: ['Draw'] }))
+    await saveCardCategories(
+      directFiles,
+      wishlistPath(),
+      categoriesRecord(['Draw'], { Brainstorm: ['Draw'] }),
+    )
     const destBefore = await fs.readFile(categoriesSidecarPath(wishlistPath()), 'utf-8')
 
     const result = await applyCrossListMoves(
+      directFiles,
       WISHLIST,
       wishlistPath(),
       [
@@ -505,7 +543,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     // The dropped assignment is reported, not silent.
     expect(result.prunedCategories).toEqual(['Lightning Bolt'])
 
-    const source = await loadCardCategories(binderPath())
+    const source = await loadCardCategories(diskFiles, binderPath())
     // Lightning Bolt's only copy left, so its entry is pruned; Sol Ring still
     // has its C21 copy in the list and keeps its assignment.
     expect(source.ok && categoriesOf(source.categories)).toEqual({ 'Sol Ring': ['Ramp'] })
@@ -541,8 +579,13 @@ describe('incoming moves (move-to saved on the destination)', () => {
     // Sol Ring leaves the deck (freeing &1, whose art must go with it) and
     // Lightning Bolt arrives on the reused &1 carrying the binder's art: the
     // tail's reconcile drops the departed art, then files the arriving one.
-    await saveCardArt(deckPath(), new Map<number, CardArtRef>([[1, { file: 'deck/ring.png' }]]))
     await saveCardArt(
+      directFiles,
+      deckPath(),
+      new Map<number, CardArtRef>([[1, { file: 'deck/ring.png' }]]),
+    )
+    await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -565,21 +608,25 @@ describe('incoming moves (move-to saved on the destination)', () => {
     expect(body.artWarnings).toBeUndefined()
 
     expect(await fs.readFile(deckPath(), 'utf-8')).toMatch(/1 Lightning Bolt \(LEA:161\) &1/)
-    const deckArt = await loadCardArt(deckPath())
+    const deckArt = await loadCardArt(diskFiles, deckPath())
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([[1, { file: 'proxies/bolt.png' }]])
     // The ring's art went with it to the binder's new line.
-    const binderArt = await loadCardArt(binderPath())
+    const binderArt = await loadCardArt(diskFiles, binderPath())
     expect(binderArt.ok && [...binderArt.art.values()]).toEqual([{ file: 'deck/ring.png' }])
   })
 
   /** The art a list holds on file, as entries. */
   const artOf = async (listPath: string): Promise<[number, CardArtRef][]> => {
-    const loaded = await loadCardArt(listPath)
+    const loaded = await loadCardArt(diskFiles, listPath)
     return loaded.ok ? [...loaded.art.entries()] : []
   }
 
   test('a card added on a removed card’s id does not take that card’s art along when it moves', async () => {
-    await saveCardArt(deckPath(), new Map<number, CardArtRef>([[1, { file: 'deck/ring.png' }]]))
+    await saveCardArt(
+      directFiles,
+      deckPath(),
+      new Map<number, CardArtRef>([[1, { file: 'deck/ring.png' }]]),
+    )
     const resp = await saveDeck([
       createRemoveChange('Sol Ring', { set: 'c19', collectorNumber: '221', cardId: 1 }),
       createAddChange('Brainstorm', {
@@ -603,6 +650,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
 
   test('a copy that arrives and moves on in one save keeps its art, leaving none behind', async () => {
     await saveCardArt(
+      directFiles,
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -758,7 +806,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       sourceCardId: 1,
       from: BINDER,
     })
-    await applyCrossListMoves(MY_DECK, deckPath(), [out, incoming], new Map([[1, 1]]))
+    await applyCrossListMoves(directFiles, MY_DECK, deckPath(), [out, incoming], new Map([[1, 1]]))
 
     const binder = await fs.readFile(binderPath(), 'utf-8')
     expect(binder).toContain('Sol Ring (C19:221)')
@@ -1149,7 +1197,7 @@ describe('prepareOutgoingMoves', () => {
     const deckPath = path.join(tmpDir, 'decks', 'my-deck.md')
     const before = await fs.readFile(deckPath, 'utf-8')
 
-    const prepared = await prepareOutgoingMoves([
+    const prepared = await prepareOutgoingMoves(directFiles, [
       {
         sourceRef: { type: 'collection', name: 'Binder' },
         sourceFile: binderPath(),

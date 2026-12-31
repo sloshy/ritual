@@ -24,6 +24,7 @@ import {
 import { captureConsole } from '../helpers/capture'
 import prompts from 'prompts'
 import { stubTty } from '../test-utils'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 /**
  * The unified editor's save path for cross-list moves (`saveOpenList`): a saved
@@ -383,6 +384,7 @@ describe('saveOpenList', () => {
     const binder = await openBinder()
     const wishlist = await openWishlist()
     await saveCardArt(
+      directFiles,
       path.join(tmpDir, 'collections', 'binder.md'),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
@@ -393,7 +395,7 @@ describe('saveOpenList', () => {
     // Wishlist's own Brainstorm holds &1, so the arriving line took &2.
     const destPath = path.join(tmpDir, 'wanted', 'wishlist.md')
     expect(await fs.readFile(destPath, 'utf-8')).toMatch(/Lightning Bolt \(LEA:161\) &2/)
-    const destArt = await loadCardArt(destPath)
+    const destArt = await loadCardArt(diskFiles, destPath)
     expect(destArt.ok && [...destArt.art.entries()]).toEqual([[2, { file: 'proxies/bolt.png' }]])
   })
 
@@ -401,6 +403,7 @@ describe('saveOpenList', () => {
     const binder = await openBinder()
     const deck = await openDeck()
     await saveCardArt(
+      directFiles,
       path.join(tmpDir, 'collections', 'binder.md'),
       new Map<number, CardArtRef>([[1, { url: 'https://example.test/bolt.png' }]]),
     )
@@ -410,7 +413,7 @@ describe('saveOpenList', () => {
 
     const path2 = path.join(tmpDir, 'decks', 'my-deck.md')
     expect(await fs.readFile(path2, 'utf-8')).toMatch(/1 Lightning Bolt \(LEA:161\) &2/)
-    const deckArt = await loadCardArt(path2)
+    const deckArt = await loadCardArt(diskFiles, path2)
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([
       [2, { url: 'https://example.test/bolt.png' }],
     ])
@@ -420,8 +423,13 @@ describe('saveOpenList', () => {
     const binder = await openBinder()
     const deck = await openDeck()
     const deckFile = path.join(tmpDir, 'decks', 'my-deck.md')
-    await saveCardArt(deckFile, new Map<number, CardArtRef>([[1, { file: 'deck/own.png' }]]))
     await saveCardArt(
+      directFiles,
+      deckFile,
+      new Map<number, CardArtRef>([[1, { file: 'deck/own.png' }]]),
+    )
+    await saveCardArt(
+      directFiles,
       path.join(tmpDir, 'collections', 'binder.md'),
       new Map<number, CardArtRef>([[1, { file: 'proxies/ring.png' }]]),
     )
@@ -439,7 +447,7 @@ describe('saveOpenList', () => {
     const saved = await fs.readFile(deckFile, 'utf-8')
     expect(saved).toMatch(/1 Sol Ring .*&1/)
     expect(saved).toMatch(/1 Sol Ring .*&2/)
-    const deckArt = await loadCardArt(deckFile)
+    const deckArt = await loadCardArt(diskFiles, deckFile)
     expect(deckArt.ok && [...deckArt.art.entries()]).toEqual([
       [1, { file: 'deck/own.png' }],
       [2, { file: 'proxies/ring.png' }],
@@ -453,6 +461,7 @@ describe('saveOpenList', () => {
     // was carrying was quietly dropped.
     const binder = await openBinder()
     await saveCardArt(
+      directFiles,
       path.join(tmpDir, 'collections', 'binder.md'),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )

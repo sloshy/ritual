@@ -73,6 +73,7 @@ import { rewriteBlockingMessages } from '../list/unreadable-content'
 import { listWarning, type ListWarning } from '../list/list-info'
 import { entryLabelOf, type ListEntryLabel, type ListInfo } from '../list/list-identity'
 import type { SyncMessage } from '../sync/message'
+import { diskFiles } from '../save/files'
 
 /**
  * A card line from any list, flattened to the fields the report engines need.
@@ -498,7 +499,7 @@ export async function loadPriceListInputs(
     // Custom art is per-list metadata in a sidecar, and it prices a card at 0
     // the way the proxy label does, so every list is read alongside its lines.
     // An unreadable sidecar is a warning, not a failure: the lines still price.
-    const art = await loadListArtOrWarn(location.filePath, warn)
+    const art = await loadListArtOrWarn(diskFiles, location.filePath, warn)
     // The lines the parser could not read: the totals leave those cards out.
     for (const warning of rewriteBlockingMessages(parsed.parse)) warn(warning)
     inputs.push(priceListInput(parsed, art))

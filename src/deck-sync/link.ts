@@ -19,6 +19,7 @@ import { readDeckName } from '../importers/text-file'
 import { t } from '../i18n/t'
 import { isSyncMessage, syncMessage, SyncMessageError, type SyncMessage } from '../sync/message'
 import { EXAMPLE } from '../util/cli-tokens'
+import { diskFiles } from '../save/files'
 
 /** An Archidekt deck reference, as deck front matter records one. */
 export type ArchidektDeckLink = {
@@ -113,7 +114,7 @@ export type LinkDeckOptions = {
  */
 export async function linkDeckToArchidekt(options: LinkDeckOptions): Promise<DeckLinkResult> {
   const { filePath, slug, link, dryRun } = options
-  const existing = await parseDeckFrontMatter(filePath)
+  const existing = await parseDeckFrontMatter(diskFiles, filePath)
   const name = await readDeckName(filePath)
   const previousId = typeof existing.sourceId === 'string' ? existing.sourceId : undefined
   const previousUrl = typeof existing.sourceUrl === 'string' ? existing.sourceUrl : undefined

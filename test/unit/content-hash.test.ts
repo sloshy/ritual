@@ -14,6 +14,7 @@ import {
   writeFileWithHash,
   appendFileWithHash,
 } from '../../src/changes/content-hash'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 const tmpDir = path.join(import.meta.dir, '..', 'temp', 'content-hash-test')
 
@@ -103,15 +104,15 @@ describe('saveHash / loadHash', () => {
     const filePath = path.join(tmpDir, 'test.md')
     const hash = computeHash('some content')
 
-    await saveHash(filePath, hash)
-    const loaded = await loadHash(filePath)
+    await saveHash(directFiles, filePath, hash)
+    const loaded = await loadHash(diskFiles, filePath)
 
     expect(loaded).toBe(hash)
   })
 
   it('returns null when sidecar does not exist', async () => {
     const filePath = path.join(tmpDir, 'nonexistent.md')
-    const loaded = await loadHash(filePath)
+    const loaded = await loadHash(diskFiles, filePath)
     expect(loaded).toBeNull()
   })
 })
@@ -120,21 +121,23 @@ describe('isRitualClean', () => {
   it('is true when the sidecar matches the content', async () => {
     const filePath = path.join(tmpDir, 'clean.md')
     const content = '# Deck\n- Sol Ring &1\n'
-    await writeFileWithHash(filePath, content)
+    await writeFileWithHash(directFiles, filePath, content)
 
-    expect(await isRitualClean(filePath, content)).toBe(true)
+    expect(await isRitualClean(diskFiles, filePath, content)).toBe(true)
   })
 
   it('is false when the sidecar is stale (hand edit after a Ritual write)', async () => {
     const filePath = path.join(tmpDir, 'stale.md')
-    await writeFileWithHash(filePath, '# Deck\n- Sol Ring &1\n')
+    await writeFileWithHash(directFiles, filePath, '# Deck\n- Sol Ring &1\n')
 
-    expect(await isRitualClean(filePath, '# Deck\n- Sol Ring &1\n- Time Walk\n')).toBe(false)
+    expect(await isRitualClean(diskFiles, filePath, '# Deck\n- Sol Ring &1\n- Time Walk\n')).toBe(
+      false,
+    )
   })
 
   it('is false when no sidecar exists', async () => {
     const filePath = path.join(tmpDir, 'unstamped.md')
-    expect(await isRitualClean(filePath, 'anything')).toBe(false)
+    expect(await isRitualClean(diskFiles, filePath, 'anything')).toBe(false)
   })
 
   it('is true for a file Ritual wrote that git checked out with CRLF, its sidecar too', async () => {
@@ -144,7 +147,9 @@ describe('isRitualClean', () => {
     // The `.sha256` is text as well, so the checkout gives it a CRLF ending.
     await fs.writeFile(hashPath(filePath), `${computeHash(content)}\r\n`)
 
-    expect(await isRitualClean(filePath, await fs.readFile(filePath, 'utf-8'))).toBe(true)
+    expect(await isRitualClean(diskFiles, filePath, await fs.readFile(filePath, 'utf-8'))).toBe(
+      true,
+    )
   })
 })
 
@@ -153,22 +158,22 @@ describe('writeFileWithHash', () => {
     const filePath = path.join(tmpDir, 'write-test.md')
     const content = '# Deck\n- Sol Ring\n'
 
-    const hash = await writeFileWithHash(filePath, content)
+    const hash = await writeFileWithHash(directFiles, filePath, content)
 
     expect(hash).toBe(computeHash(content))
     expect(await fs.readFile(filePath, 'utf-8')).toBe(content)
-    expect(await loadHash(filePath)).toBe(hash)
+    expect(await loadHash(diskFiles, filePath)).toBe(hash)
   })
 
   it('overwrites existing content and updates hash', async () => {
     const filePath = path.join(tmpDir, 'overwrite.md')
 
-    await writeFileWithHash(filePath, 'old content')
-    const newHash = await writeFileWithHash(filePath, 'new content')
+    await writeFileWithHash(directFiles, filePath, 'old content')
+    const newHash = await writeFileWithHash(directFiles, filePath, 'new content')
 
     expect(await fs.readFile(filePath, 'utf-8')).toBe('new content')
     expect(newHash).toBe(computeHash('new content'))
-    expect(await loadHash(filePath)).toBe(newHash)
+    expect(await loadHash(diskFiles, filePath)).toBe(newHash)
   })
 })
 
@@ -177,22 +182,22 @@ describe('appendFileWithHash', () => {
     const filePath = path.join(tmpDir, 'append-new.md')
     const data = '- Lightning Bolt\n'
 
-    const hash = await appendFileWithHash(filePath, data)
+    const hash = await appendFileWithHash(directFiles, filePath, data)
 
     expect(await fs.readFile(filePath, 'utf-8')).toBe(data)
     expect(hash).toBe(computeHash(data))
-    expect(await loadHash(filePath)).toBe(hash)
+    expect(await loadHash(diskFiles, filePath)).toBe(hash)
   })
 
   it('appends to existing file and updates hash', async () => {
     const filePath = path.join(tmpDir, 'append-existing.md')
     await fs.writeFile(filePath, '# Collection\n')
 
-    const hash = await appendFileWithHash(filePath, '- Card A\n')
+    const hash = await appendFileWithHash(directFiles, filePath, '- Card A\n')
 
     const expected = '# Collection\n- Card A\n'
     expect(await fs.readFile(filePath, 'utf-8')).toBe(expected)
     expect(hash).toBe(computeHash(expected))
-    expect(await loadHash(filePath)).toBe(hash)
+    expect(await loadHash(diskFiles, filePath)).toBe(hash)
   })
 })

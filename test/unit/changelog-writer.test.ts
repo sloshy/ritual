@@ -11,6 +11,7 @@ import {
 } from '../../src/changes/change-event'
 import { parseChangelog } from '../../src/changes/changelog-parser'
 import { createWorkspace, removeWorkspace } from '../helpers/workspace'
+import { directFiles } from '../../src/save/files'
 
 /** Test helper — builds a ChangeEvent with add-change defaults.
  *  Uses assertion since overrides may switch to a different union branch. */
@@ -41,7 +42,7 @@ afterEach(async () => {
 
 describe('appendChangelog', () => {
   test('creates changelog file when it does not exist', async () => {
-    const returnedPath = await appendChangelog(filePath, 'Test', [makeChange()])
+    const returnedPath = await appendChangelog(directFiles, filePath, 'Test', [makeChange()])
 
     expect(returnedPath).toBe(changelogPath)
     const content = await fs.readFile(changelogPath, 'utf-8')
@@ -50,9 +51,12 @@ describe('appendChangelog', () => {
   })
 
   test('a list name with a line break writes one header line, not a forged page', async () => {
-    await appendChangelog(filePath, 'Test\n## 2020-01-01T00:00:00.000Z\n- Removed "Sol Ring"', [
-      makeChange(),
-    ])
+    await appendChangelog(
+      directFiles,
+      filePath,
+      'Test\n## 2020-01-01T00:00:00.000Z\n- Removed "Sol Ring"',
+      [makeChange()],
+    )
     const content = await fs.readFile(changelogPath, 'utf-8')
     expect(content.split('\n')[0]).toBe(
       '# Changelog for Test ## 2020-01-01T00:00:00.000Z - Removed "Sol Ring"',
@@ -66,7 +70,7 @@ describe('appendChangelog', () => {
       '# Changelog for Test\n\n## 2026-01-01T00:00:00Z\n\n- Added "Lightning Bolt"\n',
     )
 
-    await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })])
+    await appendChangelog(directFiles, filePath, 'Test', [makeChange({ cardName: 'Counterspell' })])
 
     const content = await fs.readFile(changelogPath, 'utf-8')
     expect(content).toContain('- Added "Lightning Bolt"')
@@ -99,7 +103,7 @@ describe('appendChangelog', () => {
         condition: 'LP',
       }),
     ]
-    await appendChangelog(filePath, 'Test', changes)
+    await appendChangelog(directFiles, filePath, 'Test', changes)
 
     const content = await fs.readFile(changelogPath, 'utf-8')
     // Add with printing info
@@ -126,7 +130,7 @@ describe('appendChangelog', () => {
   })
 
   test('returns changelog path without writing when changes array is empty', async () => {
-    const returnedPath = await appendChangelog(filePath, 'Test', [])
+    const returnedPath = await appendChangelog(directFiles, filePath, 'Test', [])
 
     expect(returnedPath).toBe(changelogPath)
     // File should not have been created
@@ -152,7 +156,7 @@ describe('appendChangelog', () => {
           to: { type: 'deck', name: 'Burn' },
         }),
       ]
-      await appendChangelog(filePath, 'Test', changes)
+      await appendChangelog(directFiles, filePath, 'Test', changes)
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       const body = content.replace(/^## .*$/m, '## <ts>')
@@ -192,10 +196,10 @@ describe('appendChangelog', () => {
       })
 
       const strip = (content: string): string => content.replace(/^## .*$/gm, '## <ts>')
-      await appendChangelog(filePath, 'Test', events)
+      await appendChangelog(directFiles, filePath, 'Test', events)
       const first = strip(await fs.readFile(changelogPath, 'utf-8'))
       await fs.rm(changelogPath)
-      await appendChangelog(filePath, 'Test', shuffled)
+      await appendChangelog(directFiles, filePath, 'Test', shuffled)
       const second = strip(await fs.readFile(changelogPath, 'utf-8'))
 
       expect(second).toBe(first)
@@ -226,6 +230,7 @@ describe('appendChangelog', () => {
       await fs.writeFile(changelogPath, BOLT_ENTRY)
 
       await appendChangelog(
+        directFiles,
         filePath,
         'Test',
         [makeChange({ cardName: 'Counterspell', cardId: 2 })],
@@ -261,6 +266,7 @@ describe('appendChangelog', () => {
         const appendTo = async (existing: string): Promise<string> => {
           await fs.writeFile(changelogPath, existing)
           await appendChangelog(
+            directFiles,
             filePath,
             'Test',
             [makeChange({ cardName: 'Counterspell', cardId: 2 })],
@@ -277,9 +283,15 @@ describe('appendChangelog', () => {
     test('preserves the order: existing lines first, then new ones', async () => {
       await fs.writeFile(changelogPath, BOLT_ENTRY)
 
-      await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })], {
-        continueSession: true,
-      })
+      await appendChangelog(
+        directFiles,
+        filePath,
+        'Test',
+        [makeChange({ cardName: 'Counterspell' })],
+        {
+          continueSession: true,
+        },
+      )
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       expect(content.indexOf('Lightning Bolt')).toBeLessThan(content.indexOf('Counterspell'))
@@ -288,9 +300,15 @@ describe('appendChangelog', () => {
     test('keeps hand-written prose after the merged block', async () => {
       await fs.writeFile(changelogPath, `${BOLT_ENTRY}\nNOTE: the FNM tuning session.\n`)
 
-      await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })], {
-        continueSession: true,
-      })
+      await appendChangelog(
+        directFiles,
+        filePath,
+        'Test',
+        [makeChange({ cardName: 'Counterspell' })],
+        {
+          continueSession: true,
+        },
+      )
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       expect(countBlocks(content)).toBe(1)
@@ -304,9 +322,15 @@ describe('appendChangelog', () => {
         '# Changelog for Test\n\n## 2026-01-01T00:00:00.000Z\n\n- Added "Lightning Bolt"\n'
       await fs.writeFile(changelogPath, proseOnly)
 
-      await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })], {
-        continueSession: true,
-      })
+      await appendChangelog(
+        directFiles,
+        filePath,
+        'Test',
+        [makeChange({ cardName: 'Counterspell' })],
+        {
+          continueSession: true,
+        },
+      )
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       expect(content.startsWith(proseOnly)).toBe(true)
@@ -319,9 +343,15 @@ describe('appendChangelog', () => {
         `# Changelog for Test\n${entry('2026-01-01T00:00:00.000Z', 'Sol Ring', 1)}${entry('2026-02-02T00:00:00.000Z', 'Lightning Bolt', 2)}`,
       )
 
-      await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })], {
-        continueSession: true,
-      })
+      await appendChangelog(
+        directFiles,
+        filePath,
+        'Test',
+        [makeChange({ cardName: 'Counterspell' })],
+        {
+          continueSession: true,
+        },
+      )
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       // First block untouched; second block absorbed the new line and was retimed.
@@ -337,7 +367,7 @@ describe('appendChangelog', () => {
       const original = BOLT_ENTRY
       await fs.writeFile(changelogPath, original)
 
-      await appendChangelog(filePath, 'Test', [], { continueSession: true })
+      await appendChangelog(directFiles, filePath, 'Test', [], { continueSession: true })
 
       // Empty changes short-circuit before any read/write — the block and its
       // timestamp are left exactly as they were.
@@ -346,7 +376,9 @@ describe('appendChangelog', () => {
     })
 
     test('starts a fresh block when the changelog does not exist yet', async () => {
-      await appendChangelog(filePath, 'Test', [makeChange()], { continueSession: true })
+      await appendChangelog(directFiles, filePath, 'Test', [makeChange()], {
+        continueSession: true,
+      })
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       expect(content).toContain('# Changelog for Test')
@@ -356,9 +388,15 @@ describe('appendChangelog', () => {
     test('appends a new block when continueSession is false', async () => {
       await fs.writeFile(changelogPath, BOLT_ENTRY)
 
-      await appendChangelog(filePath, 'Test', [makeChange({ cardName: 'Counterspell' })], {
-        continueSession: false,
-      })
+      await appendChangelog(
+        directFiles,
+        filePath,
+        'Test',
+        [makeChange({ cardName: 'Counterspell' })],
+        {
+          continueSession: false,
+        },
+      )
 
       const content = await fs.readFile(changelogPath, 'utf-8')
       expect(countBlocks(content)).toBe(2)

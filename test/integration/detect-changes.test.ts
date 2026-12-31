@@ -14,6 +14,7 @@ import { runCli, withTempDir } from './helpers/cli'
 import { keyedMessage } from '../helpers/api-message'
 import { expectLocaleInForce, pseudoCatalog, withSyntheticLocale } from '../helpers/sync-text'
 import { renderSyncMessage } from '../../src/sync/message'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 // ── Test fixtures ────────────────────────────────────────────────────
 
@@ -88,7 +89,7 @@ async function setupRepo(): Promise<Repo> {
   const deckPath = path.join(dir, 'decks', 'test-deck.md')
   await fs.mkdir(path.dirname(deckPath), { recursive: true })
   // writeFileWithHash mirrors how Ritual writes deck files: content + sidecar.
-  await writeFileWithHash(deckPath, DECK_BEFORE)
+  await writeFileWithHash(directFiles, deckPath, DECK_BEFORE)
 
   const before = commitAll(dir, 'initial deck')
   return { ws, dir, deckPath, before }
@@ -113,7 +114,7 @@ describe('detect-changes hash-aware detection', () => {
     const changesPath = repo.deckPath.replace(/\.md$/, '.changes.md')
 
     // Edit the deck the way Ritual does — content and sidecar updated together.
-    await writeFileWithHash(repo.deckPath, DECK_AFTER)
+    await writeFileWithHash(directFiles, repo.deckPath, DECK_AFTER)
     commitAll(repo.dir, 'ritual edit')
 
     const output = await detectChanges(repo.before, repo.dir)
@@ -149,7 +150,7 @@ describe('detect-changes hash-aware detection', () => {
     expect(changelog).toContain('Removed "Lightning Bolt"')
 
     // The sidecar is refreshed so a re-run treats the file as Ritual-clean.
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_AFTER))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_AFTER))
 
     const rerun = await detectChanges(repo.before, repo.dir)
     const rerunResult = rerun.results.find((r) => r.file.endsWith('test-deck.md'))
@@ -171,7 +172,7 @@ describe('detect-changes hash-aware detection', () => {
     // sidecar still holds DECK_BEFORE's hash because the hand edit used plain
     // fs.writeFile (no sidecar update) and dry-run skips the refresh.
     expect(await fileExists(changesPath)).toBe(false)
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_BEFORE))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_BEFORE))
   })
 })
 
@@ -496,7 +497,7 @@ describe('detect-changes --hash-only', () => {
     expect(result.stderr).toContain(path.join('decks', 'test-deck.md'))
 
     // The sidecar now matches the hand-edited content…
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_AFTER))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_AFTER))
     // …and the primer got no sidecar of its own.
     expect(await fileExists(`${primerPath}.sha256`)).toBe(false)
   })
@@ -511,7 +512,7 @@ describe('detect-changes --hash-only', () => {
     const result = await runCli(['detect-changes', '--hash-only'], repo.dir)
     expect(result.exitCode).toBe(0)
     // The sidecar carries its own `.sha256`, so it is stamped beside the list.
-    expect(await loadHash(sidecar)).toBe(computeHash(content))
+    expect(await loadHash(diskFiles, sidecar)).toBe(computeHash(content))
     expect(result.stdout).toContain(path.join('decks', 'test-deck.categories.json'))
     // It had no sidecar of its own, so stamping it forfeits its edits too.
     expect(result.stderr).toContain(path.join('decks', 'test-deck.categories.json'))
@@ -566,7 +567,7 @@ describe('detect-changes --hash-only', () => {
     expect(result.stderr).not.toContain('stamped 1 file with unrecorded edits')
 
     // A dry run writes nothing: the sidecar still holds the pre-edit hash.
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_BEFORE))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_BEFORE))
   })
 
   test('dry-run text mode marks every line as a preview', async () => {
@@ -634,7 +635,7 @@ describe('detect-changes --verify', () => {
 
     // Verify never writes: the stale sidecar stays stale, the missing one
     // stays missing.
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_BEFORE))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_BEFORE))
     expect(await fileExists(`${unstamped}.sha256`)).toBe(false)
   })
 
@@ -662,7 +663,7 @@ describe('detect-changes — categories sidecar', () => {
   test('a hand-edited sidecar lands on the LIST\u2019s changelog and stamps its own hash', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
@@ -684,7 +685,7 @@ describe('detect-changes — categories sidecar', () => {
     expect(changelog).toContain('Set category order to Ramp, Artifacts')
 
     // Stamped, so a second run reports nothing.
-    expect(await loadHash(sidecar)).toBe(computeHash(SIDECAR_EDITED))
+    expect(await loadHash(diskFiles, sidecar)).toBe(computeHash(SIDECAR_EDITED))
     const rerun = await detectChanges(base, repo.dir)
     expect(rerun.results.flatMap((r) => r.changes)).toEqual([])
   })
@@ -692,12 +693,12 @@ describe('detect-changes — categories sidecar', () => {
   test('a ritual-clean sidecar is skipped', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
     // Ritual's own edit: content and hash written together.
-    await writeFileWithHash(sidecar, SIDECAR_EDITED)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR_EDITED)
     commitAll(repo.dir, 'ritual edits the categories')
 
     const output = await detectChanges(base, repo.dir)
@@ -720,7 +721,7 @@ describe('detect-changes — categories sidecar', () => {
   test('a sidecar DELETED by hand records the clearing events, once', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
@@ -748,7 +749,7 @@ describe('detect-changes — categories sidecar', () => {
   test('deleting the list AND its sidecar records only the list\u2019s own deletion', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
@@ -776,7 +777,7 @@ describe('detect-changes — categories sidecar', () => {
   test('deleting the sidecar AND its .sha256 in one commit records nothing', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
@@ -794,7 +795,7 @@ describe('detect-changes — categories sidecar', () => {
   test('a sidecar-only change never stamps the list file it did not diff', async () => {
     repo = await setupRepo()
     const sidecar = sidecarPath(repo.deckPath)
-    await writeFileWithHash(sidecar, SIDECAR)
+    await writeFileWithHash(directFiles, sidecar, SIDECAR)
     commitAll(repo.dir, 'ritual writes the sidecar')
     const base = git(repo.dir, 'rev-parse', 'HEAD').trim()
 
@@ -803,7 +804,7 @@ describe('detect-changes — categories sidecar', () => {
 
     // An unrecorded hand edit sitting in the working tree, uncommitted: the
     // deck's `.sha256` still names the committed content.
-    const staleDeckHash = await loadHash(repo.deckPath)
+    const staleDeckHash = await loadHash(diskFiles, repo.deckPath)
     await fs.writeFile(repo.deckPath, DECK_AFTER)
 
     const output = await detectChanges(base, repo.dir)
@@ -811,8 +812,8 @@ describe('detect-changes — categories sidecar', () => {
 
     // Stamping it here would declare the working-tree edit already recorded, and
     // the commit that lands it would then be skipped forever.
-    expect(await loadHash(repo.deckPath)).toBe(staleDeckHash)
-    expect(await loadHash(sidecar)).toBe(computeHash(SIDECAR_EDITED))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(staleDeckHash)
+    expect(await loadHash(diskFiles, sidecar)).toBe(computeHash(SIDECAR_EDITED))
   })
 
   test('--verify lists the sidecar alongside its list file', async () => {
@@ -842,6 +843,6 @@ describe('detect-changes mode conflicts', () => {
     expect(result.exitCode).toBe(2)
     expect(result.stderr).toContain('--hash-only and --verify cannot be combined.')
     expect(result.stdout).toBe('')
-    expect(await loadHash(repo.deckPath)).toBe(computeHash(DECK_BEFORE))
+    expect(await loadHash(diskFiles, repo.deckPath)).toBe(computeHash(DECK_BEFORE))
   })
 })

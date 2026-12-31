@@ -38,6 +38,7 @@ import { isListMarkdownFile } from '../list/list-file-name'
 import { parseHeading, parseTitleFromContent } from '../list/section-format'
 import type { ListType } from '../list/list-type'
 import { nestSync, syncMessage, SyncMessageError, type SyncMessage } from '../sync/message'
+import { diskFiles, type ReadFiles } from '../save/files'
 
 /** A deck directory entry that is a deck's own file. Decks share the one list-file predicate. */
 export const isDeckFile = isListMarkdownFile
@@ -571,15 +572,16 @@ export function parseDeckText(
  * a load actually saw, must go through this one.
  */
 export async function loadDeckFile(
+  files: ReadFiles,
   filePath: string,
   options?: ParseDeckTextOptions,
 ): Promise<DeckParseResult> {
-  const file = Bun.file(filePath)
-  if (!(await file.exists())) {
+  const content = await files.read(filePath)
+  if (content === null) {
     throw new SyncMessageError(syncMessage('domain.import.fileNotFound', { path: filePath }))
   }
 
-  return parseDeckFileContent(filePath, await file.text(), options)
+  return parseDeckFileContent(files, filePath, content, options)
 }
 
 /**
@@ -588,15 +590,13 @@ export async function loadDeckFile(
  * front matter of `rawText` describes one reading of the file.
  */
 export async function parseDeckFileContent(
+  files: ReadFiles,
   filePath: string,
   rawText: string,
   options?: ParseDeckTextOptions,
 ): Promise<DeckParseResult> {
   const primerPath = filePath.replace(/\.[^.]+$/, '.primer.md')
-  const primerFile = Bun.file(primerPath)
-  const primer = (await primerFile.exists())
-    ? (await primerFile.text()).trim() || undefined
-    : undefined
+  const primer = (await files.read(primerPath))?.trim() || undefined
 
   return parseDeckText(rawText, path.basename(filePath, path.extname(filePath)), primer, options)
 }
@@ -607,5 +607,5 @@ export async function parseDeckFileContent(
  * what the load saw, use {@link loadDeckFile} instead.
  */
 export async function importFromTextFile(filePath: string): Promise<DeckData> {
-  return (await loadDeckFile(filePath)).deck
+  return (await loadDeckFile(diskFiles, filePath)).deck
 }

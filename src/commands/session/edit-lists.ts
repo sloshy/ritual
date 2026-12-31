@@ -42,6 +42,7 @@ import {
 } from './flat-list-session'
 import { warnUnreconciledArt } from './art'
 import { createWantedStrategy } from './wanted-strategy'
+import { directFiles, diskFiles } from '../../save/files'
 
 /**
  * The list inventory shared by the unified `edit` command and its multi-list
@@ -427,7 +428,7 @@ export async function saveOpenList(
   // its own sidecar against the ids its removals freed, and by then the
   // departed card's entry is gone. Keyed by file path, so a list whose display
   // name differs from its slug still finds its art.
-  const sourceArt = createCardArtCache()
+  const sourceArt = createCardArtCache(diskFiles)
 
   // Stage every closed-destination batch in memory before anything is
   // written, in one shared staging across the closure: a batch that cannot
@@ -439,6 +440,7 @@ export async function saveOpenList(
   let offline: PreparedOutgoingMoves
   try {
     offline = await prepareOutgoingMoves(
+      directFiles,
       plans.map((plan): OutgoingMoveBatch => ({
         sourceRef: plan.sourceRef,
         sourceFile: plan.source.ref.file,

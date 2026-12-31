@@ -9,6 +9,7 @@ import {
   seedCardTargetWorkspace,
   snapshotTree,
 } from '../helpers/workspace'
+import { directFiles, diskFiles } from '../../src/save/files'
 
 type RemoveCardJson = {
   type: string
@@ -247,7 +248,7 @@ describe('remove-card CLI (Integration)', () => {
   describe('custom art', () => {
     test('a deleted line takes its custom art with it', async () => {
       const listPath = path.join(dir, 'collections', 'main.md')
-      await saveCardArt(listPath, new Map([[2, { file: 'proxies/crypt.png' }]]))
+      await saveCardArt(directFiles, listPath, new Map([[2, { file: 'proxies/crypt.png' }]]))
 
       const result = await runCli(
         ['remove-card', '--collection', 'main', 'Mana', 'Crypt', '--output', 'json'],
@@ -260,7 +261,7 @@ describe('remove-card CLI (Integration)', () => {
 
     test('a deck decrement keeps the line, its id and its art', async () => {
       const listPath = path.join(dir, 'decks', 'test.md')
-      await saveCardArt(listPath, new Map([[1, { file: 'proxies/ring.png' }]]))
+      await saveCardArt(directFiles, listPath, new Map([[1, { file: 'proxies/ring.png' }]]))
 
       const result = await runCli(
         ['remove-card', '--deck', 'test', 'Sol', 'Ring', '--output', 'json'],
@@ -268,20 +269,20 @@ describe('remove-card CLI (Integration)', () => {
       )
       expect(result.exitCode).toBe(0)
       expect(await fs.readFile(listPath, 'utf-8')).toContain('1 Sol Ring &1')
-      const loaded = await loadCardArt(listPath)
+      const loaded = await loadCardArt(diskFiles, listPath)
       expect(loaded.ok && loaded.art.get(1)).toEqual({ file: 'proxies/ring.png' })
     })
 
     test('a --dry-run removal leaves the sidecar untouched', async () => {
       const listPath = path.join(dir, 'collections', 'main.md')
-      await saveCardArt(listPath, new Map([[2, { file: 'proxies/crypt.png' }]]))
+      await saveCardArt(directFiles, listPath, new Map([[2, { file: 'proxies/crypt.png' }]]))
 
       const result = await runCli(
         ['remove-card', '--collection', 'main', 'Mana', 'Crypt', '-n', '--output', 'json'],
         dir,
       )
       expect(result.exitCode).toBe(0)
-      const loaded = await loadCardArt(listPath)
+      const loaded = await loadCardArt(diskFiles, listPath)
       expect(loaded.ok && loaded.art.get(2)).toEqual({ file: 'proxies/crypt.png' })
     })
   })

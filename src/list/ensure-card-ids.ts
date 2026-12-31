@@ -29,6 +29,7 @@ import { t } from '../i18n/t'
 import { getCollectionsDir, getDecksDir, getWantedDir } from '../config/ritual-config'
 import { isListMarkdownFile } from './list-file-name'
 import type { ListType } from './list-type'
+import { directFiles, diskFiles } from '../save/files'
 
 export type EnsureIdsResult = { content: string; added: number }
 
@@ -167,7 +168,12 @@ async function ensureIdsInDir(
       // are the ID additions Ritual's own write and safe to stamp. Otherwise
       // the file holds an unrecorded hand edit — leave the sidecar stale or
       // absent so detect-changes still records the edit's changelog.
-      await writeListFile(filePath, newContent, await isRitualClean(filePath, content))
+      await writeListFile(
+        directFiles,
+        filePath,
+        newContent,
+        await isRitualClean(diskFiles, filePath, content),
+      )
     }
   }
 }

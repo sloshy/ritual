@@ -11,6 +11,7 @@ import { loadDefaultCategories } from '../../config/ritual-config'
 import type { WithCardCategories } from '../../card/card-categories'
 import { apiText } from '../../api/result'
 import type { SyncMessage } from '../../sync/message'
+import { diskFiles } from '../../save/files'
 
 /**
  * The read side of a list's categories, in the shape the load routes hand out.
@@ -110,7 +111,7 @@ export async function listCategories(
 ): Promise<ListCategoriesResult> {
   const knownCardNames =
     options.parsedLosslessly && options.cardNames !== undefined ? options.cardNames : undefined
-  const loaded = await loadCardCategories(filePath, {
+  const loaded = await loadCardCategories(diskFiles, filePath, {
     ...(knownCardNames === undefined ? {} : { knownCardNames }),
   })
   if (!loaded.ok) {
