@@ -236,6 +236,21 @@ describe('a reused card id starts from its new line, not the freed one (#47)', (
     expectSessionIsReplay(onDisk, state, ctx)
   })
 
+  test('removing a line added this session leaves the cards added after it', () => {
+    const state = stateOf(deckOf([{ quantity: 1, name: 'Sol Ring', ...C19, cardId: 1 }]))
+    const ctx = contextOf()
+    expect(trackDeckAdd(state, ctx, 'Brainstorm', M10)).toBe(2)
+    expect(trackDeckAdd(state, ctx, 'Island', M10)).toBe(3)
+    // Island is re-packed onto &2, the id the removal was asked for.
+    performDeckLineRemoval(state, ctx, 2)
+
+    expect(state.deck.sections.flatMap((s) => s.cards.map((c) => c.name))).toEqual([
+      'Sol Ring',
+      'Island',
+    ])
+    expect(ctx.sessionChanges).toMatchObject([{ action: 'add', cardName: 'Island', cardId: 2 }])
+  })
+
   test('a re-pack moves the survivors’ snapshots and frees the old ids of theirs', () => {
     const state = stateOf(deckOf([]))
     const ctx = contextOf()

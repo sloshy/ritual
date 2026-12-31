@@ -759,7 +759,11 @@ export function performDeckLineRemoval(
   // First cancel the copies added this session, newest first.
   let sessionIdx = state.sessionAdds.findLastIndex((r) => r.cardId === cardId)
   while (sessionIdx !== -1) {
+    // Discarding the last copy re-packs the session's ids, so another card may
+    // hold this one afterwards: nothing may look it up again.
+    const takesLine = findCardById(state.deck, cardId)?.card.quantity === 1
     if (!discardDeckSessionAdd(state, ctx, sessionIdx)) break
+    if (takesLine) return
     sessionIdx = state.sessionAdds.findLastIndex((r) => r.cardId === cardId)
   }
 
