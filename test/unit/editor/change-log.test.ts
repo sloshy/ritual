@@ -147,11 +147,22 @@ describe('recordChange', () => {
     const removal: ChangeInput = { action: 'remove', cardName: 'Sol Ring', ...RING }
     const frozen = new Set(added.log.changes.map((c) => c.id))
 
-    const recorded = recordChange(added.log, removal, undefined, frozen)
+    const recorded = recordChange(added.log, removal, { frozen })
     expect(recorded.kind).toBe('added')
     expect(recorded.log.changes.map((c) => c.action)).toEqual(['add', 'remove'])
     // Unfrozen, the same removal cancels the add.
     expect(recordChange(added.log, removal).kind).toBe('cancelled')
+  })
+
+  test('a caller that names the opposite decides: that change goes, or none does', () => {
+    const removal: ChangeInput = { action: 'remove', cardName: 'Sol Ring', ...RING, cardId: 5 }
+    const gone = recordChange(EMPTY_CHANGE_LOG, removal).log
+    const add: ChangeInput = { action: 'add', cardName: 'Sol Ring', ...RING, cardId: -1 }
+    const id = gone.changes[0]!.id
+    expect(recordChange(gone, add, { opposite: id }).kind).toBe('cancelled')
+    expect(recordChange(gone, add, { opposite: id, frozen: new Set([id]) }).kind).toBe('added')
+    expect(recordChange(gone, { ...add, cardId: 5 }, { opposite: null }).kind).toBe('added')
+    expect(recordChange(gone, { ...add, cardId: 5 }).kind).toBe('cancelled')
   })
 
   test('no log function writes to the log it was given', () => {

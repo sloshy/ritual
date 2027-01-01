@@ -71,19 +71,18 @@ function heldMessageParam(message: ApiActionMessage): SyncText {
 /** What the dialog's answer came to, decided when it arrives. */
 type ArtAnswer =
   /** Another list replaced the one the dialog opened on: the answer belongs to no list on screen. */
-  | 'stale'
+  | { kind: 'stale' }
   /**
-   * A staged answer whose id may name no line of its card any more (renumbered,
-   * removed, re-issued to another card, or the list re-read).
+   * A staged answer whose line is gone, or whose list was re-read.
    */
-  | 'gone'
+  | { kind: 'gone' }
   /**
    * Staged for the save that gives the line its `&N`, or the dialog's own write
    * recorded as the sidecar's wherever the id still names its card.
    */
-  | 'adopted'
+  | { kind: 'adopted' }
   /** Opened as staged, but a save gave the line its `&N` meanwhile: write it now. */
-  | 'write'
+  | { kind: 'write'; cardId: number }
 
 /**
  * Open the art dialog for a tile: its first copy, since art is per card line
@@ -132,26 +131,27 @@ export function openCardArt<TData, TCardEntry>(
     onSaved: (ref, listNumbered) => {
       const run = editor.transact((tx): ArtAnswer => {
         const sameLoad = tx.state.load === at.load
-        if (!sameLoad && tx.state.load.slug !== at.load.slug) return 'stale'
+        if (!sameLoad && tx.state.load.slug !== at.load.slug) return { kind: 'stale' }
         // The write numbered the lines of the very version this session stands
         // on, as the load already showed them: only the hash moves. Over any
         // other version the next save must still report the conflict.
         if (listNumbered?.previousContentHash === tx.state.contentHash) {
           tx.adoptMetadata({ contentHash: listNumbered.contentHash }, false)
         }
-        // A renumbering settle can re-issue the id to another card while
-        // edits are pending, with the load marker unchanged.
-        const namesCard = tx.ops.cardNamesById(tx.data).get(cardId) === target.cardName
+        // A save that landed meanwhile may have given the line its `&N`, or
+        // taken the line away. A placeholder means nothing to another load.
+        const lineId = sameLoad ? tx.currentId(cardId) : cardId
+        const namesCard = tx.ops.cardNamesById(tx.data).get(lineId) === target.cardName
         if (!at.staged) {
-          if (namesCard) tx.artWritten(cardId, ref)
-          return 'adopted'
+          if (namesCard) tx.artWritten(lineId, ref)
+          return { kind: 'adopted' }
         }
-        // A reload of the same list (owed by a renumbering save) may have
-        // moved the line to another number: reported, not dropped silently.
-        if (!sameLoad || !namesCard) return 'gone'
-        if (lineIsInFile(tx.state, tx.ops, cardId)) return 'write'
-        tx.stageArt(cardId, ref)
-        return 'adopted'
+        // A reload of the same list gave the line a number this dialog never
+        // learned: reported, not dropped silently.
+        if (!sameLoad || !namesCard) return { kind: 'gone' }
+        if (lineIsInFile(tx.state, tx.ops, lineId)) return { kind: 'write', cardId: lineId }
+        tx.stageArt(lineId, ref)
+        return { kind: 'adopted' }
       })
       // Not run: the list is being re-read, or another list is selected. A
       // staged answer for the same list is reported as for a re-read that
@@ -160,12 +160,13 @@ export function openCardArt<TData, TCardEntry>(
         run.kind === 'ran'
           ? run.result
           : at.staged && editor.slug() === at.load.slug
-            ? 'gone'
-            : 'stale'
-      if (answer === 'gone') {
+            ? { kind: 'gone' }
+            : { kind: 'stale' }
+      if (answer.kind === 'gone') {
         editor.raise(statusMessage('admin.art.lineGone', { name: target.cardName }))
-      } else if (answer === 'write') {
-        void writeArtNow(editor, type, at.load, { cardId, stagedId: cardId, art: ref })
+      } else if (answer.kind === 'write') {
+        const { cardId: lineId } = answer
+        void writeArtNow(editor, type, at.load, { cardId: lineId, stagedId: lineId, art: ref })
       }
     },
   })

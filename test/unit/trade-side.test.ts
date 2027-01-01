@@ -138,3 +138,8 @@ describe('canAddSelectedCardToTrade', () => {
     expect(canAddSelectedCardToTrade(board, fromDeck)).toBe(true)
   })
 })
+
+test('a card no save has written yet goes into a trade without its placeholder', () => {
+  const card = makeSelectedCard({ name: 'Opt', sourceKind: 'collection', cardIds: [-1, 4] })
+  expect(tradeEntryFor(card).cardIds).toEqual([4])
+})

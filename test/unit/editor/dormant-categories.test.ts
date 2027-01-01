@@ -3,6 +3,7 @@ import { createEditTransaction, type EditTransaction } from '../../../src/editor
 import { removeCategory, renameCategory } from '../../../src/editor/edit-gestures'
 import { categoryManagerOrder } from '../../../src/editor/category-edits'
 import {
+  type EventOutcome,
   isDirty,
   liveCategoriesOf,
   liveChangesOf,
@@ -38,7 +39,6 @@ import {
   expectModelInvariants,
   flatEntries,
   flatTx,
-  saveEffect,
   saved,
   serverLanding,
   stateOf,
@@ -93,6 +93,15 @@ function removeBolt(tx: FlatTx): void {
   expectConsistent(tx)
 }
 
+/** Add a removed card again as the editor does: under a placeholder, which the removal's line replaces. */
+function readd<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  cardName: string,
+  printing: AddCardOptions,
+): EventOutcome {
+  return tx.addCard(cardName, { ...printing, cardId: tx.allocateId() })
+}
+
 describe('a removed category stays off a card whose line comes back', () => {
   test('removeCategory, remove the last line, re-add in another printing', () => {
     const tx = categorizedBinderTx()
@@ -121,7 +130,7 @@ describe('a removed category stays off a card whose line comes back', () => {
     expectConsistent(tx)
     expect(tx.data.some((e) => e.name === 'Lightning Bolt')).toBe(false)
     // The original printing again: it cancels the first removal.
-    expect(tx.addCard('Lightning Bolt', BOLT_1).kind).toBe('cancelled')
+    expect(readd(tx, 'Lightning Bolt', BOLT_1).kind).toBe('cancelled')
     expectConsistent(tx)
 
     expect(tx.data.some((e) => e.name === 'Lightning Bolt')).toBe(true)
@@ -152,7 +161,7 @@ describe('a removed category stays off a card whose line comes back', () => {
 
   test('undo takes back the re-add, the category removal and the line removal, step by step', () => {
     const tx = burnRemovedWhileBoltGone()
-    expect(tx.addCard('Lightning Bolt', BOLT_1).kind).toBe('cancelled')
+    expect(readd(tx, 'Lightning Bolt', BOLT_1).kind).toBe('cancelled')
     expectConsistent(tx)
 
     expect(tx.undo().kind).toBe('undone')
@@ -192,7 +201,7 @@ describe('a gone card’s category edit replays where it was recorded, before a 
   const backAgain: [how: string, back: (tx: FlatTx) => void][] = [
     [
       'a re-add that cancels the removal',
-      (tx) => expect(tx.addCard('Sol Ring', SOL_2).kind).toBe('cancelled'),
+      (tx) => expect(readd(tx, 'Sol Ring', SOL_2).kind).toBe('cancelled'),
     ],
     ['a re-add in another printing', (tx) => addInAnotherPrinting(tx, 'Sol Ring', CMR_SOL)],
     ['an undo of the removal', (tx) => expect(tx.undo().kind).toBe('undone')],
@@ -218,29 +227,27 @@ describe('two lines of one name: the edits go dormant with the last', () => {
         { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 },
       ),
     )
-  for (const cancelled of [1, 2]) {
-    test(`a flat list: one removal keeps them live, both make them dormant, cancelling &${cancelled} revives`, () => {
-      const tx = twoSolRings()
-      expect(tx.setCategories('Sol Ring', ['Ramp']).kind).toBe('recorded')
-      expectConsistent(tx)
-      expect(tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 }).kind).toBe('recorded')
-      expectConsistent(tx)
-      expect(liveActions(tx)).toEqual(['set-categories', 'remove'])
-      expect(heldBy(tx, 'Sol Ring')).toEqual(['Ramp'])
+  test('a flat list: one removal keeps them live, both make them dormant, re-adding the card revives them', () => {
+    const tx = twoSolRings()
+    expect(tx.setCategories('Sol Ring', ['Ramp']).kind).toBe('recorded')
+    expectConsistent(tx)
+    expect(tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 }).kind).toBe('recorded')
+    expectConsistent(tx)
+    expect(liveActions(tx)).toEqual(['set-categories', 'remove'])
+    expect(heldBy(tx, 'Sol Ring')).toEqual(['Ramp'])
 
-      expect(tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 1 }).kind).toBe('recorded')
-      expectConsistent(tx)
-      expect(tx.data).toEqual([])
-      expect(tx.changes.map((c) => c.action)).toEqual(['set-categories', 'remove', 'remove'])
-      expect(liveActions(tx)).toEqual(['remove', 'remove'])
-      expect(heldBy(tx, 'Sol Ring')).toEqual([])
+    expect(tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 1 }).kind).toBe('recorded')
+    expectConsistent(tx)
+    expect(tx.data).toEqual([])
+    expect(tx.changes.map((c) => c.action)).toEqual(['set-categories', 'remove', 'remove'])
+    expect(liveActions(tx)).toEqual(['remove', 'remove'])
+    expect(heldBy(tx, 'Sol Ring')).toEqual([])
 
-      expect(tx.addCard('Sol Ring', { ...SOL_PRINTING, cardId: cancelled }).kind).toBe('cancelled')
-      expectConsistent(tx)
-      expect(liveActions(tx)).toEqual(['set-categories', 'remove'])
-      expect(heldBy(tx, 'Sol Ring')).toEqual(['Ramp'])
-    })
-  }
+    expect(readd(tx, 'Sol Ring', SOL_PRINTING).kind).toBe('cancelled')
+    expectConsistent(tx)
+    expect(liveActions(tx)).toEqual(['set-categories', 'remove'])
+    expect(heldBy(tx, 'Sol Ring')).toEqual(['Ramp'])
+  })
 
   const twoLines = deckOf({
     Main: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
@@ -248,7 +255,7 @@ describe('two lines of one name: the edits go dormant with the last', () => {
   })
   for (const cancelled of [1, 2]) {
     test(`a deck: the same across two sections’ lines, cancelling &${cancelled}`, () => {
-      const tx: DeckTx = createEditTransaction(stateOf(deckLoad(twoLines), DECK), DECK)
+      const tx: DeckTx = createEditTransaction(stateOf(deckLoad(twoLines)), DECK)
       expect(tx.setCategories('Sol Ring', ['Ramp']).kind).toBe('recorded')
       expectConsistent(tx)
       expect(tx.removeCard('Sol Ring', { cardId: 2 }).kind).toBe('recorded')
@@ -260,7 +267,9 @@ describe('two lines of one name: the edits go dormant with the last', () => {
       expect(liveActions(tx)).toEqual(['remove', 'remove'])
       expect(heldBy(tx, 'Sol Ring')).toEqual([])
 
-      expect(tx.addCard('Sol Ring', { cardId: cancelled }).kind).toBe('cancelled')
+      expect(readd(tx, 'Sol Ring', { section: cancelled === 1 ? 'Main' : 'Sideboard' }).kind).toBe(
+        'cancelled',
+      )
       expectConsistent(tx)
       expect(liveActions(tx)).toEqual(['set-categories', 'remove'])
       expect(heldBy(tx, 'Sol Ring')).toEqual(['Ramp'])
@@ -268,16 +277,16 @@ describe('two lines of one name: the edits go dormant with the last', () => {
   }
 })
 
-const BRAINSTORM_3 = { set: 'ice', collectorNumber: '61', cardId: 3 } satisfies AddCardOptions
+const NEW_BRAINSTORM = { set: 'ice', collectorNumber: '61', cardId: -1 } satisfies AddCardOptions
 
 /** Brainstorm added, categorized and removed again (the removal cancels the add). */
 function addedCategorizedRemoved(): FlatTx {
   const tx = createEditTransaction(binderState(), FLAT)
-  expect(tx.addCard('Brainstorm', BRAINSTORM_3).kind).toBe('recorded')
+  expect(tx.addCard('Brainstorm', NEW_BRAINSTORM).kind).toBe('recorded')
   expectConsistent(tx)
   expect(tx.setCategories('Brainstorm', ['Draw']).kind).toBe('recorded')
   expectConsistent(tx)
-  expect(tx.removeCard('Brainstorm', BRAINSTORM_3).kind).toBe('cancelled')
+  expect(tx.removeCard('Brainstorm', NEW_BRAINSTORM).kind).toBe('cancelled')
   expectConsistent(tx)
   return tx
 }
@@ -400,7 +409,7 @@ describe('a landed save leaves what every on-screen card holds as it was', () =>
       begun.state,
       FLAT,
       begun.ticket,
-      saved([saveEffect('removed', 1), saveEffect('updated', 2)], {
+      saved([], {
         prunedCategories: ['Lightning Bolt'],
       }),
       NO_ART_FLUSH,
@@ -430,7 +439,7 @@ describe('a landed save leaves what every on-screen card holds as it was', () =>
       inFlight.state,
       FLAT,
       begun.ticket,
-      saved([saveEffect('removed', 1), saveEffect('removed', 2)], {
+      saved([], {
         prunedCategories: ['Lightning Bolt', 'Sol Ring'],
       }),
       NO_ART_FLUSH,
@@ -478,7 +487,7 @@ describe('a landed save leaves what every on-screen card holds as it was', () =>
   const reAdds: [how: string, readd: (tx: FlatTx) => void][] = [
     [
       'by cancelling the removal',
-      (tx) => expect(tx.addCard('Lightning Bolt', BOLT_1).kind).toBe('cancelled'),
+      (tx) => expect(readd(tx, 'Lightning Bolt', BOLT_1).kind).toBe('cancelled'),
     ],
     ['in another printing', (tx) => addInAnotherPrinting(tx, 'Lightning Bolt', M11_BOLT)],
   ]
@@ -536,7 +545,7 @@ describe('a landed save leaves what every on-screen card holds as it was', () =>
       inFlight.state,
       FLAT,
       begun.ticket,
-      saved([saveEffect('removed', 1)], { prunedCategories: ['Lightning Bolt'] }),
+      saved([], { prunedCategories: ['Lightning Bolt'] }),
       NO_ART_FLUSH,
     )
     expectModelInvariants(step.state, FLAT)
@@ -545,19 +554,18 @@ describe('a landed save leaves what every on-screen card holds as it was', () =>
     expect(step.state.log.changes).toEqual([])
   })
 
-  test('a renumbering save whose only leftovers are dropped dormant events needs a reload', () => {
+  test('a save it cannot follow whose only leftovers are dropped dormant events needs a reload', () => {
     const begun = begin(liveAndDormant().state, FLAT)
     const step = settleSave(
       begun.state,
       FLAT,
       begun.ticket,
-      saved(
-        [
-          saveEffect('removed', 1),
-          saveEffect('updated', 7, { previousCardId: 5, name: 'Ghost Card' }),
+      saved([], {
+        prunedCategories: ['Lightning Bolt'],
+        linesCombined: [
+          { cardName: 'Ghost Card', section: 'Main', survivorId: 7, foldedId: 5, quantity: 1 },
         ],
-        { prunedCategories: ['Lightning Bolt'] },
-      ),
+      }),
       NO_ART_FLUSH,
     )
     expectModelInvariants(step.state, FLAT)
@@ -693,7 +701,7 @@ describe('a move to another list that takes the last line', () => {
 
   test('a deck: moving one of a line’s two copies keeps them live, the second makes them dormant', () => {
     const deck = deckOf({ Main: [{ quantity: 2, name: 'Sol Ring', cardId: 1 }] })
-    const tx: DeckTx = createEditTransaction(stateOf(deckLoad(deck), DECK), DECK)
+    const tx: DeckTx = createEditTransaction(stateOf(deckLoad(deck)), DECK)
     expect(tx.setCategories('Sol Ring', ['Ramp']).kind).toBe('recorded')
     expectConsistent(tx)
     const [event] = tx.changes
@@ -823,13 +831,9 @@ describe('another list’s prunes in the save answer leave this list’s categor
   /** Land the save as the server would, its answer also naming the source list's prune of Sol Ring. */
   function landWithSourcePrune(tx: FlatTx): FlatTx {
     const begun = begin(tx.state, FLAT)
-    const { disk, result } = serverLanding(
-      tx.state.baselineCategories,
-      FLAT,
-      begun.ticket,
-      [],
-      ['Sol Ring'],
-    )
+    const { disk, result } = serverLanding(tx.state.baselineCategories, FLAT, begun.ticket, [
+      'Sol Ring',
+    ])
     const step = settleSave(begun.state, FLAT, begun.ticket, result, NO_ART_FLUSH)
     expectModelInvariants(step.state, FLAT)
     expect([...step.state.baselineCategories.cards.entries()]).toEqual([...disk.cards.entries()])

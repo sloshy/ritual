@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 import { isListSaveAnswer } from '../../../src/admin/site/save-answer'
-import type { SaveEffect } from '../../../src/changes/save-effects'
 
 describe('isListSaveAnswer', () => {
-  const effect: SaveEffect = { action: 'updated', cardId: 3, name: 'Sol Ring', quantity: 1 }
+  const assigned = { placeholder: -1, cardId: 3 }
   const combine = { cardName: 'Bolt', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 }
   /** A landed answer with nothing optional: each row below varies one field of it. */
   const landed = { success: true, contentHash: 'h' }
@@ -12,7 +11,7 @@ describe('isListSaveAnswer', () => {
     expect(
       isListSaveAnswer({
         ...landed,
-        effects: [effect],
+        assignedIds: [assigned],
         linesCombined: [combine],
         categoryWarnings: ['Sidecar unreadable.'],
         prunedCategories: ['X'],
@@ -22,10 +21,7 @@ describe('isListSaveAnswer', () => {
 
   it.each([
     ['its lists absent: only what is sent is checked', landed],
-    [
-      'an effect with an integer previousCardId',
-      { ...landed, effects: [{ ...effect, previousCardId: 2 }] },
-    ],
+    ['effects', { ...landed, effects: [{ action: 'added', cardId: 3, name: 'Opt', quantity: 1 }] }],
   ])('accepts a landed answer with %s', (_label, raw) => {
     expect(isListSaveAnswer(raw)).toBe(true)
   })
@@ -42,13 +38,14 @@ describe('isListSaveAnswer', () => {
     ['an empty hash', { success: true, contentHash: '' }],
     ['a hash that is not a string', { success: true, contentHash: 7 }],
     ['effects that are not a list', { ...landed, effects: {} }],
-    ['an effect with a string cardId', { ...landed, effects: [{ ...effect, cardId: '3' }] }],
+    ['an effect with a string cardId', { ...landed, effects: [{ action: 'added', cardId: '3' }] }],
+    ['assigned ids that are not a list', { ...landed, assignedIds: {} }],
+    ['an assigned id that is a string', { ...landed, assignedIds: [{ ...assigned, cardId: '3' }] }],
+    ['an assigned id that is not an &N', { ...landed, assignedIds: [{ ...assigned, cardId: -3 }] }],
     [
-      'an effect with a fractional previousCardId',
-      { ...landed, effects: [{ ...effect, previousCardId: 2.5 }] },
+      'a placeholder that could be an &N',
+      { ...landed, assignedIds: [{ ...assigned, placeholder: 1 }] },
     ],
-    ['an effect with an unknown action', { ...landed, effects: [{ ...effect, action: 'moved' }] }],
-    ['an effect whose name is not a string', { ...landed, effects: [{ ...effect, name: 3 }] }],
     [
       'a combined line with a fractional foldedId',
       { ...landed, linesCombined: [{ ...combine, foldedId: 2.5 }] },

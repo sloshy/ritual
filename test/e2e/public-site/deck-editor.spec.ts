@@ -842,9 +842,7 @@ test.describe('Public deck editor — a line that ends leaves the selection', ()
     await enterEditMode(page, '#/deck/test-multi-section-deck')
   })
 
-  test('its last copy taken with the stepper, and the card added again under its freed id', async ({
-    page,
-  }) => {
+  test('its last copy taken with the stepper, and the card added again', async ({ page }) => {
     await creature(page).hover()
     await creature(page).locator('.edit-btn-increment').click()
     await expect(creature(page).locator('.qty-badge')).toHaveText('2x')
@@ -860,10 +858,10 @@ test.describe('Public deck editor — a line that ends leaves the selection', ()
     await expect(creature(page)).toHaveCount(0)
     await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
 
-    // The line added again takes the freed `&1`: it is a new line, not the one ticked.
+    // The card added again is a new line, not the one ticked.
     await addCardFromSearch(page, CREATURE.name, { finishStep: false })
     await expect(creature(page)).toHaveCount(1)
-    await expect(creature(page)).toHaveAttribute('data-card-id', '1')
+    await expect(creature(page)).toHaveAttribute('data-card-id', '-1')
     await expect(creature(page)).not.toHaveClass(/is-selected/)
     await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
   })

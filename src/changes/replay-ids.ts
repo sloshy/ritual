@@ -135,13 +135,27 @@ export type IdReplayOptions<TData> = BatchApplyOptions<TData, ChangeEvent> & {
    */
   isProvisional?: (id: number) => boolean
   /**
-   * Hold placeholders to their lines: a change naming one no live line answers to
-   * (used before the change that creates it, or after its line left the list) is
-   * a miss, where it would otherwise fall back to the card's name. So is an arrival
-   * under a placeholder whose line it cannot join: a flat list's copies never
-   * share one, and a moved copy joins only a line of its own card.
+   * An edit or a removal naming an id no line of the list carries is a miss, where
+   * the reducers would take the first line of the card's name, another copy of it.
+   * Part of {@link strictIds}; alone for an import, which drops what misses, so what
+   * it keeps is what the save takes.
    */
-  strictPlaceholders?: boolean
+  liveLinesOnly?: boolean
+  /**
+   * Hold every change to the line its id names ({@link liveLinesOnly}), a
+   * placeholder used before its line is made included.
+   *
+   * A copy arriving under a fresh placeholder starts a line even beside an
+   * identical one (a deck save combines the two at the end), so what the batch goes
+   * on to change is that copy alone. A second one on a flat list, whose copies never
+   * share a line, is a miss.
+   */
+  strictIds?: boolean
+  /**
+   * Leave a line this batch starts under its placeholder instead of drawing an id
+   * for it. A copy that merges onto a line still takes that line's id.
+   */
+  keepPlaceholders?: boolean
   /**
    * The lines (by `&N`) and arriving copies (by placeholder) whose custom art is
    * still to be written, so unknown here: nothing merges onto or out of them by
@@ -191,6 +205,10 @@ function sourceLineOf({ from, sourceCardId }: MoveToInput): string | undefined {
     : JSON.stringify([from.type, from.name, sourceCardId])
 }
 
+/** Whether `change` may take a line off the list: every other change but an arrival leaves the ids alone. */
+const takesACopy = (change: ChangeEvent): boolean =>
+  change.action === 'remove' || change.action === 'move-from' || change.action === 'move-to'
+
 /** `change` with `cardId` set to `cardId`, or without one when it is `undefined`. */
 function stampCardId<T extends ChangeEvent>(change: T, cardId: number | undefined): T {
   if (cardId !== undefined) return { ...change, cardId }
@@ -219,7 +237,8 @@ function stampCardId<T extends ChangeEvent>(change: T, cardId: number | undefine
  *   placed like an id-less one;
  * - a client's own free id is kept, for a line of its own (an editor allocated
  *   it, having asked which line the copy joins);
- * - otherwise — no id, or a {@link IdReplayOptions.isProvisional} one — a copy
+ * - otherwise — no id, or a {@link IdReplayOptions.isProvisional} one (which under
+ *   {@link IdReplayOptions.strictIds} always starts a line) — a copy
  *   the merge rule folds onto an existing line takes that line's id and draws
  *   nothing, and any other draws the smallest free id. An id a later change in the batch names for a
  *   new line is held back from the draw until that change has applied, so a
@@ -236,6 +255,9 @@ export function replayAssigningIds<TData>(
   options: IdReplayOptions<TData> = {},
 ): IdReplayResult<TData> {
   const isProvisional = options.isProvisional ?? (() => false)
+  const strict = options.strictIds === true
+  const linesOnly = strict || options.liveLinesOnly === true
+  const keeps = options.keepPlaceholders === true
   // A line this batch started wears what its copy brought, not what the sidecar
   // still files under a number an earlier line gave up.
   const worn = new Map<number, WornArt>()
@@ -323,18 +345,44 @@ export function replayAssigningIds<TData>(
   // add a line or join one, and re-read from the list after anything else.
   let state: IdState | null = null
 
+  const newState = (): IdState => {
+    const ids = new Set(ops.cardIds(current))
+    return { live: ids, pool: createIdPool([...ids, ...heldBack.keys()]) }
+  }
+
   const unmatched: IdReplayResult<TData>['unmatched'] = []
   const applied: ChangeEvent[] = []
 
-  /** Under `strictPlaceholders`: whether `change` names a placeholder with no line to answer. */
+  /** The ids the list's lines carry now, read once until a change may have moved them. */
+  const liveIds = (): ReadonlySet<number> => {
+    state ??= newState()
+    return state.live
+  }
+
+  /**
+   * Whether `change`, sent as `sent`, edits or takes from a line that is not there:
+   * its id names none, or its placeholder's line left (its number may be another's).
+   */
+  const aimsAtGoneLine = (sent: ChangeEvent, change: ChangeEvent): boolean => {
+    if (change.action === 'add' || change.action === 'move-to') return false
+    if (!('cardId' in change) || change.cardId === undefined) return false
+    const placeholder = 'cardId' in sent ? sent.cardId : undefined
+    if (placeholder !== undefined && isProvisional(placeholder)) {
+      // Joined onto a line without an id: only its name says which.
+      if (resolved.has(placeholder) && resolved.get(placeholder) === undefined) return false
+      return lineOf(placeholder, liveIds) === undefined
+    }
+    return !liveIds().has(change.cardId)
+  }
+
+  /** Under `strictIds`: whether `change` names a line that is not there to answer. */
   const namesNoLine = (change: ChangeEvent): boolean => {
     const isLive = (id: number): boolean => lineOf(id, () => ops.cardIds(current)) !== undefined
     if (change.action === 'move-to' && change.replacesCardId !== undefined) {
       if (isProvisional(change.replacesCardId) && !isLive(change.replacesCardId)) return true
     }
-    if (!('cardId' in change) || change.cardId === undefined || !isProvisional(change.cardId)) {
-      return false
-    }
+    if (!('cardId' in change) || change.cardId === undefined) return false
+    if (!isProvisional(change.cardId)) return false
     if (change.action !== 'add' && change.action !== 'move-to') return !isLive(change.cardId)
     if (!resolved.has(change.cardId)) return false
     const line = lineOf(change.cardId, () => ops.cardIds(current))
@@ -348,12 +396,12 @@ export function replayAssigningIds<TData>(
       const pinned = change.action === 'move-to' ? change.replacesCardId : undefined
       return pinned !== line && pinned !== change.cardId
     }
-    if (!ops.targetsLiveLine) return true
-    return change.action === 'move-to' && !joinsNamedLine(current, { ...change, cardId: line })
+    // A deck's second copy joins the line, or starts one when it is another card.
+    return !ops.targetsLiveLine
   }
 
   for (const [index, original] of changes.entries()) {
-    if (options.strictPlaceholders === true && namesNoLine(original)) {
+    if (strict && namesNoLine(original)) {
       unmatched.push({ change: original, reason: 'no-target' })
       applied.push(original)
       continue
@@ -373,7 +421,7 @@ export function replayAssigningIds<TData>(
         ? change.cardId
         : undefined
     const sentId = 'cardId' in change ? change.cardId : undefined
-    // Without `strictPlaceholders` this assumes the line a resolved placeholder
+    // Without `strictIds` this assumes the line a resolved placeholder
     // names is still there: a later change that removes it leaves the mapping,
     // and a reference after that misses by id and falls back to the card's name
     // in the reducer.
@@ -387,13 +435,10 @@ export function replayAssigningIds<TData>(
     /** Whether this change is the one that resolved its placeholder. */
     let resolvedHere = false
     if ((change.action === 'add' || change.action === 'move-to') && createsLine(change, ops.pins)) {
-      if (state === null) {
-        const ids = new Set(ops.cardIds(current))
-        state = { live: ids, pool: createIdPool([...ids, ...heldBack.keys()]) }
-      }
+      state ??= newState()
       const { live, pool } = state
       const id = change.cardId
-      const fresh = id === undefined || isProvisional(id)
+      const fresh = id === undefined || (isProvisional(id) && !(keeps && live.has(id)))
       const joins =
         !fresh &&
         live.has(id) &&
@@ -404,7 +449,8 @@ export function replayAssigningIds<TData>(
         idsSettled = true
       } else {
         const ownId = !fresh && !live.has(id)
-        const merge = ownId ? null : ops.mergeLine?.(current, change, landing)
+        const startsOwnLine = ownId || (strict && placeholder !== undefined)
+        const merge = startsOwnLine ? null : ops.mergeLine?.(current, change, landing)
         let cardId: number | undefined
         if (merge) {
           cardId = merge.cardId
@@ -417,6 +463,9 @@ export function replayAssigningIds<TData>(
           // A client's id-less split that would start a line: left as sent,
           // for the reducer to refuse (an id is what the line would need).
           cardId = undefined
+        } else if (keeps && placeholder !== undefined) {
+          cardId = placeholder
+          landed = placeholder
         } else {
           cardId = allocateId(pool)
           landed = cardId
@@ -439,7 +488,7 @@ export function replayAssigningIds<TData>(
       ops.pins === 'in-place' &&
       change.action === 'move-to' &&
       change.replacesCardId !== undefined &&
-      !isProvisional(change.replacesCardId)
+      (keeps || !isProvisional(change.replacesCardId))
     ) {
       // The pinned entry keeps its `&N`: that is the line this event names.
       if (placeholder !== undefined && !resolved.has(placeholder)) {
@@ -451,6 +500,12 @@ export function replayAssigningIds<TData>(
       // A reference to a line this batch never created: no id to aim at, so
       // the reducer falls back to the card's name.
       change = stampCardId(change, undefined)
+    }
+
+    if (linesOnly && aimsAtGoneLine(original, change)) {
+      unmatched.push({ change, reason: 'no-target' })
+      applied.push(change)
+      continue
     }
 
     options.before?.(current, change)
@@ -472,7 +527,7 @@ export function replayAssigningIds<TData>(
     const pins = change.action === 'move-to' && change.replacesCardId !== undefined
     if (missed || pins) state = null
     else if (landed !== undefined) state?.live.add(landed)
-    else if (!idsSettled) state = null
+    else if (!idsSettled && takesACopy(change)) state = null
 
     // This change no longer holds its id back; free it when nothing else does.
     const named = namedIds[index]

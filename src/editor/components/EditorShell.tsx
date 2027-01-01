@@ -248,7 +248,7 @@ function EditorLoaded<TData, TCardEntry>(props: EditorShellProps<TData, TCardEnt
         notice={props.editor.loadWarning()}
         render={(message) => renderStatus(tDyn, message)}
       />
-      {/* A list being re-read (a discard in place, a renumbering save); a
+      {/* A list being re-read (a discard in place, a save it could not follow); a
           switch shows the boundary's own loading line. */}
       <Show when={props.editor.shown() === null && props.editor.slug() !== null}>
         <p class="text-muted">{t('ui.editor.loading', { listType: listType() })}</p>

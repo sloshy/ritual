@@ -183,6 +183,12 @@ export type EditorConfig<TData> = {
    */
   linesEnded?: (lines: readonly EndedLine[], data: TData) => void
   /**
+   * Called when a landed save has given lines another id, with what each old id is
+   * called now (a new line's `&N` by its placeholder, a folded line's survivor) and
+   * the list as it was sent, in the same frame as {@link linesEnded} and after it.
+   */
+  linesRenamed?: (ids: ReadonlyMap<number, number>, data: TData) => void
+  /**
    * Persist the pending edits. See {@link CommitSink}. Omitted where there is
    * no server (the public editor exports instead).
    */
@@ -210,10 +216,9 @@ export type EditorConfig<TData> = {
    * The line an add (or arriving move) of this card *merges* into, or `null`
    * when it starts a new line — the reducer's own probe, given the list's
    * default labels by the model. Decks fold a repeat of
-   * the same printing (and label override) into one entry, so a fresh id would
-   * never reach a card line — it would be logged as a phantom `&N`, burn a pool
-   * id, and art staged against it would be written for a line that does not
-   * exist. Art is per line, so the copies share the target line's.
+   * the same printing (and label override) into one entry, so a fresh
+   * placeholder would name no line, and art staged against it would never be
+   * written. Art is per line, so the copies share the target line's.
    *
    * An Add Card carries that line's id instead of drawing a fresh one, art
    * staged for it lands on that line, and an import's replay folds copies by
@@ -239,8 +244,7 @@ export type EditorConfig<TData> = {
   ) => boolean
 
   /**
-   * The card name on every line, keyed by its `&N` — the keys seed the id pool,
-   * and the names let an import keep an exported id only where it still names
+   * The card name on every line, keyed by its `&N` or placeholder. The names let an import keep an exported id only where it still names
    * the same card. Supplied by the deck / flat-list controller.
    */
   cardNamesById: (data: TData) => ReadonlyMap<number, string>
@@ -343,6 +347,12 @@ export type UseEditorResult<TData, TCardEntry> = {
   data: Accessor<TData | null>
   contentHash: Accessor<string>
   /**
+   * What the lines held as `cardIds` are called now: a line added this session
+   * gets its `&N` from a save, and a menu may have been opened on it before. For
+   * rendering; a gesture asks its transaction (`EditTransaction.currentId`).
+   */
+  currentIds: (cardIds: readonly number[]) => number[]
+  /**
    * The lines the file has not numbered yet, as the load reported them. None once
    * this session has saved: a save numbers every line.
    */
@@ -430,15 +440,17 @@ export type UseEditorResult<TData, TCardEntry> = {
    * that answers later than the gesture that opened it (a dialog's confirm).
    * At call time it runs nothing (`not-run`) and shows the editor's error
    * status when the session holds another load, when the selected list is not
-   * the loaded one, or when a landed save has renumbered a line since it was
-   * bound. Null while no list is on screen: the caller opens nothing.
+   * the loaded one, or when a landed save has changed lines the session could not
+   * follow since it was bound. A new line's `&N` is followed.
+   * Null while no list is on screen: the caller opens nothing.
    */
   boundTransact: () => Transact<TData, TCardEntry> | null
   /**
    * The loaded list's load and renumberings while it is the selected list,
    * null while another is selected (its load not landed yet) or none is
    * loaded. Changes exactly when the selection moves to another list, the
-   * loaded list is replaced or a landed save renumbers a line: what a context
+   * loaded list is replaced or a landed save changes lines the session cannot
+   * follow: what a context
    * menu's state derives from, so a menu opened on the old list closes.
    */
   listEpoch: Accessor<TransactBinding | null>

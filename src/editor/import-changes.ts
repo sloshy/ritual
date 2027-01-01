@@ -137,8 +137,8 @@ export function createRetargetState(): RetargetState {
  * line — and the replay (`replayAssigningIds`, with {@link isProvisionalId})
  * stamps each with the id its line actually gets, in apply order.
  */
-export function provisionalIdAllocator(): () => number {
-  let next = 0
+export function provisionalIdAllocator(first = -1): () => number {
+  let next = first + 1
   return () => --next
 }
 
@@ -814,13 +814,19 @@ type ListImportParams<TData> = {
   listLabels?: readonly CardLabel[]
   /** The custom art a deck's merge probe judges copies by; none when omitted. */
   art?: LandingArt
+  /**
+   * Keep a placeholder on every line the import starts, counted down from this
+   * one, instead of giving it an id: for an editor, whose new lines are numbered by
+   * the save.
+   */
+  firstPlaceholder?: number
 }
 
 /** What {@link importIntoList} produced. */
 export type ListImport<TData> = {
   /** The list with every applicable change replayed. */
   data: TData
-  /** The changes that applied, re-aimed, each new line stamped with its real id. */
+  /** The changes that applied, re-aimed, each new line stamped with its id (or its placeholder, when kept). */
   applied: ChangeEvent[]
   /** The re-target's conflicts, then the changes the reducer refused. */
   conflicts: ImportConflict[]
@@ -846,7 +852,7 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
   const { retargeted, conflicts } = retargetImportedChanges({
     changes: params.changes,
     lines: params.lines,
-    allocateId: provisionalIdAllocator(),
+    allocateId: provisionalIdAllocator(params.firstPlaceholder),
     state,
     pins: params.ops.pins,
     joinsLiveLine: params.ops.targetsLiveLine,
@@ -855,6 +861,8 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
   const replayed = replayAssigningIds(params.data, retargeted, params.ops, {
     listLabels: params.listLabels,
     isProvisional: isProvisionalId,
+    liveLinesOnly: true,
+    keepPlaceholders: params.firstPlaceholder !== undefined,
     ...(params.art === undefined ? {} : { art: params.art }),
   })
   settleRetargetState(state, replayed.resolved)

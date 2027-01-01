@@ -46,8 +46,7 @@ const OWN: MovePrinting = { kind: 'own' }
 const binderTx = (
   entries: FlatData,
   extra: { customArt?: CardArtRecord; labels?: readonly CardLabel[] } = {},
-) =>
-  createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(entries, extra), FLAT), FLAT)
+) => createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(entries, extra)), FLAT)
 
 /** Two copies of Lightning Bolt (`&1` LEA, `&2` M10 foil, tagged, `[proxy]`) and Sol Ring `&3`. */
 const twoBolts = (): FlatData =>
@@ -139,10 +138,10 @@ describe('steppedCopyId', () => {
 })
 
 describe('incrementFlatCard', () => {
-  test('adds a copy of the entry the id names: its printing, override and tags, under a new id', () => {
+  test('adds a copy of the entry the id names: its printing, override and tags, under a placeholder', () => {
     const tx = binderTx(twoBolts())
     expect(incrementFlatCard(tx, bolt(2), collectionPrintingOf)).toEqual({
-      copies: [{ kind: 'recorded', cardId: 4 }],
+      copies: [{ kind: 'recorded', cardId: -1 }],
     })
     expect(withoutStamps(tx.changes)).toEqual([
       {
@@ -152,23 +151,22 @@ describe('incrementFlatCard', () => {
         collectorNumber: '146',
         finish: 'foil',
         condition: 'NM',
-        cardId: 4,
+        cardId: -1,
         labels: ['proxy'],
         tags: ['Burn'],
       },
     ])
-    expect(tx.data.at(-1)).toMatchObject({ cardId: 4, set: 'm10', tags: ['Burn'] })
+    expect(tx.data.at(-1)).toMatchObject({ cardId: -1, set: 'm10', tags: ['Burn'] })
     expectModelInvariants(tx.state, FLAT)
   })
 
-  test('a copy on a recycled id shows none of the removed card’s saved art', () => {
+  test('a copy added after a removal takes none of the removed card’s number or saved art', () => {
     const tx = binderTx(twoBolts(), { customArt: { '3': RING } })
     decrementFlatCard(tx, { cardName: 'Sol Ring', cardId: 3 }, collectionPrintingOf)
-    // The freed `&3` is the smallest id the pool has: the new copy draws it.
     expect(incrementFlatCard(tx, bolt(1), collectionPrintingOf)).toEqual({
-      copies: [{ kind: 'recorded', cardId: 3 }],
+      copies: [{ kind: 'recorded', cardId: -1 }],
     })
-    expect(artDisplay(tx.state.art).get(3)).toBeUndefined()
+    expect(artDisplay(tx.state.art).get(-1)).toBeUndefined()
     expectModelInvariants(tx.state, FLAT)
   })
 
@@ -176,7 +174,7 @@ describe('incrementFlatCard', () => {
     const tx = binderTx(twoBolts(), { customArt: { '2': RING } })
     incrementFlatCard(tx, bolt(2), collectionPrintingOf)
     expect(artDisplay(tx.state.art).get(2)).toEqual(RING)
-    expect(artDisplay(tx.state.art).get(4)).toBeUndefined()
+    expect(artDisplay(tx.state.art).get(-1)).toBeUndefined()
   })
 
   test('an id whose entry is gone is refused and changes nothing', () => {
@@ -230,7 +228,7 @@ describe('bulk bodies', () => {
   ]
 
   test('firstHeldId skips a copy the list no longer holds', () => {
-    expect(firstHeldId(twoBolts(), tiles[0]!)).toBe(2)
+    expect(firstHeldId(binderTx(twoBolts()), tiles[0]!)).toBe(2)
   })
 
   test('addCopyOfEach adds one copy per tile, of its first held copy', () => {
@@ -325,7 +323,6 @@ describe('moveFlatCopiesToList', () => {
             { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 },
             { name: 'Sol Ring', cardId: 2 },
           ]),
-          WANTED,
         ),
         WANTED,
       )
@@ -363,7 +360,6 @@ describe('moveFlatCopiesToList', () => {
     const tx = createEditTransaction(
       stateOf<WantedData, WantedData[number]>(
         wantedLoad([{ name: 'Sol Ring', language: 'de', cardId: 1 }]),
-        WANTED,
       ),
       WANTED,
     )

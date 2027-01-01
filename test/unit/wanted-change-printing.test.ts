@@ -6,10 +6,7 @@ import { makeContextInfo } from '../test-utils'
 
 /** A wanted list holding one Sol Ring (LEA:161) under `&1`. */
 function wantedState() {
-  return stateOf(
-    wantedLoad([{ name: 'Sol Ring', set: 'lea', collectorNumber: '161', cardId: 1 }]),
-    WANTED,
-  )
+  return stateOf(wantedLoad([{ name: 'Sol Ring', set: 'lea', collectorNumber: '161', cardId: 1 }]))
 }
 
 /** The tile of that Sol Ring. */

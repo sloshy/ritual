@@ -6,7 +6,7 @@ import {
   artDisplay,
   artStateFromLoad,
   artWritten,
-  planArtFlush,
+  renumberStagedArt,
   recordFlushedArt,
   resetStagedArt,
   settleArtAfterSave,
@@ -20,7 +20,7 @@ import {
 } from '../../../src/editor/editor-art'
 import { artUndoActions, type PendingArt } from '../../../src/editor/pending-art'
 import type { CardArtRef } from '../../../src/list/card-art'
-import { BOLT_ART, RING, saveEffect } from '../../helpers/editor-model'
+import { BOLT_ART, RING } from '../../helpers/editor-model'
 
 /**
  * The art half of the editor model: what is staged against which `&N`, what
@@ -35,19 +35,16 @@ const BOLT = BOLT_ART
 function artOf(
   saved: [number, CardArtRef][],
   staged: [number, CardArtRef | null][] = [],
-  savedIds: number[] = saved.map(([id]) => id),
 ): EditorArtState {
-  return { saved: new Map(saved), staged: new Map(staged), savedIds: new Set(savedIds) }
+  return { saved: new Map(saved), staged: new Map(staged) }
 }
 
 describe('artStateFromLoad', () => {
-  test('takes the sidecar as saved, stages nothing, and knows which ids are on disk', () => {
-    const art = artStateFromLoad({ '3': RING }, [1, 3])
+  test('takes the sidecar as saved, and stages nothing', () => {
+    const art = artStateFromLoad({ '3': RING })
 
     expect(artDisplay(art).get(3)).toEqual(RING)
     expect(art.staged.size).toBe(0)
-    expect(art.savedIds.has(1)).toBe(true)
-    expect(art.savedIds.has(7)).toBe(false)
   })
 })
 
@@ -107,7 +104,7 @@ describe('recordFlushedArt', () => {
   const fileBolt = linesOf([[2, { kind: 'file', cardName: 'Lightning Bolt' }]])
 
   test('a write on the file’s line of its card is saved art, and shows', () => {
-    const art = recordFlushedArt(artOf([], [], [1, 2]), [boltWrite], fileBolt)
+    const art = recordFlushedArt(artOf([], []), [boltWrite], fileBolt)
 
     expect(art.saved.get(2)).toEqual(BOLT)
     expect(stagedArtOf(art, 2)).toBeUndefined()
@@ -115,7 +112,7 @@ describe('recordFlushedArt', () => {
   })
 
   test('art staged since under that id is newer intent: it stays staged, and shows', () => {
-    const art = recordFlushedArt(artOf([], [[2, OTHER]], [1, 2]), [boltWrite], fileBolt)
+    const art = recordFlushedArt(artOf([], [[2, OTHER]]), [boltWrite], fileBolt)
 
     expect(art.saved.get(2)).toEqual(BOLT)
     expect(stagedArtOf(art, 2)).toEqual(OTHER)
@@ -134,25 +131,21 @@ describe('recordFlushedArt', () => {
   })
 
   test('a line this session made under the id gets a staged clear, so it does not wear that art', () => {
-    const art = recordFlushedArt(
-      artOf([], [], [1]),
-      [boltWrite],
-      linesOf([[2, { kind: 'session' }]]),
-    )
+    const art = recordFlushedArt(artOf([], []), [boltWrite], linesOf([[2, { kind: 'session' }]]))
 
     expect(stagedArtOf(art, 2)).toBeNull()
     expect(artDisplay(art).has(2)).toBe(false)
   })
 
   test('a line this session made under the id keeps the art staged for it', () => {
-    const before = artOf([], [[2, OTHER]], [1])
+    const before = artOf([], [[2, OTHER]])
     const art = recordFlushedArt(before, [boltWrite], linesOf([[2, { kind: 'session' }]]))
 
     expect(art).toBe(before)
   })
 
   test('a write whose id names another card on the file’s line, or no line, is left for the next load', () => {
-    const before = artOf([], [], [1, 2])
+    const before = artOf([], [])
     const counterspell = linesOf([[2, { kind: 'file', cardName: 'Counterspell' }]])
 
     expect(recordFlushedArt(before, [boltWrite], counterspell)).toBe(before)
@@ -161,7 +154,7 @@ describe('recordFlushedArt', () => {
 
   test('records each write of one flush on its own, leaving art staged under another id alone', () => {
     const art = recordFlushedArt(
-      artOf([], [[1, OTHER]], [1, 2, 3]),
+      artOf([], [[1, OTHER]]),
       [boltWrite, { cardId: 3, cardName: 'Lightning Bolt', art: RING }],
       linesOf([
         [1, { kind: 'file', cardName: 'Sol Ring' }],
@@ -216,14 +209,31 @@ describe('applyArtActions', () => {
   })
 })
 
-describe('planArtFlush', () => {
-  test('after a renumbering save, aims the staged write at the line’s new id', () => {
-    // A line added this session under &7, renumbered to &8 by the save.
-    const art = artOf([], [[7, RING]], [1])
-    const plan = planArtFlush(art, [saveEffect('added', 8, { previousCardId: 7 })], new Set())
+describe('renumberStagedArt', () => {
+  test('moves a staged entry to what its line is called now, and leaves the rest', () => {
+    const art = artOf(
+      [],
+      [
+        [-1, RING],
+        [4, BOLT],
+      ],
+    )
+    expect([...renumberStagedArt(art, new Map([[-1, 7]])).staged].sort()).toEqual([
+      [4, BOLT],
+      [7, RING],
+    ])
+    expect(renumberStagedArt(art, new Map([[-9, 7]]))).toBe(art)
+  })
 
-    expect(plan.writes).toEqual([{ cardId: 8, stagedId: 7, art: RING }])
-    expect([...plan.savedIds].sort((a, b) => a - b)).toEqual([1, 8])
+  test('of two entries meeting on one line, the line that stayed keeps its own', () => {
+    const art = artOf(
+      [],
+      [
+        [-1, RING],
+        [4, BOLT],
+      ],
+    )
+    expect([...renumberStagedArt(art, new Map([[-1, 4]])).staged]).toEqual([[4, BOLT]])
   })
 })
 
@@ -255,42 +265,40 @@ describe('unattemptedArt', () => {
 })
 
 describe('settleArtAfterSave', () => {
+  const NONE: ReadonlySet<number> = new Set()
+  /** A write to `cardId` of art staged under the placeholder `-cardId`. */
   const write = (cardId: number, art: CardArtRef | null): PendingArt => ({
     cardId,
-    stagedId: cardId,
+    stagedId: -cardId,
     art,
   })
 
   test('retires the entries the flush wrote and adopts what landed', () => {
-    const art = artOf([], [[7, RING]], [1])
-    const effects = [saveEffect('added', 7)]
     const flushed = write(7, RING)
-    const settled = settleArtAfterSave(art, effects, { writes: [flushed], landed: [flushed] })
-
-    expect(settled.staged.size).toBe(0)
-    expect(settled.saved.get(7)).toEqual(RING)
-    expect(settled.savedIds.has(7)).toBe(true)
-  })
-
-  test('keeps an id re-staged while the write was in flight, and the entries it never wrote', () => {
-    const flushed = write(7, RING)
-    // The art dialog re-staged &7 while its write was out; &9 waits for the next save.
-    const art = artOf(
-      [],
-      [
-        [7, BOLT],
-        [9, RING],
-      ],
-      [1],
-    )
-    const settled = settleArtAfterSave(art, [saveEffect('added', 7)], {
+    const settled = settleArtAfterSave(artOf([], [[-7, RING]]), NONE, {
       writes: [flushed],
       landed: [flushed],
     })
 
+    expect(settled.staged.size).toBe(0)
+    expect(settled.saved.get(7)).toEqual(RING)
+  })
+
+  test('keeps an id re-staged while the write was in flight, and the entries it never wrote', () => {
+    const flushed = write(7, RING)
+    // The art dialog re-staged -7 while its write was out; -9 waits for the next save.
+    const art = artOf(
+      [],
+      [
+        [-7, BOLT],
+        [-9, RING],
+      ],
+    )
+    const settled = settleArtAfterSave(art, NONE, { writes: [flushed], landed: [flushed] })
+
     expect([...settled.staged]).toEqual([
-      [7, BOLT],
-      [9, RING],
+      [-7, BOLT],
+      [-9, RING],
     ])
   })
 
@@ -298,15 +306,13 @@ describe('settleArtAfterSave', () => {
     const art = artOf(
       [],
       [
-        [7, RING],
-        [8, BOLT],
+        [-7, RING],
+        [-8, BOLT],
       ],
-      [1],
     )
     const landed = write(7, RING)
-    const failed = write(8, BOLT)
-    const settled = settleArtAfterSave(art, [saveEffect('added', 7), saveEffect('added', 8)], {
-      writes: [landed, failed],
+    const settled = settleArtAfterSave(art, NONE, {
+      writes: [landed, write(8, BOLT)],
       landed: [landed],
     })
 
@@ -315,13 +321,23 @@ describe('settleArtAfterSave', () => {
     expect(settled.staged.size).toBe(0)
   })
 
-  test('with no flush, still drops the art of removed lines and leaves staging alone', () => {
-    const art = artOf([[3, RING]], [[9, BOLT]], [3])
-    const settled = settleArtAfterSave(art, [saveEffect('removed', 3)], NO_ART_FLUSH)
+  test('the art of a line the save took out goes, even when a new line got its number', () => {
+    const art = artOf(
+      [
+        [3, RING],
+        [4, BOLT],
+      ],
+      [[-9, BOLT]],
+    )
+    const settled = settleArtAfterSave(art, new Set([4]), NO_ART_FLUSH)
+    expect([...settled.saved]).toEqual([[4, BOLT]])
+    expect([...settled.staged]).toEqual([[-9, BOLT]])
 
-    expect(settled.saved.has(3)).toBe(false)
-    expect(settled.savedIds.has(3)).toBe(false)
-    expect([...settled.staged]).toEqual([[9, BOLT]])
+    const onIt = settleArtAfterSave(artOf([[3, RING]], [[-3, BOLT]]), NONE, {
+      writes: [write(3, BOLT)],
+      landed: [write(3, BOLT)],
+    })
+    expect([...onIt.saved]).toEqual([[3, BOLT]])
   })
 })
 
@@ -372,7 +388,7 @@ describe('staged art follows its line', () => {
 
 describe('no-op identity', () => {
   test('a fresh load stages nothing, through the one empty table', () => {
-    expect(artStateFromLoad(undefined, []).staged).toBe(NO_STAGED_ART)
+    expect(artStateFromLoad(undefined).staged).toBe(NO_STAGED_ART)
   })
 
   test('artWritten returns the art itself when the sidecar already holds that and nothing is staged', () => {
@@ -381,8 +397,8 @@ describe('no-op identity', () => {
     expect(artWritten(art, 7, null)).toBe(art)
   })
 
-  test('settleArtAfterSave returns the art itself for a save with no effects and no flush', () => {
+  test('settleArtAfterSave returns the art itself when every line stays and nothing was flushed', () => {
     const art = artOf([[3, RING]], [[3, BOLT]])
-    expect(settleArtAfterSave(art, [], NO_ART_FLUSH)).toBe(art)
+    expect(settleArtAfterSave(art, new Set([3]), NO_ART_FLUSH)).toBe(art)
   })
 })

@@ -49,12 +49,16 @@ export function flatEntryOf<E extends FlatEntry>(
   return lineOfTile(entries, ref.cardName, ref.cardId)
 }
 
+/** The entry a tile's or a dialog's ref names now, whatever it was called when the ref was taken. */
+function heldEntry<E extends FlatEntry>(tx: FlatTx<E>, ref: FlatEntryRef): E | undefined {
+  return flatEntryOf(tx.data, { cardName: ref.cardName, cardId: tx.currentId(ref.cardId) })
+}
+
 /**
  * Add another copy of an entry: a new entry with its own `&N`, the entry's
  * printing, override and tags (a copy of a `[proxy]` card is a proxy, which is
- * also what keeps increment and decrement opposites) and no custom art (art
- * staged or saved against a recycled id belonged to the card that held it,
- * and the entry's own art is its line's). Refused (`NO_LINE`) when the entry
+ * also what keeps increment and decrement opposites) and no custom art (the
+ * entry's own art is its line's). Refused (`NO_LINE`) when the entry
  * is gone.
  */
 export function incrementFlatCard<E extends FlatEntry>(
@@ -62,7 +66,7 @@ export function incrementFlatCard<E extends FlatEntry>(
   ref: FlatEntryRef,
   printingOf: FlatPrintingOf<E>,
 ): AddCopiesOutcome | Refused {
-  const entry = flatEntryOf(tx.data, ref)
+  const entry = heldEntry(tx, ref)
   if (entry === undefined) return NO_LINE
   return addCopies(tx, {
     cardName: ref.cardName,
@@ -84,7 +88,7 @@ export function decrementFlatCard<E extends FlatEntry>(
   ref: FlatEntryRef,
   printingOf: FlatPrintingOf<E>,
 ): EventOutcome {
-  const entry = flatEntryOf(tx.data, ref)
+  const entry = heldEntry(tx, ref)
   if (entry === undefined) return NO_LINE
   return tx.removeCard(
     ref.cardName,
@@ -126,14 +130,12 @@ export function steppedCopyId<E extends FlatEntry>(
   return entries.find((other) => other.cardId !== undefined && copyGroupKey(other) === key)?.cardId
 }
 
-/** The first of a tile's copies the list still holds, as `entries` has them. */
+/** The first of a tile's copies the list still holds. */
 export function firstHeldId<E extends FlatEntry>(
-  entries: readonly E[],
+  tx: FlatTx<E>,
   tile: FlatTileRef,
 ): number | undefined {
-  return tile.cardIds.find(
-    (cardId) => flatEntryOf(entries, { cardName: tile.name, cardId }) !== undefined,
-  )
+  return tile.cardIds.find((cardId) => heldEntry(tx, { cardName: tile.name, cardId }) !== undefined)
 }
 
 /** One more copy of each tile: of the first of its copies the list still holds. */
@@ -143,7 +145,7 @@ export function addCopyOfEach<E extends FlatEntry>(
   printingOf: FlatPrintingOf<E>,
 ): void {
   for (const tile of tiles) {
-    const cardId = firstHeldId(tx.data, tile)
+    const cardId = firstHeldId(tx, tile)
     if (cardId !== undefined) incrementFlatCard(tx, { cardName: tile.name, cardId }, printingOf)
   }
 }
@@ -155,7 +157,7 @@ export function removeCopyOfEach<E extends FlatEntry>(
   printingOf: FlatPrintingOf<E>,
 ): void {
   for (const tile of tiles) {
-    const cardId = firstHeldId(tx.data, tile)
+    const cardId = firstHeldId(tx, tile)
     if (cardId !== undefined) decrementFlatCard(tx, { cardName: tile.name, cardId }, printingOf)
   }
 }
@@ -198,14 +200,14 @@ export function moveFlatCopiesToList<E extends FlatEntry>(
 ): number {
   let moved = 0
   for (const cardId of cardIds) {
-    const entry = flatEntryOf(tx.data, { cardName, cardId })
+    const entry = heldEntry(tx, { cardName, cardId })
     if (entry === undefined) continue
     const pins = hasSpecificPrinting(entry)
     if (!pins && decided.kind === 'own' && dest.type === 'collection') continue
     const outcome = tx.moveCardToList(cardName, dest, {
       ...movePrintingOf(entry, pins ? OWN_PRINTING : decided),
       ...movedCopyFromLine(entry, tx.listLabels),
-      cardId,
+      cardId: entry.cardId,
     })
     if (outcome.kind !== 'refused') moved++
   }

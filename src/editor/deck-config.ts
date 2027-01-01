@@ -11,6 +11,7 @@ import type { EditTransaction } from './edit-transaction'
 import { sameDeckLines } from './same-lines'
 import { printingTupleOf } from '../changes/change-event'
 import { deckLineOf } from './deck-gestures'
+import { isSameDeckCard } from '../changes/deck-changes'
 import { retargetLines, type RetargetLine } from './import-changes'
 
 /**
@@ -86,7 +87,7 @@ export function findDeckCardTags(
  * Apply a "change printing" action to a deck. When every copy changes, the entry
  * is retargeted in place (a single set-printing change). When only some copies
  * change, the entry's quantity is decreased and that many copies of the new
- * printing are added under a fresh card ID — logged as a quantity decrease plus
+ * printing are added as a line of their own — logged as a quantity decrease plus
  * a new add, per the deck's quantity semantics. A refused step ends the run and
  * answers false; nothing to change answers true.
  */
@@ -95,7 +96,7 @@ export function applyDeckChangePrinting<TCardEntry>(
   request: ChangePrintingRequest,
 ): boolean {
   const { target, count, options } = request
-  const cardId = target.cardIds[0]
+  const cardId = tx.currentId(target.cardIds[0])
   if (cardId === undefined) return false
 
   const retarget = printingRetarget(target, options, 'compare-condition')
@@ -112,7 +113,7 @@ export function applyDeckChangePrinting<TCardEntry>(
   if (n >= total) return tx.setPrinting(target.cardName, newPrinting, cardId).kind !== 'refused'
 
   // Decrement the original entry by n, then add n copies of the new printing
-  // under a fresh card ID. The split-off copies are the same cards in a new
+  // as a line of their own. The split-off copies are the same cards in a new
   // printing: they keep the line's label override and tags (labels and tags
   // are deck merge identity, so a proxy split never lands as a real card, nor
   // folds into one), and the line's own section: a Sideboard split stays in
@@ -124,9 +125,15 @@ export function applyDeckChangePrinting<TCardEntry>(
     if (removed.kind === 'refused') return false
   }
   const newId = tx.allocateId()
+  let splitId = newId
   for (let i = 0; i < n; i++) {
-    const added = tx.addCard(target.cardName, { ...options, labels, tags, section, cardId: newId })
+    const copy = { ...options, labels, tags, section, cardId: splitId }
+    const added = tx.addCard(target.cardName, copy)
     if (added.kind === 'refused') return false
+    // The split is a line removed earlier again: the other copies join it.
+    if (added.kind === 'cancelled' && 'cardId' in added.cancelled) {
+      splitId = added.cancelled.cardId ?? splitId
+    }
   }
   return true
 }
@@ -224,6 +231,21 @@ export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
   findTags: findDeckCardTags,
   sectionsOf: (deck) => deck.sections.map((section) => section.name),
   cardCountsBySection: deckCountsBySection,
+  isLineAgain: (before, removedId, after, addedId, { listLabels, wornArt }) => {
+    const sectionWith = (deck: DeckData, cardId: number) =>
+      deck.sections.find((section) => section.cards.some((card) => card.cardId === cardId))
+    const from = sectionWith(before, removedId)
+    const to = sectionWith(after, addedId)
+    const removed = from?.cards.find((card) => card.cardId === removedId)
+    const added = to?.cards.find((card) => card.cardId === addedId)
+    return (
+      removed !== undefined &&
+      added !== undefined &&
+      wornArt === undefined &&
+      from?.name === to?.name &&
+      isSameDeckCard(removed, added.name, added, listLabels)
+    )
+  },
   foldLine: (deck, { cardName, survivorId, foldedId }) => {
     const folded = deckLineOf(deck, cardName, foldedId)
     if (folded === undefined || deckLineOf(deck, cardName, survivorId) === undefined) return null

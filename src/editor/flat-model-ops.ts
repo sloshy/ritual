@@ -3,7 +3,9 @@
  * wanted lists alike). Pure: no reactive imports.
  */
 
-import { printingTupleOf } from '../changes/change-event'
+import { isSamePrinting, printingTupleOf } from '../changes/change-event'
+import { sameLabelOverride } from '../card/card-labels'
+import { sameCardTags } from '../card/card-tags'
 import { findEntryByIdOrName } from '../changes/entry-targeting'
 import { retargetLines } from './import-changes'
 import type { ListModelOps } from './editor-config'
@@ -36,6 +38,17 @@ export function flatModelOps<E extends FlatEntry>(): ListModelOps<E[]> {
       findEntryByIdOrName(entries, cardName, cardId)?.labels,
     findTags: (entries, cardName, cardId) => findEntryByIdOrName(entries, cardName, cardId)?.tags,
     cardCountsBySection: countsBySection,
+    isLineAgain: (before, removedId, after, addedId) => {
+      const removed = before.find((entry) => entry.cardId === removedId)
+      const added = after.find((entry) => entry.cardId === addedId)
+      return (
+        removed !== undefined &&
+        added !== undefined &&
+        isSamePrinting(removed, added) &&
+        sameLabelOverride(removed.labels, added.labels) &&
+        sameCardTags(removed.tags, added.tags)
+      )
+    },
     renumberLine: (entries, from, to, cardName) => {
       // The last entry carrying `from` under `cardName`: the later claimant of
       // a duplicated number is the one the save renumbered.

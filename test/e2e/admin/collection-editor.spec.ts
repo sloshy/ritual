@@ -488,11 +488,11 @@ test.describe('Collection Editor — add card from search', () => {
       collectorNumber: '319',
       finish: 'nonfoil',
       condition: 'NM',
-      cardId: 2,
+      cardId: -1,
     })
   })
 
-  test('the quantity ticker adds one entry per copy, each with its own card ID', async ({
+  test('the quantity ticker adds one entry per copy, each with its own placeholder', async ({
     page,
   }) => {
     await addStaticOrbByKeyboard(page, 3)
@@ -504,7 +504,7 @@ test.describe('Collection Editor — add card from search', () => {
 
     await page.locator('.btn-save').click()
     await expect.poll(() => savedBody?.changes.length).toBe(3)
-    expect(savedBody!.changes.map((c) => c.cardId)).toEqual([2, 3, 4])
+    expect(savedBody!.changes.map((c) => c.cardId)).toEqual([-1, -2, -3])
     for (const change of savedBody!.changes) {
       expect(change).toMatchObject({
         action: 'add',
@@ -1031,8 +1031,8 @@ test.describe('Collection Editor — the load body as the route sends it', () =>
     await tileById(page, 1).locator('.edit-btn-increment').click()
     await expect(page.locator('.changes-badge')).toHaveText('1')
     await expect(page.locator('.card-item')).toHaveCount(3)
-    await tileById(page, 3).hover()
-    await tileById(page, 3).locator('.edit-btn-decrement').click()
+    await tileById(page, -1).hover()
+    await tileById(page, -1).locator('.edit-btn-decrement').click()
     await expect(page.locator('.card-item')).toHaveCount(2)
     await expect(page.locator('.changes-badge')).toHaveCount(0)
   })

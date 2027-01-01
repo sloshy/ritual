@@ -20,9 +20,8 @@ export type CommitContext = {
 
 /**
  * What a commit came to. A landed save carries the file's new `contentHash`
- * (the editor's next conflict baseline), the `effects` it reported on
- * individual card lines (how a client learns the `&N` its optimistic ids
- * became), the card names whose categories it pruned, and the notices the
+ * (the editor's next conflict baseline), the `&N` it gave each new line
+ * (`assignedIds`), the lines it combined, the card names whose categories it pruned, and the notices the
  * success status adds. Anything else is `failed`, with the message to show.
  */
 export type CommitResult = LandedCommit | FailedCommit

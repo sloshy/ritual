@@ -958,3 +958,25 @@ describe('pinning moves and replacements', () => {
     })
   })
 })
+
+it('an export names a line the session added by a positive id of its own, which reads back', () => {
+  const edit = (id: string, cardId: number): ChangeEvent => ({
+    id,
+    timestamp: 3,
+    action: 'set-note',
+    cardName: 'Opt',
+    note: id,
+    cardId,
+  })
+  const changes = [add('a', 1, 'Opt', -1), add('b', 2, 'Opt', -2), edit('c', -1), edit('d', 2)]
+  const text = serializeChangeBundle(bundleFromChangeGroups([{ ...BINDER, changes }], EXPORTED_AT))
+  const parsed = parseChangeBundle(text)
+  if (!parsed.ok) throw new Error('expected the bundle to parse')
+  const [first, second, edited, standing] =
+    parsed.value.lists[0]?.changes.map((c) => ('cardId' in c ? c.cardId : undefined)) ?? []
+  expect(first).toBeGreaterThan(1_000_000)
+  expect(second).toBeGreaterThan(1_000_000)
+  expect(second).not.toBe(first)
+  expect(edited).toBe(first)
+  expect(standing).toBe(2)
+})

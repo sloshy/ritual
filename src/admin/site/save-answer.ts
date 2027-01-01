@@ -5,6 +5,7 @@
  * plain module, no Solid, types only from the server.
  */
 
+import { isCardIdValue, isPlaceholderId } from '../../changes/change-event-decode'
 import { isRecord } from '../../util/json'
 import type { ListLoadStamp } from '../api/load-results'
 import type { ListSaveResponse } from '../api/list-save'
@@ -15,7 +16,10 @@ export type WithContentHash = Required<Pick<ListLoadStamp, 'contentHash'>>
 /** A landed save's body, as far as the editor reads it. */
 export type ListSaveAnswer = Pick<ListSaveResponse, 'success' | 'contentHash'> &
   Partial<
-    Pick<ListSaveResponse, 'effects' | 'linesCombined' | 'categoryWarnings' | 'prunedCategories'>
+    Pick<
+      ListSaveResponse,
+      'effects' | 'assignedIds' | 'linesCombined' | 'categoryWarnings' | 'prunedCategories'
+    >
   >
 
 /** Whether `body` is an object carrying a non-empty string `contentHash`. */
@@ -32,16 +36,14 @@ function isString(value: unknown): value is string {
   return typeof value === 'string'
 }
 
-/** An effect the model can follow: its action, an integer `&N`, a name, an integer `previousCardId` when present. */
+/** An effect as far as the editor reads it: what was done, and to which `&N`. */
 function isSaveEffect(value: unknown): boolean {
-  if (!isRecord(value)) return false
-  const { action, cardId, name, previousCardId } = value
-  return (
-    (action === 'added' || action === 'removed' || action === 'updated') &&
-    Number.isInteger(cardId) &&
-    isString(name) &&
-    (previousCardId === undefined || Number.isInteger(previousCardId))
-  )
+  return isRecord(value) && isString(value.action) && isCardIdValue(value.cardId)
+}
+
+/** An assignment the model can follow: a negative placeholder, and a positive `&N`. */
+function isAssignedId(value: unknown): boolean {
+  return isRecord(value) && isPlaceholderId(value.placeholder) && isCardIdValue(value.cardId)
 }
 
 /** A combine the model can follow: both `&N`s and the copies moved integers, and a card name. */
@@ -53,16 +55,17 @@ function isLineCombine(value: unknown): boolean {
 
 /**
  * Whether `raw` is a landed save's answer: `success: true`, a non-empty
- * `contentHash`, integer `&N`s in its `effects`, and string lists where it
- * names cards or warnings. The four lists may be absent: only what is sent is
+ * `contentHash`, integers in its `effects` and `assignedIds`, and string lists where it
+ * names cards or warnings. The lists may be absent: only what is sent is
  * checked.
  */
 export function isListSaveAnswer(raw: unknown): raw is ListSaveAnswer {
   if (!isRecord(raw) || raw.success !== true) return false
-  const { effects, linesCombined, categoryWarnings, prunedCategories } = raw
+  const { effects, assignedIds, linesCombined, categoryWarnings, prunedCategories } = raw
   return (
     hasContentHash(raw) &&
     isOptionalArrayOf(effects, isSaveEffect) &&
+    isOptionalArrayOf(assignedIds, isAssignedId) &&
     isOptionalArrayOf(linesCombined, isLineCombine) &&
     isOptionalArrayOf(categoryWarnings, isString) &&
     isOptionalArrayOf(prunedCategories, isString)

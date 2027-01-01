@@ -275,13 +275,13 @@ test.describe('A ticked line that ends leaves the selection', () => {
     const tileById = (page: Page, cardId: number) =>
       page.locator(`.card-item[data-card-id="${cardId}"]`)
 
-    /** Tick Card B (`&2`), then add a copy of Card A (it takes `&3`) and tick that line. */
+    /** Tick Card B (`&2`), then add a copy of Card A (a new line) and tick that line. */
     async function tickAnAddedLine(page: Page): Promise<void> {
       await selectTile(cardB(page))
       await cardA(page).hover()
       await cardA(page).locator('.edit-btn-increment').click()
-      await expect(tileById(page, 3)).toHaveCount(1)
-      await selectTile(tileById(page, 3))
+      await expect(tileById(page, -1)).toHaveCount(1)
+      await selectTile(tileById(page, -1))
       await expect(navbar(page)).toHaveText(/All Selected \(2\)/)
     }
 
@@ -292,13 +292,13 @@ test.describe('A ticked line that ends leaves the selection', () => {
       await expect(page.locator('.edit-banner')).toHaveCount(0)
     }
 
-    /** Back in edit mode, Card A added again takes `&3`: a new line, not the one ticked. */
+    /** Back in edit mode, Card A added again: a new line, not the one ticked, though it has the same placeholder. */
     async function addAgainUnticked(page: Page): Promise<void> {
       await enterEditMode(page)
       await cardA(page).hover()
       await cardA(page).locator('.edit-btn-increment').click()
-      await expect(tileById(page, 3)).toHaveCount(1)
-      await expect(tileById(page, 3)).not.toHaveClass(/is-selected/)
+      await expect(tileById(page, -1)).toHaveCount(1)
+      await expect(tileById(page, -1)).not.toHaveClass(/is-selected/)
       await expect(navbar(page)).toHaveText(/All Selected \(1\)/)
     }
 
@@ -498,7 +498,7 @@ for (const { kind, path } of FLAT_KINDS) {
       await expect(tiles).toHaveCount(1)
 
       // The added entry takes the next position in the file, which the kept
-      // copy already holds, and the id the removal released.
+      // copy already holds.
       await addCardFromSearch(
         page,
         'Priced Card',
@@ -506,7 +506,7 @@ for (const { kind, path } of FLAT_KINDS) {
       )
       await expect(tiles).toHaveCount(2)
       const kept = page.locator('.card-item[data-card-id="2"]')
-      const added = page.locator('.card-item[data-card-id="1"]')
+      const added = page.locator('.card-item[data-card-id="-1"]')
       await expect(kept).toHaveCount(1)
       await expect(added).toHaveCount(1)
 

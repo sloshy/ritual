@@ -1,6 +1,5 @@
 import type { CardArtRef } from '../list/card-art'
 import type { CardArtRefs } from './card-art-view'
-import type { SaveEffect } from '../changes/save-effects'
 import type { EntryWithCardId } from '../card/card-id'
 import type { CopyModel } from './copy-model'
 
@@ -10,14 +9,8 @@ import type { CopyModel } from './copy-model'
  * Art is written by its own route (`PUT /api/art/:type/:slug`), which refuses an
  * `&N` no card line carries — and a card added during an editing session has no
  * line on disk until the save writes one. So art picked at add time is *staged*
- * here against the id the session allocated, and flushed once the save reports
- * what that id became.
- *
- * The ids can move: two entries may reach a save wanting the same `&N` (a
- * cross-list move carrying its source id, a replayed change bundle), and the
- * serializer hands the later claimant a fresh number. It reports that as an
- * `updated` effect carrying `previousCardId`, which is the only way a client
- * learns its optimistic id was renumbered — hence {@link artIdRemap}.
+ * here against the line's placeholder, and flushed once the save reports the
+ * `&N` the line got.
  *
  * Everything here is a pure function of its inputs; the editor model keeps
  * the tables they work on (`editor-art.ts`).
@@ -25,11 +18,11 @@ import type { CopyModel } from './copy-model'
 
 /** One art write waiting on a save: the id it was staged under, and the reference. */
 export type PendingArt = {
-  /** The id to write to — what the save gave the line, after any renumbering. */
+  /** The id to write to: the line's `&N` in the saved file. */
   cardId: number
   /**
-   * The key the reference was staged under, which is {@link cardId} unless the
-   * save renumbered the line. Carried so the caller can retire exactly the
+   * The key the reference was staged under: {@link cardId}, or the placeholder of a
+   * line the save wrote for the first time. Carried so the caller can retire exactly the
    * staged entries this save resolved, and leave alone anything staged while it
    * was in flight.
    */
@@ -39,78 +32,32 @@ export type PendingArt = {
 }
 
 /**
- * A staged-art table, keyed by the card id the editing session allocated.
- *
- * A `null` value is a staged *clear*: the id pool hands a removed line's `&N`
- * to the next card added, so a new card can land on a number the sidecar still
- * has art filed under, and that art belongs to neither the new card nor the
- * file the save will write.
+ * A staged-art table, keyed by the line's id or placeholder. A `null` value is a
+ * staged *clear* of the art the sidecar holds for the line.
  */
 export type PendingArtMap = ReadonlyMap<number, CardArtRef | null>
 
 /**
- * Old id → new id for every line a save renumbered. Built from the effects the
- * save response carries, so a staged reference follows its card line rather than
- * landing on whichever card inherited its number.
- */
-export function artIdRemap(effects: readonly SaveEffect[]): Map<number, number> {
-  const remap = new Map<number, number>()
-  for (const effect of effects) {
-    if (effect.previousCardId !== undefined) remap.set(effect.previousCardId, effect.cardId)
-  }
-  return remap
-}
-
-/**
- * The staged art a completed save can now write, with each entry aimed at the id
- * the save actually gave its line. Ascending id order, so a failure reports the
- * same first offender every time.
+ * The staged art a completed save can now write, each entry aimed at the `&N` its
+ * line has in the saved file: `ids` maps what the save gave a new `&N` (or folded
+ * into another line), and anything else keeps its id. Ascending id order, so a
+ * failure reports the same first offender every time.
  *
- * `liveCardIds` are the ids the list holds **after** the save — the set this
- * save's effects produced, never the pre-save one: the renumbered lines that
- * {@link artIdRemap} exists for are precisely the ones a pre-save set would
- * reject. Staging outlives the card it was picked for — adding a card with art
- * and then removing it again cancels both change events, leaving art staged for
- * a line that will never exist — and the art route refuses an id the list does
- * not have. Such an entry is dropped rather than turned into an error the user
- * cannot act on.
+ * `liveCardIds` are the ids the file holds after the save. Art staged for a line
+ * that is not among them (still unsaved, or gone) is not written: the art route
+ * refuses an id the list does not have.
  */
 export function resolvePendingArt(
   pending: PendingArtMap,
-  effects: readonly SaveEffect[],
-  liveCardIds: Iterable<number>,
+  ids: ReadonlyMap<number, number>,
+  liveCardIds: ReadonlySet<number>,
 ): PendingArt[] {
-  const remap = artIdRemap(effects)
-  const live = new Set(liveCardIds)
   const writes: PendingArt[] = []
   for (const [stagedId, art] of pending) {
-    const target = remap.get(stagedId) ?? stagedId
-    if (!live.has(target)) continue
-    writes.push({ cardId: target, stagedId, art })
+    const cardId = ids.get(stagedId) ?? stagedId
+    if (liveCardIds.has(cardId)) writes.push({ cardId, stagedId, art })
   }
   return writes.sort((a, b) => a.cardId - b.cardId)
-}
-
-/**
- * The ids a save took out of the list, whose art the sidecar no longer holds:
- * every line reported `removed`, plus every line renumbered *away* from an id
- * (its art moved with it, so the old key is stale either way).
- *
- * An editor keeps its art table in memory across a save, and the id pool hands a
- * removed line's `&N` to the next card added — so a stale entry does not merely
- * linger, it decorates a different card.
- */
-export function artIdsClearedBySave(effects: readonly SaveEffect[]): Set<number> {
-  const cleared = new Set<number>()
-  for (const effect of effects) {
-    if (effect.action === 'removed') cleared.add(effect.cardId)
-    else if (effect.previousCardId !== undefined) cleared.add(effect.previousCardId)
-  }
-  // A renumbered line's new id is live: never clear one the same save re-filed to.
-  for (const effect of effects) {
-    if (effect.previousCardId !== undefined) cleared.delete(effect.cardId)
-  }
-  return cleared
 }
 
 /**
@@ -145,53 +92,6 @@ export function applyArtWrites(baseline: CardArtRefs, writes: readonly PendingAr
     else refs.set(write.cardId, write.art)
   }
   return refs
-}
-
-/**
- * The list's art after a save: the ids the save renumbered re-filed, the ids it
- * removed dropped, and `writes` applied on top.
- *
- * Pass only the writes that landed — a failed art write leaves the sidecar
- * holding what it held before.
- */
-export function artAfterSave(
-  baseline: CardArtRefs,
-  writes: readonly PendingArt[],
-  effects: readonly SaveEffect[],
-): CardArtRefs {
-  const remap = artIdRemap(effects)
-  const cleared = artIdsClearedBySave(effects)
-  const refs = new Map<number, CardArtRef>()
-  for (const [cardId, ref] of baseline) {
-    const target = remap.get(cardId) ?? cardId
-    if (cleared.has(target)) continue
-    refs.set(target, ref)
-  }
-  return applyArtWrites(refs, writes)
-}
-
-/**
- * The ids the list holds on disk, updated by what a save reported.
- *
- * Only *changed* lines produce effects, so this starts from what was known and
- * applies the differences — it never re-derives the set. Removals are applied
- * before additions because a save that hands a freed `&N` to a new card reports
- * both an `added` and a `removed` effect under that one id, and the card that
- * arrived is the one that is now on disk.
- */
-export function savedCardIdsAfterSave(
-  saved: ReadonlySet<number>,
-  effects: readonly SaveEffect[],
-): Set<number> {
-  const ids = new Set(saved)
-  for (const effect of effects) {
-    if (effect.action === 'removed') ids.delete(effect.cardId)
-    else if (effect.previousCardId !== undefined) ids.delete(effect.previousCardId)
-  }
-  for (const effect of effects) {
-    if (effect.action !== 'removed') ids.add(effect.cardId)
-  }
-  return ids
 }
 
 /** One thing an add does to the staged-art table. */
@@ -258,12 +158,9 @@ export type AddCardArt = {
  *   one of the two ways art legitimately returns to a card after a removal (the
  *   other being undo), so that art is staged against the surviving line
  *   instead. With no `survivorId` there is no line to aim at: staging against
- *   the carried id would write to a number no saved line holds, which the
- *   save's liveness filter drops silently — so that art is refused here,
- *   visibly, instead.
- * - **A new line.** Reported art or not, the staging is written: the pool hands
- *   out the ids removals freed, so a fresh line can land on an `&N` an earlier
- *   card's art is still filed under, and a staged `null` is what clears it.
+ *   the carried id would name no saved line, which the save's liveness filter
+ *   drops silently — so that art is refused here, visibly, instead.
+ * - **A new line.** The art is staged against its placeholder.
  *
  * Each distinct edit appears once, under the copy that first makes it — the
  * plan is one list per copy, so undoing a copy reverts exactly its own edits.
@@ -292,9 +189,8 @@ export function addCardArtPlan(add: AddCardArt): ArtStagingAction[][] {
     }
     if (copy.kind === 'cancelled') {
       const { cardId, survivorId } = copy
-      // The pool hands the re-add the number the removal released — which is
-      // why the two cancelled each other at all (`areOppositeChanges` compares
-      // ids) — so the reset is normally moot and would undo the write beside it.
+      // An increment of a line that is still there cancels a removal under the
+      // line's own id, and the reset would undo the write beside it.
       if (cardId !== undefined && (add.art === null || survivorId !== cardId)) {
         push({ kind: 'reset', cardId })
       }
@@ -322,8 +218,8 @@ export type ArtRestore = { cardId: number; before: StagedArt; after: StagedArt }
 
 /**
  * The edits that undo an action's art: each id it touched goes back to what it
- * held before — and nothing else. Art is never inferred from which ids the
- * pool moved: that would wipe art a still-pending add staged on a line when an
+ * held before — and nothing else. Art is never inferred from which lines came
+ * and went: that would wipe art a still-pending add staged on a line when an
  * unrelated decrement of it is undone, and would leave the art a merged add
  * staged when the add itself is undone.
  *

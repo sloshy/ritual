@@ -477,8 +477,43 @@ describe('replayAssigningIds', () => {
   })
 })
 
+test('kept placeholders stay on the lines a batch starts, and its later changes find them', () => {
+  const result = replayAssigningIds(
+    deck('1 Opt &4\n'),
+    [
+      // Folds onto the line there is, and takes its id.
+      add('Opt', { cardId: -1 }),
+      add('Ponder', { cardId: -2, section: 'Main' }),
+      add('Ponder', { cardId: -2, section: 'Main' }),
+      event({ action: 'set-note', cardName: 'Ponder', cardId: -2, note: 'mine' }),
+    ],
+    DECK_ID_OPS,
+    { listLabels: [], isProvisional: isPlaceholder, keepPlaceholders: true },
+  )
+  expect(result.unmatched).toEqual([])
+  expect(idsOf(result.changes)).toEqual([4, -2, -2, -2])
+  expect(result.data.sections[0]?.cards).toMatchObject([
+    { name: 'Opt', quantity: 2, cardId: 4 },
+    { name: 'Ponder', quantity: 2, cardId: -2, note: 'mine' },
+  ])
+})
+
+test('a collection pin on a kept placeholder converts that line', () => {
+  const result = replayAssigningIds(
+    [] as CollectionCardEntry[],
+    [
+      add('Opt', { cardId: -1, set: 'xln', collectorNumber: '65' }),
+      pin('Opt', { cardId: -2, replacesCardId: -1 }),
+    ],
+    COLLECTION_ID_OPS,
+    { isProvisional: isPlaceholder, keepPlaceholders: true },
+  )
+  expect(result.unmatched).toEqual([])
+  expect(result.data).toMatchObject([{ cardId: -1, set: 'lea', collectorNumber: '161' }])
+})
+
 describe('strict placeholders', () => {
-  const strict = { isProvisional: isPlaceholder, strictPlaceholders: true } as const
+  const strict = { isProvisional: isPlaceholder, strictIds: true } as const
   const note = (cardName: string, cardId: number, text = 'x'): ChangeEvent =>
     event({ action: 'set-note', cardName, cardId, note: text })
   const misses = (result: IdReplayResult<unknown>): string[] =>
@@ -539,6 +574,30 @@ describe('strict placeholders', () => {
     expect(misses(replayAssigningIds(wanted(), batch, WANTED_ID_OPS, strict))).toEqual(['add'])
   })
 
+  test('an edit or a removal naming an &N no line carries is a miss, never another copy of the card', () => {
+    const list = deck('1 Opt {signed} &1\n1 Opt (XLN:65) &6\n')
+    const gone = [
+      event({ action: 'remove', cardName: 'Opt', cardId: 6 }),
+      event({ action: 'remove', cardName: 'Opt', cardId: 6 }),
+      event({ action: 'set-finish', cardName: 'Opt', cardId: 6, finish: 'foil' }),
+      event({ action: 'move-from', cardName: 'Opt', cardId: 9, to: FROM_BINDER }),
+    ]
+    const held = replayAssigningIds(list, gone, DECK_ID_OPS, { listLabels: [], ...strict })
+    expect(misses(held)).toEqual(['remove', 'set-finish', 'move-from'])
+    expect(held.data.sections[0]?.cards).toMatchObject([{ cardId: 1, quantity: 1 }])
+    // A removal that leaves copies keeps its line there for the next change.
+    const two = replayAssigningIds(
+      deck('2 Opt &1\n'),
+      [
+        event({ action: 'remove', cardName: 'Opt', cardId: 1 }),
+        event({ action: 'remove', cardName: 'Opt', cardId: 1 }),
+      ],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect(misses(two)).toEqual([])
+  })
+
   test('a pin naming a placeholder with no line is a miss', () => {
     const result = replayAssigningIds(
       deck('1 Opt &1\n'),
@@ -549,15 +608,18 @@ describe('strict placeholders', () => {
     expect(misses(result)).toEqual(['move-to'])
   })
 
-  test('a merged copy is assigned the line it joined', () => {
+  test('a copy under a placeholder starts its own line, so an edit never reaches an identical one', () => {
     const result = replayAssigningIds(
       deck('1 Opt &4\n'),
       [add('Opt', { cardId: -1 }), note('Opt', -1)],
       DECK_ID_OPS,
       { listLabels: [], ...strict },
     )
-    expect([...result.assigned]).toEqual([[-1, 4]])
-    expect(result.data.sections[0]?.cards).toMatchObject([{ quantity: 2, note: 'x' }])
+    expect([...result.assigned]).toEqual([[-1, 1]])
+    expect(result.data.sections[0]?.cards).toMatchObject([
+      { cardId: 4, quantity: 1, note: undefined },
+      { cardId: 1, quantity: 1, note: 'x' },
+    ])
   })
 
   describe('a collection pin converts its own line', () => {
@@ -596,14 +658,19 @@ describe('strict placeholders', () => {
     })
   })
 
-  test('a moved copy that is another card than its placeholder’s deck line is a miss', () => {
+  test('a moved copy that is another card than its placeholder’s deck line gets a line of its own', () => {
     const result = replayAssigningIds(
       deck(''),
       [add('Opt', { cardId: -1 }), arrive({ cardId: -1, note: 'signed' })],
       DECK_ID_OPS,
       { listLabels: [], ...strict },
     )
-    expect(misses(result)).toEqual(['move-to'])
+    expect(misses(result)).toEqual([])
+    expect(result.data.sections[0]?.cards).toMatchObject([
+      { cardId: 1, quantity: 1 },
+      { cardId: 2, quantity: 1, note: 'signed' },
+    ])
+    expect(result.assigned).toEqual(new Map([[-1, 1]]))
   })
 
   test('copies of one source line share a placeholder’s line though its art cannot be read', () => {
@@ -617,7 +684,12 @@ describe('strict placeholders', () => {
       )
     expect(misses(land([4, 4]))).toEqual([])
     expect(land([4, 4]).data.sections[0]?.cards).toMatchObject([{ cardId: 1, quantity: 2 }])
-    expect(misses(land([4, 5]))).toEqual(['move-to'])
+    // Another line's copy may wear other art: a line of its own, not a refused save.
+    expect(misses(land([4, 5]))).toEqual([])
+    expect(land([4, 5]).data.sections[0]?.cards).toMatchObject([
+      { cardId: 1, quantity: 1 },
+      { cardId: 2, quantity: 1 },
+    ])
   })
 
   describe('art still to be written', () => {
@@ -636,11 +708,11 @@ describe('strict placeholders', () => {
     })
 
     test('a plain copy does not join a line about to wear art, in the file or new', () => {
-      expect(lines([add('Opt', { cardId: -1 })], [1])).toEqual([
+      expect(lines([add('Opt')], [1])).toEqual([
         [1, 1],
         [2, 1],
       ])
-      const both = [add('Opt', { cardId: -1 }), add('Opt', { cardId: -2 })]
+      const both = [add('Opt', { cardId: -1 }), add('Opt')]
       expect(lines(both, [1, -1])).toEqual([
         [1, 1],
         [2, 1],

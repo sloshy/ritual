@@ -47,7 +47,7 @@ import {
 } from '../../editor/deck-gestures'
 import { moveStepOf } from '../../editor/move-printing'
 import { moveCardsToSection, setLanguageOn } from '../../editor/edit-gestures'
-import { sectionOrderOf, type ListLoad } from '../../editor/editor-model'
+import { currentLineId, sectionOrderOf, type ListLoad } from '../../editor/editor-model'
 import { CardContextMenu } from '../../editor/components/CardContextMenu'
 import { canSetFinish, hasSpecificPrinting } from '../../card/card-printing'
 import { EditorShell } from '../../editor/components/EditorShell'
@@ -135,6 +135,8 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       ...DECK_EDITOR_KIND,
       linesEnded: (lines, deck) =>
         selectionStore.dropLines({ kind: DECK_EDITOR_KIND.listType, name: deck.name }, lines),
+      linesRenamed: (ids, deck) =>
+        selectionStore.renameLines({ kind: DECK_EDITOR_KIND.listType, name: deck.name }, ids),
       addCardData: (cardName, card, printings) => cardActions.addCard(cardName, card, printings),
       // The deck reducer takes its landing options as required; the model
       // passes the deck's default labels on every apply, and they win.
@@ -155,11 +157,17 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
     return null
   })
 
-  // Derived from the list's epoch: a reload or a renumbering save closes the
-  // menu, so no item acts on the new load with the old tile's id.
-  const [deckContextMenu, setDeckContextMenu] = createSignal<DeckContextMenuState | null>(() => {
+  // Derived from the list's epoch: a reload closes the menu, so no item acts on
+  // the new load with the old tile's id.
+  const [openedMenu, setDeckContextMenu] = createSignal<DeckContextMenuState | null>(() => {
     editor.listEpoch()
     return null
+  })
+
+  // A save that lands while the menu is open gives a new line its `&N`.
+  const deckContextMenu = createMemo((): DeckContextMenuState | null => {
+    const menu = openedMenu()
+    return menu && { ...menu, cardIds: editor.currentIds(menu.cardIds) }
   })
 
   const handleIncrement = (cardName: string, cardId: number | undefined) => {
@@ -213,7 +221,10 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
     cardId: number | undefined,
     snapshot: PrintingFields,
   ): PrintingTuple =>
-    printingOf(editor.read((state) => deckLineOf(state.data, cardName, cardId)) ?? snapshot)
+    printingOf(
+      editor.read((state) => deckLineOf(state.data, cardName, currentLineId(state, cardId))) ??
+        snapshot,
+    )
 
   const handleMoveCardToList = (
     target: CardContextInfo,
@@ -248,7 +259,7 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
   })
 
   const liveTagsOf = (cardName: string, cardId: number | undefined) =>
-    editor.read((state) => findDeckCard(state.data, cardName, cardId)?.tags)
+    editor.read((state) => findDeckCard(state.data, cardName, currentLineId(state, cardId))?.tags)
 
   const bulkEdit: DeckBulkEditBundle = {
     addCopy: (cards) =>

@@ -97,22 +97,46 @@ export type RecordedConsolidation<T> = Recorded<T> &
 /** No pending change is frozen: what a log outside a save is recorded against. */
 export const NO_FROZEN_CHANGES: ReadonlySet<string> = Object.freeze(new Set<string>())
 
+/** What {@link recordChange} takes beside the change. */
+export type RecordChangeOptions<T> = {
+  removedCardData?: T
+  /** The ids of the changes that may not be taken out (the ones a save is sending); none by default. */
+  frozen?: ReadonlySet<string>
+  /**
+   * The id of the pending change this one takes back, or null for none, when the
+   * caller has decided it: an `add` that starts a line says nothing by its id about
+   * which removed line it might be. Omitted, the first pending opposite is.
+   */
+  opposite?: string | null
+}
+
+/** Where in `changes` the pending opposite of `event` is, or -1. */
+function oppositeOf(
+  changes: readonly ChangeEvent[],
+  event: ChangeEvent,
+  { frozen = NO_FROZEN_CHANGES, opposite }: RecordChangeOptions<unknown>,
+): number {
+  return changes.findIndex(
+    (existing) =>
+      !frozen.has(existing.id) &&
+      (opposite === undefined ? areOppositeChanges(existing, event) : existing.id === opposite),
+  )
+}
+
 /**
  * Append `input` (stamped with an id and timestamp), or remove the pending
  * opposite instead (`areOppositeChanges`). Either way one undo entry is pushed,
- * naming both halves. A change whose id is in `frozen` (one a save is sending)
- * is never taken out: an opposite of it is appended like any other edit.
+ * naming both halves. A frozen change is never taken out: an opposite of it is
+ * appended like any other edit.
  */
 export function recordChange<T>(
   log: ChangeLog<T>,
   input: ChangeInput,
-  removedCardData?: T,
-  frozen: ReadonlySet<string> = NO_FROZEN_CHANGES,
+  options: RecordChangeOptions<T> = {},
 ): RecordedChange<T> {
+  const { removedCardData } = options
   const newEvent: ChangeEvent = { ...input, id: createChangeId(), timestamp: Date.now() }
-  const oppositeIndex = log.changes.findIndex(
-    (existing) => !frozen.has(existing.id) && areOppositeChanges(existing, newEvent),
-  )
+  const oppositeIndex = oppositeOf(log.changes, newEvent, options)
   const cancelled = log.changes[oppositeIndex]
   if (cancelled === undefined) {
     const entry: UndoEntry<T> = { addedChange: newEvent, cancelledChange: null, removedCardData }

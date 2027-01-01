@@ -32,6 +32,21 @@ export type SwapOpDeps<TData, TCardEntry> = {
   ) => boolean
 }
 
+/** `move` naming this list's lines by what they are called now: a save may have landed while the wizard was open. */
+function withCurrentIds<TData, TCardEntry>(
+  tx: EditTransaction<TData, TCardEntry>,
+  move: SwapMove,
+): SwapMove {
+  const current = (ids: readonly (number | undefined)[]): (number | undefined)[] =>
+    ids.map((id) => tx.currentId(id))
+  // An `in` move's sources are another list's lines; its pins are this one's.
+  return move.direction === 'out'
+    ? { ...move, sourceCardIds: current(move.sourceCardIds) }
+    : move.pinsCardIds === undefined
+      ? move
+      : { ...move, pinsCardIds: current(move.pinsCardIds) }
+}
+
 /**
  * Record the planned moves' ops one at a time, each before the next is
  * produced (the probes see what the ops before it did). Answers false at the
@@ -43,14 +58,17 @@ export function applySwapOps<TData, TCardEntry>(
   moves: readonly SwapMove[],
   deps: SwapOpDeps<TData, TCardEntry>,
 ): boolean {
-  const ops = swapMovesToChanges(moves, {
-    kind: deps.kind,
-    allocateId: () => tx.allocateId(),
-    quantityOf: (cardId) => deps.quantityOf(tx, cardId),
-    mergeLine: (move, copyIndex) => deps.mergeLine(tx, move, copyIndex),
-    pinConvertsInPlace: (move, copyIndex, lineId) =>
-      deps.pinConvertsInPlace(tx, move, copyIndex, lineId),
-  })
+  const ops = swapMovesToChanges(
+    moves.map((move) => withCurrentIds(tx, move)),
+    {
+      kind: deps.kind,
+      allocateId: () => tx.allocateId(),
+      quantityOf: (cardId) => deps.quantityOf(tx, cardId),
+      mergeLine: (move, copyIndex) => deps.mergeLine(tx, move, copyIndex),
+      pinConvertsInPlace: (move, copyIndex, lineId) =>
+        deps.pinConvertsInPlace(tx, move, copyIndex, lineId),
+    },
+  )
   for (const change of ops) {
     if (tx.addChange(change).kind === 'refused') return false
   }

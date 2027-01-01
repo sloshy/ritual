@@ -60,7 +60,7 @@ export function incrementDeckCard(
   cardName: string,
   cardId: number | undefined,
 ): EventOutcome {
-  const line = deckLineOf(tx.data, cardName, cardId)
+  const line = deckLineOf(tx.data, cardName, tx.currentId(cardId))
   if (line === undefined) return NO_LINE
   return tx.addCard(cardName, { cardId: line.cardId, labels: line.labels, tags: line.tags })
 }
@@ -75,7 +75,7 @@ export function decrementDeckCard(
   cardName: string,
   cardId: number | undefined,
 ): EventOutcome {
-  const line = deckLineOf(tx.data, cardName, cardId)
+  const line = deckLineOf(tx.data, cardName, tx.currentId(cardId))
   if (line === undefined) return NO_LINE
   return tx.removeCard(
     cardName,
@@ -95,7 +95,7 @@ export function removeDeckLine(
   cardId: number | undefined,
   copies: number = Number.POSITIVE_INFINITY,
 ): number {
-  const line = deckLineOf(tx.data, cardName, cardId)
+  const line = deckLineOf(tx.data, cardName, tx.currentId(cardId))
   if (line === undefined) return 0
   const take = Math.min(copies, line.quantity)
   let removed = 0
@@ -157,9 +157,10 @@ export function isInCommanderSection(
 export function setDeckCommander(
   tx: DeckTx,
   cardName: string,
-  cardId: number | undefined,
+  tileId: number | undefined,
   commander: boolean,
 ): EventOutcome | Unchanged {
+  const cardId = tx.currentId(tileId)
   if (cardId === undefined || deckLineOf(tx.data, cardName, cardId) === undefined) return NO_LINE
   const event = commanderEvent(cardName, cardId, commander)
   if (leavesSection(tx.data, tx.ops, tx.listLabels, event, cardName, cardId) === true) {
@@ -180,7 +181,7 @@ export function setDeckLabel(
   cardId: number | undefined,
   target: CardLabelTarget,
 ): LatestOutcome {
-  if (deckLineOf(tx.data, cardName, cardId) === undefined) return NO_LINE
+  if (deckLineOf(tx.data, cardName, tx.currentId(cardId)) === undefined) return NO_LINE
   return tx.setLabel(cardName, overrideForChoice(target, tx.listLabels), cardId)
 }
 
@@ -200,7 +201,7 @@ export function moveDeckLineToList(
   decided: MovePrinting,
   copies: number = Number.POSITIVE_INFINITY,
 ): number {
-  const line = deckLineOf(tx.data, cardName, cardId)
+  const line = deckLineOf(tx.data, cardName, tx.currentId(cardId))
   if (line === undefined) return 0
   const printing = movePrintingOf(line, decided)
   const copy = movedCopyFromLine(line, tx.listLabels)

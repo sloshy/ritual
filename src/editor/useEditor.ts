@@ -71,6 +71,7 @@ import {
   type RememberedSession,
   type ResumeOutcome,
   type Step,
+  type EndedLine,
   type TransactBinding,
 } from './editor-model'
 import {
@@ -78,6 +79,7 @@ import {
   beginSave,
   carriesSave,
   planSaveArtFlush,
+  savedLinesOf,
   settleSave,
   type BeginSaveOutcome,
   type SaveTicket,
@@ -306,7 +308,7 @@ export function useEditor<TData, TCardEntry = unknown>(
   const [session, setSession] = createSignal<State | null>(() => {
     const load = source()
     if (load === null) return null
-    const initial = createEditorState<TData, TCardEntry>(load, ops)
+    const initial = createEditorState<TData, TCardEntry>(load)
     const remembered = config.resume?.(load.slug)
     if (remembered === undefined || remembered.changes.length === 0) return initial
     const { state, outcome } = resumeSession(initial, ops, remembered)
@@ -514,8 +516,9 @@ export function useEditor<TData, TCardEntry = unknown>(
    * A transaction bound to the list as it stands now ({@link TransactBinding}).
    * At call time it runs nothing, and says so in the error status, when the
    * session holds another load, the selected list is not the loaded one, a
-   * load is out, or a landed save has renumbered a line since (an id it holds
-   * may name another line now). Null while no list is on screen: the caller
+   * load is out, or a landed save has changed lines this copy could not follow
+   * since (an id it holds may name another line now).
+   * Null while no list is on screen: the caller
    * opens nothing.
    */
   const boundTransact = (): Transact<TData, TCardEntry> | null => {
@@ -575,6 +578,13 @@ export function useEditor<TData, TCardEntry = unknown>(
   })
 
   const contentHash = (): string => session()?.contentHash ?? ''
+  // Follows a save's new ids; the map itself changes only when one lands.
+  const settledIds = createMemo(
+    (): ReadonlyMap<number, number> | undefined => session()?.settledIds,
+  )
+  /** See `UseEditorResult.currentIds`. */
+  const currentIds = (cardIds: readonly number[]): number[] =>
+    cardIds.map((cardId) => settledIds()?.get(cardId) ?? cardId)
   const unnumbered = createMemo((): UnnumberedLines | undefined => {
     const lines = session()?.unnumbered
     return lines?.contentHash === contentHash() ? lines : undefined
@@ -762,7 +772,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     // Not while a save is in flight: it is sending these changes, and the
     // staged art its flush is about to write. The model refuses it too.
     if (read((state) => state.saving) !== false) return
-    // An undo can empty the pending list a renumbering save left owing a
+    // An undo can empty the pending list a save left owing a
     // re-read.
     const run = transact((tx) => {
       tx.undo()
@@ -1138,7 +1148,7 @@ export function useEditor<TData, TCardEntry = unknown>(
         const live = current !== null && carriesSave(current, out.ticket)
         if (!live && writes.length > 0) break
         const from = live ? current : out.begun
-        const round = unattemptedArt(planSaveArtFlush(from, ops, out.ticket, result).writes, writes)
+        const round = unattemptedArt(planSaveArtFlush(from, ops, out.ticket, result), writes)
         if (round.length === 0) break
         const flushed = await flushArt(out.ticket.slug, round)
         writes.push(...round)
@@ -1191,13 +1201,19 @@ export function useEditor<TData, TCardEntry = unknown>(
     if (settled !== null && settled.state !== latest) setSession(() => settled.state)
     // A line the save folded away is gone from the file whatever this session
     // shows by now, and its number is free: a selection still holding it would
-    // act on whichever line takes the number next.
-    if (result.kind === 'saved' && result.linesCombined.length > 0) {
-      const folded = result.linesCombined.map(({ cardName, foldedId }) => ({
-        name: cardName,
-        cardId: foldedId,
-      }))
-      config.linesEnded?.(folded, out.ticket.replayed)
+    // act on whichever line takes the number next. The rest of a selection
+    // follows its lines to the `&N` the save gave them.
+    if (result.kind === 'saved') {
+      const { ids, folded } = savedLinesOf(ops, out.ticket.replayed, result)
+      const names = ops.cardNamesById(out.ticket.replayed)
+      // A placeholder means nothing to a session that has replaced this one.
+      const adopted = settled?.outcome.kind === 'saved'
+      const ended = folded.flatMap((cardId): EndedLine[] => {
+        const name = names.get(cardId)
+        return name === undefined || (cardId < 0 && !adopted) ? [] : [{ name, cardId }]
+      })
+      if (ended.length > 0) config.linesEnded?.(ended, out.ticket.replayed)
+      if (adopted && ids.size > 0) config.linesRenamed?.(ids, out.ticket.replayed)
     }
     if (latest !== null && settled?.outcome.kind === 'stale') {
       recordStaleFlush(latest, out, flushed.flush)
@@ -1217,11 +1233,15 @@ export function useEditor<TData, TCardEntry = unknown>(
     // replay over the saved file refused.
     const dropped = settled.outcome.droppedRefused + settled.outcome.refused.length
     if (flushed.failure !== null) raise(flushed.failure)
-    else if (dropped > 0) {
+    else if (settled.outcome.droppedCombined > 0) {
+      raise(
+        statusMessage('ui.editor.saveDroppedCombined', { count: settled.outcome.droppedCombined }),
+      )
+    } else if (dropped > 0) {
       raise(statusMessage('ui.editor.saveDroppedRefused', { count: dropped }))
     }
-    // The server renumbered a line and nothing is pending: re-reading the list
-    // is the whole fix for the number the editor's copy still holds. The
+    // The save changed lines this copy could not follow and nothing is pending:
+    // re-reading the list is the whole fix. The
     // save's messages stay on screen through it.
     if (settled.outcome.needsReload) reload()
   }
@@ -1278,6 +1298,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     selectedName,
     data,
     contentHash,
+    currentIds,
     unnumbered,
     listLabels,
     currency,

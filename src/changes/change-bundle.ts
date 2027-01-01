@@ -14,6 +14,7 @@ import {
   decodeChangeEvent,
   definedFields,
   isCardIdValue,
+  isPlaceholderId,
   validateMovedCopyFields,
   validatePrintingFields,
   validateReplacement,
@@ -301,13 +302,36 @@ export function normalizeChangeGroups(
   return { lists, moves }
 }
 
+/** Above any `&N` a list reaches: where {@link numberedChanges} counts from. */
+const EXPORTED_LINE_BASE = 1_000_000_000
+
+/**
+ * `changes` with each placeholder of a line the session added replaced by a number
+ * no line of the list holds: a version 1 file names every line by a positive id,
+ * and the import gives a new line its own.
+ */
+function numberedChanges(changes: readonly ChangeEvent[]): ChangeEvent[] {
+  const exported = (id: number): number => (isPlaceholderId(id) ? EXPORTED_LINE_BASE - id : id)
+  return changes.map((change) => {
+    let next = change
+    if ('cardId' in next && next.cardId !== undefined) {
+      next = { ...next, cardId: exported(next.cardId) }
+    }
+    if (next.action === 'move-to' && next.replacesCardId !== undefined) {
+      next = { ...next, replacesCardId: exported(next.replacesCardId) }
+    }
+    return next
+  })
+}
+
 /** Build a bundle straight from edit-session stacks (normalizing their moves). */
 export function bundleFromChangeGroups(
   groups: readonly ChangeGroup[],
   exportedAt: string,
   resolveSlug: ResolveListSlug = NO_SLUG,
 ): ChangeBundle {
-  return buildChangeBundle({ ...normalizeChangeGroups(groups, resolveSlug), exportedAt })
+  const numbered = groups.map((group) => ({ ...group, changes: numberedChanges(group.changes) }))
+  return buildChangeBundle({ ...normalizeChangeGroups(numbered, resolveSlug), exportedAt })
 }
 
 /**

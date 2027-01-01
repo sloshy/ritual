@@ -8,7 +8,6 @@ import {
   expectUndoAcrossSaves,
   idlessDeckUniverse,
   idlessUniverse,
-  numberingServer,
 } from '../../helpers/line-targeting-walk'
 
 /**
@@ -24,11 +23,13 @@ const TRIPWIRE_LENGTH = 2
 describe('an edit made while a save is out can be undone once it has landed', () => {
   test(`a collection: every sequence of up to ${TRIPWIRE_LENGTH} gestures with one save anywhere`, () => {
     const counts = expectUndoAcrossSaves(collectionUniverse(), TRIPWIRE_LENGTH)
+    expect(counts.assigned).toBeGreaterThan(0)
     expect(counts.keptEntries).toBeGreaterThan(0)
     expect(counts.failed).toBeGreaterThan(0)
   })
   test(`a deck: every sequence of up to ${TRIPWIRE_LENGTH} gestures with one save anywhere`, () => {
     const counts = expectUndoAcrossSaves(deckUniverse(), TRIPWIRE_LENGTH)
+    expect(counts.assigned).toBeGreaterThan(0)
     expect(counts.keptEntries).toBeGreaterThan(0)
     expect(counts.failed).toBeGreaterThan(0)
   })
@@ -39,7 +40,7 @@ describe('a save that numbers id-less lines clears the undo stack, and loses no 
     `a collection with id-less lines beside Bolt &1: up to ${IDLESS_LENGTH} gestures`,
     () => {
       const universe = idlessUniverse()
-      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH, numberingServer(universe))
+      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH)
       expect(counts.movedIds).toBeGreaterThan(0)
       expect(counts.failed).toBeGreaterThan(0)
     },
@@ -49,7 +50,7 @@ describe('a save that numbers id-less lines clears the undo stack, and loses no 
     `a collection holding Bolt &1 and an id-less Sol Ring: up to ${IDLESS_LENGTH} gestures`,
     () => {
       const universe = boltAndIdlessRingUniverse()
-      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH, numberingServer(universe))
+      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH)
       expect(counts.movedIds).toBeGreaterThan(0)
       expect(counts.failed).toBeGreaterThan(0)
     },
@@ -59,7 +60,7 @@ describe('a save that numbers id-less lines clears the undo stack, and loses no 
     `a deck holding Bolt &1 and an id-less Opt: up to ${IDLESS_LENGTH} gestures`,
     () => {
       const universe = idlessDeckUniverse()
-      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH, numberingServer(universe))
+      const counts = expectUndoAcrossSaves(universe, IDLESS_LENGTH)
       expect(counts.movedIds).toBeGreaterThan(0)
       expect(counts.failed).toBeGreaterThan(0)
     },

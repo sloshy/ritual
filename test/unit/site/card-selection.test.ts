@@ -16,6 +16,7 @@ import {
   toggledSelection,
   withoutCards,
   withoutLines,
+  withRenamedLines,
   withoutListLines,
   withoutOneCopy,
   type SelectedCard,
@@ -353,6 +354,40 @@ describe('withoutListLines', () => {
     expect(row!.cardIds).toEqual([3])
     expect(row!.quantity).toBe(1)
     expect(other).toEqual(elsewhere)
+  })
+})
+
+describe('withRenamedLines', () => {
+  const key = (list: SelectionListId, cardId: number): string =>
+    selectionKey(list, lineSelectKey({ name: 'Card A', cardId }, 0))
+
+  test('a row follows its lines to their new ids: its key, its ids and what each copy carries', () => {
+    const row = card(BOX, key(BOX, -1), {
+      name: 'Card A',
+      cardIds: [-1, 4, -2],
+      quantity: 3,
+      moveCarry: { byCardId: new Map([[-1, { note: 'mint' }]]), fallback: {} },
+    })
+    const ids = new Map([
+      [-1, 7],
+      [-2, 8],
+    ])
+    expect(withRenamedLines([row], BOX, ids)).toEqual([
+      {
+        ...row,
+        key: key(BOX, 7),
+        cardIds: [7, 4, 8],
+        moveCarry: { byCardId: new Map([[7, { note: 'mint' }]]), fallback: {} },
+      },
+    ])
+  })
+
+  test('leaves another list’s row, and a row none of whose lines moved, as they are', () => {
+    const elsewhere = card(DECK, key(DECK, -1), { name: 'Card A', cardIds: [-1] })
+    const still = card(BOX, key(BOX, 4), { name: 'Card A', cardIds: [4] })
+    const [first, second] = withRenamedLines([elsewhere, still], BOX, new Map([[-1, 7]]))
+    expect(first).toBe(elsewhere)
+    expect(second).toBe(still)
   })
 })
 

@@ -1,7 +1,7 @@
 /**
  * A list's custom art inside the editor model: what the sidecar holds, the
- * session's staged edits over it, and which ids the file holds (art for any
- * other id has to wait for a save). Pure functions over an immutable value;
+ * session's staged edits over it. Art for a line under a placeholder has to wait
+ * for the save that writes the line. Pure functions over an immutable value;
  * each returns the value it was given when it changes nothing.
  *
  * The decision-making around a save — which staged write lands on which `&N`,
@@ -9,16 +9,11 @@
  * the three tables that feed it in step.
  */
 
-import type { LineCombine } from '../changes/deck-combine'
 import type { CardArtRecord, CardArtRef } from '../list/card-art'
-import type { SaveEffect } from '../changes/save-effects'
 import { cardArtRefsFrom, type CardArtRefs } from './card-art-view'
 import {
   applyArtWrites,
-  artAfterSave,
   artDisplayRefs,
-  resolvePendingArt,
-  savedCardIdsAfterSave,
   type ArtRestore,
   type ArtStagingAction,
   type PendingArt,
@@ -31,19 +26,14 @@ export type EditorArtState = {
   readonly saved: CardArtRefs
   /** Session edits waiting for a save; `null` is a staged clear. */
   readonly staged: PendingArtMap
-  /** The ids the file holds: art for any other id has to wait for a save. */
-  readonly savedIds: ReadonlySet<number>
 }
 
 /** The staged-art table with nothing in it. */
 export const NO_STAGED_ART: PendingArtMap = new Map()
 
 /** The art state a load starts from: the sidecar's references, nothing staged. */
-export function artStateFromLoad(
-  record: CardArtRecord | undefined,
-  savedIds: Iterable<number>,
-): EditorArtState {
-  return { saved: cardArtRefsFrom(record), staged: NO_STAGED_ART, savedIds: new Set(savedIds) }
+export function artStateFromLoad(record: CardArtRecord | undefined): EditorArtState {
+  return { saved: cardArtRefsFrom(record), staged: NO_STAGED_ART }
 }
 
 /** What the pages render: the sidecar's art with the staged edits laid over it. */
@@ -166,8 +156,7 @@ export function recordFlushedArt(
  * else would decorate whatever card the step gave that id. The sidecar's art
  * belongs to the card its id names on disk: an id that now names another card
  * gets a staged clear when the sidecar holds art for it, so the new card does
- * not show the previous card's saved art. The sidecar's art and the file's ids
- * are untouched.
+ * not show the previous card's saved art. The sidecar's art is untouched.
  */
 export function stagedArtForLines(
   art: EditorArtState,
@@ -189,36 +178,21 @@ export function stagedArtForLines(
 }
 
 /**
- * The art with a folded line's staged entry dropped where the line it folded
- * into has one of its own: one line wears one image, and the edit made to the
- * line that stays is the one kept.
- */
-export function foldStagedArt(
-  art: EditorArtState,
-  combines: readonly LineCombine[],
-): EditorArtState {
-  return combines.reduce(
-    (current, { foldedId, survivorId }) =>
-      current.staged.has(survivorId) ? resetStagedArt(current, foldedId) : current,
-    art,
-  )
-}
-
-/**
- * The art with every staged entry under a renumbered id (`remap`, old → new)
- * moved to the new id. Returns the art itself when nothing moves. `remap` is
- * applied once per id; a settle's map sends each id to a number no other
- * staged entry holds (a new id is on no live line before the move, and
- * {@link foldStagedArt} clears a folded line's way), so no two entries land on
- * one key.
+ * The art with every staged entry moved to what `ids` calls its line now. Two
+ * entries meet on one line when the save combined theirs: one line wears one
+ * image, and the edit made to the line that stayed (the one `ids` does not move)
+ * is the one kept, else the first. Returns the art itself when nothing moves.
  */
 export function renumberStagedArt(
   art: EditorArtState,
-  remap: ReadonlyMap<number, number>,
+  ids: ReadonlyMap<number, number>,
 ): EditorArtState {
-  if (![...art.staged.keys()].some((cardId) => remap.has(cardId))) return art
-  const staged = new Map<number, CardArtRef | null>()
-  for (const [cardId, ref] of art.staged) staged.set(remap.get(cardId) ?? cardId, ref)
+  if (![...art.staged.keys()].some((cardId) => ids.has(cardId))) return art
+  const staged = new Map([...art.staged].filter(([cardId]) => !ids.has(cardId)))
+  for (const [cardId, ref] of art.staged) {
+    const to = ids.get(cardId)
+    if (to !== undefined && !staged.has(to)) staged.set(to, ref)
+  }
   return { ...art, staged }
 }
 
@@ -270,28 +244,6 @@ export function applyArtActions(
   return { art: next, restores }
 }
 
-/** What a landed save lets the editor write, and the ids the file holds afterwards. */
-export type ArtFlushPlan = { savedIds: ReadonlySet<number>; writes: PendingArt[] }
-
-/**
- * The staged writes a landed save makes possible, aimed at the ids the save
- * gave their lines. Judged against the ids the file holds *after* the save:
- * the renumbered lines are exactly the ones the pre-save set would reject.
- * `effects` are the save's as the editor follows them, and staged entries
- * under a `held` id are not written. `planSaveArtFlush` in `editor-save.ts`
- * is the entry point: it passes both from its renumbering plan.
- */
-export function planArtFlush(
-  art: EditorArtState,
-  effects: readonly SaveEffect[],
-  held: ReadonlySet<number>,
-): ArtFlushPlan {
-  const savedIds = savedCardIdsAfterSave(art.savedIds, effects)
-  const staged =
-    held.size === 0 ? art.staged : new Map([...art.staged].filter(([cardId]) => !held.has(cardId)))
-  return { savedIds, writes: resolvePendingArt(staged, effects, savedIds) }
-}
-
 /** The writes a flush attempted and the ones that reached the sidecar. */
 export type ArtFlush = { writes: readonly PendingArt[]; landed: readonly PendingArt[] }
 
@@ -313,29 +265,28 @@ export function unattemptedArt(
 }
 
 /**
- * The art after a landed save and its flush: the sidecar re-filed and pruned
- * by the save's effects with the landed writes over it, the file's ids
- * advanced, and the staged entries the flush attempted retired — a failed
- * write cannot be retried without a save to re-report its id. An entry
- * re-staged while the writes were in flight no longer holds the value that was
- * written, and stays for the next save.
+ * The art after a landed save and its flush. The sidecar's art stays with the
+ * lines `kept` names, the file's own lines the save left in it: a line it took
+ * out took its art along, and a new line given the freed number starts without
+ * any. The landed writes go over that, and the staged entries the flush attempted
+ * are retired — a failed write is reported, not retried. An entry re-staged while
+ * the writes were in flight no longer holds the value that was written, and stays
+ * for the next save.
  */
 export function settleArtAfterSave(
   art: EditorArtState,
-  effects: readonly SaveEffect[],
+  kept: ReadonlySet<number>,
   flush: ArtFlush,
 ): EditorArtState {
-  if (effects.length === 0 && flush.writes.length === 0 && flush.landed.length === 0) return art
-  const saved = applyArtWrites(artAfterSave(art.saved, [], effects), flush.landed)
-  const savedIds = savedCardIdsAfterSave(art.savedIds, effects)
+  const gone = [...art.saved.keys()].some((cardId) => !kept.has(cardId))
+  if (!gone && flush.writes.length === 0 && flush.landed.length === 0) return art
+  const held = gone ? new Map([...art.saved].filter(([cardId]) => kept.has(cardId))) : art.saved
+  const saved = applyArtWrites(held, flush.landed)
   const retired = flush.writes.filter(
     (write) => art.staged.has(write.stagedId) && art.staged.get(write.stagedId) === write.art,
   )
-  let staged: PendingArtMap = art.staged
-  if (retired.length > 0) {
-    const next = new Map(art.staged)
-    for (const write of retired) next.delete(write.stagedId)
-    staged = next
-  }
-  return { saved, staged, savedIds }
+  if (retired.length === 0) return { ...art, saved }
+  const staged = new Map(art.staged)
+  for (const write of retired) staged.delete(write.stagedId)
+  return { saved, staged }
 }

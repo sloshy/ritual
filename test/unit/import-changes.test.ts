@@ -29,6 +29,7 @@ import {
   COLLECTION_ID_OPS,
   DECK_ID_OPS,
   WANTED_ID_OPS,
+  replayAssigningIds,
   type PinLanding,
 } from '../../src/changes/replay-ids'
 import { deckRetargetLines } from '../../src/editor/deck-config'
@@ -1188,6 +1189,46 @@ describe('importIntoList', () => {
       section: 'Main',
       state: 'name-only',
     }))
+
+  it('skips a change to a line that is gone, and keeps only what the save takes', () => {
+    // Exported when &1 held two copies: the second removal has no line left.
+    const data: DeckData = {
+      name: 'd',
+      sections: [
+        {
+          name: 'Main',
+          cards: [
+            { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+            { quantity: 1, name: 'Lightning Bolt', note: 'signed', cardId: 2 },
+            { quantity: 1, name: 'Sol Ring', cardId: 3 },
+          ],
+        },
+      ],
+    }
+    const bolt = { action: 'remove', cardName: 'Lightning Bolt', cardId: 1 } as const
+    const result = importIntoList({
+      data,
+      changes: [
+        { id: 'a', timestamp: 1, action: 'add', cardName: 'Opt', cardId: 9 },
+        { id: 'b', timestamp: 2, ...bolt },
+        { id: 'c', timestamp: 3, ...bolt },
+        { id: 'd', timestamp: 4, action: 'set-note', cardName: 'Sol Ring', cardId: 3, note: 'x' },
+        { id: 'e', timestamp: 5, action: 'remove', cardName: 'Opt', cardId: 9 },
+        { id: 'f', timestamp: 6, action: 'set-note', cardName: 'Opt', cardId: 9, note: 'x' },
+      ],
+      lines: deckRetargetLines(data),
+      ops: DECK_ID_OPS,
+    })
+    expect(result.applied.map((change) => change.id)).toEqual(['a', 'b', 'd', 'e'])
+    expect(result.conflicts.map(({ change }) => change.id)).toEqual(['c', 'f'])
+    expect(result.data.sections[0]?.cards).toMatchObject([
+      { name: 'Lightning Bolt', note: 'signed' },
+      { name: 'Sol Ring', note: 'x' },
+    ])
+    const saved = replayAssigningIds(data, result.applied, DECK_ID_OPS, { strictIds: true })
+    expect(saved.unmatched).toEqual([])
+    expect(saved.data).toEqual(result.data)
+  })
 
   it('numbers new lines in apply order and lets a later batch find them by their exported id', () => {
     const data = wanted('Opt', 'Ponder', 'Preordain')

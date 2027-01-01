@@ -13,6 +13,8 @@ import {
 } from '../../../src/buylist'
 import type { BuylistQuoteBody } from '../../../src/api/buylist'
 import {
+  FIRST_ASSIGNED_ID,
+  assignedIdsOf,
   captureDeckSaves,
   captureListSaves,
   mockBuylistApi,
@@ -32,7 +34,7 @@ import { attributionRequested, diagnosticsMode } from '../helpers/solid-diagnost
 import { openSelectionMenu, selectTile } from '../helpers/list-ui'
 import { apiMessage } from '../../../src/api/result'
 import type { ListSaveResponse } from '../../../src/admin/api/list-save'
-import type { SaveEffect } from '../../../src/changes/save-effects'
+import type { LineCombine } from '../../../src/changes/deck-combine'
 
 const BOLT_LEA = makeMockScryfallCard({
   id: 'bolt-lea',
@@ -85,6 +87,16 @@ async function openMockedDeck(page: Page, deck: MockEditorDeck): Promise<void> {
 
 /** How a request ended, as Playwright reports it. */
 type RequestEnd = 'failed' | 'finished'
+
+const OPT = makeMockScryfallCard({
+  id: 'opt-xln',
+  name: 'Opt',
+  cmc: 1,
+  type_line: 'Instant',
+  set: 'xln',
+  set_name: 'Ixalan',
+  collector_number: '65',
+})
 
 test.describe('Deck Editor Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -558,8 +570,6 @@ test.describe('Deck Editor Page', () => {
       await openMockedDeck(page, {
         slug: 'merge-deck',
         name: 'Merge Deck',
-        // No free id below &3: a new line takes &3, and a fresh id drawn for
-        // a merged copy (or one an undo handed back) would show up as &1/&2.
         cards: [
           { quantity: 1, name: 'Lightning Bolt', cardId: 1 },
           { quantity: 1, name: 'Counterspell', cardId: 2 },
@@ -599,27 +609,6 @@ test.describe('Deck Editor Page', () => {
       await page.locator('.btn-save').click()
       await expect.poll(() => saved()?.length).toBe(1)
       expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 1 })
-    })
-
-    test('undoing a new line hands its id back to the next add', async ({ page }) => {
-      const saved = await captureDeckSaves<SavedAdd>(page, 'merge-deck')
-
-      // A specific printing is a new line, which draws &3.
-      await searchBolt(page)
-      await page.locator('.printing-select-card', { hasText: 'LEA #161' }).click()
-      await expect(page.locator('.card-item')).toHaveCount(3)
-      // Undone in the same session: &3 goes back to the pool.
-      await page.locator('.btn-undo').click()
-      await expect(page.locator('.changes-badge')).toHaveCount(0)
-      await expect(page.locator('.card-item')).toHaveCount(2)
-
-      // The next new line takes &3 again, not a fresh &4.
-      await searchBolt(page)
-      await page.locator('.printing-select-card', { hasText: 'LEA #161' }).click()
-      await expect(page.locator('.changes-badge')).toHaveText('1')
-      await page.locator('.btn-save').click()
-      await expect.poll(() => saved()?.length).toBe(1)
-      expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 3 })
     })
 
     test('in sell mode, an added printing is quoted', async ({ page }) => {
@@ -680,7 +669,7 @@ test.describe('Deck Editor Page', () => {
       ])
     })
 
-    test('undoing a merged copy keeps the line’s id out of the pool', async ({ page }) => {
+    test('after undoing a merged copy, a new printing is a line of its own', async ({ page }) => {
       const saved = await captureDeckSaves<SavedAdd>(page, 'merge-deck')
 
       await searchBolt(page)
@@ -693,8 +682,7 @@ test.describe('Deck Editor Page', () => {
       await expect(page.locator('.card-item')).toHaveCount(2)
       await expect(boltTile(page).locator('.qty-badge')).toHaveCount(0)
 
-      // A specific printing does not merge with the name-only line: a new line,
-      // which must take &3 — not the &1 the line still holds.
+      // A specific printing does not merge with the name-only line: a new line.
       await searchBolt(page)
       await page.locator('.printing-select-card', { hasText: 'LEA #161' }).click()
       await expect(page.locator('.changes-badge')).toHaveText('1')
@@ -702,7 +690,7 @@ test.describe('Deck Editor Page', () => {
 
       await page.locator('.btn-save').click()
       await expect.poll(() => saved()?.length).toBe(1)
-      expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: 3 })
+      expect(saved()![0]).toMatchObject({ action: 'add', cardName: 'Lightning Bolt', cardId: -1 })
     })
   })
 
@@ -832,19 +820,10 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
     set_name: 'Core Set 2021',
     collector_number: '159',
   })
-  const OPT = makeMockScryfallCard({
-    id: 'opt-xln',
-    name: 'Opt',
-    cmc: 1,
-    type_line: 'Instant',
-    set: 'xln',
-    set_name: 'Ixalan',
-    collector_number: '65',
-  })
   /** One save request's events, as far as this test reads them. */
   type SavedAdd = { action: string; cardName: string; cardId?: number }
 
-  test('does not free the other line’s id', async ({ page }) => {
+  test('leaves both lines, and a card added next is a line of its own', async ({ page }) => {
     await disableSearchDebounce(page)
     await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Opt'] })
     await mockCardLookups(page, [OPT])
@@ -874,7 +853,6 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
     await mainShock.locator('.edit-btn-decrement').click()
     await expect(page.locator('.changes-badge')).toHaveText('1')
 
-    // Both Shock lines are still in the deck, so &1 and &2 are both taken.
     await page.keyboard.press('Control+Enter')
     const searchInput = page.locator('.search-modal input[type="text"]')
     await expect(searchInput).toBeVisible({ timeout: 5_000 })
@@ -886,7 +864,7 @@ test.describe('Deck Editor — decrementing one of two lines of a card', () => {
 
     await page.locator('.btn-save').click()
     await expect.poll(() => saved()?.length).toBe(2)
-    expect(saved()![1]).toMatchObject({ action: 'add', cardName: 'Opt', cardId: 3 })
+    expect(saved()![1]).toMatchObject({ action: 'add', cardName: 'Opt', cardId: -1 })
   })
 })
 
@@ -1083,14 +1061,19 @@ test.describe('Deck Editor — a save that answers after switching decks', () =>
     await expect(bar.locator('.btn-categories')).toBeFocused()
   })
 
-  test('a renumbering save re-reads the list once and keeps its result', async ({ page }) => {
-    // The save answers by renumbering Sol Ring's line, so the editor re-reads
-    // the deck once it has settled.
+  test('a save the editor cannot follow re-reads the list once and keeps its result', async ({
+    page,
+  }) => {
+    // The save combined lines this copy never saw, so the editor re-reads the
+    // deck once it has settled.
     await fulfillJson(page, '**/api/deck/deck-a/save', (): ListSaveResponse => ({
       success: true,
       ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
       contentHash: 'hash-saved',
-      effects: [{ action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 }],
+      effects: [],
+      linesCombined: [
+        { cardName: 'Opt', section: 'Main', survivorId: 8, foldedId: 9, quantity: 1 },
+      ],
     }))
     const held = await saveDeckAHeld(page)
     const discard = page.locator('.editor-action-bar .btn-danger')
@@ -1395,7 +1378,7 @@ test.describe('Deck Editor — a save that combines identical lines', () => {
   })
 })
 
-test.describe('Deck Editor — a dialog answered after a save renumbered the deck', () => {
+test.describe('Deck Editor — a dialog answered after a save the editor cannot follow', () => {
   /** One posted event, without its stamps. */
   type PostedChange = { id: string; timestamp: number; action: string; cardName?: string }
 
@@ -1410,10 +1393,10 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     extra: { contentHash: 'hash-1' },
   }
 
-  /** The save answers: the n-th with `effects(n)`, keeping every body posted. */
+  /** The save answers: the n-th with `linesCombined(n)`, keeping every body posted. */
   async function answerSaves(
     page: Page,
-    effects: (n: number) => SaveEffect[],
+    linesCombined: (n: number) => LineCombine[],
   ): Promise<() => PostedChange[][]> {
     const bodies: PostedChange[][] = []
     await fulfillJson(page, '**/api/deck/renumber-deck/save', (route): ListSaveResponse => {
@@ -1423,15 +1406,17 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
         success: true,
         ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: 'Renumber' }),
         contentHash: `hash-${bodies.length + 1}`,
-        effects: effects(bodies.length),
+        effects: [],
+        assignedIds: assignedIdsOf(body.changes, FIRST_ASSIGNED_ID),
+        linesCombined: linesCombined(bodies.length),
       }
     })
     return () => bodies
   }
 
-  /** A renumbering answer: the server moved a line from `&1` to `&9`. */
-  const RENUMBERED: SaveEffect[] = [
-    { action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 },
+  /** An answer the editor cannot follow: it combined lines this copy never saw. */
+  const UNFOLLOWED: LineCombine[] = [
+    { cardName: 'Opt', section: 'Main', survivorId: 8, foldedId: 9, quantity: 1 },
   ]
 
   const study = (page: Page) => page.locator('.card-item').filter({ hasText: 'Rhystic Study' })
@@ -1456,10 +1441,8 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     await disableSearchDebounce(page)
   })
 
-  test('a language picked after a renumbering save is not applied, each time it happens', async ({
-    page,
-  }) => {
-    const bodies = await answerSaves(page, (n) => (n <= 2 ? RENUMBERED : []))
+  test('a language picked after one is not applied, each time it happens', async ({ page }) => {
+    const bodies = await answerSaves(page, (n) => (n <= 2 ? UNFOLLOWED : []))
     await openMockedDeck(page, DECK_A)
 
     for (let round = 1; round <= 2; round++) {
@@ -1484,7 +1467,7 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
   test('a refusal raised while the owed reload is out is shown at once and stays', async ({
     page,
   }) => {
-    await answerSaves(page, () => RENUMBERED)
+    await answerSaves(page, () => UNFOLLOWED)
     await openMockedDeck(page, DECK_A)
     const reload = await holdRoute(page, '**/api/deck/renumber-deck', { method: 'GET' })
 
@@ -1502,8 +1485,8 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     await expect(page.locator('.changes-badge')).toHaveCount(0)
   })
 
-  test('a save that renumbered a line shows that it saved', async ({ page }) => {
-    await answerSaves(page, () => RENUMBERED)
+  test('such a save shows that it saved', async ({ page }) => {
+    await answerSaves(page, () => UNFOLLOWED)
     await openMockedDeck(page, DECK_A)
     const reloaded = page.waitForResponse(
       (response) =>
@@ -1517,9 +1500,7 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     await expect(page.locator('.toast-stack .alert-success')).toBeVisible()
   })
 
-  test('a save that renumbers nothing leaves the picker’s edit to apply and save', async ({
-    page,
-  }) => {
+  test('any other save leaves the picker’s edit to apply and save', async ({ page }) => {
     const bodies = await answerSaves(page, () => [])
     await openMockedDeck(page, DECK_A)
 
@@ -1533,8 +1514,48 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     ])
   })
 
-  test('a context menu open when a renumbering save lands closes', async ({ page }) => {
-    await answerSaves(page, () => RENUMBERED)
+  test('a picker, a tick and a menu on a card the save is adding stay on it', async ({ page }) => {
+    const bodies = await answerSaves(page, () => [])
+    await openMockedDeck(page, {
+      ...DECK_A,
+      printings: { ...DECK_A.printings, Opt: [OPT] },
+    })
+    await fulfillJson(page, '**/api/autocomplete*', { success: true, names: ['Opt'] })
+    await mockCardLookups(page, [OPT])
+    await page.keyboard.press('Control+Enter')
+    await page.locator('.search-modal input[type="text"]').fill('Opt')
+    await expect(page.locator('.search-result-item', { hasText: 'Opt' })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await page.locator('.printing-select-card', { hasText: 'XLN #65' }).click()
+    const opt = page.locator('.card-item').filter({ hasText: 'Opt' })
+    await expect(opt).toHaveCount(1)
+    await selectTile(opt)
+    const selected = page.locator('.toolbar .selection-menu-btn')
+    await expect(selected).toHaveText(/Selected \(1\)/)
+
+    const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })
+    await page.locator('.btn-save').click()
+    await held.arrived
+    await opt.locator('.edit-btn-context').click()
+    await page.locator('.card-context-menu button', { hasText: 'Set Language…' }).click()
+    await expect(page.locator('.move-picker-list')).toBeVisible()
+    held.release()
+    await expect(page.locator('.changes-badge')).toHaveCount(0)
+    await expect(opt).toHaveAttribute('data-card-id', String(FIRST_ASSIGNED_ID))
+    await expect(opt).toHaveClass(/is-selected/)
+    await expect(selected).toHaveText(/Selected \(1\)/)
+
+    await page.locator('.move-picker-item', { hasText: 'Japanese' }).click()
+    await expect(page.locator('.changes-badge')).toHaveText('1')
+    await page.locator('.btn-save').click()
+    await expect.poll(() => bodies().length).toBe(2)
+    expect(bodies()[1]).toMatchObject([
+      { action: 'set-language', cardName: 'Opt', language: 'ja', cardId: FIRST_ASSIGNED_ID },
+    ])
+  })
+
+  test('a context menu open when one lands closes', async ({ page }) => {
+    await answerSaves(page, () => UNFOLLOWED)
     await openMockedDeck(page, DECK_A)
     const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })
     await ring(page).locator('.edit-btn-increment').click()
@@ -1550,9 +1571,7 @@ test.describe('Deck Editor — a dialog answered after a save renumbered the dec
     await expect(menu).toHaveCount(0)
   })
 
-  test('a context menu open when a save that renumbers nothing lands stays open', async ({
-    page,
-  }) => {
+  test('a context menu open when any other save lands stays open', async ({ page }) => {
     await answerSaves(page, () => [])
     await openMockedDeck(page, DECK_A)
     const held = await holdRoute(page, '**/api/deck/renumber-deck/save', { method: 'POST' })

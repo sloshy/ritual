@@ -240,6 +240,8 @@ describe('formatChange — pending change events', () => {
 
   test('renders the present tense with the card-ID suffix', () => {
     expect(formatChange(event({ action: 'add', cardId: 5 }))).toBe('Add Sol Ring &5')
+    // A line no save has written yet has no &N to show.
+    expect(formatChange(event({ action: 'add', cardId: -1 }))).toBe('Add Sol Ring')
     expect(formatChange(event({ action: 'remove', board: 'Sideboard' }))).toBe(
       'Remove Sol Ring from Sideboard',
     )

@@ -45,7 +45,8 @@ export function setTagsOn<TData, TCardEntry>(
 ): void {
   for (const { cardName, cardId } of targets) {
     if (cardId === undefined) continue
-    tx.setTags({ cardName, cardId, tags, currentTags: tx.ops.findTags(tx.data, cardName, cardId) })
+    const live = tx.ops.findTags(tx.data, cardName, tx.currentId(cardId))
+    tx.setTags({ cardName, cardId, tags, currentTags: live })
   }
 }
 
@@ -62,7 +63,7 @@ export function addTagsTo<TData, TCardEntry>(
 ): void {
   for (const { cardName, cardId } of targets) {
     if (cardId === undefined) continue
-    const live = tx.ops.findTags(tx.data, cardName, cardId)
+    const live = tx.ops.findTags(tx.data, cardName, tx.currentId(cardId))
     tx.setTags({ cardName, cardId, tags: withCardTags(live, added), currentTags: live })
   }
 }

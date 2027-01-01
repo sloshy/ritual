@@ -2,7 +2,7 @@ import { test, expect } from '../helpers/test'
 import { type Locator, type Page, type Route } from '@playwright/test'
 import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
 import type { CardArtRef } from '../../../src/list/card-art'
-import type { SaveEffect } from '../../../src/changes/save-effects'
+import type { AssignedId } from '../../../src/admin/api/list-save'
 import type { ScryfallCard } from '../../../src/scryfall/types'
 import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { collectionLoadBody, expectLockedWhileSaving } from '../helpers/admin-dialogs'
@@ -417,7 +417,8 @@ test.describe('Collection Editor — art at add time', () => {
         contentHash: 'hash-2',
         // The line the save wrote, and the `&N` it got — what the staged art
         // has been waiting for.
-        effects: [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }],
+        effects: [],
+        assignedIds: [{ placeholder: -1, cardId: 2 }],
       }
     })
 
@@ -492,7 +493,8 @@ test.describe('Collection Editor — art at add time', () => {
       success: true,
       message: 'Saved',
       contentHash: 'hash-2',
-      effects: [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }],
+      effects: [],
+      assignedIds: [{ placeholder: -1, cardId: 2 }],
     })
     await recordArtRoute(page, {
       status: 400,
@@ -509,19 +511,20 @@ test.describe('Collection Editor — art at add time', () => {
     )
   })
 
-  test('art the save could not file is still reported once a renumbering save has re-read the list', async ({
+  test('art the save could not file is still reported once a save has had the list re-read', async ({
     page,
   }) => {
     await mockAddCardSearch(page)
-    // The save gives the added card its `&N` and renumbers Sol Ring's line:
-    // the editor re-reads the list once the art write has answered.
+    // The save gives the added card its `&N` and combined lines this copy never
+    // saw: the editor re-reads the list once the art write has answered.
     await fulfillJson(page, '**/api/collection/art-binder/save', {
       success: true,
       message: 'Saved',
       contentHash: 'hash-2',
-      effects: [
-        { action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 },
-        { action: 'updated', cardId: 9, previousCardId: 1, name: 'Sol Ring', quantity: 1 },
+      effects: [],
+      assignedIds: [{ placeholder: -1, cardId: 2 }],
+      linesCombined: [
+        { cardName: 'Opt', section: 'Main', survivorId: 8, foldedId: 9, quantity: 1 },
       ],
     })
     await recordArtRoute(page, {
@@ -743,7 +746,8 @@ test.describe('Collection Editor — art confirmed after the save that gives its
       success: true,
       message: 'Saved',
       contentHash: 'hash-2',
-      effects: [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }],
+      effects: [],
+      assignedIds: [{ placeholder: -1, cardId: 2 }],
     })
     const held = await holdRoute(page, '**/api/collection/art-binder/save', { method: 'POST' })
 
@@ -771,7 +775,7 @@ test.describe('Collection Editor — art confirmed after the save that gives its
   })
 })
 
-test.describe('Collection Editor — a copy added on a removed card’s id', () => {
+test.describe('Collection Editor — a copy the save gives a removed card’s id', () => {
   test('shows none of the removed card’s saved art', async ({ page }) => {
     await gotoAdminDashboard(page)
     const png = Buffer.from(TINY_PNG.slice(TINY_PNG.indexOf(',') + 1), 'base64')
@@ -803,7 +807,7 @@ test.describe('Collection Editor — a copy added on a removed card’s id', () 
     const ringTile = page.locator('.card-item', { hasText: 'Sol Ring' })
     await expect(ringTile.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
 
-    // Removing Sol Ring frees `&1`; the next copy of Lightning Bolt draws it.
+    // Sol Ring goes, and a second Lightning Bolt is added.
     await ringTile.locator('.edit-btn-decrement').click()
     await expect(ringTile).toHaveCount(0)
     const bolt = page.locator('.card-item', { hasText: 'Lightning Bolt' })
@@ -813,23 +817,23 @@ test.describe('Collection Editor — a copy added on a removed card’s id', () 
     await expect(bolt).toHaveCount(2)
     await expect(page.locator(`.card-item img[src="${ART_URL}"]`)).toHaveCount(0)
 
-    // The save that writes the copy under `&1` is followed by the art clear
-    // the model staged for it.
+    // The save gives the copy the number Sol Ring's line had.
     const artRequests = await recordArtRoute(page)
     const saved = page.waitForResponse('**/api/collection/art-binder/save')
     await fulfillJson(page, '**/api/collection/art-binder/save', {
       success: true,
       message: 'Saved',
       contentHash: 'hash-2',
-      effects: [
-        { action: 'removed', cardId: 1, name: 'Sol Ring', quantity: 1 },
-        { action: 'added', cardId: 1, name: 'Lightning Bolt', quantity: 1 },
-      ],
+      effects: [],
+      assignedIds: [{ placeholder: -1, cardId: 1 }],
     })
     await page.locator('.btn-save').click()
     await saved
     await expect(page.locator('.changes-badge')).toHaveCount(0)
-    await expect.poll(() => artRequests).toEqual([{ cardId: 1, art: null }])
+    // The save dropped Sol Ring's art with its line: there is none to write or show.
+    await expect(bolt).toHaveCount(2)
+    await expect(page.locator(`.card-item img[src="${ART_URL}"]`)).toHaveCount(0)
+    expect(artRequests).toEqual([])
   })
 })
 
@@ -837,13 +841,14 @@ test.describe('Collection Editor — the art a save writes', () => {
   /** The note the art dialog shows for a line the saved file does not have yet. */
   const PENDING_NOTE = 'its art is written when you save your changes'
 
-  /** Stub `art-binder`'s save, answering with `effects`. */
-  async function answerSave(page: Page, effects: SaveEffect[]): Promise<void> {
+  /** Stub `art-binder`'s save, answering with the `&N` each placeholder got. */
+  async function answerSave(page: Page, assignedIds: AssignedId[]): Promise<void> {
     await fulfillJson(page, '**/api/collection/art-binder/save', {
       success: true,
       message: 'Saved',
       contentHash: 'hash-2',
-      effects,
+      effects: [],
+      assignedIds,
     })
   }
 
@@ -902,7 +907,7 @@ test.describe('Collection Editor — the art a save writes', () => {
     await fulfillJson(page, '**/api/collection/other-binder', other)
     const artWrites = await recordEveryArtWrite(page)
     await mockAddCardSearch(page)
-    await answerSave(page, [{ action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 }])
+    await answerSave(page, [{ placeholder: -1, cardId: 2 }])
     const held = await holdRoute(page, '**/api/collection/art-binder/save', { method: 'POST' })
 
     const options = await addCardToOptionsStep(page, 'Lightning Bolt')
@@ -944,7 +949,7 @@ test.describe('Collection Editor — the art a save writes', () => {
     await leaveForOther(page)
 
     held.release()
-    // The art of the card the save added, under the `&N` its effects reported.
+    // The art of the card the save added, under the `&N` the answer gave it.
     await expect.poll(() => artWrites).toEqual([BOLT_ART_WRITE])
     await expect(page.locator('.toast-stack .alert-success')).toHaveCount(0)
     expect(artWrites).toEqual([BOLT_ART_WRITE])
@@ -1009,8 +1014,8 @@ test.describe('Collection Editor — the art a save writes', () => {
     const artRequests = await recordArtRoute(page)
     await mockAddCardSearch(page)
     await answerSave(page, [
-      { action: 'added', cardId: 2, name: 'Lightning Bolt', quantity: 1 },
-      { action: 'added', cardId: 3, name: 'Lightning Bolt', quantity: 1 },
+      { placeholder: -1, cardId: 2 },
+      { placeholder: -2, cardId: 3 },
     ])
     const heldArt = await holdRoute(page, '**/api/art/collection/art-binder', { method: 'PUT' })
 
@@ -1045,9 +1050,7 @@ test.describe('Collection Editor — the art a save writes', () => {
     expect(artRequests).toEqual(expected)
   })
 
-  test('art set on a card added under a removed card’s number is kept by the save', async ({
-    page,
-  }) => {
+  test('art set on a card the save gives a removed card’s number is kept', async ({ page }) => {
     // Sol Ring `&1` and Lightning Bolt `&2`, both in the file.
     await openArtCollection(page, {
       load: wireCollection('art-binder', 'hash-1', [
@@ -1065,14 +1068,12 @@ test.describe('Collection Editor — the art a save writes', () => {
         success: true,
         message: 'Saved',
         contentHash: 'hash-2',
-        effects: [
-          { action: 'removed', cardId: 1, name: 'Sol Ring', quantity: 1 },
-          { action: 'added', cardId: 1, name: 'Lightning Bolt', quantity: 1 },
-        ],
+        effects: [],
+        assignedIds: [{ placeholder: -1, cardId: 1 }],
       }
     })
 
-    // Removing Sol Ring frees `&1`; the next copy of Lightning Bolt draws it.
+    // Sol Ring goes, and a second Lightning Bolt is added.
     const ringTile = page.locator('.card-item', { hasText: 'Sol Ring' })
     await ringTile.locator('.edit-btn-decrement').click()
     await expect(ringTile).toHaveCount(0)
@@ -1081,15 +1082,14 @@ test.describe('Collection Editor — the art a save writes', () => {
     await expect(bolts).toHaveCount(2)
     const copy = bolts.nth(1)
 
-    // The file still holds `&1`, for Sol Ring's line: the art waits for the save.
+    // The copy has no line in the file yet: the art waits for the save.
     await stageArtInDialog(page, copy, ART_URL)
     await expect(copy.locator('.card-binder img').first()).toHaveAttribute('src', ART_URL)
 
     await page.locator('.btn-save').click()
     await expect.poll(() => artRequests).toEqual([{ cardId: 1, art: { url: ART_URL } }])
-    // The premise: the save added the copy under the removed card's number.
     expect(sent).toContainEqual(
-      expect.objectContaining({ action: 'add', cardName: 'Lightning Bolt', cardId: 1 }),
+      expect.objectContaining({ action: 'add', cardName: 'Lightning Bolt', cardId: -1 }),
     )
     expect(log).toEqual(['save', 'art'])
     await expect(page.locator('.changes-badge')).toHaveCount(0)

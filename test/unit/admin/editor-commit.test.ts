@@ -17,7 +17,7 @@ import type { MessageKey } from '../../../src/i18n/messages/en'
 import { captureConsole } from '../../helpers/capture'
 import { stubFetch, type StubbedFetch } from '../../helpers/stub-fetch'
 import { apiMessage } from '../../../src/api/result'
-import type { SaveEffect } from '../../../src/changes/save-effects'
+import type { AssignedId } from '../../../src/editor/editor-save'
 import type { SyncMessage } from '../../../src/sync/message'
 
 const solRing: ChangeEvent = {
@@ -64,7 +64,7 @@ function throwing(error: Error): () => Response {
   }
 }
 
-const effect: SaveEffect = { action: 'added', cardId: 7, name: 'Sol Ring', quantity: 1 }
+const assigned: AssignedId = { placeholder: -1, cardId: 7 }
 const combine: LineCombine = {
   cardName: 'Sol Ring',
   section: 'Main',
@@ -92,7 +92,8 @@ const ROWS: AnswerRow[] = [
       kind: 'saved',
       contentHash: 'abc123',
       linesCombined: [],
-      effects: [],
+      assignedIds: [],
+      hasUnnamedLine: false,
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -108,7 +109,8 @@ const ROWS: AnswerRow[] = [
       kind: 'saved',
       contentHash: 'abc123',
       linesCombined: [combine],
-      effects: [],
+      assignedIds: [],
+      hasUnnamedLine: false,
       prunedCategories: [],
       notices: {
         linesCombined: [combine],
@@ -118,19 +120,20 @@ const ROWS: AnswerRow[] = [
     },
   ],
   [
-    "a landed save's effects and pruned categories",
+    "a landed save's new ids and pruned categories",
     () =>
       Response.json({
         success: true,
         contentHash: 'hash-after',
-        effects: [effect],
+        assignedIds: [assigned],
         prunedCategories: ['Ramp'],
       }),
     {
       kind: 'saved',
       contentHash: 'hash-after',
       linesCombined: [],
-      effects: [effect],
+      assignedIds: [assigned],
+      hasUnnamedLine: false,
       prunedCategories: ['Ramp'],
       notices: {
         linesCombined: undefined,
@@ -151,7 +154,8 @@ const ROWS: AnswerRow[] = [
       kind: 'saved',
       contentHash: 'hash-after',
       linesCombined: [],
-      effects: [],
+      assignedIds: [],
+      hasUnnamedLine: false,
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -176,7 +180,7 @@ const ROWS: AnswerRow[] = [
       Response.json({
         success: true,
         contentHash: 'h',
-        effects: [{ action: 'added', cardId: 1.5 }],
+        assignedIds: [{ placeholder: 1, cardId: 7 }],
       }),
     failedWith('ui.editor.saveFailed'),
   ],
@@ -247,6 +251,16 @@ describe('createAdminCommit', () => {
   it.each(ROWS)('%s', async (_label, answer, expected) => {
     stubSave(answer)
     expect(await commit()).toEqual(expected)
+  })
+
+  it('says when the save wrote a line none of its placeholders stands for', async () => {
+    const added = (cardId: number) => ({ action: 'added', cardId, name: 'Sol Ring', quantity: 1 })
+    const answer = (effects: object[]) => () =>
+      Response.json({ success: true, contentHash: 'h', effects, assignedIds: [assigned] })
+    stubSave(answer([added(7)]))
+    expect(await commit()).toMatchObject({ kind: 'saved', hasUnnamedLine: false })
+    stubSave(answer([added(7), added(8)]))
+    expect(await commit()).toMatchObject({ kind: 'saved', hasUnnamedLine: true })
   })
 
   it('an aborted request is the request failure, and is not logged', async () => {

@@ -64,7 +64,9 @@ export function tradeEntryFor(card: SelectedCard): TradeSearchEntry {
     sourceName: card.sourceName,
     sourceKind: card.sourceKind,
     maxQty: card.maxQty,
-    cardIds: card.cardIds,
+    // A card no save has written yet has only a placeholder, which no trade link
+    // may carry: it goes in by its printing alone.
+    cardIds: card.cardIds.filter((cardId) => cardId > 0),
   }
 }
 

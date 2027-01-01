@@ -85,7 +85,8 @@ export function addCopies<TData, TCardEntry>(
   const changeIds: string[] = []
   for (let i = 0; i < input.copies; i++) {
     const cardId = shares ? sharedId : tx.allocateId()
-    const outcome = tx.addCard(cardName, { ...printing, cardId, labels, tags })
+    const copy = { ...printing, cardId, labels, tags }
+    const outcome = tx.addCard(cardName, copy, { bringsArt: input.art !== null })
     if (outcome.kind === 'refused') break
     if (outcome.kind === 'cancelled') {
       const survivorId = survivorOf(outcome.cancelled)
@@ -154,7 +155,7 @@ export function toggleFoil<TData, TCardEntry>(
   cardId: number | undefined,
 ): LatestOutcome {
   if (cardId === undefined) return NO_LINE
-  const current = tx.ops.findFinish(tx.data, cardName, cardId)
+  const current = tx.ops.findFinish(tx.data, cardName, tx.currentId(cardId))
   return tx.setFinish(
     cardName,
     current === 'foil' || current === 'etched' ? 'nonfoil' : 'foil',

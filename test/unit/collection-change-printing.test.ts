@@ -14,7 +14,6 @@ function binder() {
         { name: 'Sol Ring', set: 'c21', collectorNumber: '263', condition: 'NM', cardId: 2 },
       ),
     ),
-    FLAT,
   )
 }
 

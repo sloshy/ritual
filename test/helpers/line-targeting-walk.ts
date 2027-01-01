@@ -4,11 +4,18 @@ import type { Card } from '../../src/card/card'
 import type { CardLabel, LabelOverride } from '../../src/card/card-labels'
 import type { CardTag } from '../../src/card/card-tags'
 import type { ChangeEvent } from '../../src/changes/change-event'
+import { isPlaceholderId } from '../../src/changes/change-event-decode'
 import {
-  computeDeckSaveEffects,
-  computeEntrySaveEffects,
-  type SaveEffect,
-} from '../../src/changes/save-effects'
+  combineIdenticalDeckLines,
+  deckCombineRenumbers,
+  lineCombines,
+} from '../../src/changes/deck-combine'
+import {
+  COLLECTION_ID_OPS,
+  DECK_ID_OPS,
+  replayAssigningIds,
+  type IdReplayOps,
+} from '../../src/changes/replay-ids'
 import { collectionPrintingOf } from '../../src/editor/collection-config'
 import { decrementDeckCard } from '../../src/editor/deck-gestures'
 import { landsALine, undoEntryKey, type UndoEntry } from '../../src/editor/change-log'
@@ -23,6 +30,7 @@ import { setTagsOn } from '../../src/editor/card-tags-edit'
 import { setLabelsForCards } from '../../src/editor/collection-labels'
 import { copyTargets } from '../../src/editor/flat-list-controller'
 import {
+  idlessLineCount,
   resumeSession,
   type EditorModelOps,
   type EditorState,
@@ -31,7 +39,9 @@ import {
 import { NO_ART_FLUSH } from '../../src/editor/editor-art'
 import {
   beginSave,
+  savedLinesOf,
   settleSave,
+  type SavedLinesAnswer,
   type SaveResult,
   type SaveTicket,
 } from '../../src/editor/editor-save'
@@ -151,6 +161,36 @@ function deckLines(data: DeckData): LineForm[] {
   )
 }
 
+/** One copy of a card as {@link expectGained} compares it: its fields, without its id or position. */
+function copyKey(copy: object): string {
+  const fields = Object.entries(copy)
+    .filter(([field, value]) => value !== undefined && field !== 'cardId' && field !== 'fileOrder')
+    .filter(([, value]) => !Array.isArray(value) || value.length > 0)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify(fields)
+}
+
+/** Every copy a deck holds, each with the section it is in. */
+function deckCopies(deck: DeckData): object[] {
+  return deck.sections.flatMap((section) =>
+    section.cards.flatMap(({ quantity, ...card }) =>
+      Array.from({ length: quantity }, () => ({ ...card, in: section.name })),
+    ),
+  )
+}
+
+/** An add leaves every copy there was and exactly one more, the one asked for. */
+function expectGained(before: readonly object[], after: readonly object[], copy: object): void {
+  const wanted = [...before, copy].map(copyKey).sort()
+  const held = after.map(copyKey).sort()
+  if (JSON.stringify(held) !== JSON.stringify(wanted)) {
+    expect({ what: 'an add gains its copy', held }).toEqual({
+      what: 'an add gains its copy',
+      held: wanted,
+    })
+  }
+}
+
 /** The aimed gestures every list type has: language, finish, section and a tag. */
 function lineEdits<TData, TCardEntry>(
   sections: readonly [string, string],
@@ -160,7 +200,7 @@ function lineEdits<TData, TCardEntry>(
       name: 'set-language',
       editsTarget: true,
       run: (tx, id) => {
-        const current = tx.ops.findLanguage(tx.data, X, id)
+        const current = tx.ops.findLanguage(tx.data, X, tx.currentId(id))
         return took(tx.setLanguage(X, current === 'ja' ? 'en' : 'ja', id))
       },
     },
@@ -169,7 +209,7 @@ function lineEdits<TData, TCardEntry>(
       name: 'set-section',
       editsTarget: true,
       run: (tx, id) => {
-        const current = tx.ops.findSection(tx.data, X, id)
+        const current = tx.ops.findSection(tx.data, X, tx.currentId(id))
         return took(tx.setSection(X, current === sections[0] ? sections[1] : sections[0], id))
       },
     },
@@ -177,7 +217,7 @@ function lineEdits<TData, TCardEntry>(
       name: 'tag Fire',
       editsTarget: true,
       run: (tx, id) => {
-        const current = tx.ops.findTags(tx.data, X, id)
+        const current = tx.ops.findTags(tx.data, X, tx.currentId(id))
         const tags: CardTag[] = current?.includes('Fire')
           ? current.filter((tag) => tag !== 'Fire')
           : [...(current ?? []), 'Fire']
@@ -203,8 +243,18 @@ function collectionGestures(): AimedGesture<FlatData, CollectionEntry>[] {
       name: '+',
       editsTarget: false,
       run: (tx, id) => {
+        const before = tx.data
+        const source = entryOf(before, tx.currentId(id) ?? id)
         const added = incrementFlatCard(tx, { cardName: X, cardId: id }, collectionPrintingOf)
-        return 'copies' in added && added.copies.length > 0
+        const ran = 'copies' in added && added.copies.length > 0
+        // An entry an add brings back keeps its own note and section.
+        if (ran && source !== undefined) {
+          const plain = (data: FlatData) =>
+            data.map(({ note: _note, section: _section, ...entry }) => entry)
+          const { note: _note, section: _section, ...copy } = source
+          expectGained(plain(before), plain(tx.data), copy)
+        }
+        return ran
       },
     },
     {
@@ -212,7 +262,7 @@ function collectionGestures(): AimedGesture<FlatData, CollectionEntry>[] {
       name: '−',
       editsTarget: true,
       run: (tx, id) =>
-        entryOf(tx.data, id) === undefined
+        entryOf(tx.data, tx.currentId(id)) === undefined
           ? took(tx.removeCard(X, { cardId: id }))
           : took(decrementFlatCard(tx, { cardName: X, cardId: id }, collectionPrintingOf)),
     },
@@ -221,7 +271,7 @@ function collectionGestures(): AimedGesture<FlatData, CollectionEntry>[] {
       name: 'set-label',
       editsTarget: true,
       run: (tx, id) => {
-        const current = tx.ops.findLabels(tx.data, X, id)
+        const current = tx.ops.findLabels(tx.data, X, tx.currentId(id))
         const next: LabelOverride = current?.includes('sale') ? ['keep'] : ['sale']
         return took(tx.setLabel(X, next, id))
       },
@@ -232,7 +282,7 @@ function collectionGestures(): AimedGesture<FlatData, CollectionEntry>[] {
 /** A collection universe over `entries`, with the collection's gestures. */
 function collectionOver(name: string, entries: FlatData): Universe<FlatData, CollectionEntry> {
   const load = (data: FlatData, labels?: readonly CardLabel[]) =>
-    stateOf<FlatData, CollectionEntry>(flatLoad(data, { labels }), FLAT)
+    stateOf<FlatData, CollectionEntry>(flatLoad(data, { labels }))
   return {
     name,
     ops: FLAT,
@@ -303,7 +353,10 @@ function deckGestures(): Pick<Universe<DeckData, Card>, 'free' | 'aimed'> {
             { action: 'add', cardName: X },
             { listLabels: tx.listLabels, art: NO_LANDING_ART },
           )
+          const before = tx.data
           const added = addCopies(tx, { cardName: X, printing: {}, art: null, copies: 1 })
+          const section = merged === null ? 'Main' : tx.ops.findSection(before, X, merged?.cardId)
+          expectGained(deckCopies(before), deckCopies(tx.data), { name: X, in: section })
           const touched = [
             ...(merged?.cardId === undefined ? [] : [merged.cardId]),
             ...added.copies.flatMap((copy) => (copy.cardId === undefined ? [] : [copy.cardId])),
@@ -318,7 +371,7 @@ function deckGestures(): Pick<Universe<DeckData, Card>, 'free' | 'aimed'> {
         name: '−',
         editsTarget: true,
         run: (tx, id) =>
-          DECK.namesWithId(tx.data, id).length === 0
+          DECK.namesWithId(tx.data, tx.currentId(id)).length === 0
             ? took(tx.removeCard(X, { cardId: id }))
             : took(decrementDeckCard(tx, X, id)),
       },
@@ -330,7 +383,7 @@ function deckGestures(): Pick<Universe<DeckData, Card>, 'free' | 'aimed'> {
 /** A deck universe over `deck`, with the deck's gestures. */
 function deckOver(name: string, deck: DeckData): Universe<DeckData, Card> {
   const load = (data: DeckData, labels?: readonly CardLabel[]) =>
-    stateOf<DeckData, Card>(deckLoad(data, { labels }), DECK)
+    stateOf<DeckData, Card>(deckLoad(data, { labels }))
   return { name, ops: DECK, initial: load(deck), load, lines: deckLines, ...deckGestures() }
 }
 
@@ -460,12 +513,17 @@ type Node<TData, TCardEntry> = {
 }
 
 /**
- * Every id the run has seen: the pool draws the smallest free id or the next
- * sequential one, so every id below `nextSequential` has named a line or been
- * drawn for one.
+ * Every id the run has seen: the loaded lines', and every placeholder drawn for a
+ * line since. A placeholder stays in use after a save has given its line an `&N`,
+ * as a menu opened before the save would use it.
  */
-function seenIds(state: EditorState<unknown, unknown>): number[] {
-  return Array.from({ length: state.pool.nextSequential - 1 }, (_, index) => index + 1)
+function seenIds<TData>(
+  ops: EditorModelOps<TData>,
+  initial: EditorState<TData, unknown>,
+  state: EditorState<unknown, unknown>,
+): number[] {
+  const drawn = Array.from({ length: -1 - state.nextPlaceholder }, (_, index) => -1 - index)
+  return [...new Set([...lineIds(ops, initial.data), ...drawn, ...state.settledIds.values()])]
 }
 
 /** A gesture as a walk runs it: its label, and what it did. */
@@ -484,7 +542,7 @@ function gesturesOf<TData extends FlatData | DeckData, TCardEntry>(
 ): LabelledGesture<TData, TCardEntry>[] {
   return [
     ...universe.free.map((gesture) => ({ label: gesture.name, run: gesture.run })),
-    ...seenIds(state).flatMap((id) =>
+    ...seenIds(universe.ops, universe.initial, state).flatMap((id) =>
       universe.aimed.map((gesture) => ({
         label: `${gesture.name} &${id}`,
         run: (tx: Tx<TData, TCardEntry>): Took => ({
@@ -524,7 +582,7 @@ const entryContent = (entry: object): unknown => {
 
 /**
  * A key for everything a state's future depends on: the data, the pending
- * list, the undo stack and the pool, with each event's id read as its order of
+ * list, the undo stack and the placeholders drawn, with each event's id read as its order of
  * first appearance (ids and timestamps are random), plus the loaded lines the
  * run has aimed at. Two nodes with one key have the same futures.
  */
@@ -547,13 +605,12 @@ function keyOf<TData, TCardEntry>(node: Node<TData, TCardEntry>): string {
     (entry) =>
       `${number(entry.addedChange?.id)}/${number(entry.cancelledChange?.id)}/${number(entry.cancelledBefore)}:${contentKey(entry, entryContent)}`,
   )
-  const used = [...state.pool.usedIds].sort((a, b) => a - b)
   const touched = [...node.touched].sort((a, b) => a - b)
   return [
     JSON.stringify(state.data),
     changes.join('|'),
     undo.join('|'),
-    `${used}/${state.pool.availablePool}/${state.pool.nextSequential}`,
+    `${state.nextPlaceholder}/${[...state.settledIds]}`,
     `${touched}`,
   ].join('#')
 }
@@ -740,20 +797,18 @@ function expectSameCounts(
 // ---------------------------------------------------------------------------
 // Undo across a save
 
-/**
- * What a simulated server answers a landed save with: its effects, given what
- * was sent and the baseline the save was begun on (the file it overwrites).
- */
-type SaveEffectsOf<TData> = (ticket: SaveTicket<TData>, baseline: TData) => readonly SaveEffect[]
+/** A saved file as the save route writes it, and its answer. */
+type ServerLanding<TData> = {
+  readonly file: TData
+  readonly answer: SavedLinesAnswer
+}
 
-/** A server that reports nothing: every line the save writes keeps the id it was sent with. */
-const NO_EFFECTS: SaveEffectsOf<unknown> = () => []
-
-/**
- * `data` as the save writes it: every line without an `&N`, in file order,
- * numbered with the smallest number no line of `used` or numbered before holds.
- */
-function numberedFile<TData extends FlatData | DeckData>(data: TData, used: Set<number>): TData {
+/** `data` with every line that has no `&N` given the smallest free one, in file order. */
+function numberedFile<TData extends FlatData | DeckData>(
+  ops: EditorModelOps<TData>,
+  data: TData,
+): TData {
+  const used = new Set(lineIds(ops, data))
   const fresh = (): number => {
     let cardId = 1
     while (used.has(cardId)) cardId++
@@ -770,33 +825,52 @@ function numberedFile<TData extends FlatData | DeckData>(data: TData, used: Set<
 }
 
 /**
- * The effects the save route reports for writing `after` over `before`, with
- * the route's own diff (`computeEntrySaveEffects` / `computeDeckSaveEffects`).
+ * Land `ticket` over `baseline` with the save route's own steps: the file's lines
+ * numbered, the sent changes replayed with the placeholders resolved
+ * (`replayAssigningIds`), and a deck's identical lines combined. Throws when the
+ * route would refuse the save.
  */
-function saveEffectsOf(before: FlatData | DeckData, after: FlatData | DeckData): SaveEffect[] {
-  if (Array.isArray(before) && Array.isArray(after)) {
-    return computeEntrySaveEffects({ before, after })
+export function landOnServer<TData extends FlatData | DeckData>(
+  ops: EditorModelOps<TData>,
+  ticket: SaveTicket<TData>,
+  baseline: TData,
+  listLabels: readonly CardLabel[] | undefined,
+): ServerLanding<TData> {
+  const idOps = (ops.listType === 'deck' ? DECK_ID_OPS : COLLECTION_ID_OPS) as IdReplayOps<unknown>
+  const replayed = replayAssigningIds<unknown>(numberedFile(ops, baseline), ticket.sent, idOps, {
+    listLabels,
+    isProvisional: isPlaceholderId,
+    strictIds: true,
+  })
+  if (replayed.unmatched.length > 0) {
+    throw new Error(`the save route refuses the save: ${JSON.stringify(replayed.unmatched)}`)
   }
-  if (!Array.isArray(before) && !Array.isArray(after)) {
-    return computeDeckSaveEffects({ before, after })
+  const assigned = [...replayed.assigned]
+  if (Array.isArray(replayed.data)) {
+    return {
+      file: replayed.data as TData,
+      answer: {
+        assignedIds: assigned.map(([placeholder, cardId]) => ({ placeholder, cardId })),
+        linesCombined: [],
+        hasUnnamedLine: false,
+      },
+    }
   }
-  throw new Error('a save writes the list type it was begun on')
-}
-
-/**
- * A server for `universe` that answers as the save route does: it writes the
- * sent list replayed (`ticket.replayed`), every line without an `&N` numbered
- * in file order with the smallest number no line of the written file holds,
- * and reports the route's diff of that file against the baseline the save was
- * begun on. The numbers it hands out are ones the editor may have drawn for
- * its own adds while the request was out.
- */
-export function numberingServer<TData extends FlatData | DeckData, TCardEntry>(
-  universe: Universe<TData, TCardEntry>,
-): SaveEffectsOf<TData> {
-  return (ticket, baseline) => {
-    const used = new Set(universe.ops.cardNamesById(ticket.replayed).keys())
-    return saveEffectsOf(baseline, numberedFile(ticket.replayed, used))
+  const { deck, combines } = combineIdenticalDeckLines(replayed.data as DeckData, {
+    listLabels,
+    art: undefined,
+  })
+  const folds = deckCombineRenumbers(combines)
+  return {
+    file: deck as TData,
+    answer: {
+      assignedIds: assigned.map(([placeholder, cardId]) => ({
+        placeholder,
+        cardId: folds.get(cardId) ?? cardId,
+      })),
+      linesCombined: lineCombines(combines),
+      hasUnnamedLine: false,
+    },
   }
 }
 
@@ -836,8 +910,12 @@ type UndoWalkCounts = {
   runs: number
   /** Landed saves that kept at least one undo entry. */
   keptEntries: number
-  /** Landed saves that moved an id (the undo stack cleared). */
+  /** Landed saves the editor could not follow in full (the undo stack cleared). */
   movedIds: number
+  /** Landed saves that combined lines. */
+  combined: number
+  /** Landed saves that gave a new line its `&N`. */
+  assigned: number
   /** Failed saves. */
   failed: number
 }
@@ -846,7 +924,6 @@ type UndoWalkCounts = {
 type UndoWalk<TData extends FlatData | DeckData, TCardEntry> = {
   readonly universe: Universe<TData, TCardEntry>
   readonly maxLength: number
-  readonly effectsOf: SaveEffectsOf<TData>
   readonly failures: Failure[]
   readonly counts: UndoWalkCounts
 }
@@ -908,15 +985,29 @@ function unwind<TData extends FlatData | DeckData, TCardEntry>(
   if (pending.length > 0) expect(pending).toEqual([])
 }
 
+/** `data` with every line `ids` renames under its new id. */
+function renamed<TData extends FlatData | DeckData>(
+  ops: EditorModelOps<TData>,
+  data: TData,
+  ids: ReadonlyMap<number, number>,
+): TData {
+  let next = data
+  for (const [cardId, name] of ops.cardNamesById(data)) {
+    const to = ids.get(cardId)
+    if (to !== undefined) next = ops.renumberLine(next, cardId, to, name)
+  }
+  return next
+}
+
 /**
- * Land the save that is out. Whether it moved an id is decided here, from the
- * answer: an effect names an id no line of the sent list held (a numbered
- * id-less line, a renumbered line, a number given to another line). The
- * settle's `renumberings` count must rise exactly then. When the ticket
- * refused nothing, the settle refuses nothing either and leaves the lines as
- * they were (with every `&N` left out when an id moved). A settle that moved
- * an id leaves an empty undo stack; any other keeps exactly the entries pushed
- * since the save began, in order (by key).
+ * Land the save that is out on the real save route's steps ({@link landOnServer}).
+ * The settle's baseline must be the file the route wrote, line for line and id for
+ * id (ids aside when the loaded list held a line without one, which only a re-read
+ * shows). When the save combined nothing and refused nothing, the lines on screen
+ * stay as they were, every new line under its `&N`. A save the editor cannot
+ * follow in full (it combined lines, or numbered a line held without an id) leaves
+ * an empty undo stack and raises `renumberings`; any other keeps exactly the
+ * entries pushed since it began, in order (by key).
  */
 function landSave<TData extends FlatData | DeckData, TCardEntry>(
   walk: UndoWalk<TData, TCardEntry>,
@@ -925,38 +1016,45 @@ function landSave<TData extends FlatData | DeckData, TCardEntry>(
   baseline: TData,
 ): UndoStep<TData, TCardEntry> {
   const { ops, lines } = walk.universe
-  const effects = walk.effectsOf(ticket, baseline)
-  const sentIds = ops.cardNamesById(ticket.replayed)
-  const movedIds = effects.some(
-    (effect) => effect.action !== 'removed' && !sentIds.has(effect.cardId),
-  )
+  const { file, answer } = landOnServer(ops, ticket, baseline, run.state.listLabels)
+  const numbersIdless = idlessLineCount(ops, ticket.replayed) > 0
+  const unfollowed = numbersIdless || answer.linesCombined.length > 0
   const result: SaveResult = {
     kind: 'saved',
     contentHash: 'hash-1',
-    linesCombined: [],
-    effects,
+    ...answer,
     prunedCategories: [],
   }
   const settled = settleSave(run.state, ops, ticket, result, NO_ART_FLUSH)
   expectModelInvariants(settled.state, ops)
+  expectSameCounts(
+    lineCounts(lines(settled.state.baseline), !numbersIdless),
+    lineCounts(lines(file), !numbersIdless),
+    'the baseline is the saved file',
+  )
   const rose = settled.state.renumberings > run.state.renumberings
-  if (rose !== movedIds) {
+  if (rose !== unfollowed) {
     throw new Error(
-      `the answer ${movedIds ? 'moved an' : 'moved no'} id, but the settle's renumberings ${rose ? 'rose' : 'did not rise'}`,
+      `the save ${unfollowed ? 'cannot' : 'can'} be followed in full, but the settle's renumberings ${rose ? 'rose' : 'did not rise'}`,
     )
   }
+  const { ids } = savedLinesOf(ops, ticket.replayed, answer)
   if (ticket.refused.length === 0) {
     if (settled.outcome.kind !== 'saved' || settled.outcome.refused.length > 0) {
       expect(settled.outcome).toMatchObject({ kind: 'saved', refused: [] })
     }
-    expectSameCounts(
-      lineCounts(lines(settled.state.data), !movedIds),
-      lineCounts(lines(run.state.data), !movedIds),
-      'a landed save leaves the lines',
-    )
+    if (answer.linesCombined.length === 0) {
+      expectSameCounts(
+        lineCounts(lines(settled.state.data), true),
+        lineCounts(lines(renamed(ops, run.state.data, ids)), true),
+        'a landed save leaves the lines',
+      )
+    }
   }
+  if (answer.linesCombined.length > 0) walk.counts.combined++
+  if (answer.assignedIds.length > 0) walk.counts.assigned++
   const kept = settled.state.log.undoStack.map(undoEntryKey)
-  if (movedIds) {
+  if (unfollowed) {
     if (kept.length > 0) expect(kept).toEqual([])
     walk.counts.movedIds++
     const phase: SavePhase<TData> = {
@@ -978,7 +1076,10 @@ function landSave<TData extends FlatData | DeckData, TCardEntry>(
     unwindsTo: settled.state.baseline,
     keptStack: true,
   }
-  return { run: { ...run, state: settled.state }, phase }
+  const startedFrom = new Map(
+    [...run.startedFrom].map(([key, data]) => [key, renamed(ops, data, ids)]),
+  )
+  return { run: { state: settled.state, startedFrom }, phase }
 }
 
 /** Fail the save that is out: the lines and the undo stack are left as they were. */
@@ -1097,20 +1198,17 @@ function exploreUndo<TData extends FlatData | DeckData, TCardEntry>(
 /**
  * Every sequence of at most `maxLength` gestures (`undo` and the universe's
  * own) with one save, begun at any point and landed or failed at any later
- * point, against a server answering with `effectsOf`.
+ * point, against the save route's own steps ({@link landOnServer}).
  *
  * Checked after every step: the model's invariants, and that undoing a
  * gesture's last entry returns the lines it started from. A failed save
  * leaves the lines and the stack as they were, and undoing everything ends on
  * the loaded list with nothing pending. A landed save refuses nothing the
- * begin did not and leaves the lines as they were (compared without their
- * `&N`s when it moved an id). Whether it moved an id is read off the answer
- * ({@link landSave}), and the settle's `renumberings` must agree. One that
- * moved no id keeps exactly the entries pushed since it began, and undoing
- * everything ends on the saved file with nothing pending. One that moved an id
- * (followed a renumbering, or numbered an id-less line) leaves an empty stack:
- * what was pending when it landed stays pending, and only what is undone after
- * it is checked, against the lines it settled on.
+ * begin did not, and {@link landSave} says what it leaves. One the editor could
+ * follow keeps exactly the entries pushed since it began, and undoing everything
+ * ends on the saved file with nothing pending. Any other leaves an empty stack:
+ * what was pending when it landed stays pending, and only what is undone after it
+ * is checked, against the lines it settled on.
  *
  * The universes stage no custom art, so every art restore an entry carries
  * here is a no-op (the one each add of a new line files) and "kept equals
@@ -1123,13 +1221,18 @@ function exploreUndo<TData extends FlatData | DeckData, TCardEntry>(
 export function expectUndoAcrossSaves<TData extends FlatData | DeckData, TCardEntry>(
   universe: Universe<TData, TCardEntry>,
   maxLength: number,
-  effectsOf: SaveEffectsOf<TData> = NO_EFFECTS,
 ): UndoWalkCounts {
-  const counts: UndoWalkCounts = { runs: 0, keptEntries: 0, movedIds: 0, failed: 0 }
+  const counts: UndoWalkCounts = {
+    runs: 0,
+    keptEntries: 0,
+    movedIds: 0,
+    combined: 0,
+    assigned: 0,
+    failed: 0,
+  }
   const walk: UndoWalk<TData, TCardEntry> = {
     universe,
     maxLength,
-    effectsOf,
     failures: [],
     counts,
   }

@@ -210,20 +210,19 @@ test.describe('Editor — discard guard on navigation', () => {
   })
 
   /**
-   * Start a save of deck A whose answer renumbers its line (so the editor owes
-   * a re-read), pick deck B while it is out (the leave confirmation opens),
+   * Start a save of deck A that combined lines this copy never saw (so the
+   * editor owes a re-read), pick deck B while it is out (the leave confirmation opens),
    * then let the save answer while A's re-read is held. Returns the held
    * re-read; the confirmation is open.
    */
-  async function leaveWhileRenumberingSaveRereads(
-    page: import('@playwright/test').Page,
-  ): Promise<HeldRoute> {
+  async function leaveWhileASaveRereads(page: import('@playwright/test').Page): Promise<HeldRoute> {
     await fulfillJson(page, '**/api/deck/deck-a/save', (): ListSaveResponse => ({
       success: true,
       ...apiMessage('admin.api.save.saved', { count: 1, name: 'deck-a' }),
       contentHash: 'hash-saved',
-      effects: [
-        { action: 'updated', cardId: 9, previousCardId: 1, name: 'Lightning Bolt', quantity: 2 },
+      effects: [],
+      linesCombined: [
+        { cardName: 'Opt', section: 'Main', survivorId: 8, foldedId: 9, quantity: 1 },
       ],
     }))
     const save = await holdRoute(page, '**/api/deck/deck-a/save', { method: 'POST' })
@@ -240,10 +239,8 @@ test.describe('Editor — discard guard on navigation', () => {
     return reread
   }
 
-  test('leaving while a renumbering save re-reads the list goes to the other deck', async ({
-    page,
-  }) => {
-    const reread = await leaveWhileRenumberingSaveRereads(page)
+  test('leaving while a save re-reads the list goes to the other deck', async ({ page }) => {
+    const reread = await leaveWhileASaveRereads(page)
     const dialog = page.locator(DISCARD_DIALOG)
     await dialog.locator('.btn-danger').click()
     await expect(dialog).toHaveCount(0)
@@ -258,8 +255,8 @@ test.describe('Editor — discard guard on navigation', () => {
     expect(reread.requests()).toBeLessThanOrEqual(1)
   })
 
-  test('staying while a renumbering save re-reads the list keeps its result', async ({ page }) => {
-    const reread = await leaveWhileRenumberingSaveRereads(page)
+  test('staying while a save re-reads the list keeps its result', async ({ page }) => {
+    const reread = await leaveWhileASaveRereads(page)
     const dialog = page.locator(DISCARD_DIALOG)
     await dialog.locator('button', { hasText: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)

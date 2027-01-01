@@ -43,6 +43,7 @@ import {
   discard,
   importChanges,
   liveCategoriesOf,
+  currentLineId,
   liveChangesOf,
   recordEvent,
   recordLatest,
@@ -73,6 +74,9 @@ export type RecordExtras<TCardEntry> = {
   removedCardData?: TCardEntry
 }
 
+/** What `addCard` may be told beside the event (`RecordEventInput.bringsArt`). */
+export type AddExtras = { bringsArt?: boolean }
+
 export type EditTransaction<TData, TCardEntry = unknown> = {
   /** The state as this transaction has left it so far. */
   readonly state: EditorState<TData, TCardEntry>
@@ -92,10 +96,18 @@ export type EditTransaction<TData, TCardEntry = unknown> = {
   /** The record with every pending category event replayed, gone cards included (`replayedCategoriesOf`). */
   replayedCategories(): CardCategoriesRecord
 
+  /** Name a line this transaction starts: a placeholder, until a save gives the line its `&N`. */
   allocateId(): number
+  /**
+   * What the line held as `cardId` is called now (`currentLineId`). Every
+   * gesture that reads a line out of `data` by an id it was handed asks this
+   * first; the recording methods below do so themselves.
+   */
+  currentId(cardId: number): number
+  currentId(cardId: number | undefined): number | undefined
   /** Record `change` (cancelling a pending opposite instead) and apply it. Its set code is stored lowercase. */
   addChange(change: ChangeInput): EventOutcome
-  addCard(cardName: string, options?: AddCardOptions): EventOutcome
+  addCard(cardName: string, options?: AddCardOptions, extras?: AddExtras): EventOutcome
   removeCard(
     cardName: string,
     options?: AddCardOptions,
@@ -216,13 +228,23 @@ export function createEditTransaction<TData, TCardEntry>(
   }
 
   const idFor = (cardName: string, cardId: number | undefined): number | undefined =>
-    cardId ?? ops.findCardId(current.data, cardName)
+    currentLineId(current, cardId) ?? ops.findCardId(current.data, cardName)
 
-  const record = (change: ChangeInput, extras: RecordExtras<TCardEntry> = {}): EventOutcome =>
+  function currentId(cardId: number): number
+  function currentId(cardId: number | undefined): number | undefined
+  function currentId(cardId: number | undefined): number | undefined {
+    return currentLineId(current, cardId)
+  }
+
+  const record = (
+    change: ChangeInput,
+    extras: RecordExtras<TCardEntry> & AddExtras = {},
+  ): EventOutcome =>
     take(
       recordEvent(current, ops, {
         record: changeWithLowerSet(change),
         removedCardData: extras.removedCardData,
+        bringsArt: extras.bringsArt,
       }),
     )
 
@@ -311,8 +333,9 @@ export function createEditTransaction<TData, TCardEntry>(
     replayedCategories: () => replayedCategoriesOf(current),
 
     allocateId: () => take(allocateCardId(current)),
+    currentId,
     addChange: (change) => record(change),
-    addCard: (cardName, options) => record({ action: 'add', cardName, ...options }),
+    addCard: (cardName, options, extras) => record({ action: 'add', cardName, ...options }, extras),
     removeCard: (cardName, options, extras) =>
       record({ action: 'remove', cardName, ...options }, extras),
     moveCardToList: (cardName, to, options = {}, extras) =>
@@ -439,7 +462,7 @@ export function createEditTransaction<TData, TCardEntry>(
     importChanges: (changes) => take(importChanges(current, ops, changes)),
     restore: (changes) => take(restoreSession(current, ops, changes)),
     discard: () => {
-      current = discard(current, ops)
+      current = discard(current)
     },
     adoptMetadata: (adoption, setsLabels) => {
       current = adoptMetadata(current, ops, adoption, setsLabels)

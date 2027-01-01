@@ -333,6 +333,33 @@ export function withoutListLines(
 }
 
 /**
+ * `cards` with the lines of `list` that `ids` renames under their new `&N`: what a
+ * save gave the lines added this session. Everything else is the same object.
+ */
+export function withRenamedLines(
+  cards: readonly SelectedCard[],
+  list: SelectionListId,
+  ids: ReadonlyMap<number, number>,
+): SelectedCard[] {
+  return cards.map((card) => {
+    if (!onList(card, list) || !card.cardIds.some((cardId) => ids.has(cardId))) return card
+    const now = (cardId: number): number => ids.get(cardId) ?? cardId
+    const keyed = card.cardIds.find(
+      (cardId) => siblingKey(card.key, idLineKey(card.name, cardId)) === card.key,
+    )
+    return {
+      ...card,
+      key: keyed === undefined ? card.key : siblingKey(card.key, idLineKey(card.name, now(keyed))),
+      cardIds: card.cardIds.map(now),
+      moveCarry: {
+        ...card.moveCarry,
+        byCardId: new Map([...card.moveCarry.byCardId].map(([id, copy]) => [now(id), copy])),
+      },
+    }
+  })
+}
+
+/**
  * Tri-state toggle of a tile. `card.key` is the global key, `card.cardIds` the
  * lines behind the tile and `card.groupSize` its copies: when every line is
  * already held in full they are all let go, otherwise the tile is selected in
@@ -481,6 +508,8 @@ export type SelectionStore = {
    * and one that keeps some shrinks to them.
    */
   dropLines: (list: SelectionListId, lines: readonly Required<SelectableLine>[]) => void
+  /** Follow lines of `list` to the ids a save gave them ({@link withRenamedLines}). */
+  renameLines: (list: SelectionListId, ids: ReadonlyMap<number, number>) => void
   clearWhere: (drop: (card: SelectedCard) => boolean) => void
   clearAll: () => void
   /** The "Selected Cards" dialog: its scope while open, else null. */
@@ -538,6 +567,7 @@ export function createSelectionStore(): SelectionStore {
     removeOne: (globalKey) => write((prev) => withoutOneCopy(prev, globalKey)),
     deselect: (cards) => write((prev) => withoutCards(prev, cards)),
     dropLines: (list, lines) => write((prev) => withoutListLines(prev, list, lines)),
+    renameLines: (list, ids) => write((prev) => withRenamedLines(prev, list, ids)),
     clearWhere: (drop) => write((prev) => prev.filter((c) => !drop(c))),
     clearAll: () => write(() => []),
     view,

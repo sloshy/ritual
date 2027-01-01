@@ -459,7 +459,7 @@ describe('POST /api/:type/:slug/save', () => {
     const filePath = await writeDeckFile(ws.dir, 'burn', {
       sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Opt', cardId: 4 }] }],
     })
-    // Merged on arrival, then a second line made identical and folded by the save.
+    // Each starts a line of its own; the save combines the identical ones.
     const response = await saveList('deck', 'burn', filePath, [
       { action: 'add', cardName: 'Opt', cardId: -1, section: 'Main' },
       { action: 'add', cardName: 'Opt', cardId: -2, section: 'Main', tags: ['Draw'] },
@@ -470,8 +470,25 @@ describe('POST /api/:type/:slug/save', () => {
       { placeholder: -1, cardId: 4 },
       { placeholder: -2, cardId: 4 },
     ])
-    expect(body.linesCombined).toMatchObject([{ survivorId: 4, foldedId: 1 }])
+    expect(body.linesCombined).toMatchObject([
+      { survivorId: 4, foldedId: 1 },
+      { survivorId: 4, foldedId: 2 },
+    ])
     expect(await fs.readFile(filePath, 'utf-8')).toContain('3 Opt &4')
+  })
+
+  test('a note for a card added beside an identical deck line lands on the new copy alone', async () => {
+    const filePath = await writeDeckFile(ws.dir, 'burn', {
+      sections: [{ name: 'Main', cards: [{ quantity: 3, name: 'Opt', cardId: 4 }] }],
+    })
+    const response = await saveList('deck', 'burn', filePath, [
+      { action: 'add', cardName: 'Opt', cardId: -1, section: 'Main' },
+      { action: 'set-note', cardName: 'Opt', cardId: -1, note: 'signed' },
+    ])
+    expect(response.status).toBe(200)
+    const deck = await fs.readFile(filePath, 'utf-8')
+    expect(deck).toContain('3 Opt &4')
+    expect(deck).toContain('1 Opt {signed} &1')
   })
 
   test('a copy whose art is still to come keeps a line of its own through the save', async () => {
@@ -489,6 +506,21 @@ describe('POST /api/:type/:slug/save', () => {
     expect(body.assignedIds).toEqual([{ placeholder: -1, cardId: 2 }])
     expect(body.linesCombined).toBeUndefined()
     expect(await fs.readFile(filePath, 'utf-8')).toContain('1 Opt &2')
+  })
+
+  test('a removal naming an &N no line carries refuses the batch, and takes no other copy', async () => {
+    const filePath = await writeDeckFile(ws.dir, 'burn', {
+      sections: [
+        { name: 'Main', cards: [{ quantity: 1, name: 'Opt', cardId: 1, note: 'precious' }] },
+      ],
+    })
+    const before = await snapshotTree(ws.dir)
+    const response = await saveList('deck', 'burn', filePath, [
+      { action: 'remove', cardName: 'Opt', cardId: 6 },
+    ])
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as ListSaveRefusal).unmatched).toHaveLength(1)
+    expect(await snapshotTree(ws.dir)).toEqual(before)
   })
 
   test('a placeholder no line answers to refuses the batch and writes nothing', async () => {

@@ -29,10 +29,9 @@ import {
   deckOf,
   expectArtFollowsLines,
   expectDataIsReplay,
-  expectPoolCoversLines,
+  expectIdsInvariant,
   flatEntries,
   flatLoad,
-  poolIds,
   stateOf,
   wantedLoad,
   type FlatData,
@@ -68,17 +67,14 @@ describe('createEditTransaction', () => {
 
     // The state it started from is untouched.
     expect(start.data).toHaveLength(2)
-    expect(poolIds(start)).toEqual([1, 2])
-    expectPoolCoversLines(tx.state, FLAT)
+    expectIdsInvariant(tx.state, FLAT)
   })
 
-  test('allocateId threads the pool', () => {
+  test('allocateId counts placeholders down', () => {
     const start = binderState()
     const tx = createEditTransaction(start, FLAT)
 
-    expect([tx.allocateId(), tx.allocateId()]).toEqual([3, 4])
-    expect(poolIds(tx.state)).toEqual([1, 2, 3, 4])
-    expect(poolIds(start)).toEqual([1, 2])
+    expect([tx.allocateId(), tx.allocateId()]).toEqual([-1, -2])
   })
 
   test('removeCard carries what the line was', () => {
@@ -152,12 +148,12 @@ type FlatTx = EditTransaction<FlatData, FlatData[number]>
 /** Both line invariants, and that the data is the replay of the log. */
 function expectInvariants(state: FlatTx['state']): void {
   expectDataIsReplay(state, FLAT)
-  expectPoolCoversLines(state, FLAT)
+  expectIdsInvariant(state, FLAT)
   expectArtFollowsLines(state, FLAT)
 }
 
 describe('latest-wins edits on a line this session made (B2)', () => {
-  /** A transaction over the binder with Brainstorm `&3` added foil, in Japanese. */
+  /** A transaction over the binder with Brainstorm added foil, in Japanese. */
   function addedBrainstorm(): FlatTx {
     const tx = createEditTransaction(binderState(), FLAT)
     addBrainstorm(tx, { finish: 'foil', language: 'ja' })
@@ -167,56 +163,46 @@ describe('latest-wins edits on a line this session made (B2)', () => {
   test('un-foiling the copy is recorded, and the data and its replay agree', () => {
     const tx = addedBrainstorm()
 
-    expect(tx.setFinish('Brainstorm', 'nonfoil', 3)).toMatchObject({
+    expect(tx.setFinish('Brainstorm', 'nonfoil', -1)).toMatchObject({
       kind: 'recorded',
-      change: { action: 'set-finish', finish: 'nonfoil', cardId: 3 },
+      change: { action: 'set-finish', finish: 'nonfoil', cardId: -1 },
     })
-    expect(tx.data.find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    expect(tx.data.find((e) => e.cardId === -1)?.finish).toBe('nonfoil')
     expectInvariants(tx.state)
   })
 
   test('the value the copy was added with records nothing, and going back to it cancels', () => {
     const tx = addedBrainstorm()
     const before = tx.state
-    expect(tx.setFinish('Brainstorm', 'foil', 3)).toEqual({ kind: 'unchanged' })
+    expect(tx.setFinish('Brainstorm', 'foil', -1)).toEqual({ kind: 'unchanged' })
     expect(tx.state).toBe(before)
 
-    tx.setFinish('Brainstorm', 'nonfoil', 3)
-    expect(tx.setFinish('Brainstorm', 'foil', 3).kind).toBe('cancelled')
+    tx.setFinish('Brainstorm', 'nonfoil', -1)
+    expect(tx.setFinish('Brainstorm', 'foil', -1).kind).toBe('cancelled')
     expect(tx.changes.map((c) => c.action)).toEqual(['add'])
-    expect(tx.data.find((e) => e.cardId === 3)?.finish).toBe('foil')
+    expect(tx.data.find((e) => e.cardId === -1)?.finish).toBe('foil')
     expectInvariants(tx.state)
   })
 
   test('setting the copy to English is recorded, and back to Japanese cancels', () => {
     const tx = addedBrainstorm()
 
-    expect(tx.setLanguage('Brainstorm', 'en', 3).kind).toBe('recorded')
-    expect(tx.data.find((e) => e.cardId === 3)?.language).toBe('en')
+    expect(tx.setLanguage('Brainstorm', 'en', -1).kind).toBe('recorded')
+    expect(tx.data.find((e) => e.cardId === -1)?.language).toBe('en')
     expectInvariants(tx.state)
-    expect(tx.setLanguage('Brainstorm', 'ja', 3).kind).toBe('cancelled')
+    expect(tx.setLanguage('Brainstorm', 'ja', -1).kind).toBe('cancelled')
     expect(tx.changes.map((c) => c.action)).toEqual(['add'])
     expectInvariants(tx.state)
   })
 
-  test('a recycled id on another card is not that card’s on-disk line', () => {
-    const tx = createEditTransaction(binderState(), FLAT)
-    tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 })
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', finish: 'foil', cardId: 2 })
-
-    expect(tx.setFinish('Brainstorm', 'nonfoil', 2).kind).toBe('recorded')
-    expect(tx.data.find((e) => e.cardId === 2)?.finish).toBe('nonfoil')
-    expectInvariants(tx.state)
-  })
-
-  test('the earlier holder of a recycled id keeps its edit, and the new line’s own value records nothing', () => {
+  test('a removed line of the same card keeps its edit, and the new line’s own value records nothing', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     tx.setFinish('Sol Ring', 'foil', 2)
     const first = tx.changes[0]
     tx.removeCard('Sol Ring', { ...SOL_PRINTING, finish: 'foil', cardId: 2 })
-    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: 2 })
+    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: -1 })
 
-    expect(tx.setFinish('Sol Ring', 'nonfoil', 2)).toEqual({ kind: 'unchanged' })
+    expect(tx.setFinish('Sol Ring', 'nonfoil', -1)).toEqual({ kind: 'unchanged' })
     expect(tx.changes[0]).toBe(first)
     expect(tx.changes.map((c) => c.action)).toEqual(['set-finish', 'remove', 'add'])
     expectInvariants(tx.state)
@@ -282,7 +268,7 @@ describe('a field set and then set back to its original cancels', () => {
           return tx
         },
         'Brainstorm',
-        3,
+        -1,
       ],
     ]
     for (const [where, move, start, cardName, cardId] of cases) {
@@ -348,10 +334,7 @@ describe('setPrinting compares the target as the reducer lands it', () => {
   for (const [where, fields] of lines) {
     test(`changing the printing of ${where} and back cancels`, () => {
       const data = flatEntries({ name: 'Sol Ring', ...SOL_PRINTING, cardId: 2, ...fields })
-      const tx = createEditTransaction(
-        stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT),
-        FLAT,
-      )
+      const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data)), FLAT)
       const before = tx.data
 
       expect(tx.setPrinting('Sol Ring', { set: 'cmr', collectorNumber: '472' }, 2).kind).toBe(
@@ -380,7 +363,6 @@ describe('setPrinting reads the printing as the user sees it land', () => {
     const tx = createEditTransaction(
       stateOf(
         deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 }] })),
-        DECK,
       ),
       DECK,
     )
@@ -399,10 +381,7 @@ describe('setPrinting reads the printing as the user sees it land', () => {
       language: 'ja',
       cardId: 1,
     })
-    const tx = createEditTransaction(
-      stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT),
-      FLAT,
-    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data)), FLAT)
 
     expect(tx.setPrinting('Lightning Bolt', { set: 'lea', collectorNumber: '161' }, 1)).toEqual({
       kind: 'unchanged',
@@ -421,7 +400,6 @@ describe('a number two cards share cannot be edited by id', () => {
           { name: 'Ponder', set: 'm12', collectorNumber: '73', cardId: 3 },
         ),
       ),
-      FLAT,
     )
   const refusedOn = (state: FlatTx['state'], run: (tx: FlatTx) => unknown): void => {
     const tx = createEditTransaction(state, FLAT)
@@ -451,7 +429,6 @@ describe('a number two cards share cannot be edited by id', () => {
             ],
           }),
         ),
-        DECK,
       ),
       DECK,
     )
@@ -465,7 +442,6 @@ describe('a number two cards share cannot be edited by id', () => {
     const healthy = createEditTransaction(
       stateOf(
         deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 }] })),
-        DECK,
       ),
       DECK,
     )
@@ -480,10 +456,7 @@ describe('setSection reads the exact line', () => {
       { name: 'Sol Ring', ...SOL_PRINTING, cardId: 1, section: 'Main' },
       { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2, section: 'Trades' },
     )
-    const tx = createEditTransaction(
-      stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT),
-      FLAT,
-    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data)), FLAT)
 
     expect(tx.setSection('Sol Ring', 'Main', 2).kind).toBe('recorded')
     expect(tx.data.map((e) => [e.cardId, e.section])).toEqual([
@@ -499,7 +472,7 @@ describe('setCategories reads its original through pending renames', () => {
     const load = flatLoad(binderEntries(), {
       categories: { order: ['Ramp'], cards: { 'Sol Ring': ['Ramp'] } },
     })
-    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load), FLAT)
     tx.addChange({ action: 'rename-category', category: 'Ramp', newCategory: 'Acceleration' })
 
     expect(tx.setCategories('Sol Ring', ['Acceleration'])).toEqual({ kind: 'unchanged' })
@@ -509,7 +482,7 @@ describe('setCategories reads its original through pending renames', () => {
     const load = flatLoad(binderEntries(), {
       categories: { order: ['Burn'], cards: { 'Lightning bolt': ['Burn'] } },
     })
-    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load, FLAT), FLAT)
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load), FLAT)
     expect(removeCategory(tx, 'Burn')).toMatchObject({ kind: 'done' })
     tx.undo()
     expect(tx.changes.map((c) => c.action)).toEqual(['set-categories'])
@@ -531,7 +504,6 @@ describe('an edit goes back to its original when the reducer says so', () => {
             Sideboard: [],
           }),
         ),
-        DECK,
       ),
       DECK,
     )
@@ -547,7 +519,7 @@ describe('an edit goes back to its original when the reducer says so', () => {
     expect(sectionOf(tx)).toBe('Creatures')
     expect(tx.changes).toEqual([])
     expectDataIsReplay(tx.state, DECK)
-    expectPoolCoversLines(tx.state, DECK)
+    expectIdsInvariant(tx.state, DECK)
   })
 
   test('a section alias is never refused on the replacement path', () => {
@@ -562,10 +534,7 @@ describe('an edit goes back to its original when the reducer says so', () => {
 
   test('a wanted line changes printing and back, its language kept', () => {
     const tx = createEditTransaction(
-      stateOf(
-        wantedLoad([{ name: 'Sol Ring', ...SOL_PRINTING, language: 'ja', cardId: 2 }]),
-        WANTED,
-      ),
+      stateOf(wantedLoad([{ name: 'Sol Ring', ...SOL_PRINTING, language: 'ja', cardId: 2 }])),
       WANTED,
     )
     expect(tx.setPrinting('Sol Ring', { set: 'cmr', collectorNumber: '472' }, 2).kind).toBe(
@@ -578,10 +547,7 @@ describe('an edit goes back to its original when the reducer says so', () => {
 
   test('a wanted line given a condition is never refused', () => {
     const tx = createEditTransaction(
-      stateOf(
-        wantedLoad([{ name: 'Sol Ring', ...SOL_PRINTING, language: 'ja', cardId: 2 }]),
-        WANTED,
-      ),
+      stateOf(wantedLoad([{ name: 'Sol Ring', ...SOL_PRINTING, language: 'ja', cardId: 2 }])),
       WANTED,
     )
     const outcome = tx.setPrinting('Sol Ring', { ...SOL_PRINTING, condition: 'LP' }, 2)
@@ -595,7 +561,6 @@ describe('an edit of a line folds into that line’s own events only', () => {
     const tx = createEditTransaction(
       stateOf(
         deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 }] })),
-        DECK,
       ),
       DECK,
     )
@@ -610,7 +575,7 @@ describe('an edit of a line folds into that line’s own events only', () => {
 
   test('an in-place pin does not make the line a new one', () => {
     const tx = createEditTransaction(
-      stateOf(deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 2 }] })), DECK),
+      stateOf(deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 2 }] }))),
       DECK,
     )
     tx.setLanguage('Sol Ring', 'ja', 2)
@@ -629,39 +594,38 @@ describe('an edit of a line folds into that line’s own events only', () => {
     expectDataIsReplay(tx.state, DECK)
   })
 
-  test('a tag removed from a recycled id’s new line cancels its own add-tag, not the earlier holder’s', () => {
+  test('a tag taken off a new line cancels its own add-tag, not a removed line’s of the same card', () => {
     const tx = createEditTransaction(binderState(), FLAT)
-    const tagsOf = () => tx.data.find((e) => e.cardId === 2)?.tags
-    const tag = (tags: CardTag[]) =>
-      tx.setTags({ cardName: 'Sol Ring', cardId: 2, tags, currentTags: tagsOf() })
-    tag(['ramp'])
+    const tagsOf = (cardId: number) => tx.data.find((e) => e.cardId === cardId)?.tags
+    const tag = (cardId: number, tags: CardTag[]) =>
+      tx.setTags({ cardName: 'Sol Ring', cardId, tags, currentTags: tagsOf(cardId) })
+    tag(2, ['ramp'])
     const earlier = tx.changes[0]
     tx.removeCard('Sol Ring', { ...SOL_PRINTING, tags: ['ramp'], cardId: 2 })
-    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: 2 })
-    tag(['ramp'])
+    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: -1 })
+    tag(-1, ['ramp'])
 
-    expect(tag([])).toMatchObject({ kind: 'recorded', added: [] })
+    expect(tag(-1, [])).toMatchObject({ kind: 'recorded', added: [] })
     expect(tx.changes[0]).toBe(earlier)
     expect(tx.changes.map((c) => c.action)).toEqual(['add-tag', 'remove', 'add'])
-    expect(tagsOf()).toBeUndefined()
+    expect(tagsOf(-1)).toBeUndefined()
     expectInvariants(tx.state)
   })
 
-  test('unsetting a recycled id’s new commander cancels its own set-commander, not the earlier holder’s', () => {
+  test('unsetting a new line’s commander cancels its own set-commander, not a removed line’s of the same card', () => {
     const tx = createEditTransaction(
       stateOf(
         deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 2 }] })),
-        DECK,
       ),
       DECK,
     )
     tx.addChange({ action: 'set-commander', cardName: 'Sol Ring', cardId: 2 })
     const earlier = tx.changes[0]
     tx.removeCard('Sol Ring', { ...SOL_PRINTING, cardId: 2 })
-    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: 2 })
-    tx.addChange({ action: 'set-commander', cardName: 'Sol Ring', cardId: 2 })
+    tx.addCard('Sol Ring', { set: 'cmr', collectorNumber: '472', cardId: -1 })
+    tx.addChange({ action: 'set-commander', cardName: 'Sol Ring', cardId: -1 })
 
-    expect(tx.addChange({ action: 'unset-commander', cardName: 'Sol Ring', cardId: 2 }).kind).toBe(
+    expect(tx.addChange({ action: 'unset-commander', cardName: 'Sol Ring', cardId: -1 }).kind).toBe(
       'cancelled',
     )
     expect(tx.changes[0]).toBe(earlier)
@@ -685,11 +649,13 @@ describe('set codes at the write boundary', () => {
   test('addCard records a lowercase set, and cancels the removal of the lowercase line', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     expect(
-      tx.addCard('Brainstorm', { set: 'ICE', collectorNumber: '61', cardId: 3 }),
+      tx.addCard('Brainstorm', { set: 'ICE', collectorNumber: '61', cardId: -1 }),
     ).toMatchObject({ kind: 'recorded', change: { set: 'ice' } })
 
     tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
-    expect(tx.addCard('Lightning Bolt', { ...BOLT, cardId: 1 }).kind).toBe('cancelled')
+    expect(tx.addCard('Lightning Bolt', { ...BOLT, cardId: tx.allocateId() }).kind).toBe(
+      'cancelled',
+    )
   })
 
   test('removeCard records a lowercase set, and cancels the add of the lowercase line', () => {
@@ -698,10 +664,10 @@ describe('set codes at the write boundary', () => {
       tx.removeCard('Sol Ring', { set: 'C21', collectorNumber: '263', cardId: 2 }),
     ).toMatchObject({ kind: 'recorded', change: { set: 'c21' } })
 
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3 })
-    expect(tx.removeCard('Brainstorm', { set: 'ICE', collectorNumber: '61', cardId: 3 }).kind).toBe(
-      'cancelled',
-    )
+    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1 })
+    expect(
+      tx.removeCard('Brainstorm', { set: 'ICE', collectorNumber: '61', cardId: -1 }).kind,
+    ).toBe('cancelled')
   })
 
   test('moveCardToList records a lowercase set', () => {

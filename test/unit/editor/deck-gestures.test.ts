@@ -49,7 +49,7 @@ const OWN: MovePrinting = { kind: 'own' }
 const picked = (tuple: PrintingTuple): MovePrinting => ({ kind: 'picked', tuple })
 
 const deckTx = (deck: DeckData, labels?: readonly CardLabel[]) =>
-  createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck, { labels }), DECK), DECK)
+  createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck, { labels })), DECK)
 
 /** Two lines of Lightning Bolt: `&1` in Main (×2) and `&2` in Sideboard (×1, tagged, `[ja]`). */
 const twoBolts = (): DeckData =>

@@ -109,7 +109,7 @@ export type ListSaveResponse = ApiMessage &
     effects: SaveEffect[]
     /**
      * The `&N` each placeholder of the request ended up naming: its own new line,
-     * or the deck line its copy merged onto or was combined with. A placeholder
+     * or the deck line that was combined with. A placeholder
      * whose line the same save took away again is left out. Omitted when none.
      */
     assignedIds?: AssignedId[]
@@ -622,7 +622,7 @@ async function stageSave<TData>(
   const replayed = replayAssigningIds(baseline.data, rawChanges, adapter, {
     listLabels: baseline.listLabels,
     isProvisional: isPlaceholderId,
-    strictPlaceholders: true,
+    strictIds: true,
     pendingArt: options.pendingArt,
     // Only a deck merges copies, and only its merge rule reads art.
     ...(type === 'deck' ? { art: await loadLandingArt(files, filePath, rawChanges) } : {}),

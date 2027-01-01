@@ -16,11 +16,10 @@ import {
   binderState,
   deckLoad,
   deckOf,
-  expectPoolCoversLines,
+  expectIdsInvariant,
   flatEntries,
   flatTx,
   lineIdsIn,
-  poolIds,
   refusingOps,
   stateOf,
   type FlatData,
@@ -78,7 +77,7 @@ describe('applySwapOps', () => {
 
   test('answers false at the first refused op, and a run kept only when whole leaves the state as it was', () => {
     const ops = refusingOps('move-to', 'no-target')
-    const prev = binderState(ops)
+    const prev = binderState()
     const run = runTransaction(prev, ops, (tx) => applySwapOps(tx, MOVES, FLAT_DEPS), {
       keep: (whole) => whole,
     })
@@ -87,7 +86,7 @@ describe('applySwapOps', () => {
   })
 })
 
-describe('the pool after a swap', () => {
+describe('the lines after a swap', () => {
   const BURN: NamedListRef = { type: 'deck', slug: 'burn', name: 'Burn' }
   /** Bolt (M10) copies leaving the deck's `&7` for the cube. */
   const out = (overrides: Partial<SwapMove> = {}): SwapMove => ({
@@ -132,35 +131,32 @@ describe('the pool after a swap', () => {
   }
 
   function deckTx(main: Card[]): EditTransaction<DeckData, Card> {
-    return createEditTransaction(stateOf(deckLoad(deckOf({ Main: main })), DECK), DECK)
+    return createEditTransaction(stateOf(deckLoad(deckOf({ Main: main }))), DECK)
   }
 
-  /** Apply `moves` to a deck holding `main`; the swap must apply whole and leave the pool covering every line. */
+  /** Apply `moves` to a deck holding `main`; the swap must apply whole and leave every line its own id. */
   function swapDeck(main: Card[], moves: SwapMove[]): EditTransaction<DeckData, Card> {
     const tx = deckTx(main)
     expect(applySwapOps(tx, moves, DECK_SWAP_OP_DEPS)).toBe(true)
-    expectPoolCoversLines(tx.state, DECK)
+    expectIdsInvariant(tx.state, DECK)
     return tx
   }
 
-  test('flat: the copy arriving for a leaving one takes its freed id', () => {
+  test('flat: the copy arriving for a leaving one is a line of its own', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     expect(applySwapOps(tx, MOVES, FLAT_DEPS)).toBe(true)
-    expectPoolCoversLines(tx.state, FLAT)
-    expect(sortedLineIds(tx.data)).toEqual([1, 2])
-    expect(poolIds(tx.state)).toEqual([1, 2])
+    expectIdsInvariant(tx.state, FLAT)
+    expect(sortedLineIds(tx.data)).toEqual([-1, 2])
   })
 
-  test('deck: both copies of a line leaving free its id', () => {
+  test('deck: both copies of a line leaving end it', () => {
     const tx = swapDeck([bolt, ring], [out({ count: 2, sourceCardIds: [7, 7] })])
     expect(sortedLineIds(tx.data)).toEqual([8])
-    expect(poolIds(tx.state)).toEqual([8])
   })
 
   test('deck: one of two copies leaving keeps the line and its id', () => {
     const tx = swapDeck([bolt, ring], [out()])
     expect(sortedLineIds(tx.data)).toEqual([7, 8])
-    expect(poolIds(tx.state)).toEqual([7, 8])
   })
 
   test('deck: a name-only line filled whole by one printing keeps its id', () => {
@@ -169,12 +165,9 @@ describe('the pool after a swap', () => {
       [arrive({ count: 2, pinsCardIds: [4, 4], sourceCardIds: [100, 101] })],
     )
     expect(sortedLineIds(tx.data)).toEqual([4, 8])
-    expect(poolIds(tx.state)).toEqual([4, 8])
   })
 
-  test('deck: a name-only line split by two printings frees its id only once its last copy is taken', () => {
-    // Dense ids: the arrivals draw 3 then 4. Were `&1` freed with the first
-    // copy taken, the second arrival would draw it while the line still holds it.
+  test('deck: a name-only line split by two printings goes with its last copy', () => {
     const tx = swapDeck(
       [
         { ...nameOnly, cardId: 1 },
@@ -191,8 +184,7 @@ describe('the pool after a swap', () => {
         }),
       ],
     )
-    expect(sortedLineIds(tx.data)).toEqual([2, 3, 4])
-    expect(poolIds(tx.state)).toEqual([2, 3, 4])
+    expect(sortedLineIds(tx.data)).toEqual([-2, -1, 2])
   })
 
   test('flat: two name-only lines pinned in place by one move keep their ids', () => {
@@ -212,15 +204,13 @@ describe('the pool after a swap', () => {
         FLAT_DEPS,
       ),
     ).toBe(true)
-    expectPoolCoversLines(tx.state, FLAT)
+    expectIdsInvariant(tx.state, FLAT)
     expect(sortedLineIds(tx.data)).toEqual([1, 2])
-    expect(poolIds(tx.state)).toEqual([1, 2])
     expect(tx.data.map((entry) => entry.set)).toEqual(['lea', 'lea'])
   })
 
-  test('deck: one of three name-only copies pinned keeps the line, the arrival takes a new id', () => {
+  test('deck: one of three name-only copies pinned keeps the line, the arrival is a line of its own', () => {
     const tx = swapDeck([{ ...nameOnly, quantity: 3 }, ring], [arrive({ pinsCardIds: [4] })])
-    expect(sortedLineIds(tx.data)).toEqual([1, 4, 8])
-    expect(poolIds(tx.state)).toEqual([1, 4, 8])
+    expect(sortedLineIds(tx.data)).toEqual([-1, 4, 8])
   })
 })

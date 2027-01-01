@@ -140,7 +140,7 @@ test.describe('Wanted List Editor — an empty list', () => {
     await page.locator('.btn-save').click()
     await expect.poll(() => saves().length).toBe(1)
     expect(saves()[0]!.changes).toMatchObject([
-      { action: 'add', cardName: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
+      { action: 'add', cardName: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: -1 },
     ])
   })
 })

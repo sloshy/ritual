@@ -5,7 +5,6 @@ import {
   bindingIsCurrent,
   bindingOf,
   liveCategoriesOf,
-  NO_IN_FLIGHT_IDS,
   createEditorState,
   discard,
   endedLines,
@@ -31,16 +30,11 @@ import {
   type TagEditOutcome,
 } from '../../../src/editor/editor-model'
 import type { MissReason } from '../../../src/changes/apply-batch'
-import {
-  beginSave,
-  planSaveArtFlush,
-  renumberingPlan,
-  settleSave,
-} from '../../../src/editor/editor-save'
-import { NO_ART_FLUSH, stagedArtOf } from '../../../src/editor/editor-art'
+import { beginSave, planSaveArtFlush, settleSave } from '../../../src/editor/editor-save'
+import { NO_ART_FLUSH, artOnLine, stagedArtOf } from '../../../src/editor/editor-art'
 import { createEditTransaction, type EditTransaction } from '../../../src/editor/edit-transaction'
 import { addCopies, removeCategory } from '../../../src/editor/edit-gestures'
-import { incrementDeckCard } from '../../../src/editor/deck-gestures'
+import { decrementDeckCard, incrementDeckCard } from '../../../src/editor/deck-gestures'
 import { structurallyEqual } from '../../../src/editor/same-lines'
 import { loadChanges } from '../../../src/editor/change-log'
 import {
@@ -59,14 +53,17 @@ import {
   createSetLanguageChange,
   type ChangeEvent,
   type ListRef,
+  type PrintingTuple,
 } from '../../../src/changes/change-event'
 import type { Card } from '../../../src/card/card'
+import type { CardArtRecord, CardArtRef } from '../../../src/list/card-art'
 import type { DeckData } from '../../../src/list/deck'
 import {
   BINDER,
   BOLT_ART,
   BOLT_PRINTING,
   BRAINSTORM,
+  BRAINSTORM_ASSIGNED,
   DECK,
   FLAT,
   RING,
@@ -79,14 +76,13 @@ import {
   deepFreeze,
   expectArtFollowsLines,
   expectModelInvariants,
-  expectPoolCoversLines,
+  expectIdsInvariant,
   flatEntries,
   flatTx,
   flatLoad,
-  poolIds,
   refusingOps,
   replayOf,
-  saveEffect,
+  saved,
   stateOf,
   withoutStamps,
   type FlatData,
@@ -97,11 +93,17 @@ import {
  * The editor model's operations, against the invariants its header states:
  * data and log change together or not at all (a refused edit hands the same
  * state back), the data is the last data with one event applied or a replay,
- * and I1–I3 (the pool covers the lines and the pending adds; staged art
- * follows its line).
+ * and I1–I3 (a positive id is the file's own, a placeholder is never drawn twice;
+ * staged art follows its line).
  */
 
 type FlatState = EditorState<FlatData, FlatData[number]>
+
+/** The printing {@link removeEntry} records for the line `cardId`. */
+function removedPrinting(data: FlatData, cardId: number): PrintingTuple {
+  const { set, collectorNumber, finish, condition } = data.find((e) => e.cardId === cardId)!
+  return { set, collectorNumber, finish, condition }
+}
 
 /** Remove a flat entry as the flat controller does: the event carries its id and printing. */
 function removeEntry(state: FlatState, cardId: number) {
@@ -133,7 +135,7 @@ function undone<TData, TCardEntry>(
 }
 
 describe('createEditorState', () => {
-  test('seeds the pool from the lines, the baselines from the load, and an empty log', () => {
+  test('takes the baselines from the load, and an empty log', () => {
     const data = flatEntries(
       { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1, section: 'Main' },
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 4, section: 'Binder' },
@@ -144,15 +146,13 @@ describe('createEditorState', () => {
       labels: ['trade'],
       customArt: { '4': RING },
     })
-    const state = stateOf(load, FLAT)
+    const state = stateOf(load)
 
     expect(state.baseline).toBe(load.data)
     expect(state.data).toBe(load.data)
     expect(state.log.changes).toEqual([])
     expect(state.log.undoStack).toEqual([])
-    expect(poolIds(state)).toEqual([1, 4])
-    // The gap the lines leave is what the next card gets.
-    expect(allocateCardId(state).outcome).toBe(2)
+    expect(allocateCardId(state).outcome).toBe(-1)
     expect(state.baselineSectionOrder).toEqual(['Main', 'Binder'])
     expect(liveCategoriesOf(state, FLAT).cards.get('sol ring')?.categories).toEqual(['Ramp'])
     expect(state.listLabels).toEqual(['trade'])
@@ -163,15 +163,13 @@ describe('createEditorState', () => {
       false,
       false,
     ])
-    expect(state.inFlightIds).toBe(NO_IN_FLIGHT_IDS)
     expect(state.art.saved.get(4)).toEqual(RING)
-    expect([...state.art.savedIds]).toEqual([1, 4])
     expect(isDirty(state, FLAT)).toBe(false)
   })
 
   test('marks every load with a fresh marker, even for the same load', () => {
     const load = flatLoad(binderEntries())
-    expect(createEditorState(load, FLAT).load).not.toBe(createEditorState(load, FLAT).load)
+    expect(createEditorState(load).load).not.toBe(createEditorState(load).load)
   })
 })
 
@@ -185,7 +183,6 @@ describe('recorded edits', () => {
     expect(step.state.log.changes).toEqual([step.outcome.change])
     expect(step.state.data.map((e) => e.name)).toEqual(['Lightning Bolt', 'Sol Ring', 'Brainstorm'])
     // An id the pool never handed out is claimed once its line exists.
-    expect(poolIds(step.state)).toEqual([1, 2, 3])
     expectModelInvariants(step.state, FLAT)
   })
 
@@ -206,7 +203,6 @@ describe('refused edits (B4)', () => {
   test('set-finish foil on a name-only line: same state back, nothing pending', () => {
     const state = stateOf(
       deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }] })),
-      DECK,
     )
     const step = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 1),
@@ -239,7 +235,6 @@ describe('refused edits (B4)', () => {
   test('a commander action on a deck for a card it does not hold', () => {
     const state = stateOf(
       deckLoad(deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }] })),
-      DECK,
     )
     const step = recordEvent(state, DECK, {
       record: { action: 'set-commander', cardName: 'Ghost Card' },
@@ -254,7 +249,7 @@ describe('refused edits (B4)', () => {
       Main: [{ quantity: 1, name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 }],
     })
     const onDisk = { set: 'c21', collectorNumber: '263' }
-    const repinned = recordLatestEdit(stateOf(deckLoad(deck), DECK), DECK, (changes) =>
+    const repinned = recordLatestEdit(stateOf(deckLoad(deck)), DECK, (changes) =>
       consolidateSetPrinting(
         changes,
         'Sol Ring',
@@ -329,12 +324,12 @@ describe('an edit aimed at an id no line carries is refused (A1)', () => {
       return tx
     }
     for (const [action, edit] of LANDING) {
-      test(`${action} in ${list} under an id no line carries is recorded`, () => {
+      test(`${action} in ${list} under a placeholder is recorded`, () => {
         const tx = withBoltTwoRemoved()
         const before = tx.data
 
-        expect(edit(tx, 9)).toMatchObject({ kind: 'recorded' })
-        expect(tx.ops.namesWithId(tx.data, 9)).toEqual(['Lightning Bolt'])
+        expect(edit(tx, -1)).toMatchObject({ kind: 'recorded' })
+        expect(tx.ops.namesWithId(tx.data, -1)).toEqual(['Lightning Bolt'])
         expect(tx.data).not.toEqual(before)
         expectModelInvariants(tx.state, tx.ops)
       })
@@ -389,7 +384,6 @@ describe('an edit aimed at an id no line carries is refused (A1)', () => {
               ],
             }),
           ),
-          DECK,
         ),
         DECK,
       ),
@@ -411,38 +405,61 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
     }).state
     const original = (state: FlatState) =>
       FLAT.findFinish(
-        originalDataFor(state, FLAT, latestEditFor(state, FLAT, 'set-finish', 'Brainstorm', 3)),
+        originalDataFor(state, FLAT, latestEditFor(state, 'set-finish', 'Brainstorm', -1)),
         'Brainstorm',
-        3,
+        -1,
       )
     expect(original(added)).toBe('foil')
     const step = recordLatestEdit(added, FLAT, (changes) =>
-      consolidateSetFinish(changes, 'Brainstorm', 'nonfoil', original(added), 3),
+      consolidateSetFinish(changes, 'Brainstorm', 'nonfoil', original(added), -1),
     )
 
     expect(step.outcome).toMatchObject({ kind: 'recorded', replaced: null })
-    expect(step.state.data.find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
-    expect(replayOf(step.state, FLAT).find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    expect(step.state.data.find((e) => e.cardId === -1)?.finish).toBe('nonfoil')
+    expect(replayOf(step.state, FLAT).find((e) => e.cardId === -1)?.finish).toBe('nonfoil')
     // With the un-foil pending, the original is still the add's value.
     expect(original(step.state)).toBe('foil')
     expectModelInvariants(step.state, FLAT)
   })
 
-  test('B3: re-adding a removed line restores the line the file has, note and position', () => {
+  test('B3: re-adding a removed line restores the line the file has, note, position and id', () => {
     const state = binderState()
     const allocated = allocateCardId(removeEntry(state, 1).state)
-    expect(allocated.outcome).toBe(1)
     const step = recordEvent(allocated.state, FLAT, {
-      record: { action: 'add', cardName: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 },
+      record: {
+        action: 'add',
+        cardName: 'Lightning Bolt',
+        ...BOLT_PRINTING,
+        cardId: allocated.outcome,
+      },
     })
 
     expect(step.outcome.kind).toBe('cancelled')
     expect(step.state.log.changes).toEqual([])
     expect(step.state.data).toEqual(state.baseline)
-    expect(step.state.data[0]?.note).toBe('mint')
-    // The id drawn for the re-add is the line's, which came back.
-    expect(poolIds(step.state)).toEqual([1, 2])
+    expect(step.state.data[0]).toMatchObject({ note: 'mint', cardId: 1 })
     expectModelInvariants(step.state, FLAT)
+  })
+
+  test('of two removed lines of one card, re-adding it brings back the last one removed', () => {
+    const load = flatLoad(
+      flatEntries(
+        { name: 'Sol Ring', ...SOL_PRINTING, cardId: 1, note: 'first' },
+        { name: 'Sol Ring', ...SOL_PRINTING, cardId: 2, note: 'second' },
+      ),
+    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(load), FLAT)
+    const gone = removeEntry(removeEntry(tx.state, 1).state, 2).state
+    const back = createEditTransaction(gone, FLAT)
+    addCopies(back, {
+      cardName: 'Sol Ring',
+      printing: removedPrinting(load.data, 2),
+      art: null,
+      copies: 1,
+    })
+    expect(back.data).toMatchObject([{ cardId: 2, note: 'second' }])
+    expect(back.changes).toMatchObject([{ action: 'remove', cardId: 1 }])
+    expectModelInvariants(back.state, FLAT)
   })
 
   test('restoring a finish while a pending set-printing also set it shows the replay', () => {
@@ -475,10 +492,7 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 4 },
     )
     const target = { set: 'cmr', collectorNumber: '472' }
-    const tx = createEditTransaction(
-      stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT),
-      FLAT,
-    )
+    const tx = createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data)), FLAT)
     tx.setPrinting('Sol Ring', target, 4)
     // No id: the transaction aims it at the name's first line, &3.
     tx.setPrinting('Sol Ring', { set: 'm21', collectorNumber: '252' })
@@ -488,6 +502,93 @@ describe('data equals a replay whenever a pending change goes (D9)', () => {
       [3, 'm21'],
       [4, 'cmr'],
     ])
+  })
+})
+
+describe('an add after a removal, on a deck', () => {
+  const LEA = { set: 'lea', collectorNumber: '161' } as const
+  const bolt = (quantity: number, extra: Partial<Card> = {}): Card => ({
+    quantity,
+    name: 'Lightning Bolt',
+    ...LEA,
+    cardId: 1,
+    ...extra,
+  })
+  const open = (sections: Record<string, Card[]>, customArt?: CardArtRecord) =>
+    createEditTransaction(stateOf<DeckData, Card>(deckLoad(deckOf(sections), { customArt })), DECK)
+  const shown = (tx: EditTransaction<DeckData, Card>) =>
+    tx.data.sections.map((section) =>
+      section.cards.map((card) => [card.cardId, card.quantity, card.set, card.note]),
+    )
+  const addBolt = (tx: EditTransaction<DeckData, Card>, printing: object, art?: CardArtRef) =>
+    addCopies(tx, { cardName: 'Lightning Bolt', printing, art: art ?? null, copies: 1 })
+
+  test('another printing is another line: the removal stays', () => {
+    const tx = open({ Main: [bolt(4)] })
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    addBolt(tx, {})
+    expect(shown(tx)).toEqual([
+      [
+        [1, 3, 'lea', undefined],
+        [-1, 1, undefined, undefined],
+      ],
+    ])
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove', 'add'])
+  })
+
+  test('a copy with art of its own is another line, and the rest keep theirs', () => {
+    const tx = open({ Main: [bolt(4)] })
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    addBolt(tx, LEA, RING)
+    expect(shown(tx)).toEqual([
+      [
+        [1, 3, 'lea', undefined],
+        [-1, 1, 'lea', undefined],
+      ],
+    ])
+    expect([...tx.state.art.staged]).toEqual([[-1, RING]])
+  })
+
+  test('a plain copy is not a copy of a line with a note, or with art, even its last one', () => {
+    const noted = open({ Main: [bolt(1, { note: 'signed' })] })
+    decrementDeckCard(noted, 'Lightning Bolt', 1)
+    addBolt(noted, LEA)
+    expect(shown(noted)).toEqual([[[-1, 1, 'lea', undefined]]])
+
+    const worn = open({ Main: [bolt(1)] }, { '1': RING })
+    decrementDeckCard(worn, 'Lightning Bolt', 1)
+    addBolt(worn, LEA)
+    expect(shown(worn)).toEqual([[[-1, 1, 'lea', undefined]]])
+    expect(worn.changes.map((c) => c.action)).toEqual(['remove', 'add'])
+  })
+
+  test('a card taken off the Sideboard and added again goes where an add goes', () => {
+    const tx = open({ Main: [], Sideboard: [bolt(1)] })
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    addBolt(tx, LEA)
+    expect(shown(tx)).toEqual([[[-1, 1, 'lea', undefined]], []])
+  })
+
+  test('a copy added, one moved out, one added and one taken leave the line its printing', () => {
+    // The last step is the opposite of the first, but without that add the copy
+    // moved out was the line's last, and the later add would start a bare line.
+    const tx = open({ Main: [bolt(1)] })
+    incrementDeckCard(tx, 'Lightning Bolt', 1)
+    tx.moveCardToList('Lightning Bolt', BINDER, { cardId: 1 })
+    incrementDeckCard(tx, 'Lightning Bolt', 1)
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    expect(shown(tx)).toEqual([[[1, 1, 'lea', undefined]]])
+    expectModelInvariants(tx.state, DECK)
+  })
+
+  test('the same line again is the line it was, whichever copy went last', () => {
+    const tx = open({ Main: [bolt(2)] })
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    decrementDeckCard(tx, 'Lightning Bolt', 1)
+    addBolt(tx, LEA)
+    expect(shown(tx)).toEqual([[[1, 1, 'lea', undefined]]])
+    expect(tx.changes.map((c) => c.action)).toEqual(['remove'])
+    expectModelInvariants(tx.state, DECK)
   })
 })
 
@@ -515,74 +616,66 @@ describe('structurallyEqual', () => {
 })
 
 describe('line effects (D10, I1, I2)', () => {
-  test('removing a flat entry releases its id, which the next add gets', () => {
+  test('removing a flat entry ends its line, and the next add does not get its id', () => {
     const step = removeEntry(binderState(), 1)
 
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [1] })
-    expect(poolIds(step.state)).toEqual([2])
-    expect(allocateCardId(step.state).outcome).toBe(1)
+    expect(allocateCardId(step.state).outcome).toBe(-1)
     expectModelInvariants(step.state, FLAT)
   })
 
-  test('decrementing a deck line of quantity 2 releases nothing', () => {
+  test('decrementing a deck line of quantity 2 ends no line', () => {
     const deck = deckOf({ Main: [{ quantity: 2, name: 'Sol Ring', cardId: 1 }] })
-    const step = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
+    const step = recordEvent(stateOf(deckLoad(deck)), DECK, {
       record: { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
     })
 
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
-    expect(poolIds(step.state)).toEqual([1])
     expectModelInvariants(step.state, DECK)
   })
 
-  test('B1: decrementing one of two lines of a card frees neither id', () => {
+  test('B1: decrementing one of two lines of a card ends neither', () => {
     const deck = deckOf({
       Main: [{ quantity: 2, name: 'Sol Ring', cardId: 1 }],
       Sideboard: [{ quantity: 1, name: 'Sol Ring', cardId: 2 }],
     })
-    const step = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
+    const step = recordEvent(stateOf(deckLoad(deck)), DECK, {
       record: { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
     })
 
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
     expect(step.state.data.sections.map((s) => s.cards[0]?.quantity)).toEqual([1, 1])
-    // The next card added is given a number no line holds.
-    expect(allocateCardId(step.state).outcome).toBe(3)
     expectModelInvariants(step.state, DECK)
   })
 
-  test('taking a deck line’s last copy releases its id, which the next add gets', () => {
+  test('taking a deck line’s last copy ends it, and the next add does not get its id', () => {
     const deck = deckOf({
       Main: [{ quantity: 2, name: 'Sol Ring', cardId: 1 }],
       Sideboard: [{ quantity: 1, name: 'Sol Ring', cardId: 2 }],
     })
-    const step = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
+    const step = recordEvent(stateOf(deckLoad(deck)), DECK, {
       record: { action: 'remove', cardName: 'Sol Ring', cardId: 2 },
     })
 
     expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [2] })
-    expect(allocateCardId(step.state).outcome).toBe(2)
+    expect(allocateCardId(step.state).outcome).toBe(-1)
     expectModelInvariants(step.state, DECK)
   })
 
-  test('an id a pending add still carries stays claimed after its line leaves (I2)', () => {
-    // The add lands untagged; the tag edit tags the line; the removal carries
-    // the tags, so it is not the add's opposite and both stay pending.
-    let state = recordEvent(binderState(), FLAT, {
-      record: { ...BRAINSTORM, cardId: 7 },
-    }).state
-    state = recordTags(state, FLAT, {
-      cardName: 'Brainstorm',
-      cardId: 7,
-      tags: ['ramp'],
-      currentTags: undefined,
-    }).state
-    const step = removeEntry(state, 7)
-
-    expect(step.outcome).toMatchObject({ kind: 'recorded', releasedIds: [] })
-    expect(step.state.log.changes.map((c) => c.action)).toEqual(['add', 'add-tag', 'remove'])
-    expect(poolIds(step.state)).toEqual([1, 2, 7])
-    expectModelInvariants(step.state, FLAT)
+  test('a placeholder is never drawn twice, whatever became of its line', () => {
+    const tx = createEditTransaction(binderState(), FLAT)
+    const drawn = [tx.allocateId()]
+    tx.addCard('Brainstorm', { cardId: drawn[0], set: 'ice', collectorNumber: '61' })
+    tx.undo()
+    drawn.push(tx.allocateId())
+    tx.discard()
+    drawn.push(tx.allocateId())
+    tx.importChanges([createAddChange('Ponder', { set: 'm12', collectorNumber: '73' })])
+    const imported = tx.data.at(-1)?.cardId
+    if (imported === undefined) throw new Error('expected an id on the imported line')
+    drawn.push(imported, tx.allocateId())
+    expect(drawn.every((id) => id < 0)).toBe(true)
+    expect(new Set(drawn).size).toBe(drawn.length)
   })
 })
 
@@ -619,7 +712,7 @@ describe('staged art follows its line (I3)', () => {
     expectModelInvariants(tx.state, FLAT)
   })
 
-  test('art staged on an added line and then removed does not reach the card an import gives its id', () => {
+  test('art staged on an added line and then removed does not reach a card an import adds', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     const id = tx.allocateId()
     tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: id })
@@ -630,94 +723,56 @@ describe('staged art follows its line (I3)', () => {
     ).toBe('cancelled')
     tx.importChanges([createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 40 })])
 
-    expect(tx.data.find((e) => e.cardId === id)?.name).toBe('Ponder')
-    expect(stagedArtOf(tx.state.art, id)).toBeUndefined()
+    expect(tx.data.at(-1)?.name).toBe('Ponder')
+    expect(tx.state.art.staged.size).toBe(0)
     expectModelInvariants(tx.state, FLAT)
   })
 
-  test('an import keeps art on an unchanged baseline line and drops art on an id that now names another card', () => {
+  test('an import keeps art on a baseline line and drops art on a line it takes away', () => {
     const tx = createEditTransaction(binderState(), FLAT)
     const id = tx.allocateId()
     tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: id })
     tx.stageArt(id, RING)
     tx.stageArt(2, BOLT_ART)
     const savedBefore = tx.state.art.saved
-    // The import starts again from the baseline, and its own add lands on &3.
+    // The import starts again from the baseline: the pending add goes.
     tx.importChanges([createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 40 })])
 
-    expect(tx.data.find((e) => e.cardId === id)?.name).toBe('Ponder')
-    expect(stagedArtOf(tx.state.art, id)).toBeUndefined()
-    expect(stagedArtOf(tx.state.art, 2)).toEqual(BOLT_ART)
+    expect(tx.data.at(-1)?.name).toBe('Ponder')
+    expect([...tx.state.art.staged]).toEqual([[2, BOLT_ART]])
     expect(tx.state.art.saved).toBe(savedBefore)
   })
 
   test('a restore keeps art on an unchanged baseline line and drops art on an id that now names another card', () => {
     const tx = createEditTransaction(binderState(), FLAT)
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3 })
-    tx.stageArt(3, RING)
+    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1 })
+    tx.stageArt(-1, RING)
     tx.stageArt(2, BOLT_ART)
-    tx.restore([createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 3 })])
+    tx.restore([createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: -1 })])
 
-    expect(stagedArtOf(tx.state.art, 3)).toBeUndefined()
+    expect(stagedArtOf(tx.state.art, -1)).toBeUndefined()
     expect(stagedArtOf(tx.state.art, 2)).toEqual(BOLT_ART)
     expectModelInvariants(tx.state, FLAT)
   })
 
-  test('an import that hands a saved-art id to another card stages a clear for it', () => {
-    const load = flatLoad(
-      flatEntries(...binderEntries(), {
-        name: 'Brainstorm',
-        set: 'ice',
-        collectorNumber: '61',
-        cardId: 3,
-      }),
-      { customArt: { '3': RING } },
-    )
-    const removal: ChangeEvent = {
-      id: 'r',
-      timestamp: 1,
-      action: 'remove',
-      cardName: 'Brainstorm',
-      set: 'ice',
-      collectorNumber: '61',
-      cardId: 3,
-    }
-    const step = importChanges(stateOf(load, FLAT), FLAT, [
-      removal,
-      createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 40 }),
-    ])
-
-    expect(step.state.data.find((e) => e.cardId === 3)?.name).toBe('Ponder')
-    expect(stagedArtOf(step.state.art, 3)).toBeNull()
-    expectArtFollowsLines(step.state, FLAT)
-  })
-
-  test('an import clears saved art on an id the session had freed and the import reuses', () => {
+  test('a card an import adds over a removal takes neither the number nor its saved art', () => {
     const load = flatLoad(binderEntries(), { customArt: { '2': RING } })
-    // The session removed Sol Ring &2 before the import, so no line held 2.
-    const removed = removeEntry(stateOf(load, FLAT), 2).state
-    const removal: ChangeEvent = {
-      id: 'r',
-      timestamp: 1,
-      action: 'remove',
-      cardName: 'Sol Ring',
-      set: 'c21',
-      collectorNumber: '263',
-      cardId: 2,
-    }
-    const step = importChanges(removed, FLAT, [
-      removal,
+    const step = importChanges(stateOf(load), FLAT, [
+      createRemoveChange('Sol Ring', { set: 'c21', collectorNumber: '263', cardId: 2 }),
       createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 40 }),
     ])
 
-    expect(step.state.data.find((e) => e.cardId === 2)?.name).toBe('Ponder')
-    expect(stagedArtOf(step.state.art, 2)).toBeNull()
+    expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
+      ['Lightning Bolt', 1],
+      ['Ponder', -1],
+    ])
+    expect(artOnLine(step.state.art, -1)).toBeUndefined()
     expectArtFollowsLines(step.state, FLAT)
   })
 
   test('a restore that brings back a removed baseline line leaves its saved art alone', () => {
     const load = flatLoad(binderEntries(), { customArt: { '2': RING } })
-    const removed = removeEntry(stateOf(load, FLAT), 2).state
+    const removed = removeEntry(stateOf(load), 2).state
     const step = restoreSession(removed, FLAT, [
       createSetLanguageChange('Lightning Bolt', { language: 'ja', cardId: 1 }),
     ])
@@ -729,7 +784,7 @@ describe('staged art follows its line (I3)', () => {
 
   test('an import that leaves a saved-art id on the same card stages nothing', () => {
     const load = flatLoad(binderEntries(), { customArt: { '2': RING } })
-    const step = importChanges(stateOf(load, FLAT), FLAT, [
+    const step = importChanges(stateOf(load), FLAT, [
       createAddChange('Ponder', { set: 'm12', collectorNumber: '73', cardId: 40 }),
     ])
 
@@ -740,26 +795,26 @@ describe('staged art follows its line (I3)', () => {
 
   test('undoing an add whose art was re-staged afterwards keeps the later art off the gone line', () => {
     const tx = createEditTransaction(binderState(), FLAT)
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3 })
-    tx.applyArtPlan([{ kind: 'set', cardId: 3, art: RING }], tx.changes.at(-1)?.id)
+    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1 })
+    tx.applyArtPlan([{ kind: 'set', cardId: -1, art: RING }], tx.changes.at(-1)?.id)
     // The art dialog re-stages the new line after the add.
-    tx.stageArt(3, BOLT_ART)
+    tx.stageArt(-1, BOLT_ART)
     tx.undo()
 
     // The undo leaves the later edit alone, but the line it was for is gone.
-    expect(stagedArtOf(tx.state.art, 3)).toBeUndefined()
+    expect(stagedArtOf(tx.state.art, -1)).toBeUndefined()
     expectModelInvariants(tx.state, FLAT)
   })
 
   test('undoing a later edit leaves an add’s re-staged art standing on its line', () => {
     const tx = createEditTransaction(binderState(), FLAT)
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3 })
-    tx.applyArtPlan([{ kind: 'set', cardId: 3, art: RING }], tx.changes.at(-1)?.id)
-    tx.stageArt(3, BOLT_ART)
+    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1 })
+    tx.applyArtPlan([{ kind: 'set', cardId: -1, art: RING }], tx.changes.at(-1)?.id)
+    tx.stageArt(-1, BOLT_ART)
     tx.setFinish('Sol Ring', 'foil', 2)
     tx.undo()
 
-    expect(stagedArtOf(tx.state.art, 3)).toEqual(BOLT_ART)
+    expect(stagedArtOf(tx.state.art, -1)).toEqual(BOLT_ART)
   })
 })
 
@@ -771,86 +826,65 @@ describe('undo', () => {
     expect(step.state).toBe(state)
   })
 
-  test('undoing a removal reclaims its &N, replays the line back, and hands back what it took', () => {
+  test('undoing a removal replays the line back under its &N, and hands back what it took', () => {
     const state = binderState()
     const { state: back, outcome } = undone(removeEntry(state, 1).state, FLAT)
 
-    expect(outcome.claimedIds).toEqual([1])
-    expect(outcome.releasedIds).toEqual([])
     expect(back.data).toEqual(state.baseline)
-    expect(poolIds(back)).toEqual([1, 2])
     // The entry keeps the editor's card type: what the removal took is readable as-is.
     expect(outcome.entry.removedCardData?.note).toBe('mint')
     expectModelInvariants(back, FLAT)
   })
 
-  test('undoing a move-from reclaims the card id, as undoing a removal does', () => {
+  test('undoing a move-from brings the line back, as undoing a removal does', () => {
     const moved = recordEvent(binderState(), FLAT, {
       record: { action: 'move-from', cardName: 'Sol Ring', cardId: 2, to: BINDER },
     })
     expect(moved.outcome).toMatchObject({ releasedIds: [2] })
-    const { state, outcome } = undone(moved.state, FLAT)
-
-    expect(outcome.claimedIds).toEqual([2])
-    expect(poolIds(state)).toEqual([1, 2])
+    const { state } = undone(moved.state, FLAT)
+    expect(state.data).toEqual(state.baseline)
     expectModelInvariants(state, FLAT)
   })
 
-  test('undoing an add frees its id', () => {
-    const allocated = allocateCardId(binderState())
-    const added = recordEvent(allocated.state, FLAT, { record: BRAINSTORM }).state
-    const { state, outcome } = undone(added, FLAT)
-
-    expect(outcome.releasedIds).toEqual([3])
-    expect(poolIds(state)).toEqual([1, 2])
-    expectModelInvariants(state, FLAT)
+  test('undoing one copy’s add leaves the line to the others, until the last copy goes', () => {
+    for (const action of ['add', 'move-to'] as const) {
+      let state: EditorState<DeckData> = stateOf(deckLoad(deckOf({ Main: [] })))
+      for (let copy = 0; copy < 3; copy++) {
+        state = recordEvent(state, DECK, {
+          record:
+            action === 'add'
+              ? { action, cardName: 'Bolt', cardId: -1 }
+              : { action, cardName: 'Bolt', cardId: -1, from: BINDER },
+        }).state
+      }
+      const quantities: (number | undefined)[] = []
+      for (let copy = 0; copy < 3; copy++) {
+        state = undone(state, DECK).state
+        expectModelInvariants(state, DECK)
+        quantities.push(state.data.sections[0]?.cards[0]?.quantity)
+      }
+      expect(quantities).toEqual([2, 1, undefined])
+    }
   })
 
-  test('undoing an add whose line is still there (an increment) releases nothing', () => {
-    const deck = deckOf({ Main: [{ quantity: 1, name: 'Lightning Bolt', cardId: 4 }] })
-    const added = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
-      record: { action: 'add', cardName: 'Lightning Bolt', cardId: 4 },
-    }).state
-    const { state, outcome } = undone(added, DECK)
-
-    expect(outcome.releasedIds).toEqual([])
-    expect(state.data.sections[0]?.cards[0]?.quantity).toBe(1)
-    expect(poolIds(state)).toEqual([4])
-    expectModelInvariants(state, DECK)
-  })
-
-  test('restoring a decrement the line outlives (its cancelling add undone) releases nothing', () => {
+  test('restoring a decrement the line outlives (its cancelling add undone) leaves the line', () => {
     // Deck `&5 ×3`, decrement, then an add of the same line cancels the decrement.
     // Undoing that add brings the decrement back, but the line keeps two copies.
     const deck = deckOf({ Main: [{ quantity: 3, name: 'Lightning Bolt', cardId: 5 }] })
-    const decremented = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
+    const decremented = recordEvent(stateOf(deckLoad(deck)), DECK, {
       record: { action: 'remove', cardName: 'Lightning Bolt', cardId: 5 },
     }).state
     const readded = recordEvent(decremented, DECK, {
       record: { action: 'add', cardName: 'Lightning Bolt', cardId: 5 },
     })
     expect(readded.outcome.kind).toBe('cancelled')
-    const { state, outcome } = undone(readded.state, DECK)
+    const { state } = undone(readded.state, DECK)
 
-    expect(outcome.releasedIds).toEqual([])
-    expect(outcome.claimedIds).toEqual([])
     expect(state.data.sections[0]?.cards[0]?.quantity).toBe(2)
     expectModelInvariants(state, DECK)
   })
 
-  test('undoing a move-to that merged onto a line still in the list releases nothing', () => {
-    const deck = deckOf({ Main: [{ quantity: 1, name: 'Lightning Bolt', cardId: 5 }] })
-    const arrived = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
-      record: { action: 'move-to', cardName: 'Lightning Bolt', cardId: 5, from: BINDER },
-    }).state
-    const { state, outcome } = undone(arrived, DECK)
-
-    expect(outcome.releasedIds).toEqual([])
-    expect(outcome.claimedIds).toEqual([])
-    expectModelInvariants(state, DECK)
-  })
-
-  test('restoring a removal whose line is gone releases its id', () => {
+  test('undoing the re-add of a removed line removes it again', () => {
     const allocated = allocateCardId(removeEntry(binderState(), 1).state)
     const readded = recordEvent(allocated.state, FLAT, {
       record: {
@@ -860,75 +894,26 @@ describe('undo', () => {
         cardId: allocated.outcome,
       },
     }).state
-    const { state, outcome } = undone(readded, FLAT)
-
-    expect(outcome.releasedIds).toEqual([1])
-    expect(poolIds(state)).toEqual([2])
+    const { state } = undone(readded, FLAT)
+    expect(state.data.map((e) => e.cardId)).toEqual([2])
+    expect(state.log.changes).toMatchObject([{ action: 'remove', cardId: 1 }])
     expectModelInvariants(state, FLAT)
   })
 
-  test('undoing a removal that cancelled a pending add reclaims the add’s id', () => {
-    const added = recordEvent(allocateCardId(binderState()).state, FLAT, {
-      record: BRAINSTORM,
-    }).state
+  test('undoing a removal that cancelled a pending add brings the add back under its placeholder', () => {
+    const added = recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state
     const removed = recordEvent(added, FLAT, { record: { ...BRAINSTORM, action: 'remove' } })
-    expect(removed.outcome).toMatchObject({ kind: 'cancelled', releasedIds: [3] })
-    const { state, outcome } = undone(removed.state, FLAT)
-
-    expect(outcome.claimedIds).toEqual([3])
-    expect(state.data.map((e) => e.cardId)).toEqual([1, 2, 3])
-    expect(poolIds(state)).toEqual([1, 2, 3])
+    expect(removed.outcome).toMatchObject({ kind: 'cancelled', releasedIds: [-1] })
+    const { state } = undone(removed.state, FLAT)
+    expect(state.data.map((e) => e.cardId)).toEqual([1, 2, -1])
     expectModelInvariants(state, FLAT)
   })
 
-  test('one copy of a multi-copy deck add keeps the shared id until the last copy goes', () => {
-    let state: EditorState<DeckData> = stateOf(deckLoad(deckOf({ Main: [] })), DECK)
-    for (let copy = 0; copy < 3; copy++) {
-      state = recordEvent(state, DECK, {
-        record: { action: 'add', cardName: 'Bolt', cardId: 5 },
-      }).state
-    }
-    const first = undone(state, DECK)
-    expect(first.outcome.releasedIds).toEqual([])
-    const second = undone(first.state, DECK)
-    expect(second.outcome.releasedIds).toEqual([])
-    const last = undone(second.state, DECK)
-    expect(last.outcome.releasedIds).toEqual([5])
-    expect(last.state.data.sections[0]?.cards).toEqual([])
-    expectModelInvariants(last.state, DECK)
-  })
-
-  test('undoing a move-to releases its fresh destination id once no sibling still uses it', () => {
-    let state: EditorState<DeckData> = stateOf(deckLoad(deckOf({ Main: [] })), DECK)
-    for (let copy = 0; copy < 2; copy++) {
-      state = recordEvent(state, DECK, {
-        record: { action: 'move-to', cardName: 'Bolt', cardId: 50, from: BINDER },
-      }).state
-    }
-    const first = undone(state, DECK)
-    expect(first.outcome.releasedIds).toEqual([])
-    const last = undone(first.state, DECK)
-    expect(last.outcome.releasedIds).toEqual([50])
-    expect(last.outcome.claimedIds).toEqual([])
-    expectModelInvariants(last.state, DECK)
-  })
-
-  test('a move-from without a cardId touches neither side of the pool', () => {
-    const deck = deckOf({ Main: [{ quantity: 1, name: 'Bolt' }] })
-    const moved = recordEvent(stateOf(deckLoad(deck), DECK), DECK, {
-      record: { action: 'move-from', cardName: 'Bolt', to: BINDER },
-    }).state
-    const { outcome } = undone(moved, DECK)
-
-    expect(outcome.claimedIds).toEqual([])
-    expect(outcome.releasedIds).toEqual([])
-  })
-
-  test('undoing a pin that split a name-only line claims the restored line’s id', () => {
+  test('undoing a pin that split a name-only line brings the line back under its id', () => {
     // The swap wizard pins Sol Ring &5 from another list: one copy leaves the
     // name-only line (which goes) and lands on a fresh line.
     const deck = deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] })
-    const allocated = allocateCardId(stateOf<DeckData>(deckLoad(deck), DECK))
+    const allocated = allocateCardId(stateOf<DeckData>(deckLoad(deck)))
     const pinned = recordEvent(allocated.state, DECK, {
       record: {
         action: 'move-to',
@@ -941,12 +926,9 @@ describe('undo', () => {
       },
     })
     expect(pinned.outcome).toMatchObject({ kind: 'recorded', releasedIds: [5] })
-    const { state, outcome } = undone(pinned.state, DECK)
+    const { state } = undone(pinned.state, DECK)
 
-    expect(outcome.claimedIds).toEqual([5])
-    expect(outcome.releasedIds).toEqual([allocated.outcome])
     expect(state.data.sections[0]?.cards).toMatchObject([{ name: 'Sol Ring', cardId: 5 }])
-    expect(poolIds(state)).toEqual([5])
     expectModelInvariants(state, DECK)
   })
 
@@ -962,7 +944,7 @@ describe('undo', () => {
         { set: undefined, collectorNumber: undefined },
         9,
       )
-    let state: EditorState<DeckData> = stateOf(deckLoad(deck), DECK)
+    let state: EditorState<DeckData> = stateOf(deckLoad(deck))
     state = recordLatestEdit(state, DECK, pin('c19')).state
     state = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetFinish(changes, 'Sol Ring', 'foil', 'nonfoil', 9),
@@ -987,20 +969,17 @@ describe('undo', () => {
   })
 
   test('an edit of a re-added line leaves the removed line’s edit alone, and lands after the re-add', () => {
-    // Sol Ring &2 nonfoil on disk: foil it, remove it, re-add it nonfoil (it
-    // takes &2 back), foil the new line. The first set-finish is the removed
-    // line's (it comes before the add that carries &2 again), so the new one
-    // is appended after the re-add, where it takes effect.
+    // Sol Ring &2 nonfoil on disk: foil it, remove it, re-add it nonfoil (not the
+    // copy removed, so a line of its own), foil the new line.
     const tx = createEditTransaction(binderState(), FLAT)
     tx.setFinish('Sol Ring', 'foil', 2)
     tx.removeCard('Sol Ring', { set: 'c21', collectorNumber: '263', finish: 'foil', cardId: 2 })
     const id = tx.allocateId()
-    expect(id).toBe(2)
     tx.addCard('Sol Ring', { set: 'c21', collectorNumber: '263', finish: 'nonfoil', cardId: id })
-    expect(tx.setFinish('Sol Ring', 'foil', 2)).toMatchObject({ kind: 'recorded', refused: [] })
+    expect(tx.setFinish('Sol Ring', 'foil', id)).toMatchObject({ kind: 'recorded', refused: [] })
 
     expect(tx.changes.map((c) => c.action)).toEqual(['set-finish', 'remove', 'add', 'set-finish'])
-    expect(FLAT.findFinish(tx.data, 'Sol Ring', 2)).toBe('foil')
+    expect(FLAT.findFinish(tx.data, 'Sol Ring', id)).toBe('foil')
     expectModelInvariants(tx.state, FLAT)
   })
 
@@ -1011,7 +990,7 @@ describe('undo', () => {
     // move to C is a replacement (the transaction, which reads C as the
     // original, cancels instead: the case below).
     const deck = deckOf({ A: [], B: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] })
-    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck), DECK), DECK)
+    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck)), DECK)
     tx.setSection('Sol Ring', 'A', 5)
     tx.addChange({ action: 'rename-section', section: 'B', newSection: 'C' })
     const step = recordLatestEdit(tx.state, DECK, (changes) =>
@@ -1027,7 +1006,7 @@ describe('undo', () => {
 
   test('moving a card into the section its own was renamed to cancels its pending move', () => {
     const deck = deckOf({ A: [], B: [{ quantity: 1, name: 'Sol Ring', cardId: 5 }] })
-    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck), DECK), DECK)
+    const tx = createEditTransaction(stateOf<DeckData>(deckLoad(deck)), DECK)
     tx.setSection('Sol Ring', 'A', 5)
     tx.addChange({ action: 'rename-section', section: 'B', newSection: 'C' })
 
@@ -1041,9 +1020,9 @@ describe('undo', () => {
 
   test('an edit of a line made after an id-less edit of its name leaves that edit, and is appended', () => {
     // A name-only foil (it lands on the first Ponder line), then a second
-    // Ponder line under &3, then a foil for &3: the id-less event was made
-    // before &3's line existed, so it is not &3's to replace; in its place the
-    // new one would replay before &3 exists.
+    // Ponder line, then a foil for it: the id-less event names no line, so it is
+    // not the new line's to replace; in its place the new one would replay before
+    // that line exists.
     const tx = createEditTransaction(binderState(), FLAT)
     tx.addCard('Ponder', { set: 'm12', collectorNumber: '73' })
     const first = recordLatestEdit(tx.state, FLAT, (changes) =>
@@ -1091,7 +1070,7 @@ describe('undo', () => {
         { set: undefined, collectorNumber: undefined },
         5,
       )
-    let state: EditorState<DeckData> = stateOf(deckLoad(deck), DECK)
+    let state: EditorState<DeckData> = stateOf(deckLoad(deck))
     state = recordLatestEdit(state, DECK, (changes) =>
       consolidateSetCategories(changes, 'Brainstorm', ['Draw'], undefined),
     ).state
@@ -1128,7 +1107,7 @@ describe('undo', () => {
     let state = recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state
     state = recordTags(state, FLAT, {
       cardName: 'Brainstorm',
-      cardId: 3,
+      cardId: -1,
       tags: ['ramp'],
       currentTags: undefined,
     }).state
@@ -1163,7 +1142,6 @@ describe('a cancel is taken only when the log without the cancelled change repla
             ],
           }),
         ),
-        DECK,
       ),
       DECK,
     )
@@ -1180,24 +1158,24 @@ describe('a cancel is taken only when the log without the cancelled change repla
   const pending = (tx: EditTransaction<DeckData, unknown>) =>
     tx.changes.map((change) => [change.action, 'cardId' in change ? change.cardId : undefined])
 
-  test('[+ name-only, set-language &4, + name-only, − &4]: the removal is recorded, and undo brings &4 back in Japanese', () => {
+  test('[+ name-only, set-language -1, + name-only, − -1]: the removal is recorded, and undo brings -1 back in Japanese', () => {
     const tx = deckTx()
     addNameOnly(tx)
-    expect(tx.setLanguage('Lightning Bolt', 'ja', 4).kind).toBe('recorded')
+    expect(tx.setLanguage('Lightning Bolt', 'ja', -1).kind).toBe('recorded')
     addNameOnly(tx)
     // Cancelling the add would orphan the language edit: the removal is recorded instead.
-    expect(tx.removeCard('Lightning Bolt', { cardId: 4 }).kind).toBe('recorded')
+    expect(tx.removeCard('Lightning Bolt', { cardId: -1 }).kind).toBe('recorded')
 
     expect(pending(tx)).toEqual([
-      ['add', 4],
-      ['set-language', 4],
-      ['add', 5],
-      ['remove', 4],
+      ['add', -1],
+      ['set-language', -1],
+      ['add', -2],
+      ['remove', -1],
     ])
     expect(bolts(tx.data)).toEqual([
       [1, 1, undefined, undefined],
       [2, 1, undefined, undefined],
-      [5, 1, undefined, undefined],
+      [-2, 1, undefined, undefined],
     ])
     expectModelInvariants(tx.state, DECK)
 
@@ -1205,8 +1183,8 @@ describe('a cancel is taken only when the log without the cancelled change repla
     expect(bolts(tx.data)).toEqual([
       [1, 1, undefined, undefined],
       [2, 1, undefined, undefined],
-      [4, 1, 'ja', undefined],
-      [5, 1, undefined, undefined],
+      [-1, 1, 'ja', undefined],
+      [-2, 1, undefined, undefined],
     ])
     expectModelInvariants(tx.state, DECK)
   })
@@ -1214,33 +1192,33 @@ describe('a cancel is taken only when the log without the cancelled change repla
   test('a removal whose cancel orphans nothing still cancels the add', () => {
     const tx = deckTx()
     addNameOnly(tx)
-    expect(tx.removeCard('Lightning Bolt', { cardId: 4 }).kind).toBe('cancelled')
+    expect(tx.removeCard('Lightning Bolt', { cardId: -1 }).kind).toBe('cancelled')
     expect(tx.changes).toEqual([])
   })
 
-  test('[+ name-only, tag Fire &4, + name-only, untag &4]: the tag is cancelled, and the two lines stay', () => {
+  test('[+ name-only, tag Fire -1, + name-only, untag -1]: the tag is cancelled, and the two lines stay', () => {
     const tx = deckTx()
     addNameOnly(tx)
     expect(
-      tx.setTags({ cardName: 'Lightning Bolt', cardId: 4, tags: ['Fire'], currentTags: undefined })
+      tx.setTags({ cardName: 'Lightning Bolt', cardId: -1, tags: ['Fire'], currentTags: undefined })
         .kind,
     ).toBe('recorded')
-    // The tagged &4 does not merge the second copy: it is a line of its own.
+    // The tagged -1 does not merge the second copy: it is a line of its own.
     addNameOnly(tx)
     // Each add names its own line, so without the tag they still replay apart.
     expect(
-      tx.setTags({ cardName: 'Lightning Bolt', cardId: 4, tags: [], currentTags: ['Fire'] }),
+      tx.setTags({ cardName: 'Lightning Bolt', cardId: -1, tags: [], currentTags: ['Fire'] }),
     ).toMatchObject({ kind: 'recorded', added: [] })
 
     expect(pending(tx)).toEqual([
-      ['add', 4],
-      ['add', 5],
+      ['add', -1],
+      ['add', -2],
     ])
     expect(bolts(tx.data)).toEqual([
       [1, 1, undefined, undefined],
       [2, 1, undefined, undefined],
-      [4, 1, undefined, undefined],
-      [5, 1, undefined, undefined],
+      [-1, 1, undefined, undefined],
+      [-2, 1, undefined, undefined],
     ])
     expectModelInvariants(tx.state, DECK)
 
@@ -1248,8 +1226,8 @@ describe('a cancel is taken only when the log without the cancelled change repla
     expect(bolts(tx.data)).toEqual([
       [1, 1, undefined, undefined],
       [2, 1, undefined, undefined],
-      [4, 1, undefined, ['Fire']],
-      [5, 1, undefined, undefined],
+      [-1, 1, undefined, ['Fire']],
+      [-2, 1, undefined, undefined],
     ])
     expectModelInvariants(tx.state, DECK)
   })
@@ -1303,7 +1281,7 @@ describe('recordTags', () => {
   test('a miss on a later tag keeps the earlier ones off the data too', () => {
     // The edit's `add-tag` applies first, then its `remove-tag` misses.
     const ops = refusingOps('remove-tag', 'no-target')
-    const state = binderState(ops)
+    const state = binderState()
     const step = recordTags(state, ops, {
       cardName: 'Sol Ring',
       cardId: 2,
@@ -1343,7 +1321,7 @@ describe('refused replays and per-line tag edits', () => {
       cardId: 9,
       finish: 'foil',
     } as const satisfies ChangeEvent
-    const step = restoreSession(stateOf<DeckData>(deckLoad(deck), DECK), DECK, [setFoil])
+    const step = restoreSession(stateOf<DeckData>(deckLoad(deck)), DECK, [setFoil])
 
     expect(step.outcome).toEqual({
       kind: 'restored',
@@ -1364,7 +1342,6 @@ describe('refused replays and per-line tag edits', () => {
             { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2, tags: ['old'] },
           ),
         ),
-        FLAT,
       ),
       FLAT,
     )
@@ -1383,7 +1360,7 @@ describe('refused replays and per-line tag edits', () => {
 })
 
 describe('importChanges', () => {
-  test('re-targets ids, rebuilds the pool from the imported lines, and reports conflicts', () => {
+  test('re-targets ids, puts new lines under placeholders, and reports conflicts', () => {
     const step = importChanges(binderState(), FLAT, [
       createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 }),
       {
@@ -1406,10 +1383,9 @@ describe('importChanges', () => {
       ],
       addedCardNames: ['Brainstorm'],
     })
-    // The add lands under the next free id (3), not the exported 40.
-    expect(step.state.data.find((e) => e.name === 'Brainstorm')?.cardId).toBe(3)
+    // The add starts a line of this session's, not one under the exported 40.
+    expect(step.state.data.find((e) => e.name === 'Brainstorm')?.cardId).toBe(-1)
     expect(step.state.data.some((e) => e.name === 'Sol Ring')).toBe(false)
-    expect(poolIds(step.state)).toEqual([1, 3])
     expect(step.state.log.undoStack).toEqual([])
     expectModelInvariants(step.state, FLAT)
   })
@@ -1460,7 +1436,6 @@ describe('importChanges', () => {
           ],
         }),
       ),
-      DECK,
     )
     const step = importChanges(state, DECK, [
       createAddChange('Lightning Bolt', { cardId: 40 }),
@@ -1523,7 +1498,7 @@ describe('importChanges', () => {
         ],
       ],
     ])('%s', (_name, sections, outcome, after) => {
-      const state = stateOf<DeckData>(deckLoad(deckOf(sections)), DECK)
+      const state = stateOf<DeckData>(deckLoad(deckOf(sections)))
       const step = importChanges(state, DECK, [removal])
 
       expect(step.outcome).toMatchObject({ kind: 'imported', ...outcome })
@@ -1534,7 +1509,7 @@ describe('importChanges', () => {
     })
   })
 
-  test('replaces pending edits: the old log and undo stack go, and a reused id is the new card’s', () => {
+  test('replaces pending edits: the old log and undo stack go', () => {
     const pending = removeEntry(binderState(), 2).state
     const step = importChanges(pending, FLAT, [
       createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 40 }),
@@ -1545,7 +1520,7 @@ describe('importChanges', () => {
     expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
       ['Lightning Bolt', 1],
       ['Sol Ring', 2],
-      ['Brainstorm', 3],
+      ['Brainstorm', -1],
     ])
     expectModelInvariants(step.state, FLAT)
   })
@@ -1609,7 +1584,7 @@ describe('importChanges', () => {
         { quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
       ],
     })
-    const step = importChanges(stateOf<DeckData>(deckLoad(deck), DECK), DECK, [
+    const step = importChanges(stateOf<DeckData>(deckLoad(deck)), DECK, [
       createAddChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 40 }),
     ])
 
@@ -1624,32 +1599,29 @@ describe('importChanges', () => {
     expect(step.state).toBe(begun.state)
   })
 
-  test('cannot hand a saved line’s id to another card: refused while saving, then numbered past it', () => {
+  test('after a save, adds its cards beside the lines the save numbered', () => {
     const tx = createEditTransaction(binderState(), FLAT)
-    tx.addCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 6 })
+    tx.addChange(BRAINSTORM)
     const begun = beginSave(tx.state, FLAT)
     if (begun.outcome.kind !== 'ready') throw new Error('expected a ticket')
-    const forest = [createAddChange('Forest', { set: 'm21', collectorNumber: '274', cardId: 6 })]
-    expect(importChanges(begun.state, FLAT, forest).outcome).toEqual({
-      kind: 'refused',
-      reason: 'saving',
-    })
     const settled = settleSave(
       begun.state,
       FLAT,
       begun.outcome.ticket,
-      {
-        kind: 'saved',
-        contentHash: 'h1',
-        linesCombined: [],
-        effects: [saveEffect('added', 6)],
-        prunedCategories: [],
-      },
+      saved([BRAINSTORM_ASSIGNED]),
       NO_ART_FLUSH,
     ).state
-    const step = importChanges(settled, FLAT, forest)
+    // The file's own &3 is another card, as an exporter that had not seen the save would name it.
+    const step = importChanges(settled, FLAT, [
+      createAddChange('Forest', { set: 'm21', collectorNumber: '274', cardId: 3 }),
+    ])
 
-    expect(step.state.data.find((e) => e.name === 'Forest')?.cardId).not.toBe(6)
+    expect(step.state.data.map((e) => [e.name, e.cardId])).toEqual([
+      ['Lightning Bolt', 1],
+      ['Sol Ring', 2],
+      ['Brainstorm', 3],
+      ['Forest', -2],
+    ])
     expectModelInvariants(step.state, FLAT)
   })
 })
@@ -1666,7 +1638,6 @@ describe('importableCount', () => {
           ],
         }),
       ),
-      DECK,
     )
 
   /** One import: the list it lands on, what it carries, and the badge it leaves. */
@@ -1773,9 +1744,9 @@ describe('importableCount', () => {
 })
 
 describe('restoreSession', () => {
-  test('keeps every id verbatim, drops what the replay refuses, and seeds the pool from the replay', () => {
+  test('keeps every id verbatim, and drops what the replay refuses', () => {
     const step = restoreSession(binderState(), FLAT, [
-      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 7 }),
+      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -7 }),
       createSetLanguageChange('Ghost Card', { language: 'ja', cardId: 77 }),
     ])
 
@@ -1784,17 +1755,16 @@ describe('restoreSession', () => {
       restored: 1,
       refused: [{ change: { cardName: 'Ghost Card' } }],
     })
-    expect(step.state.data.find((e) => e.name === 'Brainstorm')?.cardId).toBe(7)
+    expect(step.state.data.find((e) => e.name === 'Brainstorm')?.cardId).toBe(-7)
+    expect(allocateCardId(step.state).outcome).toBe(-8)
     expect(changeCardNames(step.state.log.changes)).toEqual(['Brainstorm'])
-    // The refused change's id names nothing: it is not held.
-    expect(poolIds(step.state)).toEqual([1, 2, 7])
     expectModelInvariants(step.state, FLAT)
   })
 
   test('replaces a non-empty log', () => {
     const pending = removeEntry(binderState(), 2).state
     const step = restoreSession(pending, FLAT, [
-      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3 }),
+      createAddChange('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1 }),
     ])
 
     expect(changeCardNames(step.state.log.changes)).toEqual(['Brainstorm'])
@@ -1805,7 +1775,7 @@ describe('restoreSession', () => {
   test('replays in order, so a change an earlier one made possible applies', () => {
     // A foil token needs a printing; the pin before it supplies one.
     const deck = deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', cardId: 9 }] })
-    const step = restoreSession(stateOf(deckLoad(deck), DECK), DECK, [
+    const step = restoreSession(stateOf(deckLoad(deck)), DECK, [
       {
         id: 'p',
         timestamp: 1,
@@ -1935,7 +1905,7 @@ describe('resumeSession', () => {
   const SOL = { name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
   const OPT = { name: 'Opt', set: 'xln', collectorNumber: '65' } as const
 
-  const loadFlat = (data: FlatData) => stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT)
+  const loadFlat = (data: FlatData) => stateOf<FlatData, FlatData[number]>(flatLoad(data))
 
   /** The removal of Bolt `&2` (M10), remembered against Bolt `&1`, Bolt `&2` and Sol Ring `&3`. */
   function removedSecondBolt(): RememberedSession<FlatData> {
@@ -1982,6 +1952,25 @@ describe('resumeSession', () => {
       ['Sol Ring', 3],
     ])
     expect(step.state.log.changes).toEqual([])
+    expectModelInvariants(step.state, FLAT)
+  })
+
+  test('re-aimed, a card the session added takes none of the placeholders it came with', () => {
+    // -1 was undone, so the session holds two Opts under -2 and -3: a selection
+    // made on -2 must not name the other one after the resume.
+    const tx = createEditTransaction(loadFlat(flatEntries(BOLT, SOL)), FLAT)
+    tx.allocateId()
+    tx.addCard('Opt', { set: 'xln', collectorNumber: '65', cardId: tx.allocateId() })
+    tx.addCard('Opt', { set: 'dom', collectorNumber: '60', cardId: tx.allocateId() })
+    const step = resumeSession(loadFlat(flatEntries(BOLT, SECOND_BOLT, SOL)), FLAT, {
+      changes: tx.changes,
+      baseline: tx.baseline,
+      listLabels: tx.listLabels,
+    })
+    expect(step.outcome).toMatchObject({ how: 're-aimed', restored: 2 })
+    const added = step.state.data.filter((e) => e.name === 'Opt')
+    expect(added.map((e) => e.set)).toEqual(['xln', 'dom'])
+    expect(added.every((e) => e.cardId !== undefined && e.cardId < -3)).toBe(true)
     expectModelInvariants(step.state, FLAT)
   })
 
@@ -2042,7 +2031,7 @@ describe('resumeSession', () => {
   test('over a deck whose line changed its quantity or section, or shares its number: re-aimed', () => {
     const bolt = { quantity: 2, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 } as const
     const sol = { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
-    const loaded = stateOf<DeckData, unknown>(deckLoad(deckOf({ Main: [bolt, sol] })), DECK)
+    const loaded = stateOf<DeckData, unknown>(deckLoad(deckOf({ Main: [bolt, sol] })))
     const tx = createEditTransaction(loaded, DECK)
     tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
     const remembered: RememberedSession<DeckData> = {
@@ -2059,7 +2048,7 @@ describe('resumeSession', () => {
       ],
     ]
     for (const [name, data] of changed) {
-      const fresh = stateOf<DeckData, unknown>(deckLoad(data), DECK)
+      const fresh = stateOf<DeckData, unknown>(deckLoad(data))
       const step = resumeSession(fresh, DECK, remembered)
       expect({ name, how: step.outcome.kind === 'resumed' ? step.outcome.how : null }).toEqual({
         name,
@@ -2072,7 +2061,7 @@ describe('resumeSession', () => {
     // A deck line carries no labels: whether an add merges onto it compares
     // the add's labels with the list's default.
     const deck = deckOf({ Main: [{ quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 1 }] })
-    const loaded = stateOf<DeckData, unknown>(deckLoad(deck), DECK)
+    const loaded = stateOf<DeckData, unknown>(deckLoad(deck))
     const tx = createEditTransaction(loaded, DECK)
     tx.addCard('Sol Ring', { ...SOL_PRINTING, cardId: 1 })
     const remembered: RememberedSession<DeckData> = {
@@ -2080,9 +2069,9 @@ describe('resumeSession', () => {
       baseline: loaded.baseline,
       listLabels: loaded.listLabels,
     }
-    const same = resumeSession(stateOf(deckLoad(deck), DECK), DECK, remembered)
+    const same = resumeSession(stateOf(deckLoad(deck)), DECK, remembered)
     expect(same.outcome).toMatchObject({ kind: 'resumed', how: 'verbatim' })
-    const relabelled = stateOf<DeckData, unknown>(deckLoad(deck, { labels: ['proxy'] }), DECK)
+    const relabelled = stateOf<DeckData, unknown>(deckLoad(deck, { labels: ['proxy'] }))
     const step = resumeSession(relabelled, DECK, remembered)
     expect(step.outcome).toMatchObject({ kind: 'resumed', how: 're-aimed' })
   })
@@ -2090,7 +2079,7 @@ describe('resumeSession', () => {
   test('a deck `+` on a pinned line, resumed over the line with fewer copies: re-aimed onto that line', () => {
     const bolt = { quantity: 3, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 9 } as const
     const sol = { quantity: 1, name: 'Sol Ring', ...SOL_PRINTING, cardId: 3 } as const
-    const loaded = stateOf<DeckData, Card>(deckLoad(deckOf({ Main: [bolt, sol] })), DECK)
+    const loaded = stateOf<DeckData, Card>(deckLoad(deckOf({ Main: [bolt, sol] })))
     const tx = createEditTransaction(loaded, DECK)
     expect(incrementDeckCard(tx, 'Lightning Bolt', 9).kind).toBe('recorded')
     const remembered: RememberedSession<DeckData> = {
@@ -2100,7 +2089,6 @@ describe('resumeSession', () => {
     }
     const fresh = stateOf<DeckData, unknown>(
       deckLoad(deckOf({ Main: [{ ...bolt, quantity: 2 }, sol] })),
-      DECK,
     )
     const step = resumeSession(fresh, DECK, remembered)
 
@@ -2155,78 +2143,45 @@ describe('resumeSession', () => {
 })
 
 describe('lineIsInFile', () => {
-  test('a loaded line is; a line added this session is not, nor an id the file never held', () => {
+  test('a loaded line is; a line added this session is not, nor an id no line holds', () => {
     const state = recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state
     expect(lineIsInFile(state, FLAT, 1)).toBe(true)
-    expect(lineIsInFile(state, FLAT, 3)).toBe(false)
+    expect(lineIsInFile(state, FLAT, -1)).toBe(false)
     expect(lineIsInFile(state, FLAT, 9)).toBe(false)
   })
 
   test('a saved line with a pending removal is not: no line on screen carries it', () => {
     const state = removeEntry(binderState(), 1).state
-    expect(state.art.savedIds.has(1)).toBe(true)
     expect(lineIsInFile(state, FLAT, 1)).toBe(false)
-  })
-
-  test('a card added or moved in onto the number a removed line freed is not, though the file holds it', () => {
-    const added = createEditTransaction(removeEntry(binderState(), 1).state, FLAT)
-    added.addCard('Opt', { set: 'xln', collectorNumber: '65', cardId: added.allocateId() })
-    expect(added.data.find((e) => e.name === 'Opt')?.cardId).toBe(1)
-    expect(lineIsInFile(added.state, FLAT, 1)).toBe(false)
-
-    const moved = createEditTransaction(removeEntry(binderState(), 1).state, FLAT)
-    moved.addChange(
-      createMoveToChange('Opt', {
-        set: 'xln',
-        collectorNumber: '65',
-        cardId: moved.allocateId(),
-        from: BINDER,
-      }),
-    )
-    expect(moved.data.find((e) => e.name === 'Opt')?.cardId).toBe(1)
-    expect(moved.state.art.savedIds.has(1)).toBe(true)
-    expect(lineIsInFile(moved.state, FLAT, 1)).toBe(false)
   })
 
   test('a sent add is not while its save is out, and is once it has landed', () => {
     const begun = beginSave(recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state, FLAT)
     if (begun.outcome.kind !== 'ready') throw new Error('expected a save to post')
-    expect(lineIsInFile(begun.state, FLAT, 3)).toBe(false)
+    expect(lineIsInFile(begun.state, FLAT, -1)).toBe(false)
 
-    const landed = settleSave(
-      begun.state,
-      FLAT,
-      begun.outcome.ticket,
-      {
-        kind: 'saved',
-        contentHash: 'hash-1',
-        linesCombined: [],
-        effects: [saveEffect('added', 3)],
-        prunedCategories: [],
-      },
-      NO_ART_FLUSH,
-    )
+    const answer = saved([BRAINSTORM_ASSIGNED])
+    const landed = settleSave(begun.state, FLAT, begun.outcome.ticket, answer, NO_ART_FLUSH)
     expect(lineIsInFile(landed.state, FLAT, 3)).toBe(true)
   })
 })
 
 describe('discard', () => {
-  test('goes back to the baseline: log empty, pool rebuilt, staged art gone', () => {
+  test('goes back to the baseline: log empty, staged art gone', () => {
     const tx = createEditTransaction(removeEntry(binderState(), 1).state, FLAT)
     tx.stageArt(2, RING)
-    const state = discard(tx.state, FLAT)
+    const state = discard(tx.state)
 
     expect(state.data).toBe(state.baseline)
     expect(state.log.changes).toEqual([])
     expect(state.log.undoStack).toEqual([])
-    expect(poolIds(state)).toEqual([1, 2])
     expect(state.art.staged.size).toBe(0)
     expectModelInvariants(state, FLAT)
   })
 
   test('returns the state itself when there is nothing to discard', () => {
     const state = binderState()
-    expect(discard(state, FLAT)).toBe(state)
+    expect(discard(state)).toBe(state)
   })
 })
 
@@ -2260,24 +2215,24 @@ describe('adoptMetadata', () => {
     // A proxy arriving in a deck with no default writes `[proxy]`; once the deck
     // is a proxy deck it needs no override of its own.
     const deck = deckOf({ Main: [{ quantity: 1, name: 'Opt', cardId: 1 }] })
-    const arrived = recordEvent(stateOf<DeckData>(deckLoad(deck), DECK), DECK, {
+    const arrived = recordEvent(stateOf<DeckData>(deckLoad(deck)), DECK, {
       record: {
         action: 'move-to',
         cardName: 'Lightning Bolt',
         ...BOLT_PRINTING,
         labels: ['proxy'],
-        cardId: 2,
+        cardId: -1,
         from: BINDER,
       },
     }).state
     const labels = (state: EditorState<DeckData, unknown>) =>
-      state.data.sections[0]?.cards.find((card) => card.cardId === 2)?.labels
+      state.data.sections[0]?.cards.find((card) => card.cardId === -1)?.labels
     expect(labels(arrived)).toEqual(['proxy'])
     const adopted = adoptMetadata(arrived, DECK, { contentHash: 'h2', labels: ['proxy'] }, true)
 
     expect(labels(adopted)).toBeUndefined()
     expect(adopted.data).toEqual(replayOf(adopted, DECK))
-    expectPoolCoversLines(adopted, DECK)
+    expectIdsInvariant(adopted, DECK)
   })
 })
 
@@ -2292,29 +2247,28 @@ describe('sectionOrderOf', () => {
 
   test('reads a deck’s order from its data', () => {
     const deck = deckOf({ Main: [], Sideboard: [] })
-    expect(sectionOrderOf(stateOf(deckLoad(deck), DECK), DECK)).toEqual(['Main', 'Sideboard'])
+    expect(sectionOrderOf(stateOf(deckLoad(deck)), DECK)).toEqual(['Main', 'Sideboard'])
   })
 })
 
 describe('invariant helpers', () => {
-  test('expectPoolCoversLines fails on a duplicated id', () => {
+  test('expectIdsInvariant fails on a duplicated id', () => {
     const data = flatEntries(
       { name: 'Lightning Bolt', set: 'lea', collectorNumber: '161', cardId: 1 },
       { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 },
     )
-    expect(() => expectPoolCoversLines(stateOf(flatLoad(data), FLAT), FLAT)).toThrow()
+    expect(() => expectIdsInvariant(stateOf(flatLoad(data)), FLAT)).toThrow()
   })
 
-  test('expectPoolCoversLines fails on a live id the pool holds free', () => {
+  test('expectIdsInvariant fails on a positive id the file does not hold', () => {
     const state = binderState()
-    const broken = { ...state, pool: { ...state.pool, availablePool: [2] } }
-    expect(() => expectPoolCoversLines(broken, FLAT)).toThrow()
+    const broken = { ...state, baseline: state.baseline.slice(1) }
+    expect(() => expectIdsInvariant(broken, FLAT)).toThrow()
   })
 
-  test('expectPoolCoversLines fails on an id the save that is out sends but the pool holds free', () => {
-    const state = binderState()
-    const broken = { ...state, inFlightIds: new Set([7]) }
-    expect(() => expectPoolCoversLines(broken, FLAT)).toThrow()
+  test('expectIdsInvariant fails on a placeholder that could be drawn again', () => {
+    const state = recordEvent(binderState(), FLAT, { record: BRAINSTORM }).state
+    expect(() => expectIdsInvariant({ ...state, nextPlaceholder: -1 }, FLAT)).toThrow()
   })
 
   test('the helper renumberLine renumbers the line of the named card', () => {
@@ -2377,7 +2331,7 @@ describe('no operation writes into the state it is given', () => {
   // Brainstorm foiled while its add is out.
   const savingFoiled = (() => {
     const tx = createEditTransaction(saving, FLAT)
-    tx.setFinish('Brainstorm', 'foil', 3)
+    tx.setFinish('Brainstorm', 'foil', -1)
     return frozen(tx.state)
   })()
   // Pending although the baseline cannot take it: what only an out-of-model write leaves.
@@ -2433,13 +2387,13 @@ describe('no operation writes into the state it is given', () => {
       saving,
       (s) =>
         recordLatestEdit(s, FLAT, (c) =>
-          consolidateSetFinish(c, 'Brainstorm', 'foil', 'nonfoil', 3),
+          consolidateSetFinish(c, 'Brainstorm', 'foil', 'nonfoil', -1),
         ),
     ],
     [
       'originalDataFor with a pending edit to leave out',
       foiled,
-      (s) => originalDataFor(s, FLAT, latestEditFor(s, FLAT, 'set-finish', 'Sol Ring', 2)),
+      (s) => originalDataFor(s, FLAT, latestEditFor(s, 'set-finish', 'Sol Ring', 2)),
     ],
     [
       'recordTags while saving',
@@ -2447,7 +2401,7 @@ describe('no operation writes into the state it is given', () => {
       (s) =>
         recordTags(s, FLAT, {
           cardName: 'Brainstorm',
-          cardId: 3,
+          cardId: -1,
           tags: ['draw'],
           currentTags: undefined,
         }),
@@ -2455,7 +2409,7 @@ describe('no operation writes into the state it is given', () => {
     [
       'transaction setFinish on a line the session made',
       pending,
-      (s) => createEditTransaction(s, FLAT).setFinish('Brainstorm', 'foil', 3),
+      (s) => createEditTransaction(s, FLAT).setFinish('Brainstorm', 'foil', -1),
     ],
     [
       'transaction setPrinting, setSection and setLabel',
@@ -2488,72 +2442,23 @@ describe('no operation writes into the state it is given', () => {
       (s) => removeCategory(createEditTransaction(s, FLAT), 'Ramp'),
     ],
     [
-      'settleSave saved with a renumbered line',
+      'settleSave saved with an edit of the new line in flight',
       savingFoiled,
-      (s) =>
-        settleSave(
-          s,
-          FLAT,
-          ticket,
-          {
-            kind: 'saved',
-            contentHash: 'h',
-            linesCombined: [],
-            effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
-            prunedCategories: [],
-          },
-          NO_ART_FLUSH,
-        ),
+      (s) => settleSave(s, FLAT, ticket, saved([BRAINSTORM_ASSIGNED]), NO_ART_FLUSH),
     ],
     [
-      'settleSave saved moving a pending line off the new number',
+      'settleSave saved with another line added in flight',
       savingPonder,
-      (s) =>
-        settleSave(
-          s,
-          FLAT,
-          ticket,
-          {
-            kind: 'saved',
-            contentHash: 'h',
-            linesCombined: [],
-            effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' })],
-            prunedCategories: [],
-          },
-          NO_ART_FLUSH,
-        ),
-    ],
-    [
-      'renumberingPlan',
-      savingPonder,
-      (s) =>
-        renumberingPlan(
-          FLAT,
-          ticket.replayed,
-          s.log.changes,
-          [
-            saveEffect('updated', 4, { previousCardId: 3, name: 'Brainstorm' }),
-            saveEffect('updated', 5, { name: 'Card' }),
-          ],
-          s.pool,
-        ),
-    ],
-    [
-      'planSaveArtFlush with an unfollowed renumbering',
-      savingPonder,
-      (s) =>
-        planSaveArtFlush(s, FLAT, ticket, {
-          effects: [saveEffect('updated', 4, { previousCardId: 3, name: 'Ponder' })],
-          linesCombined: [],
-        }),
+      (s) => settleSave(s, FLAT, ticket, saved([BRAINSTORM_ASSIGNED]), NO_ART_FLUSH),
     ],
     [
       'planSaveArtFlush',
       savingPonder,
       (s) =>
         planSaveArtFlush(s, FLAT, ticket, {
-          effects: [saveEffect('updated', 4, { previousCardId: 3 })],
+          assignedIds: [BRAINSTORM_ASSIGNED],
           linesCombined: [],
+          hasUnnamedLine: false,
         }),
     ],
     [
@@ -2576,8 +2481,8 @@ describe('no operation writes into the state it is given', () => {
     ['undo', pending, (s) => undo(s, FLAT)],
     ['importChanges', pending, (s) => importChanges(s, FLAT, [createAddChange('Ponder', {})])],
     ['restoreSession', pending, (s) => restoreSession(s, FLAT, [createAddChange('Ponder', {})])],
-    ['discard', pending, (s) => discard(s, FLAT)],
-    ['discard while saving', saving, (s) => discard(s, FLAT)],
+    ['discard', pending, (s) => discard(s)],
+    ['discard while saving', saving, (s) => discard(s)],
     ['undo while saving', saving, (s) => undo(s, FLAT)],
     [
       'adoptMetadata',
@@ -2590,20 +2495,7 @@ describe('no operation writes into the state it is given', () => {
     [
       'settleSave saved with an in-flight edit',
       savingRemoved,
-      (s) =>
-        settleSave(
-          s,
-          FLAT,
-          ticket,
-          {
-            kind: 'saved',
-            contentHash: 'h',
-            linesCombined: [],
-            effects: [saveEffect('added', 3)],
-            prunedCategories: [],
-          },
-          NO_ART_FLUSH,
-        ),
+      (s) => settleSave(s, FLAT, ticket, saved([BRAINSTORM_ASSIGNED]), NO_ART_FLUSH),
     ],
     [
       'settleSave failed with an in-flight edit',
@@ -2613,20 +2505,7 @@ describe('no operation writes into the state it is given', () => {
     [
       'settleSave saved',
       saving,
-      (s) =>
-        settleSave(
-          s,
-          FLAT,
-          ticket,
-          {
-            kind: 'saved',
-            contentHash: 'h',
-            linesCombined: [],
-            effects: [saveEffect('added', 3), saveEffect('added', 42)],
-            prunedCategories: [],
-          },
-          NO_ART_FLUSH,
-        ),
+      (s) => settleSave(s, FLAT, ticket, saved([BRAINSTORM_ASSIGNED]), NO_ART_FLUSH),
     ],
     [
       'settleSave failed',
@@ -2645,7 +2524,6 @@ describe('no operation writes into the state it is given', () => {
       const before = structuredClone(input)
       run(input)
       expect(input).toEqual(before)
-      expect(input.pool.nextSequential).toBe(before.pool.nextSequential)
     })
   }
 })
@@ -2694,7 +2572,7 @@ describe('endedLines', () => {
 
 describe('bindingIsCurrent', () => {
   const loaded = binderState()
-  const reloaded = createEditorState(flatLoad(binderEntries()), FLAT)
+  const reloaded = createEditorState(flatLoad(binderEntries()))
   const renumbered = { ...loaded, renumberings: loaded.renumberings + 1 }
 
   test.each([

@@ -208,7 +208,7 @@ export type SwapListKind = 'deck' | 'flat'
 /** What {@link swapMovesToChanges} needs from the editor to turn moves into ops. */
 export type SwapApplyContext = {
   kind: SwapListKind
-  /** Hand out a fresh `&N` for an arriving line (the editor's id pool). */
+  /** Name an arriving line (the editor's next placeholder). */
   allocateId: () => number
   /**
    * Copies the line with this id currently holds (a deck line's quantity).
@@ -366,8 +366,6 @@ type PinnedLineFill = { arriving: number; moves: number }
  * place (`cardId` is the line's own id); otherwise it is a split, one copy off
  * the name-only line landing as a normal arrival. The move's `replacement`,
  * when chosen, rides on every copy's event.
- *
- * Ids are released by the model as the lines go (`EditorState.pool`), not here.
  *
  * Out before in so an in copy's merge probe sees the lines as the out moves
  * leave them: a line an out move emptied no longer offers its id.

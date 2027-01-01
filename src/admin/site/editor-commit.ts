@@ -34,12 +34,19 @@ export function createAdminCommit(listType: ListType): CommitSink {
   }
 }
 
+/** Whether the save wrote a new line none of the placeholders it assigned stands for. */
+function writesAnUnnamedLine({ effects = [], assignedIds = [] }: api.ListSaveAnswer): boolean {
+  const named = new Set(assignedIds.map(({ cardId }) => cardId))
+  return effects.some((effect) => effect.action === 'added' && !named.has(effect.cardId))
+}
+
 /** A landed save's answer as the model adopts it. */
 function landedCommit(answer: api.ListSaveAnswer): LandedCommit {
   return {
     kind: 'saved',
     contentHash: answer.contentHash,
-    effects: answer.effects ?? [],
+    assignedIds: answer.assignedIds ?? [],
+    hasUnnamedLine: writesAnUnnamedLine(answer),
     linesCombined: answer.linesCombined ?? [],
     prunedCategories: answer.prunedCategories ?? [],
     // The notices are held as data and rendered with the status, so a

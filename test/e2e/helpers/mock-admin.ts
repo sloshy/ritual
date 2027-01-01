@@ -80,7 +80,7 @@ import type { ScryfallCard } from '../../../src/scryfall/types'
 import type { CardPriceFailure, CardPriceSuccess } from '../../../src/api/card-price'
 import type { CardPrintingsSuccess } from '../../../src/api/card-printings'
 import { scryfallCardLanguage, sortLanguages } from '../../../src/card/card-language'
-import type { ListSaveResponse } from '../../../src/admin/api/list-save'
+import type { AssignedId, ListSaveResponse } from '../../../src/admin/api/list-save'
 import { MOCK_COLLECTION_DETAIL, makeMockScryfallCard } from './mock-cards'
 import { localeTag } from '../../../src/i18n/locale-tag-message'
 import { EXAMPLE_SOURCE_OFFER } from '../../helpers/source-offer'
@@ -355,6 +355,25 @@ export async function mockCardLookups(
   })
 }
 
+/** A posted change as {@link assignedIdsOf} reads it. */
+type PostedLine = { action?: string; cardId?: number }
+
+/** What the save route assigns the lines `changes` start: `next` and up, in order. */
+export function assignedIdsOf(changes: readonly unknown[], next: number): AssignedId[] {
+  const placeholders = (changes as readonly PostedLine[]).flatMap(({ action, cardId }) =>
+    (action === 'add' || action === 'move-to') && cardId !== undefined && cardId < 0
+      ? [cardId]
+      : [],
+  )
+  return [...new Set(placeholders)].map((placeholder, index) => ({
+    placeholder,
+    cardId: next + index,
+  }))
+}
+
+/** The first `&N` a mocked save gives a new line: above any a mocked list holds. */
+export const FIRST_ASSIGNED_ID = 101
+
 /**
  * Answer every save of deck `slug` with success, keeping the events of the
  * latest one: read them through the returned getter (`null` before any save).
@@ -373,6 +392,7 @@ export async function captureDeckSaves<TChange>(
       ...apiMessage('admin.api.save.saved', { count: changes.length, name: slug }),
       contentHash: 'hash-2',
       effects: [],
+      assignedIds: assignedIdsOf(changes, FIRST_ASSIGNED_ID),
     }
   })
   return () => saved
@@ -404,6 +424,7 @@ export async function captureListSaves<TChange>(
       ...apiMessage('admin.api.save.saved', { count: body.changes.length, name: slug }),
       contentHash: `hash-${saves.length + 1}`,
       effects: [],
+      assignedIds: assignedIdsOf(body.changes, FIRST_ASSIGNED_ID),
     }
   })
   return () => saves

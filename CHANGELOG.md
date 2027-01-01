@@ -148,6 +148,11 @@ release changes a file format or a generated file, it ships the change as a
   win. A client must send the card's `name` exactly (case included) as the list line has it, as
   `GET /api/card-index`, `find_cards` or `get_list` reports it. Each of those now reports a
   `cardId` for every line, so an item without one is skipped too: send it along.
+- A list save ([`POST /api/{deck|collection|wanted}/:slug/save`](https://ritual.rpeters.dev/admin/api/lists/#save-a-list)
+  and the MCP tools that edit one list) refuses a change whose `cardId` no line of the list has, and
+  nothing is saved. Before, it was applied to the first line of that card name, so removing a copy
+  that was already gone took another one. Read the list again, or leave out the `cardId` to mean the
+  first line of the name. Importing a change file skips and reports such a change, and applies the rest.
 - The same three routes and two tools skip a card whose line had no `&N` in its file when you read it
   (one added by hand while the server runs) unless the item also carries the `contentHash` reported
   with it, and say so in `warnings`. A row of `GET /api/card-index` or `find_cards` has it when its
@@ -302,6 +307,14 @@ release changes a file format or a generated file, it ships the change as a
   rewrites the list.
 - A move or removal of a card on a line that has no `&N` in its file yet no longer takes another copy
   of that card when the file was edited by hand in between: the card is skipped, with a warning.
+- In the list editors, a card you add no longer takes the number of one you removed in the same
+  session, so nothing meant for the removed card (its custom art, an edit still pending) can end up on
+  the new one. Adding the same copy of a card again after removing it from a collection or wanted list
+  brings back the line it was, with its note and place in the list; in a deck, it does when the line
+  had no note or custom art of its own. A copy added with custom art is always a new line.
+- In the deck editor, pressing − after adding and moving copies of the same card no longer leaves its
+  line without a printing, and an edit made while a save is out no longer spreads to the copies of an
+  identical line that save combined: it is dropped, for you to make again.
 - API clients can edit a card in the same [save](https://ritual.rpeters.dev/admin/api/lists/#save-a-list)
   that adds it: give the `add` a negative `cardId` of your choosing and name the line by it in later
   changes. The answer's `assignedIds` says which `&N` each one got.

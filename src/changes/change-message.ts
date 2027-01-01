@@ -289,7 +289,8 @@ export function renderChange(change: DisplayChange): string {
 /** The `&5` suffix a live change carries; section-meta changes carry no card. */
 function idSuffixOf(change: ChangeEvent): string {
   const cardId = 'cardId' in change ? change.cardId : undefined
-  return cardId === undefined ? '' : ` &${cardId}`
+  // A line no save has written yet has no `&N` to show, only a placeholder.
+  return cardId === undefined || cardId < 0 ? '' : ` &${cardId}`
 }
 
 /**

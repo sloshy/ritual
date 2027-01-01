@@ -6,7 +6,7 @@ import { TAGS_PROMPT } from './tags-prompt'
 import { EditorSettingsContext } from './editor-settings'
 import { openCategoriesPrompt } from './card-categories-edit'
 import type { ListRef, PrintingTuple } from '../changes/change-event'
-import { sectionOrderOf, type ListLoad } from './editor-model'
+import { currentLineId, sectionOrderOf, type ListLoad } from './editor-model'
 import type { FlatEditorKind, FlatEntry } from './flat-entry'
 import type { CardContextInfo, ContextMenuState } from '../list-view/card-context'
 import { removedCards, type BulkEditBundle } from '../list-view/selection-edit-actions'
@@ -127,6 +127,8 @@ export function useFlatListEditController<E extends FlatEntry>(
       ...params.host(cardActions),
       linesEnded: (lines) =>
         selectionStore.dropLines({ kind: params.kind.listType, name: listName() }, lines),
+      linesRenamed: (ids) =>
+        selectionStore.renameLines({ kind: params.kind.listType, name: listName() }, ids),
       // Spelled out, not spread: a spread would carry `printingOf` into the config unchecked.
       listType: params.kind.listType,
       model: params.kind.model,
@@ -145,11 +147,17 @@ export function useFlatListEditController<E extends FlatEntry>(
     return null
   })
 
-  // Derived from the list's epoch: a reload or a renumbering save closes the
-  // menu, so no item acts on the new load with the old tile's ids.
-  const [contextMenu, setContextMenu] = createSignal<ContextMenuState | null>(() => {
+  // Derived from the list's epoch: a reload closes the menu, so no item acts on
+  // the new load with the old tile's ids.
+  const [openedMenu, setContextMenu] = createSignal<ContextMenuState | null>(() => {
     editor.listEpoch()
     return null
+  })
+
+  // A save that lands while the menu is open gives the tile's new lines their `&N`.
+  const contextMenu = createMemo((): ContextMenuState | null => {
+    const menu = openedMenu()
+    return menu && { ...menu, cardIds: editor.currentIds(menu.cardIds) }
   })
 
   const swap = createSwapController({
@@ -173,7 +181,8 @@ export function useFlatListEditController<E extends FlatEntry>(
   const livePrintingOf = (tile: FlatTileRef, snapshot: PrintingFields): PrintingTuple =>
     currentPrintingOf(
       editor.read((state) => {
-        const live = tile.cardIds.flatMap((cardId) => {
+        const live = tile.cardIds.flatMap((held) => {
+          const cardId = currentLineId(state, held)
           const entry = flatEntryOf(state.data, { cardName: tile.name, cardId })
           return entry === undefined ? [] : [entry]
         })
@@ -240,7 +249,9 @@ export function useFlatListEditController<E extends FlatEntry>(
   const closeModal = () => setModalCardKey(null)
 
   const liveTagsOf = (cardName: string, cardId: number | undefined) =>
-    editor.read((state) => findEntryByIdOrName(state.data, cardName, cardId)?.tags)
+    editor.read(
+      (state) => findEntryByIdOrName(state.data, cardName, currentLineId(state, cardId))?.tags,
+    )
 
   const bulkEdit: FlatBulkEdit = {
     addCopy: (cards) =>

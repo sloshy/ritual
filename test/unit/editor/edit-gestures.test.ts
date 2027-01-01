@@ -26,11 +26,10 @@ import {
   deckLoad,
   deckOf,
   expectArtFollowsLines,
-  expectPoolCoversLines,
+  expectIdsInvariant,
   flatEntries,
   flatLoad,
   flatTx,
-  poolIds,
   refusingOps,
   stateOf,
   type FlatData,
@@ -39,9 +38,9 @@ import {
 /** Gestures over a transaction, decided from its own state and the outcomes it returns. */
 
 const binderTx = (data: FlatData = binderEntries()) =>
-  createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data), FLAT), FLAT)
+  createEditTransaction(stateOf<FlatData, FlatData[number]>(flatLoad(data)), FLAT)
 
-const deckTx = (deck: DeckData) => createEditTransaction(stateOf(deckLoad(deck), DECK), DECK)
+const deckTx = (deck: DeckData) => createEditTransaction(stateOf(deckLoad(deck)), DECK)
 
 const target = (cardName: string, cardId: number | undefined): CardContextInfo => ({
   cardName,
@@ -77,7 +76,7 @@ const boltDeck = (cardId: number, quantity = 1): DeckData =>
 describe('addCopies', () => {
   test('deck: copies merging onto a line share its id and draw none', () => {
     const tx = deckTx(boltDeck(4))
-    const nextBefore = tx.state.pool.nextSequential
+    const nextBefore = tx.state.nextPlaceholder
     const outcome = addCopies(tx, {
       cardName: 'Lightning Bolt',
       printing: { set: 'lea', collectorNumber: '161' },
@@ -90,9 +89,8 @@ describe('addCopies', () => {
       { kind: 'recorded', cardId: 4 },
     ])
     expect(tx.data.sections[0]?.cards).toMatchObject([{ quantity: 3, cardId: 4 }])
-    expect(tx.state.pool.nextSequential).toBe(nextBefore)
-    expect(poolIds(tx.state)).toEqual([4])
-    expectPoolCoversLines(tx.state, DECK)
+    expect(tx.state.nextPlaceholder).toBe(nextBefore)
+    expectIdsInvariant(tx.state, DECK)
   })
 
   test('deck: copies added with art start a line beside a plain identical one, and undo takes both back', () => {
@@ -118,7 +116,7 @@ describe('addCopies', () => {
     expectArtFollowsLines(tx.state, DECK)
   })
 
-  test('deck: copies starting a line share one fresh id', () => {
+  test('deck: copies starting a line share one placeholder', () => {
     const tx = deckTx(deckOf({ Main: [{ quantity: 1, name: 'Lightning Bolt', cardId: 1 }] }))
     const outcome = addCopies(tx, {
       cardName: 'Sol Ring',
@@ -127,16 +125,16 @@ describe('addCopies', () => {
       copies: 3,
     })
 
-    expect(outcome.copies.map((copy) => copy.cardId)).toEqual([2, 2, 2])
+    expect(outcome.copies.map((copy) => copy.cardId)).toEqual([-1, -1, -1])
     expect(tx.data.sections[0]?.cards).toMatchObject([
       { name: 'Lightning Bolt', quantity: 1 },
-      { name: 'Sol Ring', quantity: 3, cardId: 2 },
+      { name: 'Sol Ring', quantity: 3, cardId: -1 },
     ])
     expect(tx.changes).toHaveLength(3)
-    expectPoolCoversLines(tx.state, DECK)
+    expectIdsInvariant(tx.state, DECK)
   })
 
-  test('deck: copies after one that restored an id-less line join it without the released id', () => {
+  test('deck: copies after one that restored an id-less line join it without the placeholder drawn for the first', () => {
     const tx = deckTx(
       deckOf({
         Main: [{ quantity: 1, name: 'Lightning Bolt', set: 'lea', collectorNumber: '161' }],
@@ -151,15 +149,15 @@ describe('addCopies', () => {
     })
 
     expect(outcome.copies).toEqual([
-      { kind: 'cancelled', cardId: 1, survivorId: undefined },
+      { kind: 'cancelled', cardId: -1, survivorId: undefined },
       { kind: 'recorded', cardId: undefined },
       { kind: 'recorded', cardId: undefined },
     ])
     expect(tx.data.sections[0]?.cards).toMatchObject([{ name: 'Lightning Bolt', quantity: 3 }])
-    expectPoolCoversLines(tx.state, DECK)
+    expectIdsInvariant(tx.state, DECK)
   })
 
-  test('flat: each copy is its own entry under its own id', () => {
+  test('flat: each copy is its own entry under its own placeholder', () => {
     const tx = binderTx()
     const outcome = addCopies(tx, {
       cardName: 'Brainstorm',
@@ -168,9 +166,9 @@ describe('addCopies', () => {
       copies: 2,
     })
 
-    expect(outcome.copies.map((copy) => copy.cardId)).toEqual([3, 4])
-    expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, 3, 4])
-    expectPoolCoversLines(tx.state, FLAT)
+    expect(outcome.copies.map((copy) => copy.cardId)).toEqual([-1, -2])
+    expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, -1, -2])
+    expectIdsInvariant(tx.state, FLAT)
   })
 
   test('tags ride every copy: on the events and on the entries they make', () => {
@@ -230,66 +228,44 @@ describe('addCopies', () => {
     const outcome = addCopies(tx, {
       cardName: 'Lightning Bolt',
       printing: BOLT_PRINTING,
-      art: RING,
+      art: null,
       copies: 3,
     })
 
     expect(outcome.copies).toEqual([
-      { kind: 'cancelled', cardId: 1, survivorId: 1 },
-      { kind: 'recorded', cardId: 3 },
-      { kind: 'recorded', cardId: 4 },
+      { kind: 'cancelled', cardId: -1, survivorId: 1 },
+      { kind: 'recorded', cardId: -2 },
+      { kind: 'recorded', cardId: -3 },
     ])
-    expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, 3, 4])
-    // Each entry is its own line: the restored one and both new ones get the art.
-    expect([1, 3, 4].map((id) => stagedArtOf(tx.state.art, id))).toEqual([RING, RING, RING])
-    expectPoolCoversLines(tx.state, FLAT)
+    expect(tx.data.map((e) => e.cardId)).toEqual([1, 2, -2, -3])
+    expectIdsInvariant(tx.state, FLAT)
     expectArtFollowsLines(tx.state, FLAT)
   })
 
-  test('a copy that cancels a removal names the surviving line, and its art goes there', () => {
-    const tx = binderTx()
-    tx.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
-    const outcome = addCopies(tx, {
-      cardName: 'Lightning Bolt',
-      printing: BOLT_PRINTING,
-      art: RING,
-      copies: 1,
-    })
-
-    expect(outcome.copies).toEqual([{ kind: 'cancelled', cardId: 1, survivorId: 1 }])
-    expect(tx.changes).toEqual([])
-    expect(stagedArtOf(tx.state.art, 1)).toEqual(RING)
-    // The cancel's own undo takes the art back with the add.
-    tx.undo()
-    expect(stagedArtOf(tx.state.art, 1)).toBeUndefined()
-  })
-
-  test('a copy that restores a line under no id does not leak the id it drew', () => {
-    const tx = binderTx(
-      flatEntries(
-        { name: 'Lightning Bolt', ...BOLT_PRINTING },
-        { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 2 },
-      ),
+  test('a removed card added again with art of its own is a new line, which a save writes', () => {
+    // Taken as the removed line coming back, it would leave nothing to save, and
+    // the art on screen would never be written.
+    const binder = binderTx()
+    binder.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+    const deck = deckTx(
+      deckOf({ Main: [{ quantity: 1, name: 'Lightning Bolt', ...BOLT_PRINTING, cardId: 1 }] }),
     )
-    tx.removeCard('Lightning Bolt', BOLT_PRINTING)
-    const outcome = addCopies(tx, {
-      cardName: 'Lightning Bolt',
-      printing: BOLT_PRINTING,
-      art: RING,
-      copies: 1,
-    })
-
-    expect(outcome.copies).toEqual([{ kind: 'cancelled', cardId: 1, survivorId: undefined }])
-    expect(tx.changes).toEqual([])
-    // The id drawn for the add names no line now: it is free again, and no art was staged.
-    expect(poolIds(tx.state)).toEqual([2])
-    expect(tx.state.art.staged.size).toBe(0)
+    deck.removeCard('Lightning Bolt', { ...BOLT_PRINTING, cardId: 1 })
+    const input = { cardName: 'Lightning Bolt', printing: BOLT_PRINTING, art: RING, copies: 1 }
+    expect(addCopies(binder, input).copies).toEqual([{ kind: 'recorded', cardId: -1 }])
+    expect(addCopies(deck, input).copies).toEqual([{ kind: 'recorded', cardId: -1 }])
+    for (const tx of [binder, deck]) {
+      expect(tx.changes.map((change) => change.action)).toEqual(['remove', 'add'])
+      expect(stagedArtOf(tx.state.art, -1)).toEqual(RING)
+      tx.undo()
+      expect(stagedArtOf(tx.state.art, -1)).toBeUndefined()
+    }
   })
 
   test('a refused first copy ends the run: no copies, no changes, the drawn id a gap', () => {
     // No shipped reducer refuses an add; this one refuses the first.
     const ops = refusingOps('add', 'not-applicable', { times: 1 })
-    const tx = createEditTransaction(binderState(ops), ops)
+    const tx = createEditTransaction(binderState(), ops)
     const outcome = addCopies(tx, {
       cardName: 'Brainstorm',
       printing: { set: 'ice', collectorNumber: '61' },
@@ -299,8 +275,7 @@ describe('addCopies', () => {
 
     expect(outcome.copies).toEqual([])
     expect(tx.changes).toEqual([])
-    expect(poolIds(tx.state)).toEqual([1, 2, 3])
-    expectPoolCoversLines(tx.state, ops)
+    expectIdsInvariant(tx.state, ops)
   })
 
   test('stages the add’s art, and undo takes back exactly that', () => {
@@ -311,30 +286,30 @@ describe('addCopies', () => {
       art: RING,
       copies: 1,
     })
-    expect(stagedArtOf(tx.state.art, 3)).toEqual(RING)
+    expect(stagedArtOf(tx.state.art, -1)).toEqual(RING)
     expect(tx.state.log.undoStack.at(-1)?.artRestores).toEqual([
-      { cardId: 3, before: undefined, after: RING },
+      { cardId: -1, before: undefined, after: RING },
     ])
 
     tx.undo()
-    expect(stagedArtOf(tx.state.art, 3)).toBeUndefined()
+    expect(stagedArtOf(tx.state.art, -1)).toBeUndefined()
     expect(tx.changes).toEqual([])
-    expectPoolCoversLines(tx.state, FLAT)
+    expectIdsInvariant(tx.state, FLAT)
   })
 })
 
 describe('toggleFoil', () => {
   test('B2: un-foiling a card added foil this session is recorded', () => {
     const tx = binderTx()
-    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', finish: 'foil', cardId: 3 })
+    tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', finish: 'foil', cardId: -1 })
 
-    expect(toggleFoil(tx, 'Brainstorm', 3)).toMatchObject({
+    expect(toggleFoil(tx, 'Brainstorm', -1)).toMatchObject({
       kind: 'recorded',
       change: { action: 'set-finish', finish: 'nonfoil' },
     })
-    expect(tx.data.find((e) => e.cardId === 3)?.finish).toBe('nonfoil')
+    expect(tx.data.find((e) => e.cardId === -1)?.finish).toBe('nonfoil')
     expect(tx.changes.map((c) => c.action)).toEqual(['add', 'set-finish'])
-    expectPoolCoversLines(tx.state, FLAT)
+    expectIdsInvariant(tx.state, FLAT)
     expectArtFollowsLines(tx.state, FLAT)
   })
 
@@ -526,7 +501,7 @@ describe('section gestures', () => {
 
   test('a section edit the engine refuses says so', () => {
     const ops = refusingOps('add-section', 'not-applicable')
-    const tx = createEditTransaction(binderState(ops), ops)
+    const tx = createEditTransaction(binderState(), ops)
     expect(addSection(tx, 'Trades')).toEqual({
       kind: 'refused',
       error: { kind: 'engine', reason: 'not-applicable' },

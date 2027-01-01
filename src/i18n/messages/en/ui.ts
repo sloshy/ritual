@@ -130,6 +130,12 @@ export const uiMessages = {
     one: '{count} change no longer applied to the list and was dropped before saving.',
     other: '{count} changes no longer applied to the list and were dropped before saving.',
   },
+  'ui.editor.saveDroppedCombined': {
+    $plural: 'count',
+    one: '{count} change made during the save was dropped, because the save combined its card with an identical line.',
+    other:
+      '{count} changes made during the save were dropped, because the save combined their cards with identical lines.',
+  },
   'ui.editor.resumeDropped': {
     $plural: 'count',
     one: '{count} earlier edit no longer fits this list and was not restored.',

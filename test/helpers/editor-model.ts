@@ -7,7 +7,12 @@
 import { expect } from 'bun:test'
 import { cardNamesById, deckCardNamesById } from '../../src/card/card-id'
 import { createEditTransaction, type EditTransaction } from '../../src/editor/edit-transaction'
-import { beginSave, type SaveResult, type SaveTicket } from '../../src/editor/editor-save'
+import {
+  beginSave,
+  type AssignedId,
+  type SaveResult,
+  type SaveTicket,
+} from '../../src/editor/editor-save'
 import type { Card } from '../../src/card/card'
 import { applyChangesCollectingMisses, type MissReason } from '../../src/changes/apply-batch'
 import type {
@@ -17,7 +22,6 @@ import type {
   ListRef,
   PrintingTuple,
 } from '../../src/changes/change-event'
-import type { SaveEffect } from '../../src/changes/save-effects'
 import type { CardArtRef } from '../../src/list/card-art'
 import {
   applyCategoryChangesToRecord,
@@ -155,9 +159,8 @@ export function deckLoad(deck: DeckData, extra: LoadExtra<DeckData> = {}): ListL
 /** A fresh state for `load`, frozen all the way down. */
 export function stateOf<TData, TCardEntry = unknown>(
   load: ListLoad<TData>,
-  ops: EditorModelOps<TData>,
 ): EditorState<TData, TCardEntry> {
-  return deepFreeze(createEditorState<TData, TCardEntry>(load, ops))
+  return deepFreeze(createEditorState<TData, TCardEntry>(load))
 }
 
 export const FLAT = flatOps()
@@ -201,24 +204,27 @@ export const BOLT_PRINTING = {
 /** Another list cards move to and from. */
 export const BINDER: ListRef = { type: 'collection', name: 'Binder' }
 
-/** An add of a card the binder does not hold, under `&3`. */
+/** An add of a card the binder does not hold, under the placeholder -1. */
 export const BRAINSTORM = {
   action: 'add',
   cardName: 'Brainstorm',
   set: 'ice',
   collectorNumber: '61',
-  cardId: 3,
+  cardId: -1,
 } as const satisfies ChangeInput
+
+/** A save's answer for {@link BRAINSTORM}'s line: it is `&3` now. */
+export const BRAINSTORM_ASSIGNED: AssignedId = { placeholder: -1, cardId: 3 }
 
 /** The printing the binder's Sol Ring line holds. */
 export const SOL_PRINTING = { set: 'c21', collectorNumber: '263' } as const satisfies PrintingTuple
 
-/** Add Brainstorm `&3` (ICE:61) through `tx`, with `extra` options. */
+/** Add Brainstorm (ICE:61, placeholder -1) through `tx`, with `extra` options. */
 export function addBrainstorm<TCardEntry>(
   tx: EditTransaction<FlatData, TCardEntry>,
   extra: AddCardOptions = {},
 ): EventOutcome {
-  return tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: 3, ...extra })
+  return tx.addCard('Brainstorm', { set: 'ice', collectorNumber: '61', cardId: -1, ...extra })
 }
 
 /** Lightning Bolt `&1` (pinned, with a note) and Sol Ring `&2`, in Main. */
@@ -235,7 +241,7 @@ export function flatTx(
   categories: CardCategoriesJson | null = null,
 ): EditTransaction<FlatData, FlatData[number]> {
   return createEditTransaction(
-    stateOf<FlatData, FlatData[number]>(flatLoad(entries, { categories }), FLAT),
+    stateOf<FlatData, FlatData[number]>(flatLoad(entries, { categories })),
     FLAT,
   )
 }
@@ -258,19 +264,8 @@ export function addInAnotherPrinting<TData, TCardEntry>(
 }
 
 /** A fresh state over {@link binderEntries}. */
-export function binderState(
-  ops: EditorModelOps<FlatData> = FLAT,
-): EditorState<FlatData, FlatData[number]> {
-  return stateOf(flatLoad(binderEntries()), ops)
-}
-
-/** A save effect; only the fields the model reads are meaningful. */
-export function saveEffect(
-  action: SaveEffect['action'],
-  cardId: number,
-  extra: Partial<SaveEffect> = {},
-): SaveEffect {
-  return { action, cardId, name: 'Card', quantity: 1, ...extra }
+export function binderState(): EditorState<FlatData, FlatData[number]> {
+  return stateOf(flatLoad(binderEntries()))
 }
 
 /** How many of an action a {@link refusingOps} reducer refuses. */
@@ -305,11 +300,6 @@ export function withoutStamps(changes: readonly ChangeEvent[]): Record<string, u
   return changes.map(({ id: _id, timestamp: _timestamp, ...rest }) => rest)
 }
 
-/** The ids the state's pool holds as used, ascending. */
-export function poolIds(state: EditorState<unknown, unknown>): number[] {
-  return [...state.pool.usedIds].sort((a, b) => a - b)
-}
-
 /** Every `&N` on a line of `data`, in file order, repeats included. */
 export function lineIdsIn(data: FlatData | DeckData): number[] {
   const lines: { cardId?: number }[] = Array.isArray(data)
@@ -328,24 +318,20 @@ function pendingIdsIn(changes: readonly ChangeEvent[]): number[] {
 }
 
 /**
- * The pool invariants. I1: no `&N` is on two lines, every line's id is used,
- * none is in the free list, and the next sequential id is above them all. I2:
- * every id a pending `add`/`move-to` carries or the save that is out sends is
- * used and not free.
+ * The id invariants. I1: no id is on two lines, and a positive one is the
+ * baseline's. I2: every placeholder a line or a pending `add`/`move-to` carries
+ * is above the next one to be drawn.
  */
-export function expectPoolCoversLines<TData extends FlatData | DeckData>(
+export function expectIdsInvariant<TData extends FlatData | DeckData>(
   state: EditorState<TData, unknown>,
   ops: EditorModelOps<TData>,
 ): void {
   const live = lineIdsIn(state.data)
   expect(live.filter((id, index) => live.indexOf(id) !== index)).toEqual([])
-  expect([...ops.cardNamesById(state.data).keys()].sort((a, b) => a - b)).toEqual(
-    [...live].sort((a, b) => a - b),
-  )
-  const held = [...live, ...pendingIdsIn(state.log.changes), ...state.inFlightIds]
-  expect(held.filter((id) => !state.pool.usedIds.has(id))).toEqual([])
-  expect(held.filter((id) => state.pool.availablePool.includes(id))).toEqual([])
-  expect(state.pool.nextSequential).toBeGreaterThan(Math.max(0, ...live))
+  const onFile = ops.cardNamesById(state.baseline)
+  expect(live.filter((id) => id > 0 && !onFile.has(id))).toEqual([])
+  const held = [...live, ...pendingIdsIn(state.log.changes)]
+  expect(held.filter((id) => id <= state.nextPlaceholder)).toEqual([])
 }
 
 /**
@@ -410,13 +396,13 @@ export function changeCardNames(changes: readonly (ChangeEvent | null)[]): (stri
   return changes.map((change) => (change !== null && 'cardName' in change ? change.cardName : null))
 }
 
-/** The model's invariants: the data is the replay of the log, the pool covers the lines (I1, I2), staged art follows its line (I3). */
+/** The model's invariants: the data is the replay of the log, the ids are sound (I1, I2), staged art follows its line (I3). */
 export function expectModelInvariants<TData extends FlatData | DeckData>(
   state: EditorState<TData, unknown>,
   ops: EditorModelOps<TData>,
 ): void {
   expectDataIsReplay(state, ops)
-  expectPoolCoversLines(state, ops)
+  expectIdsInvariant(state, ops)
   expectArtFollowsLines(state, ops)
 }
 
@@ -439,18 +425,38 @@ export function begin<TData, TCardEntry>(
   expect(begun.state.saving).toBe(true)
   expect(begun.state.data).toBe(state.data)
   expect(begun.state.log).toBe(state.log)
-  expect(begun.state.pool).toBe(state.pool)
+  expect(begun.state.nextPlaceholder).toBe(state.nextPlaceholder)
   expect(begun.state.art).toBe(state.art)
   return { state: begun.state, ticket: begun.outcome.ticket }
 }
 
-/** A landed save's answer: hash `hash-1`, `effects`, nothing pruned unless `extra` says so. */
-export function saved(effects: SaveEffect[] = [], extra: Partial<SaveResult> = {}): SaveResult {
+/** The smallest free `&N`s the save route gives the placeholders `ticket` starts lines under, in file order. */
+export function assignedIn<TData>(
+  ops: EditorModelOps<TData>,
+  ticket: SaveTicket<TData>,
+): AssignedId[] {
+  const used = new Set(ops.cardNamesById(ticket.replayed).keys())
+  const assigned: AssignedId[] = []
+  for (const placeholder of [...used].filter((id) => id < 0)) {
+    let cardId = 1
+    while (used.has(cardId)) cardId++
+    used.add(cardId)
+    assigned.push({ placeholder, cardId })
+  }
+  return assigned
+}
+
+/** A landed save's answer: hash `hash-1`, `assignedIds`, nothing combined or pruned unless `extra` says so. */
+export function saved(
+  assignedIds: readonly AssignedId[] = [],
+  extra: Partial<SaveResult> = {},
+): SaveResult {
   return {
     kind: 'saved',
     contentHash: 'hash-1',
     linesCombined: [],
-    effects,
+    assignedIds,
+    hasUnnamedLine: false,
     prunedCategories: [],
     ...extra,
   }
@@ -471,13 +477,14 @@ export function serverLanding<TData>(
   disk: CardCategoriesRecord,
   ops: EditorModelOps<TData>,
   ticket: SaveTicket<TData>,
-  effects: SaveEffect[] = [],
   otherListsPruned: readonly string[] = [],
 ): ServerLanding {
   const onLines = new Set(ops.cardNames(ticket.replayed).map(foldCategoryCardName))
   const pruned = pruneCardCategories(applyCategoryChangesToRecord(disk, ticket.sent), onLines)
   return {
     disk: pruned.categories,
-    result: saved(effects, { prunedCategories: [...pruned.pruned, ...otherListsPruned] }),
+    result: saved(assignedIn(ops, ticket), {
+      prunedCategories: [...pruned.pruned, ...otherListsPruned],
+    }),
   }
 }
