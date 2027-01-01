@@ -32,6 +32,7 @@ import type {
   MetadataResponse,
 } from '../../admin/api/metadata'
 import type { MoveCommitResponse, RemoveCommitResponse } from '../../admin/api/move'
+import type { GitWarningFields } from '../../admin/api/save-helpers'
 import { callApi, callApiData } from '../dispatch'
 import type { ListChangeNotifier } from '../notify'
 import { applyMutation, type MutationResult } from '../mutations'
@@ -87,7 +88,7 @@ export type ImportChangeBundleResult = OmitSuccess<BundleImportResponse>
  * `set_list_metadata` result. The handler's `contentHash` is dropped: it is an
  * optimistic-concurrency token for a client that supplies one, and this tool takes none.
  */
-export interface ListMetadataResult {
+export interface ListMetadataResult extends GitWarningFields {
   slug: string
   frontMatter: Record<string, unknown>
 }
@@ -696,7 +697,11 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
           `/api/metadata/${listType}/${encodeURIComponent(slug)}`,
           body,
         )) as MetadataResponse
-        return { slug: data.slug, frontMatter: data.frontMatter }
+        return {
+          slug: data.slug,
+          frontMatter: data.frontMatter,
+          ...(data.gitWarning === undefined ? {} : { gitWarning: data.gitWarning }),
+        }
       }),
   )
 

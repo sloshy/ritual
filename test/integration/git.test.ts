@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'bun:test'
 import {
   commitFiles,
+  gitFailureReason,
   isGitRepo,
   shouldAutoCommit,
   shouldAutoPush,
@@ -123,5 +124,72 @@ describe('admin git', () => {
     } finally {
       await removeWorkspace(repo)
     }
+  })
+
+  test('commitFiles leaves what the user staged alone when its own files hold no change', async () => {
+    const repo = await createWorkspace({ dirs: [], config: false })
+    try {
+      initGitRepo(repo)
+      const git = (...args: string[]): string =>
+        execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+      const file = path.join(repo, 'deck.md')
+      await fs.writeFile(file, '1 Sol Ring\n')
+      expect(commitFiles([file], 'first', repo)).toBe(true)
+
+      await fs.writeFile(path.join(repo, 'unrelated.md'), 'mine\n')
+      git('add', 'unrelated.md')
+      expect(commitFiles([file], 'unchanged', repo)).toBe(false)
+      // A file that is gone and was never tracked names nothing to commit.
+      expect(commitFiles([path.join(repo, 'never-tracked.md')], 'gone', repo)).toBe(false)
+      expect(git('log', '--format=%s').trim()).toBe('first')
+      expect(git('diff', '--cached', '--name-only').trim()).toBe('unrelated.md')
+
+      // A tracked file that is gone is a deletion to commit.
+      await fs.rm(file)
+      expect(commitFiles([file, path.join(repo, 'never-tracked.md')], 'deleted', repo)).toBe(true)
+      expect(git('ls-files').trim()).toBe('unrelated.md')
+    } finally {
+      await removeWorkspace(repo)
+    }
+  })
+
+  test('commitFiles commits a rename of a file that was staged but never committed', async () => {
+    const repo = await createWorkspace({ dirs: ['decks', 'wanted'], config: false })
+    try {
+      initGitRepo(repo)
+      const git = (...args: string[]): string =>
+        execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+      const [old, renamed] = ['old.md', 'new.md'].map((name) => path.join(repo, 'decks', name))
+      // A file outside the folder git runs in, as the other side of a move is.
+      const other = path.join(repo, 'wanted', 'list.md')
+      await fs.writeFile(old!, '1 Sol Ring\n')
+      git('add', '-A')
+      await fs.rename(old!, renamed!)
+      await fs.writeFile(other, '# Wanted\n')
+
+      expect(commitFiles([old!, renamed!, other], 'renamed', path.join(repo, 'decks'))).toBe(true)
+      expect(git('ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n')).toEqual([
+        'decks/new.md',
+        'wanted/list.md',
+      ])
+
+      // Only the letter case changed: no failure, whatever the disk makes of it.
+      const cased = path.join(repo, 'decks', 'New.md')
+      await fs.rename(renamed!, cased)
+      expect(() =>
+        commitFiles([renamed!, cased], 'recased', path.join(repo, 'decks')),
+      ).not.toThrow()
+    } finally {
+      await removeWorkspace(repo)
+    }
+  })
+
+  test('gitFailureReason gives git’s own words without a password from the remote’s address', () => {
+    const error = Object.assign(new Error('Command failed: git push'), {
+      stdout: '',
+      stderr: "fatal: unable to access 'https://me:s3@cret@example.com/x.git/'\n",
+    })
+    expect(gitFailureReason(error)).toBe("fatal: unable to access 'https://example.com/x.git/'")
+    expect(gitFailureReason(new Error('spawn git ENOENT'))).toBe('spawn git ENOENT')
   })
 })

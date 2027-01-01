@@ -301,6 +301,8 @@ The `admin` key holds settings for the [admin server](/commands/admin/): git int
 
 These keys apply to the admin web UI and the [MCP server](/commands/mcp/). CLI commands never auto-commit, including [`ritual import-changes`](/commands/import-changes/), which leaves applied changes in your working tree.
 
+Git runs after your files are saved, so a commit or push that fails (no network, a rejected push, a failing commit hook) never undoes or refuses the save. The admin site shows a warning with git's own message, and MCP results carry it as `gitWarning`. After a failed push, the next push that works includes the commit. After a failed commit, commit the files yourself.
+
 ### Network and authentication security
 
 The remaining `admin` keys secure the server. The [`config` property table](/commands/config/#properties) lists their types and defaults, and the [admin command's Security section](/commands/admin/#security) explains each one:

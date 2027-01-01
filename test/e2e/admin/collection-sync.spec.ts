@@ -20,6 +20,7 @@ import {
   streamUrl,
   type CollectionSyncMocks,
 } from '../helpers/mock-admin'
+import { apiMessage } from '../../../src/api/result'
 import type { ArchidektLoginStatus } from '../../../src/auth/interfaces'
 import type { AmbiguousRemoval } from '../../../src/collection-sync/describe'
 import type {
@@ -331,6 +332,18 @@ test.describe('Sync Collection Page', () => {
       report: { ...DONE_REPORT, dryRun: true },
     })
     await expect(page.locator('.sync-run-status .alert-success')).toContainText('Previewed')
+  })
+
+  test('a streamed run whose files git could not commit shows the warning', async ({ page }) => {
+    await openPage(page)
+    await runAndReadStreamUrl(page)
+    await emitStreamEvent(page, 'done', {
+      message: 'Pulled +1 added, -0 removed.',
+      report: DONE_REPORT,
+      gitWarning: apiMessage('admin.api.git.commitFailed', { reason: 'hook says no' }),
+    })
+    await expect(page.locator('.git-warning')).toContainText('hook says no')
+    await expect(page.locator('.sync-run-status .alert-success')).toContainText('Pulled')
   })
 
   test('the pull target defaults to the configured list and travels with the run', async ({

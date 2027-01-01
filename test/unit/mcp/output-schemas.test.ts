@@ -345,6 +345,8 @@ describe('MCP output schemas, as authored', () => {
       // The localization pair every other admin-authored result carries.
       'messageKey',
       'messageParams',
+      // The files were saved, but git failed after them; absent otherwise.
+      'gitWarning',
       'listType',
       'slug',
       'effects',
@@ -394,6 +396,7 @@ describe('MCP output schemas, as authored', () => {
       'message',
       'messageKey',
       'messageParams',
+      'gitWarning',
       'slug',
       'cardId',
       'art',
@@ -488,6 +491,7 @@ describe('MCP output schemas, as authored', () => {
     ])
     expect(Object.keys((CONFIG_OUTPUT as unknown as SchemaNode).properties ?? {})).toEqual([
       'config',
+      'gitWarning',
     ])
 
     // find_cards: `lists` rides on an opt-in flag, so it must stay optional.
@@ -506,6 +510,7 @@ describe('MCP output schemas, as authored', () => {
       'message',
       'messageKey',
       'messageParams',
+      'gitWarning',
       'cardCount',
       'failures',
       'failedCount',

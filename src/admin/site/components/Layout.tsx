@@ -23,6 +23,7 @@ import { useI18n, useT, useTKey } from '../../../ui/i18n'
 import { PAGE_DISPLAY, type Page, useRouting } from '../routing'
 import { NavLink } from './NavLink'
 import { AdminAbout } from './AdminAbout'
+import { GitWarningNotice } from './GitWarningNotice'
 import type { SourceOffer } from '../../../config/source-offer'
 import { FlameIcon } from '../../../site/FlameIcon'
 import { Modal } from '../../../ui/Modal'
@@ -516,6 +517,7 @@ export const Layout: ParentComponent<LayoutProps> = (props) => {
           </LoadBoundary>
         </main>
       </div>
+      <GitWarningNotice />
       <SelectionModal
         selection={allSelections}
         currency={pricing.view.currency()}

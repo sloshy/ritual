@@ -282,7 +282,10 @@ export function registerDestructiveTools(
     async ({ config }) =>
       runTool(async (): Promise<UpdateConfigResult> => {
         const data = (await callApi('PUT', '/api/config', config)) as ConfigResponse
-        return { config: data.config }
+        return {
+          config: data.config,
+          ...(data.gitWarning === undefined ? {} : { gitWarning: data.gitWarning }),
+        }
       }),
   )
 

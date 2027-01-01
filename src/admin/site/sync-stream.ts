@@ -13,6 +13,8 @@
  * and a frame that is not is handed over as `null` rather than aborting the run.
  */
 
+import { reportGitWarning } from './git-warning'
+
 /** An open stream, for closing on unmount. */
 export type SyncStream = { close: () => void }
 
@@ -89,7 +91,9 @@ export function openSyncStream<Progress, Done, Failure>(
 
   source.addEventListener('done', (e: Event) => {
     source.close()
-    handlers.done(parseFrame<Done>(payloadOf(e)))
+    const event = parseFrame<Done>(payloadOf(e))
+    reportGitWarning(event)
+    handlers.done(event)
   })
 
   source.addEventListener('error', (e: Event) => {

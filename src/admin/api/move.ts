@@ -22,7 +22,7 @@ import { apiMessage, type ApiMessage } from '../../api/result'
 import { isRecord } from '../../util/json'
 import { DEFAULT_LOCALE } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
-import { autoCommitAndPush, refuseLineBreaks } from './save-helpers'
+import { autoCommitAndPush, refuseLineBreaks, type GitWarningFields } from './save-helpers'
 import { badRequest, errorResponse, readJsonObjectBody } from '../../api/http'
 import { MAX_EDIT_BODY_SIZE } from '../validation'
 
@@ -125,22 +125,23 @@ function isMoveLanguageInvalid(language: unknown): boolean {
  * indistinguishable from "that card was already moved" unless the failure is
  * named. Always present, possibly empty.
  */
-export type MoveCommitResponse = ApiMessage & {
-  success: true
-  moved: number
-  requested: number
-  skipped: number
-  warnings: string[]
-  /**
-   * Stored card names whose `<list>.categories.json` entry this commit pruned:
-   * a list lost its last copy of that name, and categories are keyed by name in
-   * one list, so the assignment goes with it. Same field, same meaning, as on
-   * the save routes. Absent when nothing was pruned.
-   */
-  prunedCategories?: string[]
-  /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
-  linesCombined?: ListLineCombine[]
-}
+export type MoveCommitResponse = ApiMessage &
+  GitWarningFields & {
+    success: true
+    moved: number
+    requested: number
+    skipped: number
+    warnings: string[]
+    /**
+     * Stored card names whose `<list>.categories.json` entry this commit pruned:
+     * a list lost its last copy of that name, and categories are keyed by name in
+     * one list, so the assignment goes with it. Same field, same meaning, as on
+     * the save routes. Absent when nothing was pruned.
+     */
+    prunedCategories?: string[]
+    /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
+    linesCombined?: ListLineCombine[]
+  }
 
 /** Untrusted request body shape, validated before narrowing to {@link MoveCommitRequest}. */
 type RawCommitBody = { moves?: unknown }
@@ -242,13 +243,14 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
     // The count phrase comes from the catalog rendered in DEFAULT_LOCALE, not the
     // active one: a commit message is git data, English by contract, and
     // routing it through `domain.count.cards` keeps one plural table for the whole repo.
-    if (moved > 0) {
-      await autoCommitAndPush(
-        getBaseDir(),
-        writtenFiles,
-        `Move ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: moved })}`,
-      )
-    }
+    const git =
+      moved > 0
+        ? await autoCommitAndPush(
+            getBaseDir(),
+            writtenFiles,
+            `Move ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: moved })}`,
+          )
+        : {}
 
     const responseBody: MoveCommitResponse = {
       success: true,
@@ -259,6 +261,7 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
+      ...git,
     }
     return Response.json(responseBody)
   } catch (error) {
@@ -288,22 +291,23 @@ export type RemoveCommitRequest = {
 }
 
 /** POST /api/remove/commit success body. See {@link MoveCommitResponse.warnings}. */
-export type RemoveCommitResponse = ApiMessage & {
-  success: true
-  removed: number
-  requested: number
-  skipped: number
-  warnings: string[]
-  /**
-   * Stored card names whose `<list>.categories.json` entry this commit pruned:
-   * a list lost its last copy of that name, and categories are keyed by name in
-   * one list, so the assignment goes with it. Same field, same meaning, as on
-   * the save routes. Absent when nothing was pruned.
-   */
-  prunedCategories?: string[]
-  /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
-  linesCombined?: ListLineCombine[]
-}
+export type RemoveCommitResponse = ApiMessage &
+  GitWarningFields & {
+    success: true
+    removed: number
+    requested: number
+    skipped: number
+    warnings: string[]
+    /**
+     * Stored card names whose `<list>.categories.json` entry this commit pruned:
+     * a list lost its last copy of that name, and categories are keyed by name in
+     * one list, so the assignment goes with it. Same field, same meaning, as on
+     * the save routes. Absent when nothing was pruned.
+     */
+    prunedCategories?: string[]
+    /** Identical deck lines combined on the lists this commit wrote. Absent when none. */
+    linesCombined?: ListLineCombine[]
+  }
 
 /** Untrusted request body shape, validated before narrowing to {@link RemoveCommitRequest}. */
 type RawRemoveBody = { removes?: unknown; validateCardNames?: unknown }
@@ -365,13 +369,14 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
     const { removed, writtenFiles, prunedCategories, linesCombined, leftApart } =
       await commitAllRemovals(state)
 
-    if (removed > 0) {
-      await autoCommitAndPush(
-        getBaseDir(),
-        writtenFiles,
-        `Remove ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: removed })}`,
-      )
-    }
+    const git =
+      removed > 0
+        ? await autoCommitAndPush(
+            getBaseDir(),
+            writtenFiles,
+            `Remove ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: removed })}`,
+          )
+        : {}
 
     const responseBody: RemoveCommitResponse = {
       success: true,
@@ -382,6 +387,7 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.removed', { count: removed }),
+      ...git,
     }
     return Response.json(responseBody)
   } catch (error) {
@@ -506,13 +512,14 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
     const { moved, writtenFiles, prunedCategories, linesCombined, leftApart } =
       await commitAllMoves(state)
 
-    if (moved > 0) {
-      await autoCommitAndPush(
-        getBaseDir(),
-        writtenFiles,
-        `Move ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: moved })}`,
-      )
-    }
+    const git =
+      moved > 0
+        ? await autoCommitAndPush(
+            getBaseDir(),
+            writtenFiles,
+            `Move ${tIn(DEFAULT_LOCALE, 'domain.count.cards', { count: moved })}`,
+          )
+        : {}
 
     const responseBody: SelectedMoveResponse = {
       success: true,
@@ -523,6 +530,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
+      ...git,
     }
     return Response.json(responseBody)
   } catch (error) {

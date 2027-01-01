@@ -193,6 +193,9 @@ export function ImportChanges(): JSX.Element {
                   <Show when={linesCombinedSentence(list.linesCombined ?? [])}>
                     {(sentence) => <span>{sentence()}</span>}
                   </Show>
+                  <Show when={list.gitWarning}>
+                    {(warning) => <p class="import-changes-git-warning">⚠ {heldText(warning())}</p>}
+                  </Show>
                   <Show when={list.conflicts.length > 0}>
                     <ul class="import-changes-conflicts">
                       <For each={list.conflicts}>

@@ -508,15 +508,16 @@ async function performSync(
     confirmUnreadable: request.ignoreUnreadableLines ? () => true : undefined,
   })
 
-  if (writtenFiles.length > 0) {
-    await autoCommitAndPush(
-      getCollectionsDir(),
-      writtenFiles,
-      `Sync collection with Archidekt (${request.direction})`,
-    )
-  }
+  const git =
+    writtenFiles.length > 0
+      ? await autoCommitAndPush(
+          getCollectionsDir(),
+          writtenFiles,
+          `Sync collection with Archidekt (${request.direction})`,
+        )
+      : {}
 
-  return { ok: true, report }
+  return { ok: true, report, ...git }
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────

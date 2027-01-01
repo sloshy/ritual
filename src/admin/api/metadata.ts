@@ -29,7 +29,7 @@ import { parseListTarget } from './target'
 import { resolveListFile } from './list-info'
 import { apiError, errorResponse, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
-import { autoCommitAndPush, validateContentHash } from './save-helpers'
+import { autoCommitAndPush, validateContentHash, type GitWarningFields } from './save-helpers'
 import { MAX_METADATA_BODY_SIZE } from '../validation'
 import { saveDraftRetrying } from '../../save/draft'
 import type { ListFiles } from '../../save/files'
@@ -100,7 +100,7 @@ export type ParsedFlatListMetadataBody = {
 }
 
 /** `PUT /api/metadata/:type/:slug` success body. */
-export type MetadataResponse = {
+export type MetadataResponse = GitWarningFields & {
   success: true
   slug: string
   /**
@@ -426,7 +426,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
       )
       if (write instanceof Response) return write
 
-      await autoCommitAndPush(
+      const git = await autoCommitAndPush(
         getBaseDir(),
         write.writtenFiles,
         `Update metadata for ${target.listType} ${target.slug}`,
@@ -437,6 +437,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
         slug: target.slug,
         frontMatter: write.frontMatter,
         contentHash: write.contentHash,
+        ...git,
       }
       return Response.json(response)
     }
@@ -460,7 +461,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
     if (write instanceof Response) return write
     const { frontMatter: merged, contentHash } = write
 
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       getBaseDir(),
       write.writtenFiles,
       `Update metadata for deck ${target.slug}`,
@@ -471,6 +472,7 @@ export async function handleMetadataSave(req: Request): Promise<Response> {
       slug: target.slug,
       frontMatter: merged,
       contentHash,
+      ...git,
     }
     return Response.json(response)
   } catch (error) {

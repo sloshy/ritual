@@ -71,6 +71,7 @@ import {
   refuseUnreadableBaseline,
   artReconcile,
   type ListSaveTail,
+  type GitWarningFields,
 } from './save-helpers'
 import {
   resolveDeckFile,
@@ -88,43 +89,44 @@ export type { ListSaveRequest }
 /**
  * Success body of `POST /api/{deck|collection|wanted}/:slug/save`.
  */
-export type ListSaveResponse = ApiMessage & {
-  success: true
-  contentHash: string
-  /**
-   * What the save did to individual entries, with the `&N` ids it allocated.
-   *
-   * The response is the only place these can appear: an add sent without an
-   * id is given one as the save replays the batch, so a client that added a
-   * card learns its id here rather than by re-reading the list.
-   */
-  effects: SaveEffect[]
-  /**
-   * Identical deck lines this save combined: `foldedId` is gone (its effect says
-   * `removed`) and its copies are on `survivorId`. A client holding edits made
-   * while the save was out re-aims those naming a folded line. Omitted when none.
-   */
-  linesCombined?: LineCombine[]
-  /**
-   * Custom-art sidecars this save could not re-file — its own, or a move
-   * destination's. The card lines were written either way, which is why this is
-   * a warning channel and not a failure: the same field name the load routes
-   * use, so a client reads sidecar trouble out of one place in both directions.
-   * Omitted when every reconcile was clean.
-   */
-  artWarnings?: string[]
-  /**
-   * The categories sidecar this save could not read. The card lines
-   * were written either way — a warning channel like {@link artWarnings}.
-   * Omitted when the sidecar was written (or left alone) cleanly.
-   */
-  categoryWarnings?: string[]
-  /**
-   * Card names whose category assignments this save dropped, because the list no
-   * longer holds a line of that name. Omitted when nothing was pruned.
-   */
-  prunedCategories?: string[]
-}
+export type ListSaveResponse = ApiMessage &
+  GitWarningFields & {
+    success: true
+    contentHash: string
+    /**
+     * What the save did to individual entries, with the `&N` ids it allocated.
+     *
+     * The response is the only place these can appear: an add sent without an
+     * id is given one as the save replays the batch, so a client that added a
+     * card learns its id here rather than by re-reading the list.
+     */
+    effects: SaveEffect[]
+    /**
+     * Identical deck lines this save combined: `foldedId` is gone (its effect says
+     * `removed`) and its copies are on `survivorId`. A client holding edits made
+     * while the save was out re-aims those naming a folded line. Omitted when none.
+     */
+    linesCombined?: LineCombine[]
+    /**
+     * Custom-art sidecars this save could not re-file — its own, or a move
+     * destination's. The card lines were written either way, which is why this is
+     * a warning channel and not a failure: the same field name the load routes
+     * use, so a client reads sidecar trouble out of one place in both directions.
+     * Omitted when every reconcile was clean.
+     */
+    artWarnings?: string[]
+    /**
+     * The categories sidecar this save could not read. The card lines
+     * were written either way — a warning channel like {@link artWarnings}.
+     * Omitted when the sidecar was written (or left alone) cleanly.
+     */
+    categoryWarnings?: string[]
+    /**
+     * Card names whose category assignments this save dropped, because the list no
+     * longer holds a line of that name. Omitted when nothing was pruned.
+     */
+    prunedCategories?: string[]
+  }
 
 /**
  * The 400 a save answers when a change does not apply to the list as it stands:
@@ -547,8 +549,9 @@ async function saveList<TData>(
   const staged = await saveDraftRetrying((files) => stageSave(files, adapter, input, mode))
   if (staged instanceof Response) return staged
   const { dir, files, message } = staged.commit
-  await autoCommitAndPush(dir, files, message)
-  return Response.json(staged.response)
+  const git = await autoCommitAndPush(dir, files, message)
+  const response: ListSaveResponse = { ...staged.response, ...git }
+  return Response.json(response)
 }
 
 /** Make a list save in `files`, or refuse it before writing anything there. */

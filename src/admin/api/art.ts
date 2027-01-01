@@ -21,7 +21,7 @@ import { resolveListFile } from './list-info'
 import { apiMessage, apiText, isApiMessage, type ApiMessage } from '../../api/result'
 import { apiError, badRequest, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { isSyncMessage, type SyncMessage } from '../../sync/message'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { parseListTarget } from './target'
 import { saveDraftRetrying } from '../../save/draft'
 import { diskFiles, readExisting, type ReadFiles } from '../../save/files'
@@ -46,13 +46,14 @@ export type CardArtSaveRequest = {
 }
 
 /** `PUT /api/art/:type/:slug` success body. */
-export type CardArtSaveResponse = ApiMessage & {
-  success: true
-  slug: string
-  cardId: number
-  /** The reference now stored for the card, or `null` when it was cleared. */
-  art: CardArtRef | null
-}
+export type CardArtSaveResponse = ApiMessage &
+  GitWarningFields & {
+    success: true
+    slug: string
+    cardId: number
+    /** The reference now stored for the card, or `null` when it was cleared. */
+    art: CardArtRef | null
+  }
 
 /**
  * Validate an untrusted request body into a {@link CardArtSaveRequest}, or
@@ -215,13 +216,14 @@ export function handleArtSave(req: Request): Promise<Response> {
     // `absent` means there was no sidecar and none was written — committing a
     // path that does not exist would fail the `git add`. A removal is committed
     // (git stages a deletion of a tracked file).
-    if (written.action !== 'absent') {
-      await autoCommitAndPush(
-        dirForType(target.listType),
-        [written.path],
-        `Update custom art for ${workspaceListTypeNoun(target.listType)} ${target.slug}`,
-      )
-    }
+    const git =
+      written.action === 'absent'
+        ? {}
+        : await autoCommitAndPush(
+            dirForType(target.listType),
+            [written.path],
+            `Update custom art for ${workspaceListTypeNoun(target.listType)} ${target.slug}`,
+          )
 
     const response: CardArtSaveResponse = {
       success: true,
@@ -231,6 +233,7 @@ export function handleArtSave(req: Request): Promise<Response> {
       ...apiMessage(parsed.art === null ? 'admin.api.art.cleared' : 'admin.api.art.set', {
         name: target.slug,
       }),
+      ...git,
     }
     return Response.json(response)
   })

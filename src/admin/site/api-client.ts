@@ -10,6 +10,7 @@ import { apiMessage } from '../../api/result'
 import { readSyncMessage, SyncMessageError, type SyncMessage } from '../../sync/message'
 import { getErrorMessage, isAbortError } from '../../util/errors'
 import { isRecord } from '../../util/json'
+import { reportGitWarning } from './git-warning'
 
 /** What an {@link AdminApiError} knows about the failure besides its message. */
 export type AdminApiErrorDetails = AdminFailureCause & {
@@ -125,6 +126,7 @@ async function request<T>(
     if (carried === null) throw unworded(fallback, answered, parsed)
     throw new AdminApiError(carried, { ...answered, body: parsed, worded: true })
   }
+  reportGitWarning(parsed)
   if (accept !== undefined && !accept(parsed)) throw unworded(fallback, answered, parsed)
   // Without `accept`, the single trusted boundary: the request functions in
   // `api.ts` pass a guard for the bodies whose shape they cannot take on trust.

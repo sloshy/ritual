@@ -20,7 +20,7 @@ import { computeHash } from '../../changes/content-hash'
 import { resolveListFile } from './list-info'
 import { listSlug } from '../../list/list-file-name'
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { categoriesUnreadableWarning } from './categories'
 import {
   apiError,
@@ -52,12 +52,13 @@ export type HistoryLoadResponse = {
    */
   categoryWarnings?: string[]
 }
-export type HistorySaveResponse = ApiMessage & {
-  success: true
-  setCount: number
-  /** The hash of the change log as saved, for a next save without another load. */
-  contentHash: string
-}
+export type HistorySaveResponse = ApiMessage &
+  GitWarningFields & {
+    success: true
+    setCount: number
+    /** The hash of the change log as saved, for a next save without another load. */
+    contentHash: string
+  }
 
 /** Untrusted save body, validated before narrowing to `{ sets: ChangeSet[]; contentHash: string }`. */
 type RawSaveBody = { sets?: unknown; contentHash?: unknown }
@@ -235,7 +236,7 @@ export async function handleHistorySave(req: Request): Promise<Response> {
       }
       return Response.json(conflict, { status: 409 })
     }
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       getBaseDir(),
       [changesPath],
       `Rewrite change history for ${listSlug(filePath)}`,
@@ -246,6 +247,7 @@ export async function handleHistorySave(req: Request): Promise<Response> {
       ...apiMessage('admin.api.history.saved', { count: sets.length }),
       setCount: sets.length,
       contentHash: savedHash,
+      ...git,
     }
     return Response.json(body)
   } catch (err) {

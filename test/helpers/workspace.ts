@@ -471,3 +471,10 @@ export async function snapshotTree(dir: string): Promise<Record<string, string>>
   await walk(dir)
   return snapshot
 }
+
+/** Make every commit in `dir`'s git repo fail, its pre-commit hook printing `words`. */
+export async function refuseCommits(dir: string, words = 'hook says no'): Promise<void> {
+  const hook = path.join(dir, '.git', 'hooks', 'pre-commit')
+  await fs.mkdir(path.dirname(hook), { recursive: true })
+  await fs.writeFile(hook, `#!/bin/sh\necho "${words}" >&2\nexit 1\n`, { mode: 0o755 })
+}

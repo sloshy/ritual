@@ -58,6 +58,10 @@ export const adminApiMessages = {
   'admin.api.save.saved': 'Saved {count} changes to {name}',
   'admin.api.save.artUnreconciled':
     "The list's custom art was left as it is — it could not be read: {reason}",
+  'admin.api.git.commitFailed':
+    'Your changes were saved, but not committed to git. Commit them yourself. Git said: {reason}',
+  'admin.api.git.pushFailed':
+    'Your changes were saved and committed, but the push failed. The next push will include them. Git said: {reason}',
   'admin.api.save.lineBreak':
     'The request field "{field}" contains a line break; card names, printings, sections, and list names must be single-line text.',
   'admin.api.save.categoriesUnreconciled':

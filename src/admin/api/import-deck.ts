@@ -12,7 +12,7 @@ import { ArchidektRequestError } from '../../auth/archidekt-reply'
 import type { CardCategoryEntry } from '../../list/card-categories-record'
 import { importCategoryAdvisories } from '../../importers/import-categories'
 import { saveDeck } from '../../importers/save-list'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { badRequest, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { apiHandler } from '../utils'
 import { apiMessage, apiText, isApiMessage, type ApiMessage } from '../../api/result'
@@ -51,7 +51,7 @@ export type ImportDeckRequest =
   | { mode: 'text'; content: string; name?: string; overwrite?: boolean }
 
 /** `POST /api/import-deck` — the deck that was written. */
-export interface ImportDeckResponse extends SyncMessage {
+export interface ImportDeckResponse extends SyncMessage, GitWarningFields {
   success: true
   /** Name of the imported deck, which is also its slug. */
   deckName: string
@@ -254,7 +254,7 @@ export function handleImportDeck(req: Request): Promise<Response> {
 
     // The file the save actually wrote: an overwrite of a folded twin or an
     // id-matched deck lands on the existing file, not the import's own slug.
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       decksDir,
       [outcome.filePath, ...outcome.writtenFiles],
       `Import deck: ${outcome.name}`,
@@ -277,6 +277,7 @@ export function handleImportDeck(req: Request): Promise<Response> {
       warnings,
       advisories,
       syncPrintings: request.mode === 'url' ? request.syncPrintings : true,
+      ...git,
     }
     return Response.json(resp)
   })

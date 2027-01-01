@@ -25,7 +25,7 @@ import {
 } from '../../config/ritual-config'
 import { parseDefaultCategories } from '../../card/card-categories'
 import { parseDefaultPriceSource, parsePriceSources } from '../../pricing/price-source'
-import { shouldAutoCommit, commitFiles } from '../git'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { apiHandler } from '../utils'
 import { badRequest, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { apiMessage } from '../../api/result'
@@ -37,7 +37,7 @@ import { getBaseDir } from '../../config/base-dir'
  * ritual.config.json merged over the built-in defaults (the file is optional
  * and may not exist yet).
  */
-export interface ConfigResponse {
+export interface ConfigResponse extends GitWarningFields {
   success: true
   config: RitualConfig
   /**
@@ -331,11 +331,13 @@ export function handleUpdateConfig(req: Request): Promise<Response> {
     await saveRitualConfig(merged)
     await refreshRitualConfig()
 
-    if (shouldAutoCommit(merged, getBaseDir())) {
-      commitFiles([getRitualConfigPath()], 'Update ritual configuration')
-    }
+    const git = await autoCommitAndPush(
+      getBaseDir(),
+      [getRitualConfigPath()],
+      'Update ritual configuration',
+    )
 
-    const resp: ConfigResponse = { success: true, config: merged }
+    const resp: ConfigResponse = { success: true, config: merged, ...git }
     return Response.json(resp)
   })
 }

@@ -211,6 +211,8 @@ When git integration is enabled:
 
 Enable it on the Settings page by checking both **Enable Git integration** and **Auto-commit changes**.
 
+If the commit or the push fails, your changes are still saved, and the page shows a warning with git's own message until you close it.
+
 Auto-commit covers the admin web UI and the [MCP server](/commands/mcp/) only. CLI commands never auto-commit. See [Git integration](/configuration/#git-integration) for the keys and the `import-changes` exception.
 
 ## Security

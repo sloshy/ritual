@@ -36,6 +36,14 @@ export const adminApiMeta = {
     description:
       'Refusal (HTTP 400) when a list save or move request carries a string with a line break (newline, carriage return, or Unicode line separator) in its card data, which would otherwise write extra lines into the list file. {field} is the untranslated JSON path of the offending value, e.g. changes[2].cardName.',
   },
+  'admin.api.git.commitFailed': {
+    description:
+      'Warning beside a successful save when the git auto-commit after it failed: the files are written, and the user has to commit them by hand. {reason} is the untranslated output of git or of a commit hook, possibly several lines.',
+  },
+  'admin.api.git.pushFailed': {
+    description:
+      'Warning beside a successful save when the git commit was made but the auto-push after it failed (often because the machine is offline). The commit goes out with the next push that works. {reason} is the untranslated output of git, possibly several lines.',
+  },
   'admin.api.save.categoriesUnreconciled': {
     description:
       "Warning in an editor save's response when the list's <list>.categories.json sidecar could not be read, so the save's category assignments were not recorded. {reason} is untranslated engine prose naming the file and the failure. A warning, never a failure: the card lines were written correctly.",

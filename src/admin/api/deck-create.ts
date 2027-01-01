@@ -30,12 +30,17 @@ export function handleDeckCreate(req: Request): Promise<Response> {
     const result = await createList('deck', trimmedName, format)
     if (isListLifecycleError(result)) return lifecycleErrorResponse(result)
 
-    await autoCommitAndPush(getDecksDir(), result.touchedFiles, `Create deck: ${trimmedName}`)
+    const git = await autoCommitAndPush(
+      getDecksDir(),
+      result.touchedFiles,
+      `Create deck: ${trimmedName}`,
+    )
 
     const resp: ListCreateResponse = {
       success: true,
       ...apiMessage('admin.api.list.created', { listType: 'deck', name: trimmedName }),
       slug: result.slug,
+      ...git,
     }
     return Response.json(resp)
   })

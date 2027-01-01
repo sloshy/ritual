@@ -17,7 +17,15 @@ import type {
 import { signIn as storeLogin } from './helpers/archidekt'
 import type { RouteProgress, RouteProgressSink } from '../../src/util/progress'
 import { stubFetch, type StubbedFetch } from '../helpers/stub-fetch'
-import { bindWorkspace, writeDeckFile, type BoundWorkspace } from '../helpers/workspace'
+import { getDefaultRitualConfig, resetRitualConfigCache } from '../../src/config/ritual-config'
+import {
+  bindWorkspace,
+  initGitRepo,
+  refuseCommits,
+  writeConfig,
+  writeDeckFile,
+  type BoundWorkspace,
+} from '../helpers/workspace'
 import { expectMonotonicProgress } from '../test-utils'
 import { expectStreamedLinesAgree, readStreamFrames, type SseFrame } from '../helpers/sse'
 
@@ -811,6 +819,27 @@ describe('deck-sync API', () => {
     const done = frames.at(-1)
     expect(done?.event).toBe('done')
     expect(done?.data.message).toBe('Pulled 1 deck.')
+  })
+
+  test('a pull git could not commit is a success with a warning, over JSON and the stream', async () => {
+    await signIn()
+    stubArchidekt()
+    const { admin } = getDefaultRitualConfig()
+    await writeConfig(tmpDir, { admin: { ...admin, gitEnabled: true, gitAutoCommit: true } })
+    resetRitualConfigCache()
+    initGitRepo(tmpDir)
+    await refuseCommits(tmpDir)
+    const warning = { gitWarning: { messageKey: 'admin.api.git.commitFailed' } }
+
+    const { status, body } = await postRun({ direction: 'pull', decks: ['linked'] })
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ success: true, ...warning })
+
+    // The deck as it was, for a second pull with something to write.
+    await writeDecks()
+    const done = (await readStream('direction=pull&deck=linked')).at(-1)
+    expect(done?.event).toBe('done')
+    expect(done?.data).toMatchObject(warning)
   })
 
   test('streams an error frame instead of a report when no login is stored', async () => {

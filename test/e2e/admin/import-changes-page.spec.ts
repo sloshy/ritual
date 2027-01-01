@@ -3,6 +3,7 @@ import { gotoAdminDashboard } from '../helpers/auth-helper'
 import { mockImportChangesApi } from '../helpers/mock-admin'
 import { holdRoute } from '../helpers/hold'
 import { fulfillJson } from '../helpers/fulfill'
+import { apiMessage } from '../../../src/api/result'
 import type { ListImportResult } from '../../../src/admin/api/import-changes'
 
 /** The deck's outcome: both of its changes applied. */
@@ -84,6 +85,23 @@ test.describe('Import Changes Page', () => {
     await expect(main.locator('.import-changes-result')).toHaveCount(2)
     await expect(main.locator('.import-changes-result').nth(0)).toContainText('applied 2 changes')
     expect(captured).toEqual(BUNDLE)
+  })
+
+  test('an applied list git could not commit says so on its own row', async ({ page }) => {
+    await mockImportChangesApi(page, [
+      {
+        ...DECK_APPLIED,
+        gitWarning: apiMessage('admin.api.git.commitFailed', { reason: 'hook says no' }),
+      },
+    ])
+    const main = page.locator('main')
+    await main.locator('.segmented-option:has-text("Paste Text")').click()
+    await main.locator('textarea.form-textarea').fill(JSON.stringify(BUNDLE))
+    await main.locator('button', { hasText: 'Apply 3 changes to 2 lists' }).click()
+
+    const row = main.locator('.import-changes-result')
+    await expect(row).toContainText('applied 2 changes')
+    await expect(row).toContainText('hook says no')
   })
 
   test('uploading a change file previews and applies it', async ({ page }) => {

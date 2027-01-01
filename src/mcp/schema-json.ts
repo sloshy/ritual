@@ -110,6 +110,7 @@ import type {
 } from '../deck-sync/types'
 import { TOOL_ERROR_CODES } from './error-codes'
 import type { SessionOverrides } from '../config/ritual-config'
+import type { GitWarningFields } from '../admin/api/save-helpers'
 import type { SellCartResponse, SellRefreshResponse } from '../admin/api/sell'
 import type { ListWarning } from '../list/list-info'
 import type { PriceWarning } from '../pricing/price-report'
@@ -123,6 +124,7 @@ import {
   CONDITION,
   CUSTOM_ART_MAP,
   FINISH,
+  GIT_WARNING,
   LIST_CATEGORIES,
   LIST_IMAGE_REF,
   LIST_INFO_PROPS,
@@ -187,6 +189,14 @@ const SYNC_MESSAGE_PROPS = {
 
 /** One message on its own — a run-level sync failure, an import warning: English plus key and params. */
 const SYNC_MESSAGE: JsonSchemaType = obj(SYNC_MESSAGE_PROPS, ['message'])
+
+/**
+ * What every tool whose route auto-commits reports about git, checked against
+ * the routes' shared fields.
+ */
+const GIT_WARNING_PROPS = {
+  gitWarning: GIT_WARNING,
+} as const satisfies Record<keyof GitWarningFields, JsonSchemaType>
 
 // ── Per-tool output schemas ───────────────────────────────────────────
 
@@ -746,7 +756,10 @@ const EFFECTIVE_CONFIG: JsonSchemaType = openObject(
 )
 
 /** `update_config`: what was persisted, which is the stored config and nothing else. */
-export const CONFIG_OUTPUT: JsonSchemaType = obj({ config: EFFECTIVE_CONFIG }, ['config'])
+export const CONFIG_OUTPUT: JsonSchemaType = obj(
+  { config: EFFECTIVE_CONFIG, ...GIT_WARNING_PROPS },
+  ['config'],
+)
 
 /**
  * `get_config`: the stored config plus what this *running* server has displaced
@@ -1030,6 +1043,7 @@ export const EXPORT_CARDS_OUTPUT: JsonSchemaType = {
 export const CREATE_LIST_OUTPUT: JsonSchemaType = obj(
   {
     ...MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     slug: str('The new list’s slug — how every other tool addresses it.'),
   },
   ['message', 'slug'],
@@ -1038,6 +1052,7 @@ export const CREATE_LIST_OUTPUT: JsonSchemaType = obj(
 export const IMPORT_DECK_OUTPUT: JsonSchemaType = obj(
   {
     ...SYNC_MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     deckName: str('Name of the imported deck, which is also its slug.'),
     warnings: arr(
       obj(
@@ -1069,6 +1084,7 @@ export const IMPORT_CSV_OUTPUT: JsonSchemaType = withDefs(
   obj(
     {
       ...SYNC_MESSAGE_PROPS,
+      ...GIT_WARNING_PROPS,
       cardCount: int(
         'Copies imported (sum of row quantities); 0 when every row failed validation.',
       ),
@@ -1100,6 +1116,7 @@ export const IMPORT_CHANGE_BUNDLE_OUTPUT: JsonSchemaType = withDefs(
 
 export const SET_LIST_METADATA_OUTPUT: JsonSchemaType = obj(
   {
+    ...GIT_WARNING_PROPS,
     slug: str(),
     // Enumerated rather than left an open object: these are exactly the keys
     // this tool writes, so an agent reading the echo back should see them named.
@@ -1126,6 +1143,7 @@ export const SET_LIST_METADATA_OUTPUT: JsonSchemaType = obj(
 export const SET_CARD_ART_OUTPUT: JsonSchemaType = obj(
   {
     ...MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     slug: str(),
     cardId: int('The card line’s &N id the art was filed under.'),
     // Required, and `null` is a value rather than an absence: the write echoes
@@ -1160,6 +1178,7 @@ export const MUTATION_OUTPUT: JsonSchemaType = withDefs(
     {
       applied: int('Changes applied; equal to the batch size, since edits are all-or-nothing.'),
       ...MESSAGE_PROPS,
+      ...GIT_WARNING_PROPS,
       listType: LIST_TYPE,
       slug: str(),
       effects: arr(
@@ -1214,6 +1233,7 @@ export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
       str(),
       'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
     ),
+    ...GIT_WARNING_PROPS,
     prunedCategories: PRUNED_CATEGORIES,
     linesCombined: LIST_LINES_COMBINED,
     ...MESSAGE_PROPS,
@@ -1232,6 +1252,7 @@ export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
       str(),
       'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
     ),
+    ...GIT_WARNING_PROPS,
     prunedCategories: PRUNED_CATEGORIES,
     linesCombined: LIST_LINES_COMBINED,
     ...MESSAGE_PROPS,
@@ -1242,6 +1263,7 @@ export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
 export const RENAME_LIST_OUTPUT: JsonSchemaType = obj(
   {
     ...MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     ...LIST_INFO_PROPS,
     slug: str('The list’s new slug: address the list by this from now on.'),
     name: str('The list’s new display name.'),
@@ -1255,6 +1277,7 @@ export const RENAME_LIST_OUTPUT: JsonSchemaType = obj(
 export const DELETE_LIST_OUTPUT: JsonSchemaType = obj(
   {
     ...MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     ...LIST_INFO_PROPS,
     deletedFiles: arr(str(), 'Every file removed: the list plus whichever sidecars it had.'),
     trashDir: str(
@@ -1267,6 +1290,7 @@ export const DELETE_LIST_OUTPUT: JsonSchemaType = obj(
 export const REWRITE_HISTORY_OUTPUT: JsonSchemaType = obj(
   {
     ...MESSAGE_PROPS,
+    ...GIT_WARNING_PROPS,
     setCount: int('Change sets written.'),
     contentHash: str('Hash of the change log as written, for a further rewrite_history.'),
   },
@@ -1505,6 +1529,7 @@ const DECK_SYNC_REPORT_PROPS = {
 export const SYNC_DECKS_OUTPUT: JsonSchemaType = obj(
   {
     message: str(),
+    ...GIT_WARNING_PROPS,
     summary: SYNC_SUMMARY,
     report: obj(DECK_SYNC_REPORT_PROPS, [
       'direction',
@@ -1645,6 +1670,7 @@ const COLLECTION_SYNC_REPORT_PROPS = {
 export const SYNC_COLLECTION_OUTPUT: JsonSchemaType = obj(
   {
     message: str(),
+    ...GIT_WARNING_PROPS,
     summary: SYNC_SUMMARY,
     report: obj(COLLECTION_SYNC_REPORT_PROPS, [
       'direction',

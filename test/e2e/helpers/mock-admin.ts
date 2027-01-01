@@ -63,6 +63,7 @@ import type { RitualConfig } from '../../../src/config/ritual-config'
 import { defaultSiteSelection } from '../../../src/config/list-selection'
 import type { SiteConfig } from '../../../src/config/ritual-config'
 import type { ConfigResponse } from '../../../src/admin/api/config'
+import type { GitWarningFields } from '../../../src/admin/api/save-helpers'
 import type { DeckCreateRequest } from '../../../src/admin/api/deck-create'
 import type { CollectionsListResponse } from '../../../src/admin/api/collection-list'
 import type { WantedListsListResponse } from '../../../src/admin/api/wanted-list'
@@ -1903,7 +1904,7 @@ export type MockChangeHistoryOptions = {
    * It cannot combine with the set that has events, so the Combine dialog is empty.
    */
   proseOnlyOlderSet?: boolean
-}
+} & GitWarningFields
 
 /** One list's stored sets and their version; a change-history save's request body has the same shape. */
 type StoredHistory = Pick<HistoryLoadResponse, 'sets' | 'contentHash'>
@@ -1933,6 +1934,7 @@ async function mockOneHistory(
   stored: StoredHistory,
   detail: HistoryLoadResponse,
   onSave?: (body: unknown) => void,
+  git: GitWarningFields = {},
 ): Promise<void> {
   await fulfillJson(page, urls.detail, () => ({ ...detail, ...stored }))
   await page.route(urls.save, async (route: Route) => {
@@ -1953,6 +1955,7 @@ async function mockOneHistory(
       ...apiMessage('admin.api.history.saved', { count: body.sets.length }),
       setCount: body.sets.length,
       contentHash: stored.contentHash,
+      ...git,
     }
     await fulfillJsonRoute(route, saved, 200)
   })
@@ -1967,7 +1970,7 @@ async function mockOneHistory(
 export async function mockChangeHistoryApi(
   page: Page,
   onSave?: (body: unknown) => void,
-  { proseOnlyOlderSet = false }: MockChangeHistoryOptions = {},
+  { proseOnlyOlderSet = false, ...git }: MockChangeHistoryOptions = {},
 ): Promise<MockedHistory> {
   await fulfillJson(page, '**/api/lists', HISTORY_LISTS)
 
@@ -1982,6 +1985,7 @@ export async function mockChangeHistoryApi(
     deck,
     HISTORY_DETAIL,
     onSave,
+    git,
   )
   await mockOneHistory(
     page,

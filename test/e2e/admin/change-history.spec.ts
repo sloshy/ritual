@@ -369,6 +369,31 @@ test.describe('Change History page', () => {
     await expect(page.locator('.history-set')).toHaveCount(2)
   })
 
+  test('a save git could not push is saved, with a warning that stays until it is closed', async ({
+    page,
+  }) => {
+    await mockChangeHistoryApi(page, undefined, {
+      gitWarning: apiMessage('admin.api.git.pushFailed', { reason: 'Could not resolve host' }),
+    })
+    await openDeckHistory(page)
+    await deleteOlderSet(page)
+    await page.locator('.btn-save').click()
+
+    const warning = page.locator('.git-warning')
+    await expect(warning).toContainText('the push failed')
+    await expect(warning).toContainText('Could not resolve host')
+    // The save itself landed: its success line shows and nothing is left to save.
+    await expect(page.locator('.alert-success')).toBeVisible()
+    await expect(page.locator('.btn-save')).toBeDisabled()
+
+    // What was not pushed stays so on the next page.
+    await page.locator('.admin-nav-item:has-text("Dashboard")').click()
+    await expect(page.locator('#history-list-select')).toHaveCount(0)
+    await expect(warning).toBeVisible()
+    await warning.locator('button').click()
+    await expect(warning).toHaveCount(0)
+  })
+
   test('saves the edited history to the changelog', async ({ page }) => {
     let saved: SaveBody | null = null
     await mockChangeHistoryApi(page, (body) => {

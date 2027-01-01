@@ -20,6 +20,7 @@ import { OFFLINE_ENV } from './helpers/offline-env'
 import {
   bindWorkspace,
   initGitRepo,
+  refuseCommits,
   writeCollectionFile,
   writeConfig,
   writeDeckFile,
@@ -536,6 +537,21 @@ describe('import-changes command (Integration)', () => {
       // The rewritten deck file was committed, not left as a working-tree change.
       const status = execSync('git status --porcelain', { cwd: ws.dir, encoding: 'utf-8' })
       expect(status).not.toContain('decks/test-deck.md')
+      expect(result.lists[0]?.gitWarning).toBeUndefined()
+
+      // A commit git refuses leaves the list applied, with the warning on its result.
+      await refuseCommits(ws.dir)
+      await writeDeckFile(ws.dir, 'test-deck', {
+        name: 'Test Deck',
+        frontMatter: { format: 'commander' },
+        cards: [{ quantity: 1, name: 'Sol Ring', cardId: 1 }],
+      })
+      const warned = await applyChangeBundle(bundle.value)
+      expect(warned.failedCount).toBe(0)
+      expect(warned.lists[0]).toMatchObject({
+        applied: 1,
+        gitWarning: { messageKey: 'admin.api.git.commitFailed' },
+      })
     } finally {
       await ws.dispose()
     }

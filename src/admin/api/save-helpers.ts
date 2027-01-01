@@ -13,15 +13,25 @@ import { appendChangelog } from '../../changes/changelog-writer'
 import { removedArtCardIds, type LineQuantities } from '../../changes/line-copies'
 import { workspaceListTypeNoun, type ListType } from '../../list/list-type'
 import { dirForType } from '../../list/resolve-list'
-import { loadDefaultCategories, loadRitualConfig } from '../../config/ritual-config'
+import {
+  getRitualConfig,
+  loadDefaultCategories,
+  loadRitualConfig,
+} from '../../config/ritual-config'
 import { foldedCardNameSet } from '../../list/card-names'
 import { commitCategoryChanges, isCategoryChange } from '../../list/card-categories-sidecar'
-import { shouldAutoCommit, shouldAutoPush, commitFiles, pushChanges } from '../git'
+import {
+  commitFiles,
+  gitFailureReason,
+  pushChanges,
+  shouldAutoCommit,
+  shouldAutoPush,
+} from '../git'
 import { apiError, badRequest, nestedRefusal, type ApiConflictResponse } from '../../api/http'
 import type { ChangeEvent } from '../../changes/change-event'
 import type { SaveEffect } from '../../changes/save-effects'
 import type { SelectBranch } from '../../i18n/t'
-import { apiMessage, apiText } from '../../api/result'
+import { apiMessage, type ApiMessage, apiText } from '../../api/result'
 import { isNonEmpty, type SyncMessage } from '../../sync/message'
 import { findLineBreak } from '../../util/single-line'
 import type { ListSaveResponse } from './list-save'
@@ -426,21 +436,51 @@ export function listSaveResponse(
 export type AutoCommit = { dir: string; files: string[]; message: string }
 
 /**
+ * What a write's response says about its git auto-commit. Every route that calls
+ * {@link autoCommitAndPush} spreads this into its success body.
+ */
+export type GitWarningFields = {
+  /**
+   * The files were saved, but the auto-commit or the auto-push after it failed;
+   * the message (by `messageKey`) says which, with git's own reason. Omitted when
+   * git did its part, had nothing to commit, or is turned off.
+   */
+  gitWarning?: ApiMessage
+}
+
+/**
  * Commit files and push if the config enables auto-commit/auto-push for the
  * given directory. The repo guard, the commit, and the push all run against
  * `dir`, so a list directory configured inside a different git repo than the
  * base dir is committed to consistently.
+ *
+ * Called once the files are saved, so git failing never fails the request: a
+ * client told its save failed would send it again and conflict with itself. The
+ * failure is answered as {@link GitWarningFields.gitWarning} instead.
  */
 export async function autoCommitAndPush(
   dir: string,
   files: string[],
   message: string,
-): Promise<void> {
-  const config = await loadRitualConfig()
-  if (shouldAutoCommit(config, dir)) {
-    commitFiles(files, message, dir)
-    if (shouldAutoPush(config, dir)) {
-      pushChanges(dir)
+): Promise<GitWarningFields> {
+  // A config file broken since the request began must not fail it either: the
+  // settings as last read decide then.
+  const config = await loadRitualConfig().catch(() => getRitualConfig())
+  if (!shouldAutoCommit(config, dir)) return {}
+  try {
+    if (!commitFiles(files, message, dir)) return {}
+  } catch (error) {
+    return {
+      gitWarning: apiMessage('admin.api.git.commitFailed', { reason: gitFailureReason(error) }),
     }
   }
+  if (!shouldAutoPush(config, dir)) return {}
+  try {
+    pushChanges(dir)
+  } catch (error) {
+    return {
+      gitWarning: apiMessage('admin.api.git.pushFailed', { reason: gitFailureReason(error) }),
+    }
+  }
+  return {}
 }

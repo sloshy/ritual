@@ -38,19 +38,20 @@ export type OmitSuccess<T> = T extends unknown ? Omit<T, 'success'> : never
 
 /**
  * `get_config`'s result: the stored config, plus `overrides` when this running
- * server operates with a session flag displacing a stored key. Declared here
+ * server operates with a session flag displacing a stored key (a read commits
+ * nothing, so it has no `gitWarning`). Declared here
  * rather than in the tool module so the write-side alias below can derive from
  * it — the two used to share one alias, which let `update_config`'s declared
  * type advertise an `overrides` its handler never sends.
  */
-export type GetConfigResult = OmitSuccess<ConfigResponse>
+export type GetConfigResult = Omit<OmitSuccess<ConfigResponse>, 'gitWarning'>
 
 /**
  * `update_config`'s result: a write echoes back only what it persisted — an
  * override is neither persisted nor changed by one, so the field is absent by
  * contract (`CONFIG_OUTPUT` vs `GET_CONFIG_OUTPUT` pins the same split).
  */
-export type UpdateConfigResult = Omit<GetConfigResult, 'overrides'>
+export type UpdateConfigResult = Omit<OmitSuccess<ConfigResponse>, 'overrides'>
 
 /**
  * `get_cache_status` result.

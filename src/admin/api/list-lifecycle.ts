@@ -15,7 +15,7 @@ import { apiHandler } from '../utils'
 import { resolveListFileOrRefuse, type ListFileResult, type ResolveListFile } from './list-file'
 import { apiMessage, type ApiMessage } from '../../api/result'
 import { apiError, nestedRefusal, readJsonObjectBody } from '../../api/http'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { parseSlugFromUrl } from './target'
 import { workspaceRelative } from '../../config/base-dir'
 
@@ -40,7 +40,7 @@ export interface ListLifecycleConfig {
 }
 
 /** `POST /api/{deck,collection,wanted}/create` — the new list's slug. */
-export interface ListCreateResponse extends ApiMessage {
+export interface ListCreateResponse extends ApiMessage, GitWarningFields {
   success: true
   slug: string
 }
@@ -49,7 +49,7 @@ export interface ListCreateResponse extends ApiMessage {
  * `POST /api/{deck,collection,wanted}/:slug/rename` — the renamed list as it is
  * now (`listType`, its new `slug`, its new title as `name`) and where it moved.
  */
-export interface ListRenameResponse extends ApiMessage, ListInfo {
+export interface ListRenameResponse extends ApiMessage, ListInfo, GitWarningFields {
   success: true
   /** The slug the list was addressed by before the rename. */
   oldSlug: string
@@ -63,7 +63,8 @@ export interface ListRenameResponse extends ApiMessage, ListInfo {
  * `DELETE /api/{deck,collection,wanted}/:slug` — the list that is gone (as it
  * was named before the delete), and its files in the trash.
  */
-export interface ListDeleteResponse extends ApiMessage, ListInfo, DeleteListSuccess {
+export interface ListDeleteResponse
+  extends ApiMessage, ListInfo, DeleteListSuccess, GitWarningFields {
   success: true
 }
 
@@ -98,7 +99,7 @@ export function handleListCreate(req: Request, cfg: ListLifecycleConfig): Promis
     const result = await createList(cfg.kind, trimmedName)
     if (isListLifecycleError(result)) return lifecycleErrorResponse(result)
 
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       cfg.getDir(),
       result.touchedFiles,
       `Create ${workspaceListTypeNoun(cfg.kind)}: ${trimmedName}`,
@@ -108,6 +109,7 @@ export function handleListCreate(req: Request, cfg: ListLifecycleConfig): Promis
       success: true,
       ...apiMessage('admin.api.list.created', { listType: cfg.kind, name: trimmedName }),
       slug: result.slug,
+      ...git,
     }
     return Response.json(resp)
   })
@@ -132,7 +134,7 @@ export function handleListRename(req: Request, cfg: ListLifecycleConfig): Promis
     const result = await renameList(cfg.kind, target.filePath, newName)
     if (isListLifecycleError(result)) return lifecycleErrorResponse(result)
 
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       cfg.getDir(),
       result.touchedFiles,
       `Rename ${workspaceListTypeNoun(cfg.kind)}: ${result.oldName} → ${result.newName}`,
@@ -147,6 +149,7 @@ export function handleListRename(req: Request, cfg: ListLifecycleConfig): Promis
       oldSlug: parsedSlug.slug,
       newFilePath: result.newFilePath,
       oldFilePath: result.oldFilePath,
+      ...git,
     }
     return Response.json(resp)
   })
@@ -177,7 +180,7 @@ export function handleListDelete(req: Request, cfg: ListLifecycleConfig): Promis
     if (isListLifecycleError(result)) return lifecycleErrorResponse(result)
 
     // Auto-commit if enabled (git add stages deletions of tracked files).
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       cfg.getDir(),
       result.deletedFiles,
       `Delete ${workspaceListTypeNoun(cfg.kind)}: ${displayName}`,
@@ -195,6 +198,7 @@ export function handleListDelete(req: Request, cfg: ListLifecycleConfig): Promis
       name: displayName,
       deletedFiles: result.deletedFiles,
       trashDir: result.trashDir,
+      ...git,
     }
     return Response.json(resp)
   })

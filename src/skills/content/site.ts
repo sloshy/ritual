@@ -579,7 +579,8 @@ that creates the line.
 With the \`admin.gitEnabled\` and \`admin.gitAutoCommit\` config keys set, saves
 made through the admin UI (and the MCP server, which reuses the admin handlers)
 are auto-committed to git (\`admin.gitAutoPush\` also pushes). CLI commands never
-auto-commit.
+auto-commit. A commit or push that fails does not fail the save: the admin page
+shows a warning and MCP results carry \`gitWarning\`. Do not repeat the save.
 
 The admin's **Import Changes** page applies a change-list JSON exported from the
 public site's edit mode (a version-1 bundle covering one or more lists, with

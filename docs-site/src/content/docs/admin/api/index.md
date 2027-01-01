@@ -88,6 +88,19 @@ Every route caps its request body and answers `413` past the cap, keyed `admin.a
 
 Beneath the per-route caps, the server refuses any body larger than 16 MiB plus a small allowance; that refusal comes from the runtime and has no JSON body.
 
+## Git warnings
+
+With [git auto-commit](/configuration/#git-integration) on, a route that writes files commits them once they are saved, and pushes the commit when auto-push is on too. A git failure never fails the request, because the files are already saved. The success body then carries `gitWarning`, a [message triple](#the-message-triple):
+
+| `gitWarning.messageKey`      | What happened                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `admin.api.git.commitFailed` | The files are saved but not committed. Commit them yourself: a later save commits only the files it wrote. |
+| `admin.api.git.pushFailed`   | The files are saved and committed, but the push failed. The next push that works includes the commit.      |
+
+`gitWarning.messageParams.reason` is what git (or a commit hook) printed. The field is absent when nothing went wrong, when the files held no change to commit, and when auto-commit is off. Do not send the request again on a `gitWarning`: the write stands.
+
+[Import Changes](/admin/api/imports/#import-changes) saves each list on its own, so there the field is on each entry of `lists`. The [sync streams](/admin/api/sync/) carry it on their `done` event.
+
 ## Authentication
 
 The admin uses **session-based authentication**. Send `POST /api/login` with your credentials (and a TOTP code if TOTP is enabled). The response sets a session cookie in a `Set-Cookie` header, and later requests authenticate with that cookie.

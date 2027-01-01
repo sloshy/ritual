@@ -279,6 +279,15 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- A git commit or push that fails after a save no longer makes the admin site, the admin API or an MCP
+  tool report the save as failed, which made the next try conflict with your own change. The save
+  succeeds, and a warning says whether the commit or only the push failed, with git's own message:
+  `gitWarning` in [API](https://ritual.rpeters.dev/admin/api/#git-warnings) and MCP results. A push is
+  given up after a minute, and git no longer waits for a password on the server's terminal.
+- With git auto-commit on, saving files that hold no change, or renaming or deleting a list git never
+  tracked, no longer fails in git.
+- With `admin.gitAutoPush` on, a settings change made in the admin site or by MCP is pushed like every
+  other commit. It was only committed.
 - Saving the admin [Change History](https://ritual.rpeters.dev/admin/history/) page no longer erases
   entries recorded after the page was opened (by the CLI, another tab or an agent). The save is
   refused, your edits stay on screen, and the page offers to reload.

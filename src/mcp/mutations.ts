@@ -4,6 +4,7 @@ import { pickMessage, type ApiMessage } from '../api/result'
 import type { ChangeEvent } from '../changes/change-event'
 import type { ListType } from '../list/list-type'
 import { listSavePath, listSaveRequest } from '../changes/wire-changes'
+import type { GitWarningFields } from '../admin/api/save-helpers'
 import { callApi } from './dispatch'
 import { isConflictError, mcpErrorDetail } from './errors'
 import type { ListSaveResponse, SaveEffect } from './types'
@@ -87,7 +88,7 @@ export async function mutateList(
  * `applied` is the batch size, which is honest under the all-or-nothing
  * contract: a call that returns at all applied every change it was given.
  */
-export interface MutationResult extends ApiMessage {
+export interface MutationResult extends ApiMessage, GitWarningFields {
   applied: number
   listType: ListType
   slug: string
@@ -146,5 +147,6 @@ export async function applyMutation(
     ...(saved.artWarnings === undefined ? {} : { artWarnings: saved.artWarnings }),
     ...(saved.categoryWarnings === undefined ? {} : { categoryWarnings: saved.categoryWarnings }),
     ...(saved.prunedCategories === undefined ? {} : { prunedCategories: saved.prunedCategories }),
+    ...(saved.gitWarning === undefined ? {} : { gitWarning: saved.gitWarning }),
   }
 }

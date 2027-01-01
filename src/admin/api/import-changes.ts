@@ -1,6 +1,6 @@
 import { combineDeckFile } from '../../list/deck-combine-file'
 import { loadAllLists } from '../../list/list-info'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import type { LineCombine } from '../../changes/deck-combine'
 import path from 'node:path'
 import type { ListInfo } from '../../list/list-identity'
@@ -83,19 +83,20 @@ const SYNTHETIC_ORIGIN = 'http://ritual-import'
  * not be resolved, or was named only as a move *source* and so never needed
  * resolving.
  */
-export type ListImportOutcome = ListInfo & {
-  /**
-   * Changes applied to the list (after dropping conflicts), moves included. A
-   * list the bundle names only as a move source reports `0`: its copy leaves
-   * through the destination's save, so it has no batch of its own — it is
-   * listed so the report names every list the import touched.
-   */
-  applied: number
-  /** Changes skipped: target card no longer exists, or the action cannot apply to the list. */
-  conflicts: ImportConflict[]
-  /** Identical deck lines the list's saves combined; absent when none. */
-  linesCombined?: LineCombine[]
-}
+export type ListImportOutcome = ListInfo &
+  GitWarningFields & {
+    /**
+     * Changes applied to the list (after dropping conflicts), moves included. A
+     * list the bundle names only as a move source reports `0`: its copy leaves
+     * through the destination's save, so it has no batch of its own — it is
+     * listed so the report names every list the import touched.
+     */
+    applied: number
+    /** Changes skipped: target card no longer exists, or the action cannot apply to the list. */
+    conflicts: ImportConflict[]
+    /** Identical deck lines the list's saves combined; absent when none. */
+    linesCombined?: LineCombine[]
+  }
 
 /**
  * The failure of a list that could not be resolved, loaded, or saved: English
@@ -164,14 +165,27 @@ async function call<T>(
   return { ok: true, data: data as T }
 }
 
-type ApplyOutcome = {
+type ApplyOutcome = GitWarningFields & {
   retargeted: ChangeEvent[]
   conflicts: ImportConflict[]
   error?: SyncMessage
 }
 
+/**
+ * The git warning to report for a list after two writes: an import writes a list
+ * several times and reports it once. A commit that failed is the one the user has
+ * to act on, so a later push failure does not replace it.
+ */
+function listGitWarning(earlier: GitWarningFields, later: GitWarningFields): GitWarningFields {
+  const gitWarning =
+    earlier.gitWarning?.messageKey === 'admin.api.git.commitFailed'
+      ? earlier.gitWarning
+      : (later.gitWarning ?? earlier.gitWarning)
+  return gitWarning === undefined ? {} : { gitWarning }
+}
+
 /** How many of a list's changes landed, and why the rest did not. */
-type SaveChangesOutcome = { applied: number; error?: SyncMessage }
+type SaveChangesOutcome = GitWarningFields & { applied: number; error?: SyncMessage }
 
 /**
  * Split `changes` into save-sized batches: no more events than one save may
@@ -216,6 +230,7 @@ async function saveChanges(
 ): Promise<SaveChangesOutcome> {
   let hash = contentHash
   let applied = 0
+  let git: GitWarningFields = {}
   for (const chunk of saveChunks(changes)) {
     const saved = await call<ListSaveResponse>(
       (req) => handleListSave(req, type, { deferCombine: writtenDecks }),
@@ -227,11 +242,12 @@ async function saveChanges(
         ? { changes: chunk.map(toWireChange) }
         : listSaveRequest(chunk, hash, { continueSession: applied > 0 }),
     )
-    if (!saved.ok) return { applied, error: saved.error }
+    if (!saved.ok) return { applied, error: saved.error, ...git }
+    git = listGitWarning(git, saved.data)
     hash = saved.data.contentHash
     applied += chunk.length
   }
-  return { applied }
+  return { applied, ...git }
 }
 
 /** A list as the import engine reads it: its data, its lines that carry an id, its hash. */
@@ -358,6 +374,7 @@ async function applyToList<TData>(
   return {
     retargeted: applicable.slice(0, saved.applied),
     conflicts: allConflicts,
+    ...listGitWarning({}, saved),
     ...(saved.error === undefined ? {} : { error: saved.error }),
   }
 }
@@ -458,6 +475,7 @@ async function applyBatch(
   )
   result.applied += outcome.error ? 0 : outcome.retargeted.length
   result.conflicts.push(...outcome.conflicts)
+  Object.assign(result, listGitWarning(result, outcome))
   if (outcome.error) Object.assign(result, prefixedFields('error', outcome.error))
 }
 
@@ -480,13 +498,16 @@ async function combineImportedDecks(
     const result = results.find(
       (list) => list.listType === 'deck' && (list.slug === slug || list.name === ref.name),
     )
-    if (result !== undefined) result.linesCombined = combine.linesCombined
     const count = combine.linesCombined.length
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       path.dirname(filePath),
       combine.writtenFiles,
       `Combine identical lines in deck: ${ref.name} (${count} combined)`,
     )
+    if (result !== undefined) {
+      result.linesCombined = combine.linesCombined
+      Object.assign(result, listGitWarning(result, git))
+    }
   }
 }
 

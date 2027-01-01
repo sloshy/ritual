@@ -23,11 +23,12 @@ import { itemStartProgress, itemsDoneProgress, type RouteProgressSink } from '..
 import { sseResponse } from '../../util/sse'
 import type { SyncEvent, SyncEventHandler } from '../../sync/common'
 import type { SyncMessage } from '../../sync/message'
+import type { GitWarningFields } from './save-helpers'
 import { renderSyncSummaryEnglish, type SyncSummary } from './sync-summary'
 
 /** The outcome of a run attempt: either a finished report or a reason it never started. */
 export type SyncRunOutcome<TReport> =
-  | { ok: true; report: TReport }
+  | ({ ok: true; report: TReport } & GitWarningFields)
   | (ApiMessage & { ok: false; status: number; loginRequired: boolean })
 
 /**
@@ -37,7 +38,7 @@ export type SyncRunOutcome<TReport> =
  * failure detail in `report.errors`).
  */
 export type SyncRunResponse<TReport> =
-  | (ApiMessage & { success: true; report: TReport; summary: SyncSummary })
+  | (ApiMessage & GitWarningFields & { success: true; report: TReport; summary: SyncSummary })
   | SyncRunRefusal
   // A run that threw: the route's last-resort `errorResponse` body, whose
   // params may nest and which carries no `loginRequired`.
@@ -47,7 +48,8 @@ export type SyncRunResponse<TReport> =
 export type SyncRunRefusal = ApiMessage & { success: false; loginRequired: boolean }
 
 /** `event: done` payload — the same shape the JSON endpoint returns. */
-export type SyncDoneEvent<TReport> = ApiMessage & { report: TReport; summary: SyncSummary }
+export type SyncDoneEvent<TReport> = ApiMessage &
+  GitWarningFields & { report: TReport; summary: SyncSummary }
 
 /**
  * `event: error` payload for a run that never produced a report. A
@@ -90,6 +92,11 @@ export type SyncRouteConfig<TRequest extends NotAMessage<TRequest>, TReport, TRe
 function refused<TReport>(reason: ApiMessage, status: number, loginRequired = false): Response {
   const body: SyncRunResponse<TReport> = { success: false, ...pickMessage(reason), loginRequired }
   return Response.json(body, { status })
+}
+
+/** A finished run's git warning, as the fields its response carries. */
+function gitWarningOf({ gitWarning }: GitWarningFields): GitWarningFields {
+  return gitWarning === undefined ? {} : { gitWarning }
 }
 
 /** A run's event mapper plus the scale its reports counted against. */
@@ -159,6 +166,7 @@ export function runSyncRoute<TRequest extends NotAMessage<TRequest>, TReport, TR
       message,
       summary,
       report: outcome.report,
+      ...gitWarningOf(outcome),
     }
     return Response.json(body)
   })
@@ -190,7 +198,7 @@ export function streamSyncRoute<TRequest extends NotAMessage<TRequest>, TReport,
       }
       const summary = config.summarize(outcome.report, parsed)
       const message = renderSyncSummaryEnglish(summary)
-      send('done', { message, summary, report: outcome.report })
+      send('done', { message, summary, report: outcome.report, ...gitWarningOf(outcome) })
     } catch (error) {
       send('error', { ...caughtMessage(error), loginRequired: false })
     }

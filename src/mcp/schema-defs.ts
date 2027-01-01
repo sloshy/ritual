@@ -104,6 +104,18 @@ export function openObject(description: string): JsonSchemaType {
   return { type: 'object', description }
 }
 
+/** The git half of a write that saved its files: one wording for every tool that reports it. */
+export const GIT_WARNING: JsonSchemaType = {
+  ...obj(
+    { message: str(), messageKey: str(), messageParams: openObject('What it interpolates.') },
+    ['message'],
+  ),
+  description:
+    'Present when the files were saved but the git auto-commit or auto-push failed (messageKey ' +
+    'admin.api.git.commitFailed or admin.api.git.pushFailed). The write stands: do not repeat ' +
+    'it; tell the user.',
+}
+
 // ── Shared `$defs` ────────────────────────────────────────────────────
 
 /** Every fragment a tool schema may `$ref`. */
@@ -621,6 +633,7 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
         ref('LineCombine'),
         "Identical deck lines this list's saves combined. Absent when none.",
       ),
+      gitWarning: GIT_WARNING,
       error: str(
         "Present when the list could not be resolved, loaded, or saved (English). The failing batch applied nothing and the list's later batches were skipped; batches already applied stay applied and are counted in `applied`.",
       ),

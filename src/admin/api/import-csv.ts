@@ -28,7 +28,7 @@ import {
   type SyncMessageParamsFor,
   type SyncMessageRef,
 } from '../../sync/message'
-import { autoCommitAndPush } from './save-helpers'
+import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import { badRequest, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { MAX_UPLOAD_BODY_SIZE } from '../validation'
 import { bakedLocales } from '../../i18n/runtime'
@@ -64,7 +64,7 @@ export interface ImportCsvRequest {
  * `import-changes.ts` records for the bundle import). A 400 here means the
  * *request* was malformed, never that some rows were.
  */
-export interface ImportCsvResponse extends SyncMessage {
+export interface ImportCsvResponse extends SyncMessage, GitWarningFields {
   success: true
   /**
    * **Copies** imported — the sum of the accepted rows' quantities, not the row
@@ -248,7 +248,7 @@ export function handleImportCsv(req: Request): Promise<Response> {
     // neither, and adds no path `git add` would fail on.
     const filesToCommit = [result.filePath, hashPath(result.filePath), ...result.writtenFiles]
     if (result.changelogPath) filesToCommit.push(result.changelogPath)
-    await autoCommitAndPush(
+    const git = await autoCommitAndPush(
       dirForType(listType),
       filesToCommit,
       `Import CSV into ${listType}: ${name} (${result.cardCount} cards)`,
@@ -264,6 +264,7 @@ export function handleImportCsv(req: Request): Promise<Response> {
       failures,
       failedCount: failures.length,
       warnings,
+      ...git,
     }
     return Response.json(resp)
   })
