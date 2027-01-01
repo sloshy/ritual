@@ -115,6 +115,7 @@ export type ChangeFieldName =
   | 'slug'
   | 'toCardId'
   | 'pinsCardId'
+  | 'replacementCardId'
 
 /** The JSON fields of a change bundle, or of one of its `lists` entries, a document problem may name. */
 export type BundleFieldName =

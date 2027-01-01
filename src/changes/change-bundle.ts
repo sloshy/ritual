@@ -122,6 +122,8 @@ export type ChangeBundleMove = MovedCopyFields & {
   pinsCardId?: number
   /** The printing the SOURCE list receives back for the copy (see `MoveToChange.replacement`). */
   replacement?: MoveReplacement
+  /** The number of the SOURCE line the replacement is: negative, unless it joined a line that list held. */
+  replacementCardId?: number
 }
 
 /**
@@ -292,10 +294,9 @@ export function normalizeChangeGroups(
     pending.push({ group, changes })
   }
   // The `add` a source editor showed for a move's replacement folds back into
-  // the move when the destination half (which carries the replacement) is
-  // present too; on its own it stays a real add, so the source still gets it. So
-  // does one a later change names, since the move has no number to name it by: the
-  // move then brings no replacement of its own.
+  // the move, number and all, when the destination half (which carries the
+  // replacement) is present too; on its own it stays a real add, so the source
+  // still gets it.
   for (const { group, changes } of pending) {
     lists.push({
       ...group,
@@ -303,15 +304,8 @@ export function normalizeChangeGroups(
         if (change.action !== 'add' || !change.id.endsWith(REPLACEMENT_ADD_SUFFIX)) return true
         const move = byId.get(change.id.slice(0, -REPLACEMENT_ADD_SUFFIX.length))
         if (move?.replacement === undefined) return true
-        const named = group.changes.some(
-          (other) =>
-            other !== change &&
-            change.cardId !== undefined &&
-            'cardId' in other &&
-            other.cardId === change.cardId,
-        )
-        if (named) byId.set(move.id, { ...move, replacement: undefined })
-        return named
+        byId.set(move.id, { ...move, replacementCardId: change.cardId })
+        return false
       }),
     })
   }
@@ -452,6 +446,7 @@ export function replacementAddEventOf(move: ChangeBundleMove): AddChange | null 
     timestamp: move.timestamp,
     action: 'add',
     cardName: move.cardName,
+    cardId: move.replacementCardId,
     set: move.replacement.set,
     collectorNumber: move.replacement.collectorNumber,
     finish: move.replacement.finish,
@@ -666,6 +661,12 @@ function validateMoves(raw: unknown): ChangeProblemResult<ChangeBundleMove[]> {
     if (obj.replacement !== undefined && obj.pinsCardId === undefined) {
       return refuse(locatedProblem('move-replacement-unpinned', site))
     }
+    if (
+      obj.replacementCardId !== undefined &&
+      (!isLineId(obj.replacementCardId) || obj.replacement === undefined)
+    ) {
+      return fieldProblem('field-invalid', 'replacementCardId')
+    }
     const printing = validatePrintingFields(obj, site, { conditionClearAllowed: false })
     if (!printing.ok) return printing
     const replacement = validateReplacement(obj.replacement, site)
@@ -685,6 +686,7 @@ function validateMoves(raw: unknown): ChangeProblemResult<ChangeBundleMove[]> {
       section: obj.section,
       pinsCardId: obj.pinsCardId,
       replacement: replacement.value,
+      replacementCardId: obj.replacementCardId,
     })
   }
   return { ok: true, value: moves }

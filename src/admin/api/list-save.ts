@@ -55,7 +55,7 @@ import { isPlaceholderId } from '../../changes/change-event-decode'
 import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import { normalizeNote } from '../../card/note-helpers'
 import { changeCardNames, refuseUnknownCardNames } from './card-name-check'
-import { applyCrossListMoves } from '../../list/move-prepare'
+import { applyCrossListMoves, type SaveSeries } from '../../list/move-prepare'
 import {
   apiError,
   badRequest,
@@ -501,12 +501,8 @@ async function combineFinalized<TData>(
 
 /** How an in-process caller may run a save. */
 export type ListSaveMode = {
-  /**
-   * Leave identical deck lines as they are and collect the files of the decks
-   * written (the other side of the save's moves included), for a caller making
-   * several saves that name lines by `&N` to combine once at the end.
-   */
-  deferCombine?: Set<string>
+  /** Set when this save is one of several (see {@link SaveSeries}). */
+  series?: SaveSeries
 }
 
 /** A save whose request has been read and decoded, ready to be made against the files. */
@@ -575,7 +571,7 @@ async function stageSave<TData>(
   files: ListFiles,
   adapter: ListSaveAdapter<TData>,
   { slug, filePath, options, changes: rawChanges }: ListSaveInput,
-  { deferCombine }: ListSaveMode,
+  { series }: ListSaveMode,
 ): Promise<StagedListSaveResponse | Response> {
   const { type } = adapter
   const hashCheck = await validateContentHash(files, filePath, options.contentHash, type)
@@ -648,12 +644,12 @@ async function stageSave<TData>(
     filePath,
     changes,
     previousLineQuantities,
-    deferCombine,
+    series,
   )
 
   const settled = adapter.finalize(baseline.data, replayed.data)
-  if (type === 'deck') deferCombine?.add(filePath)
-  const { finalized, artWarning } = await combineFinalized(files, deferCombine ? {} : adapter, {
+  if (type === 'deck') series?.writtenDecks.add(filePath)
+  const { finalized, artWarning } = await combineFinalized(files, series ? {} : adapter, {
     filePath,
     before: baseline.data,
     finalized: settled,

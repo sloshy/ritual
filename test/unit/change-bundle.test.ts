@@ -989,9 +989,9 @@ it('a move keeps the placeholders of its two ends apart', () => {
   expect(moveFromEventOf(moves[0]!)).toMatchObject({ cardId: -3 })
 })
 
-it('a replacement a later change names stays an add of its own, and the move brings none', () => {
+it('a replacement folds into its move with the number later changes name it by', () => {
   const printing = { set: 'm10', collectorNumber: '146' } as const
-  const changes = (named: boolean): ChangeEvent[] => [
+  const changes: ChangeEvent[] = [
     {
       id: 'm',
       timestamp: 1,
@@ -1001,18 +1001,14 @@ it('a replacement a later change names stays an add of its own, and the move bri
       to: { type: 'deck', name: DECK.name },
     },
     { ...add('m#replacement', 1, 'Opt', -1), ...printing },
-    ...(named
-      ? [
-          {
-            id: 'n',
-            timestamp: 2,
-            action: 'set-note',
-            cardName: 'Opt',
-            cardId: -1,
-            note: 'x',
-          } as const,
-        ]
-      : []),
+    {
+      id: 'n',
+      timestamp: 2,
+      action: 'set-note',
+      cardName: 'Opt',
+      cardId: -1,
+      note: 'x',
+    },
   ]
   const arrival: ChangeEvent = {
     id: 'm',
@@ -1024,13 +1020,20 @@ it('a replacement a later change names stays an add of its own, and the move bri
     from: { type: 'collection', name: BINDER.name },
     replacement: printing,
   }
-  const exported_ = (named: boolean) =>
-    normalizeChangeGroups([
-      { ...BINDER, changes: changes(named) },
-      { ...DECK, changes: [arrival] },
-    ])
-  expect(exported_(false).lists[0]?.changes).toEqual([])
-  expect(exported_(false).moves[0]?.replacement).toEqual(printing)
-  expect(exported_(true).lists[0]?.changes.map((c) => c.id)).toEqual(['m#replacement', 'n'])
-  expect(exported_(true).moves[0]?.replacement).toBeUndefined()
+  const groups = [
+    { ...BINDER, changes },
+    { ...DECK, changes: [arrival] },
+  ]
+  const parsed = parseChangeBundle(
+    serializeChangeBundle(bundleFromChangeGroups(groups, EXPORTED_AT)),
+  )
+  if (!parsed.ok) throw new Error('expected the bundle to parse')
+  expect(parsed.value.lists[0]?.changes.map((c) => c.id)).toEqual(['n'])
+  expect(parsed.value.moves).toMatchObject([{ replacement: printing, replacementCardId: -1 }])
+  // An editor of the source list shows it under that number again.
+  expect(listChangesFromBundle(parsed.value, BINDER)).toMatchObject([
+    { action: 'move-from' },
+    { id: 'm#replacement', action: 'add', cardId: -1 },
+    { id: 'n', cardId: -1 },
+  ])
 })

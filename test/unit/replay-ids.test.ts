@@ -689,6 +689,19 @@ describe('strict placeholders', () => {
     }
   })
 
+  test('a copy refused by its placeholder’s line gets a placeholder of its own when they are kept', () => {
+    const result = replayAssigningIds(
+      deck(''),
+      [add('Opt', { cardId: -1 }), arrive({ cardId: -1, note: 'signed' })],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict, keepPlaceholders: true },
+    )
+    expect(result.data.sections[0]?.cards.map((card) => [card.cardId, card.note])).toEqual([
+      [-1, undefined],
+      [-2, 'signed'],
+    ])
+  })
+
   test('copies of one source line share a placeholder’s line though its art cannot be read', () => {
     const art: LandingArt = { onLine: () => undefined, onArrival: () => 'unknown' }
     const land = (sources: readonly number[]): IdReplayResult<DeckData> =>

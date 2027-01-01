@@ -451,14 +451,6 @@ function lineFitOf(change: ChangeEvent): LineFit {
   }
 }
 
-/**
- * Whether a save takes the copy `move` records off `line`: one of its printing, or
- * off a line that names none (`RemoveIncoming`'s own rule).
- */
-export function givesCopy(line: RetargetLine, move: PrintingTuple): boolean {
-  return namesNoPrinting(line) || holdsExactly(move)(line) || holdsLoosely(move)(line)
-}
-
 /** Whether `line` passes any test of `fit`. */
 const fits = (fit: LineFit, line: RetargetLine): boolean => fit.some((test) => test(line))
 
@@ -601,6 +593,27 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
     else aims.set(exported, { line: current, arrived: aim.arrived })
   }
   for (const id of made) if (!lineById.has(id)) made.delete(id)
+  /** The numbers each line here is meant by: {@link aims} the other way round. */
+  const meantBy = new Map<number, Set<number>>()
+  const aimAt = (exportedId: number, aim: Aim | 'gone'): void => {
+    const before = aims.get(exportedId)
+    if (before !== undefined && before !== 'gone') {
+      meantBy.get(before.line.cardId)?.delete(exportedId)
+    }
+    aims.set(exportedId, aim)
+    if (aim === 'gone') return
+    const numbers = meantBy.get(aim.line.cardId) ?? new Set()
+    meantBy.set(aim.line.cardId, numbers.add(exportedId))
+  }
+  for (const [exported, aim] of aims) aimAt(exported, aim)
+  /** The list's own lines of each card: none this import added. */
+  const heldByName = new Map<string, RetargetLine[]>()
+  for (const line of lineById.values()) {
+    if (made.has(line.cardId)) continue
+    const named = heldByName.get(line.name)
+    if (named === undefined) heldByName.set(line.name, [line])
+    else named.push(line)
+  }
   for (const [name, copy] of addedByName) {
     if (lineById.get(copy.cardId)?.name !== name) addedByName.delete(name)
   }
@@ -636,9 +649,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
 
   /** Whether a number of the file other than `exportedId` means `line`. */
   const isAnothers = (line: RetargetLine, exportedId: number): boolean => {
-    for (const [other, aim] of aims) {
-      if (other !== exportedId && aim !== 'gone' && aim.line.cardId === line.cardId) return true
-    }
+    for (const other of meantBy.get(line.cardId) ?? []) if (other !== exportedId) return true
     return (
       line.cardId !== exportedId &&
       file.names.get(line.cardId) === line.name &&
@@ -685,9 +696,8 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
       (says.action === 'remove' || says.action === 'move-from') &&
       !file.relabelled.has(exportedId) &&
       says.labels?.includes('proxy') === true
-    const held = [...lineById.values()].filter(
-      (line) => !made.has(line.cardId) && (!proxy || isProxy(line)),
-    )
+    const named = heldByName.get(cardName) ?? []
+    const held = proxy ? named.filter(isProxy) : named
     const fit = (file.refinished.has(exportedId) ? samePrintingFitOf : lineFitOf)(says)
     const line = walkFit(cardName, fit, held)
     return line === undefined || isAnothers(line, exportedId) ? undefined : line
@@ -717,7 +727,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
     }
     if (isProvisionalId(exportedId)) return undefined
     const line = judge(change, cardName, exportedId)
-    aims.set(exportedId, line === undefined ? 'gone' : { line, arrived: false })
+    aimAt(exportedId, line === undefined ? 'gone' : { line, arrived: false })
     return line
   }
 
@@ -730,11 +740,10 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
   const landed = (change: ChangeEvent, exportedId: number | undefined, target: number): void => {
     if (flat && (change.action === 'remove' || change.action === 'move-from')) {
       ended.add(target)
-      for (const [exported, aim] of aims) {
-        if (aim !== 'gone' && aim.line.cardId === target) aims.set(exported, 'gone')
-      }
-      for (const [name, copy] of addedByName) {
-        if (copy.cardId === target) addedByName.delete(name)
+      for (const exported of meantBy.get(target) ?? []) aims.set(exported, 'gone')
+      meantBy.delete(target)
+      if (addedByName.get(change.cardName)?.cardId === target) {
+        addedByName.delete(change.cardName)
       }
       return
     }
@@ -748,7 +757,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
   const recordArrival = (change: AddChange | MoveToChange, cardId: number): void => {
     const copy: AddedCopy = { ...printingTupleOf(change), cardId, name: change.cardName }
     if (change.cardId === undefined) addedByName.set(change.cardName, copy)
-    else aims.set(change.cardId, { line: copy, arrived: true })
+    else aimAt(change.cardId, { line: copy, arrived: true })
   }
 
   /** Whether a copy lands on `line`. A line that comes without its count cannot be judged. */

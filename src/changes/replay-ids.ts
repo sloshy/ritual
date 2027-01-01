@@ -503,7 +503,8 @@ export function replayAssigningIds<TData>(
           // for the reducer to refuse (an id is what the line would need).
           cardId = undefined
         } else if (keeps) {
-          cardId = placeholder ?? ownPlaceholder()
+          cardId =
+            placeholder === undefined || resolved.has(placeholder) ? ownPlaceholder() : placeholder
           landed = cardId
         } else {
           cardId = allocateId(pool)

@@ -17,13 +17,13 @@ import { isPathWithinDir } from '../../util/path-validation'
 import {
   type ChangeBundle,
   type ChangeBundleListRef,
+  type ChangeBundleMove,
   listChangesFromBundle,
   parseChangeBundle,
 } from '../../changes/change-bundle'
 import { planImportBatches, type MoveSource } from './import-batches'
 import {
   createRetargetState,
-  givesCopy,
   importIntoList,
   isProvisionalId,
   provisionalIdAllocator,
@@ -66,6 +66,7 @@ import { handleDeckLoad } from './deck-load'
 import { handleCollectionLoad } from './collection-load'
 import { handleWantedListLoad } from './wanted-load'
 import { handleListSave } from './list-save'
+import type { SaveSeries } from '../../list/move-prepare'
 import { listSavePath, listSaveRequest, toWireChange } from '../../changes/wire-changes'
 import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import type { ListSaveResponse } from './list-save'
@@ -193,6 +194,9 @@ function listGitWarning(earlier: GitWarningFields, later: GitWarningFields): Git
   return gitWarning === undefined ? {} : { gitWarning }
 }
 
+/** {@link SaveSeries}, with the line each move's replacement landed on, by the move's id in the file. */
+type ImportSeries = SaveSeries & { readonly replacements: Map<string, number> }
+
 /** How many of a list's changes landed, and why the rest did not. */
 type SaveChangesOutcome = GitWarningFields & {
   applied: number
@@ -241,7 +245,7 @@ async function saveChanges(
   slug: string,
   changes: readonly ChangeEvent[],
   contentHash: string | undefined,
-  writtenDecks: Set<string>,
+  series: ImportSeries,
 ): Promise<SaveChangesOutcome> {
   let hash = contentHash
   let applied = 0
@@ -249,8 +253,9 @@ async function saveChanges(
   const assigned = new Map<number, number>()
   for (const planned of saveChunks(changes)) {
     const chunk = planned.map((change) => renumberedChange(change, assigned))
+    series.replacementLines.clear()
     const saved = await call<ListSaveResponse>(
-      (req) => handleListSave(req, type, { deferCombine: writtenDecks }),
+      (req) => handleListSave(req, type, { series }),
       'POST',
       listSavePath(type, slug),
       // A list loaded without a hash is posted without one, for the route to
@@ -263,6 +268,10 @@ async function saveChanges(
     git = listGitWarning(git, saved.data)
     hash = saved.data.contentHash
     applied += chunk.length
+    for (const [index, cardId] of series.replacementLines) {
+      const move = chunk[index]
+      if (move !== undefined) series.replacements.set(move.id, cardId)
+    }
     for (const { placeholder, cardId } of saved.data.assignedIds ?? []) {
       assigned.set(placeholder, cardId)
     }
@@ -362,7 +371,7 @@ async function applyToList<TData>(
   slug: string,
   changes: ChangeEvent[],
   state: RetargetState,
-  writtenDecks: Set<string>,
+  series: ImportSeries,
 ): Promise<ApplyOutcome> {
   const loaded = await target.load(slug)
   if (!loaded.ok) return { retargeted: [], conflicts: [], error: loaded.error }
@@ -390,7 +399,7 @@ async function applyToList<TData>(
     return { retargeted: applicable, conflicts: allConflicts }
   }
 
-  const saved = await saveChanges(target.type, slug, applicable, contentHash, writtenDecks)
+  const saved = await saveChanges(target.type, slug, applicable, contentHash, series)
   // What the next batch may name: the lines this one started, by their real ids.
   settleRetargetState(state, (id) => (isProvisionalId(id) ? saved.assigned.get(id) : id))
   return {
@@ -406,15 +415,15 @@ function applyByKind(
   slug: string,
   changes: ChangeEvent[],
   state: RetargetState,
-  writtenDecks: Set<string>,
+  series: ImportSeries,
 ): Promise<ApplyOutcome> {
   switch (kind) {
     case 'deck':
-      return applyToList(DECK_TARGET, slug, changes, state, writtenDecks)
+      return applyToList(DECK_TARGET, slug, changes, state, series)
     case 'collection':
-      return applyToList(COLLECTION_TARGET, slug, changes, state, writtenDecks)
+      return applyToList(COLLECTION_TARGET, slug, changes, state, series)
     case 'wanted':
-      return applyToList(WANTED_TARGET, slug, changes, state, writtenDecks)
+      return applyToList(WANTED_TARGET, slug, changes, state, series)
     default: {
       kind satisfies never
       throw localizedCommandError(
@@ -467,16 +476,30 @@ type TargetProgress = {
   retarget: RetargetState
 }
 
+/** Where a move of a batch takes its copy: the line of its source list, and the file's number for it. */
+type PlacedMove = {
+  source: TargetProgress
+  exportedId: number
+  line: RetargetLine
+  /** The ids the source's lines had before the batch. */
+  lineIds: ReadonlySet<number>
+}
+
 /** A batch's changes with each move naming the line its copy leaves, and the moves that have none. */
-type PlacedBatch = { changes: ChangeEvent[]; conflicts: ImportConflict[] }
+type PlacedBatch = {
+  changes: ChangeEvent[]
+  conflicts: ImportConflict[]
+  /** The moves placed, by event id. */
+  placed: ReadonlyMap<string, PlacedMove>
+}
 
 /**
  * Name the line each move of `changes` takes its copy from, as that list has it
  * now, by the rules a move out of a list is re-targeted by
- * ({@link retargetImportedChanges}): the save on its own would look past a number
- * that means nothing here and take another copy of the card. A move without a
- * number is left to that search. So is one whose list cannot be read, for the save
- * to report.
+ * ({@link retargetImportedChanges}), each line giving no more copies than it has:
+ * the save on its own would look past a number that means nothing here and take
+ * another copy of the card. A move without a number is left to that search. So is
+ * one whose list cannot be read, for the save to report.
  */
 async function placeMoves(
   changes: readonly ChangeEvent[],
@@ -500,10 +523,13 @@ async function placeMoves(
       cardId: source.cardId,
       to: change.from,
     }
-    bySource.set(source.target, [...(bySource.get(source.target) ?? []), leaving])
+    const moves = bySource.get(source.target)
+    if (moves === undefined) bySource.set(source.target, [leaving])
+    else moves.push(leaving)
   }
 
-  const placed = new Map<string, number | 'none'>()
+  const placed = new Map<string, PlacedMove>()
+  const unplaced = new Set<string>()
   for (const [target, leaving] of bySource) {
     const source = progress[target]!
     source.basename ??= await resolveListBasename(source.ref)
@@ -517,22 +543,61 @@ async function placeMoves(
       ...loaded,
     })
     const lines = new Map(loaded.lines.map((line) => [line.cardId, line]))
-    for (const move of leaving) placed.set(move.id, 'none')
+    const lineIds = new Set(lines.keys())
+    const left = new Map(loaded.lines.map((line) => [line.cardId, line.quantity ?? 1]))
+    for (const move of leaving) unplaced.add(move.id)
     for (const move of retargeted) {
+      const exportedId = sources.get(move.id)?.cardId
       if (move.action !== 'move-from' || move.cardId === undefined) continue
       const line = lines.get(move.cardId)
-      if (line !== undefined && givesCopy(line, move)) placed.set(move.id, move.cardId)
+      const copies = left.get(move.cardId) ?? 0
+      if (line === undefined || exportedId === undefined || copies === 0) continue
+      left.set(move.cardId, copies - 1)
+      placed.set(move.id, { source, exportedId, line, lineIds })
+      unplaced.delete(move.id)
     }
   }
 
-  const batch: PlacedBatch = { changes: [], conflicts: [] }
+  const batch: PlacedBatch = { changes: [], conflicts: [], placed }
   for (const change of changes) {
-    const line = placed.get(change.id)
-    if (change.action !== 'move-to' || line === undefined) batch.changes.push(change)
-    else if (line !== 'none') batch.changes.push({ ...change, sourceCardId: line })
-    else batch.conflicts.push(...refusedToConflicts([{ change, reason: 'no-target' }]))
+    const move = placed.get(change.id)
+    if (change.action === 'move-to' && move !== undefined) {
+      batch.changes.push({ ...change, sourceCardId: move.line.cardId })
+    } else if (unplaced.has(change.id)) {
+      batch.conflicts.push(...refusedToConflicts([{ change, reason: 'no-target' }]))
+    } else {
+      batch.changes.push(change)
+    }
   }
   return batch
+}
+
+/**
+ * Tell each source list what a batch's moves did to it: a move that did not land
+ * took nothing, so its number still means its line, and a replacement is a line the
+ * import added there, under the number the file gives it.
+ */
+function settleSources(
+  { placed }: PlacedBatch,
+  landed: ReadonlySet<string>,
+  moves: ReadonlyMap<string, ChangeBundleMove>,
+  series: ImportSeries,
+): void {
+  for (const [id, { source, exportedId, line, lineIds }] of placed) {
+    const { aims, made } = source.retarget
+    if (!landed.has(id)) {
+      aims.set(exportedId, { line, arrived: made.has(line.cardId) })
+      continue
+    }
+    const move = moves.get(id)
+    const cardId = series.replacements.get(id)
+    if (move?.replacement === undefined || cardId === undefined) continue
+    if (!lineIds.has(cardId) || cardId === line.cardId) made.add(cardId)
+    if (move.replacementCardId !== undefined && isProvisionalId(move.replacementCardId)) {
+      const replacement = { ...move.replacement, cardId, name: move.cardName }
+      aims.set(move.replacementCardId, { line: replacement, arrived: true })
+    }
+  }
 }
 
 /** The lines of a list and how its type lands changes on them, or null when it cannot be read. */
@@ -553,19 +618,20 @@ async function loadLines(
  * running result. Resolution happens on the target's first batch and is
  * remembered; a failure (resolution, load, or save) marks the target and stops
  * its later batches.
+ * Answers the changes that landed.
  */
 async function applyBatch(
   progress: TargetProgress,
   changes: ChangeEvent[],
-  writtenDecks: Set<string>,
-): Promise<void> {
+  series: ImportSeries,
+): Promise<readonly ChangeEvent[]> {
   const { result } = progress
-  if (result.error !== undefined) return
+  if (result.error !== undefined) return []
   progress.basename ??= await resolveListBasename(progress.ref)
   const resolved = progress.basename
   if (!resolved.ok) {
     Object.assign(result, prefixedFields('error', resolved.error))
-    return
+    return []
   }
   if (result.slug === '') result.slug = resolved.data
 
@@ -574,13 +640,14 @@ async function applyBatch(
     resolved.data,
     changes,
     progress.retarget,
-    writtenDecks,
+    series,
   )
   // What landed before a failure stays, and is on disk.
   result.applied += outcome.retargeted.length
   result.conflicts.push(...outcome.conflicts)
   Object.assign(result, listGitWarning(result, outcome))
   if (outcome.error) Object.assign(result, prefixedFields('error', outcome.error))
+  return outcome.retargeted
 }
 
 /**
@@ -643,16 +710,23 @@ export async function applyChangeBundle(bundle: ChangeBundle): Promise<BundleImp
   // Combined once, after every batch: the bundle names lines by the `&N` they had
   // when it was made, so folding one between batches would send a later change
   // meant for it to every copy of the line it folded into.
-  const writtenDecks = new Set<string>()
+  const series: ImportSeries = {
+    writtenDecks: new Set(),
+    replacementLines: new Map(),
+    replacements: new Map(),
+  }
+  const moves = new Map(bundle.moves.map((move) => [move.id, move]))
   for (const batch of plan.batches) {
     const target = progress[batch.target]!
     if (target.result.error !== undefined) continue
-    const { changes, conflicts } = await placeMoves(batch.changes, plan.moveSources, progress)
-    target.result.conflicts.push(...conflicts)
-    if (changes.length > 0) await applyBatch(target, changes, writtenDecks)
+    const batched = await placeMoves(batch.changes, plan.moveSources, progress)
+    target.result.conflicts.push(...batched.conflicts)
+    const landed =
+      batched.changes.length > 0 ? await applyBatch(target, batched.changes, series) : []
+    settleSources(batched, new Set(landed.map((change) => change.id)), moves, series)
   }
   await combineImportedDecks(
-    writtenDecks,
+    series.writtenDecks,
     progress.map(({ result }) => result),
   )
   const lists = progress.map((p) => p.result)

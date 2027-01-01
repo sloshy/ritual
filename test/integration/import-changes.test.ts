@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { BundleImportResponse } from '../../src/admin/api/import-changes'
+import type { BundleImportResponse, BundleImportResult } from '../../src/admin/api/import-changes'
 import { keyedMessage } from '../helpers/api-message'
 import { execSync } from 'node:child_process'
 import fs from 'node:fs/promises'
@@ -13,6 +13,7 @@ import { getBaseDir, setBaseDir } from '../../src/config/base-dir'
 import { getDefaultRitualConfig } from '../../src/config/ritual-config'
 import { applyChangeBundle } from '../../src/admin/api/import-changes'
 import { MAX_EDIT_BODY_SIZE } from '../../src/admin/validation'
+import type { Card } from '../../src/card/card'
 import type { ChangeEvent } from '../../src/changes/change-event'
 import { parseChangeBundle, type ChangeBundle } from '../../src/changes/change-bundle'
 import { problemEnglish } from '../helpers/change-problem'
@@ -971,6 +972,144 @@ describe('applyChangeBundle with moves', () => {
     expect(after.match(/- Opt.*/g)).toEqual(before.match(/- Opt.*/g))
     expect(after).not.toContain('Shock')
   }, 60_000)
+
+  describe('a move takes its copy from the line its number means, and no other', () => {
+    const LEA_OPT = { set: 'lea', collectorNumber: '161' } as const
+    const M10_OPT = { set: 'm10', collectorNumber: '146' } as const
+    const opt = (quantity: number, cardId: number, rest: Partial<Card> = {}): Card => ({
+      quantity,
+      name: 'Opt',
+      ...LEA_OPT,
+      cardId,
+      ...rest,
+    })
+    const moveOut = (id: string, timestamp: number, rest: object = {}) => ({
+      id,
+      timestamp,
+      cardName: 'Opt',
+      ...LEA_OPT,
+      from: DECK_REF,
+      to: BINDER_REF,
+      cardId: 1,
+      ...rest,
+    })
+    const binder = (entries: Parameters<typeof writeCollectionFile>[2]['entries']) =>
+      writeCollectionFile(ws.dir, 'binder', { title: 'Binder', entries })
+    const cardLines = async (filePath: string): Promise<string[]> =>
+      (await fs.readFile(filePath, 'utf-8')).split('\n').filter((line) => line.startsWith('- '))
+    const conflictIds = (result: BundleImportResult): string[] =>
+      result.lists.flatMap((list) => list.conflicts.map(({ change }) => change.id))
+
+    test('a line gives no more copies than it has, and the rest still land', async () => {
+      for (const twin of [[], [opt(1, 2, { note: 'signed' })]]) {
+        const deck = await writeDeckFile(ws.dir, 'test-deck', {
+          name: 'Test Deck',
+          cards: [opt(2, 1), ...twin],
+        })
+        const binderPath = await binder([])
+        const moves = [moveOut('a', 1), moveOut('b', 2), moveOut('c', 3)]
+        const result = await applyChangeBundle(bundleOf([], moves))
+        expect(result.failedCount).toBe(0)
+        expect(conflictIds(result)).toEqual(['c'])
+        expect(await cardLines(deck)).toEqual(
+          twin.length === 0 ? [] : ['- 1 Opt (LEA:161) {signed} &2'],
+        )
+        expect(await cardLines(binderPath)).toHaveLength(2)
+      }
+    }, 60_000)
+
+    test('a copy moved out between two edits of its line’s printing leaves that line', async () => {
+      const cases = [
+        // Set nonfoil, a copy moved out, and set foil again: only the move is left.
+        { line: opt(3, 1, { finish: 'foil' }), left: '- 2 Opt (LEA:161) [foil] &1', changes: [] },
+        {
+          line: opt(3, 1, M10_OPT),
+          left: '- 2 Opt (2XM:1) &1',
+          changes: [
+            {
+              id: 'p',
+              timestamp: 2,
+              action: 'set-printing',
+              cardName: 'Opt',
+              cardId: 1,
+              set: '2xm',
+              collectorNumber: '1',
+            },
+          ],
+        },
+      ]
+      for (const { line, left, changes } of cases) {
+        const deck = await writeDeckFile(ws.dir, 'test-deck', { name: 'Test Deck', cards: [line] })
+        await binder([])
+        const result = await applyChangeBundle(
+          bundleOf([{ ...DECK_REF, changes }], [moveOut('a', 1)]),
+        )
+        expect(result.failedCount).toBe(0)
+        expect(conflictIds(result)).toEqual([])
+        expect(await cardLines(deck)).toEqual([left])
+      }
+    }, 60_000)
+
+    /** The binder's Opt, pinned onto the deck's name-only one, for an M10 Opt numbered -1. */
+    const swap = {
+      ...moveOut('s', 1),
+      from: BINDER_REF,
+      to: DECK_REF,
+      toCardId: 1,
+      pinsCardId: 1,
+      replacement: M10_OPT,
+      replacementCardId: -1,
+    }
+    const note = {
+      id: 'n',
+      timestamp: 2,
+      action: 'set-note',
+      cardName: 'Opt',
+      cardId: -1,
+      note: 'back',
+    }
+
+    test('a replacement is edited under its number, and comes only with its move', async () => {
+      for (const deckCard of ['Opt', 'Shock']) {
+        await writeDeckFile(ws.dir, 'test-deck', {
+          name: 'Test Deck',
+          cards: [{ quantity: 1, name: deckCard, cardId: 1 }],
+        })
+        const binderPath = await binder([{ name: 'Opt', ...LEA_OPT, cardId: 1 }])
+        // &1 is edited after a move that did not land: it is still there.
+        const keep = { ...note, id: 'k', timestamp: 3, cardId: 1, note: 'kept' }
+        const result = await applyChangeBundle(
+          bundleOf([{ ...BINDER_REF, changes: [note, keep] }], [swap]),
+        )
+        const landed = deckCard === 'Opt'
+        expect(conflictIds(result).sort()).toEqual(landed ? ['k'] : ['n', 's'])
+        expect(await cardLines(binderPath)).toEqual([
+          landed ? '- Opt (M10:146) {back} &1' : '- Opt (LEA:161) {kept} &1',
+        ])
+      }
+    }, 60_000)
+
+    test('a replacement is never taken for a line of the list that is gone', async () => {
+      await writeDeckFile(ws.dir, 'test-deck', {
+        name: 'Test Deck',
+        cards: [{ quantity: 1, name: 'Opt', cardId: 1 }],
+      })
+      const binderPath = await binder([{ name: 'Opt', ...LEA_OPT, cardId: 1 }])
+      const removal = {
+        id: 'r',
+        timestamp: 2,
+        action: 'remove',
+        cardName: 'Opt',
+        ...M10_OPT,
+        cardId: 2,
+      }
+      const result = await applyChangeBundle(
+        bundleOf([{ ...BINDER_REF, changes: [removal] }], [swap]),
+      )
+      expect(conflictIds(result)).toEqual(['r'])
+      expect(await cardLines(binderPath)).toEqual(['- Opt (M10:146) &1'])
+    }, 60_000)
+  })
 
   test('an edit in a later batch finds the copy an earlier batch moved in, through the exported destination id', async () => {
     await writeDeckFile(ws.dir, 'test-deck', {

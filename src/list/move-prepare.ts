@@ -78,7 +78,12 @@ type Outgoing = { move: MoveFromChange; source: SavedList }
  * changelog line records on the source — and that list's file, where the
  * departed copy's art is re-filed.
  */
-type Incoming = { move: MoveToChange; dest: SavedList }
+type Incoming = {
+  /** The event's place among its save's changes. */
+  index: number
+  move: MoveToChange
+  dest: SavedList
+}
 
 /**
  * One list a save's moves touch without saving it: the copies arriving
@@ -297,6 +302,24 @@ export type PreparedMoves = {
   commit: () => Promise<CrossListMovesResult>
 }
 
+/**
+ * What a caller making several saves that name lines by `&N` (a change file's
+ * import) shares between them. It has found the line each moved copy leaves: a copy
+ * leaves the line its `sourceCardId` names, or the save is refused.
+ */
+export type SaveSeries = {
+  /**
+   * The decks written, the other side of a save's moves included. Their identical
+   * lines are left as they are, for the caller to combine once at the end.
+   */
+  readonly writtenDecks: Set<string>
+  /**
+   * Filled by a save: the line each `move-to`'s `replacement` landed on in its
+   * source, by the event's place among the save's changes.
+   */
+  readonly replacementLines: Map<number, number>
+}
+
 /** {@link PreparedMoves} for an outgoing-only staging. */
 export type PreparedOutgoingMoves = {
   commit: () => Promise<OutgoingMovesResult>
@@ -334,13 +357,12 @@ export type PreparedOutgoingMoves = {
  * leaves that line's art alone, the rule `adoptedCardId` states for the
  * outgoing side.
  *
- * `deferCombine` collects the decks written instead of combining their identical
- * lines, for a caller that does so itself once it is done.
+ * `series`: see {@link SaveSeries}.
  */
 export async function prepareCrossListMoves(
   files: ListFiles,
   batches: readonly MoveBatch[],
-  deferCombine?: Set<string>,
+  series?: SaveSeries,
 ): Promise<PreparedMoves> {
   const outgoing: Outgoing[] = []
   const incoming: Incoming[] = []
@@ -351,9 +373,9 @@ export async function prepareCrossListMoves(
       holders: lineHolders(changes, baseline),
       movedArt,
     }
-    for (const change of changes) {
+    for (const [index, change] of changes.entries()) {
       if (change.action === 'move-from') outgoing.push({ move: change, source: saved })
-      else if (change.action === 'move-to') incoming.push({ move: change, dest: saved })
+      else if (change.action === 'move-to') incoming.push({ move: change, index, dest: saved })
     }
   }
   if (outgoing.length === 0 && incoming.length === 0) {
@@ -430,13 +452,18 @@ export async function prepareCrossListMoves(
       // The whole printing tuple rides along (two lines sharing a printing but
       // differing in finish or language are different physical copies) — and
       // the id is the SOURCE line's hint, never the event's own destination id.
-      const line = applyRemoveIncomingFromStaged(file, {
+      const copy = {
         ...printingOptionsFrom(move),
         tags: move.tags,
         labels: move.labels,
         name: move.cardName,
         cardId: move.sourceCardId,
-      })
+      }
+      const line = applyRemoveIncomingFromStaged(
+        file,
+        copy,
+        series !== undefined && move.sourceCardId !== undefined,
+      )
       if (line === null) {
         throw new SyncMessageError(
           syncMessage('domain.list.move.sourceCopyNotFound', {
@@ -464,7 +491,7 @@ export async function prepareCrossListMoves(
   for (const { listEntry, file } of prepared) {
     const stage = incomingByFile.get(listEntry.filePath)
     if (stage === undefined) continue
-    for (const { move, line } of stage.removed) {
+    for (const { move, index, line } of stage.removed) {
       if (!move.replacement) continue
       const added = applyAddToStaged(
         file,
@@ -482,6 +509,7 @@ export async function prepareCrossListMoves(
         listEntry.ref.type,
         line.section,
       )
+      if (added.cardId !== undefined) series?.replacementLines.set(index, added.cardId)
       const adds = replacementAdds.get(listEntry.filePath) ?? []
       adds.push(
         createAddChange(move.cardName, {
@@ -620,13 +648,14 @@ export async function prepareCrossListMoves(
       written.push(await appendChangelog(files, listEntry.filePath, listEntry.ref.name, events))
     }
     const others = prepared.map(({ listEntry }) => listEntry)
-    if (deferCombine === undefined) {
+    if (series === undefined) {
       // Not reported: a save answers for its own list, and each of these decks
       // records its combine in its own changelog.
       const logged = new Set(others.map(({ filePath }) => filePath))
       written.push(...(await combineWrittenDecks(files, others, logged)).writtenFiles)
     } else {
-      for (const { ref, filePath } of others) if (ref.type === 'deck') deferCombine.add(filePath)
+      for (const { ref, filePath } of others)
+        if (ref.type === 'deck') series.writtenDecks.add(filePath)
     }
     return {
       writtenFiles: [...new Set(written)],
@@ -651,13 +680,9 @@ export async function applyCrossListMoves(
   file: string,
   changes: readonly ChangeEvent[],
   baseline: LineQuantities,
-  deferCombine?: Set<string>,
+  series?: SaveSeries,
 ): Promise<ListMovesResult> {
-  const prepared = await prepareCrossListMoves(
-    files,
-    [{ ref, file, changes, baseline }],
-    deferCombine,
-  )
+  const prepared = await prepareCrossListMoves(files, [{ ref, file, changes, baseline }], series)
   const { adoptedArt, ...result } = await prepared.commit()
   return { ...result, adoptedArt: adoptedArt.get(file) ?? new Map() }
 }

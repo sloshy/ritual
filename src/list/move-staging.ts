@@ -723,12 +723,19 @@ function incomingTiers(
  * or language — is never taken: that would move a card the user did not
  * choose. Returns the removed line as written, or `null` when no tier matched
  * (the caller treats that as a failed, non-writing save).
+ *
+ * `placed`: the caller has already found the line (a change file's import), so the
+ * one carrying `cardId` is taken whatever printing it pins, and no other.
  */
 export function applyRemoveIncomingFromStaged(
   staged: StagedFile,
   copy: IncomingCopy,
+  placed = false,
 ): RemovedCopy | null {
-  const tiers = incomingTiers(copy, stagedDefaultLabels(staged))
+  const nameKey = findMatchKey(copy.name)
+  const tiers = placed
+    ? [(line: LineView) => line.cardId === copy.cardId && findMatchKey(line.name) === nameKey]
+    : incomingTiers(copy, stagedDefaultLabels(staged))
   if (staged.kind === 'deck') {
     for (const match of tiers) {
       const removed = removeDeckCopy(staged, match)
