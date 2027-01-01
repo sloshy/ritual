@@ -312,6 +312,8 @@ release changes a file format or a generated file, it ships the change as a
   the new one. Adding the same copy of a card again after removing it from a collection or wanted list
   brings back the line it was, with its note and place in the list; in a deck, it does when the line
   had no note or custom art of its own. A copy added with custom art is always a new line.
+- Importing a change file no longer edits another copy of a card when the copy a change means was not
+  imported: the change is skipped and reported.
 - In the deck editor, pressing − after adding and moving copies of the same card no longer leaves its
   line without a printing, and an edit made while a save is out no longer spreads to the copies of an
   identical line that save combined: it is dropped, for you to make again.

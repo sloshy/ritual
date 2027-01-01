@@ -40,6 +40,13 @@ describe('prunedCategoriesMessage', () => {
 })
 
 describe('saveNoticeSentences', () => {
+  test('says how many edits a combined line cost, and nothing for none', () => {
+    expect(saveNoticeSentences({ droppedCombined: 0 })).toEqual([])
+    expect(saveNoticeSentences({ droppedCombined: 2 })).toEqual([
+      '2 changes made during the save were dropped, because the save combined their cards with identical lines.',
+    ])
+  })
+
   test('is empty for a save with nothing to report', () => {
     expect(saveNoticeSentences({})).toEqual([])
   })

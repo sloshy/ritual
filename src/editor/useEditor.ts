@@ -1227,19 +1227,17 @@ export function useEditor<TData, TCardEntry = unknown>(
       setError(result.message)
       return
     }
-    setSaveStatus(savedStatus(result))
-    if (settled.outcome.kind !== 'saved') return
+    if (settled.outcome.kind !== 'saved') {
+      setSaveStatus(savedStatus(result))
+      return
+    }
+    const { droppedCombined } = settled.outcome
+    setSaveStatus(savedStatus({ ...result, notices: { ...result.notices, droppedCombined } }))
     // What the model dropped: the changes refused at begin, and those the
     // replay over the saved file refused.
     const dropped = settled.outcome.droppedRefused + settled.outcome.refused.length
     if (flushed.failure !== null) raise(flushed.failure)
-    else if (settled.outcome.droppedCombined > 0) {
-      raise(
-        statusMessage('ui.editor.saveDroppedCombined', { count: settled.outcome.droppedCombined }),
-      )
-    } else if (dropped > 0) {
-      raise(statusMessage('ui.editor.saveDroppedRefused', { count: dropped }))
-    }
+    else if (dropped > 0) raise(statusMessage('ui.editor.saveDroppedRefused', { count: dropped }))
     // The save changed lines this copy could not follow and nothing is pending:
     // re-reading the list is the whole fix. The
     // save's messages stay on screen through it.

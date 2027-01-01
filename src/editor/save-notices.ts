@@ -77,6 +77,8 @@ export function linesCombinedSentence(combines: readonly LineCombine[]): string 
 /** Everything a successful save reported beyond the write itself. */
 export type SaveSuccessNotices = {
   linesCombined?: readonly LineCombine[]
+  /** Edits made during the save to a line it combined with another: not made. */
+  droppedCombined?: number
   prunedCategories?: readonly string[]
   /** Sidecar trouble, arriving from the server as finished English sentences. */
   categoryWarnings?: readonly string[]
@@ -84,12 +86,15 @@ export type SaveSuccessNotices = {
 
 /**
  * Every notice a save produced, rendered, in a fixed order: combined
- * lines, pruned categories, then the server's own sidecar warnings. Empty when the
+ * lines, the edits dropped with them, pruned categories, then the server's own sidecar warnings. Empty when the
  * save had nothing to add.
  */
 export function saveNoticeSentences(notices: SaveSuccessNotices): string[] {
   return [
     linesCombinedSentence(notices.linesCombined ?? []),
+    notices.droppedCombined
+      ? t('ui.editor.saveDroppedCombined', { count: notices.droppedCombined })
+      : null,
     prunedCategoriesSentence(notices.prunedCategories ?? []),
     ...(notices.categoryWarnings ?? []),
   ].filter((sentence): sentence is string => sentence !== null && sentence.length > 0)

@@ -1230,6 +1230,78 @@ describe('importIntoList', () => {
     expect(saved.data).toEqual(result.data)
   })
 
+  it('follows an exported number given to a second card after the first one left', () => {
+    const plain: DeckData = { name: 'd', sections: [{ name: 'Main', cards: [] }] }
+    const to = { type: 'collection', name: 'Box' } as const
+    const reused: ChangeEvent[] = [
+      { id: 'a', timestamp: 1, action: 'add', cardName: 'Opt', cardId: 10 },
+      { id: 'b', timestamp: 2, action: 'move-from', cardName: 'Opt', cardId: 10, to },
+      // Takes the number the list gave the first card.
+      { id: 'c', timestamp: 3, action: 'add', cardName: 'Shock', cardId: 11 },
+      { id: 'd', timestamp: 4, action: 'add', cardName: 'Ponder', cardId: 10 },
+      { id: 'e', timestamp: 5, action: 'set-note', cardName: 'Ponder', cardId: 10, note: 'x' },
+    ]
+    const expected = [{ name: 'Shock' }, { name: 'Ponder', note: 'x' }]
+    for (const placeholders of [{}, { firstPlaceholder: -1 }]) {
+      for (const changes of [reused, reused.filter((change) => change.id !== 'c')]) {
+        const intoDeck = importIntoList({
+          data: plain,
+          changes,
+          lines: [],
+          ops: DECK_ID_OPS,
+          ...placeholders,
+        })
+        const intoWanted = importIntoList({
+          data: wanted(),
+          changes,
+          lines: [],
+          ops: WANTED_ID_OPS,
+          ...placeholders,
+        })
+        expect(intoDeck.conflicts).toEqual([])
+        expect(intoWanted.conflicts).toEqual([])
+        const landed = expected.slice(-(changes.length - 3))
+        expect(intoDeck.data.sections[0]?.cards).toMatchObject(landed)
+        expect(intoWanted.data).toMatchObject(landed)
+      }
+    }
+  })
+
+  it('skips an edit of a copy that was itself skipped, rather than edit another by name', () => {
+    // &5 held two copies when the file was exported; now it holds one.
+    const data: DeckData = {
+      name: 'd',
+      sections: [
+        {
+          name: 'Main',
+          cards: [
+            { quantity: 1, name: 'Opt', set: 'm10', collectorNumber: '3', note: 'mine', cardId: 6 },
+            { quantity: 1, name: 'Opt', cardId: 5 },
+          ],
+        },
+      ],
+    }
+    const pin = {
+      action: 'move-to',
+      cardName: 'Opt',
+      replacesCardId: 5,
+      collectorNumber: '1',
+      from: { type: 'collection', name: 'Box' },
+    } as const
+    const result = importIntoList({
+      data,
+      changes: [
+        { id: 'a', timestamp: 1, ...pin, set: 'lea', cardId: 10 },
+        { id: 'b', timestamp: 2, ...pin, set: '2ed', cardId: 11 },
+        { id: 'c', timestamp: 3, action: 'set-note', cardName: 'Opt', cardId: 11, note: 'x' },
+      ],
+      lines: deckRetargetLines(data),
+      ops: DECK_ID_OPS,
+    })
+    expect(result.conflicts.map(({ change }) => change.id)).toEqual(['b', 'c'])
+    expect(result.data.sections[0]?.cards[0]).toMatchObject({ cardId: 6, note: 'mine' })
+  })
+
   it('numbers new lines in apply order and lets a later batch find them by their exported id', () => {
     const data = wanted('Opt', 'Ponder', 'Preordain')
     const state = createRetargetState()

@@ -224,9 +224,19 @@ export type SwapApplyContext = {
    * ({@link deckSwapMergeLine}); a flat list never merges, so its host answers
    * null. Consulted when each `in` op is produced — after the ops before it
    * have applied — so a line an earlier op created or drained is seen as it
-   * stands.
+   * stands. `mayWearArt` names the lines holding a copy that wears, or may wear,
+   * art the edited list does not know: the server would keep a plain copy apart.
    */
-  mergeLine: (move: SwapMove, copyIndex: number) => EntryWithCardId | null
+  mergeLine: (
+    move: SwapMove,
+    copyIndex: number,
+    mayWearArt: ReadonlySet<number>,
+  ) => EntryWithCardId | null
+  /**
+   * The unsaved lines copies moved in earlier started: whether those copies wore
+   * art is not known any more.
+   */
+  movedInLines?: ReadonlySet<number>
   /**
    * Whether arriving copy `copyIndex` of `move` may convert the name-only line
    * `lineId` in place — on a deck, only when its landed labels equal the line's
@@ -302,13 +312,16 @@ export const DECK_SWAP_OP_DEPS: SwapOpDeps<DeckData, Card> = {
   kind: 'deck',
   quantityOf: (tx, cardId) =>
     tx.data.sections.flatMap((s) => s.cards).find((c) => c.cardId === cardId)?.quantity ?? 0,
-  mergeLine: (tx, move, copyIndex) =>
+  mergeLine: (tx, move, copyIndex, mayWearArt) =>
     deckSwapMergeLine(
       tx.data,
       move,
       {
         listLabels: tx.listLabels,
-        art: { ...NO_LANDING_ART, onLine: (cardId) => tx.artOnLine(cardId) },
+        art: {
+          ...NO_LANDING_ART,
+          onLine: (cardId) => (mayWearArt.has(cardId) ? 'unknown' : tx.artOnLine(cardId)),
+        },
       },
       copyIndex,
     ),
@@ -426,10 +439,11 @@ export function* swapMovesToChanges(
   // Deck: the line the copy merges onto as the list stands now — the probe is
   // live (each op applies before the next is pulled), so a line an earlier
   // copy started is found here too — else a fresh id. Flat: one per copy.
+  const mayWearArt = new Set(ctx.movedInLines)
   const destinationId = (move: SwapMove, index: number): number | undefined => {
     if (ctx.kind === 'flat') return ctx.allocateId()
     // A line with no id yet draws none either.
-    const merge = ctx.mergeLine(move, index)
+    const merge = ctx.mergeLine(move, index, mayWearArt)
     return merge ? merge.cardId : ctx.allocateId()
   }
 
@@ -464,6 +478,9 @@ export function* swapMovesToChanges(
       // fill it whole: the copies after it split too.
       if (pinned !== undefined && !converts) {
         pinnedRemaining.set(pinned, (pinnedRemaining.get(pinned) ?? 0) - 1)
+      }
+      if (move.payloads?.[i]?.wearsArt && change.cardId !== undefined) {
+        mayWearArt.add(change.cardId)
       }
       yield change
     }

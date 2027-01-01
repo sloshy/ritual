@@ -365,17 +365,21 @@ export function replayAssigningIds<TData>(
    */
   const aimsAtGoneLine = (sent: ChangeEvent, change: ChangeEvent): boolean => {
     if (change.action === 'add' || change.action === 'move-to') return false
-    if (!('cardId' in change) || change.cardId === undefined) return false
     const placeholder = 'cardId' in sent ? sent.cardId : undefined
     if (placeholder !== undefined && isProvisional(placeholder)) {
       // Joined onto a line without an id: only its name says which.
       if (resolved.has(placeholder) && resolved.get(placeholder) === undefined) return false
       return lineOf(placeholder, liveIds) === undefined
     }
+    if (!('cardId' in change) || change.cardId === undefined) return false
     return !liveIds().has(change.cardId)
   }
 
-  /** Under `strictIds`: whether `change` names a line that is not there to answer. */
+  // The placeholders a second copy of which got a line of its own, being another
+  // card than the first: an edit naming one cannot say which line it means.
+  const split = new Set<number>()
+
+  /** Under `strictIds`: whether `change` names a line that is not there to answer, or two. */
   const namesNoLine = (change: ChangeEvent): boolean => {
     const isLive = (id: number): boolean => lineOf(id, () => ops.cardIds(current)) !== undefined
     if (change.action === 'move-to' && change.replacesCardId !== undefined) {
@@ -383,14 +387,12 @@ export function replayAssigningIds<TData>(
     }
     if (!('cardId' in change) || change.cardId === undefined) return false
     if (!isProvisional(change.cardId)) return false
-    if (change.action !== 'add' && change.action !== 'move-to') return !isLive(change.cardId)
+    if (change.action !== 'add' && change.action !== 'move-to') {
+      return split.has(change.cardId) || !isLive(change.cardId)
+    }
     if (!resolved.has(change.cardId)) return false
     const line = lineOf(change.cardId, () => ops.cardIds(current))
-    if (line === undefined) {
-      // Its line is gone, so the placeholder is free to name another.
-      resolved.delete(change.cardId)
-      return false
-    }
+    if (line === undefined) return false
     if (!createsLine(change, ops.pins)) {
       // Converts the pinned line in place, so that is the one line it can name.
       const pinned = change.action === 'move-to' ? change.replacesCardId : undefined
@@ -400,7 +402,17 @@ export function replayAssigningIds<TData>(
     return !ops.targetsLiveLine
   }
 
+  /** An arrival under a placeholder whose line is gone: the placeholder is free to name another. */
+  const freePlaceholder = (change: ChangeEvent): void => {
+    if (change.action !== 'add' && change.action !== 'move-to') return
+    if (change.cardId === undefined || resolved.get(change.cardId) === undefined) return
+    if (lineOf(change.cardId, liveIds) !== undefined) return
+    resolved.delete(change.cardId)
+    split.delete(change.cardId)
+  }
+
   for (const [index, original] of changes.entries()) {
+    if (linesOnly) freePlaceholder(original)
     if (strict && namesNoLine(original)) {
       unmatched.push({ change: original, reason: 'no-target' })
       applied.push(original)
@@ -481,6 +493,8 @@ export function replayAssigningIds<TData>(
         if (placeholder !== undefined && !resolved.has(placeholder)) {
           resolve(placeholder, cardId)
           resolvedHere = true
+        } else if (placeholder !== undefined && landed !== undefined) {
+          split.add(placeholder)
         }
         change = stampCardId(change, cardId)
       }

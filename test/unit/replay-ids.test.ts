@@ -673,6 +673,22 @@ describe('strict placeholders', () => {
     expect(result.assigned).toEqual(new Map([[-1, 1]]))
   })
 
+  test('a later edit naming a placeholder whose copies were split is a miss, not half made', () => {
+    for (const action of ['set-note', 'remove'] as const) {
+      const later =
+        action === 'remove'
+          ? event({ action, cardName: 'Opt', cardId: -1 })
+          : event({ action, cardName: 'Opt', cardId: -1, note: 'x' })
+      const result = replayAssigningIds(
+        deck(''),
+        [add('Opt', { cardId: -1 }), arrive({ cardId: -1, note: 'signed' }), later],
+        DECK_ID_OPS,
+        { listLabels: [], ...strict },
+      )
+      expect(misses(result)).toEqual([action])
+    }
+  })
+
   test('copies of one source line share a placeholder’s line though its art cannot be read', () => {
     const art: LandingArt = { onLine: () => undefined, onArrival: () => 'unknown' }
     const land = (sources: readonly number[]): IdReplayResult<DeckData> =>

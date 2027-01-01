@@ -5,6 +5,7 @@
  */
 
 import type { EntryWithCardId } from '../card/card-id'
+import { isPlaceholderId } from '../changes/change-event-decode'
 import type { EditTransaction } from './edit-transaction'
 import type { SwapMove } from './swap-printings'
 import { swapMovesToChanges, type SwapListKind } from './swap-targets'
@@ -22,6 +23,7 @@ export type SwapOpDeps<TData, TCardEntry> = {
     tx: EditTransaction<TData, TCardEntry>,
     move: SwapMove,
     copyIndex: number,
+    mayWearArt: ReadonlySet<number>,
   ) => EntryWithCardId | null
   /** See `SwapApplyContext.pinConvertsInPlace`. A flat host answers true. */
   pinConvertsInPlace: (
@@ -30,6 +32,17 @@ export type SwapOpDeps<TData, TCardEntry> = {
     copyIndex: number,
     lineId: number,
   ) => boolean
+}
+
+/** The unsaved lines a pending move into this list started. */
+function movedInLines<TData, TCardEntry>(tx: EditTransaction<TData, TCardEntry>): Set<number> {
+  return new Set(
+    tx.changes.flatMap((change) =>
+      change.action === 'move-to' && change.cardId !== undefined && isPlaceholderId(change.cardId)
+        ? [change.cardId]
+        : [],
+    ),
+  )
 }
 
 /** `move` naming this list's lines by what they are called now: a save may have landed while the wizard was open. */
@@ -64,7 +77,8 @@ export function applySwapOps<TData, TCardEntry>(
       kind: deps.kind,
       allocateId: () => tx.allocateId(),
       quantityOf: (cardId) => deps.quantityOf(tx, cardId),
-      mergeLine: (move, copyIndex) => deps.mergeLine(tx, move, copyIndex),
+      mergeLine: (move, copyIndex, mayWearArt) => deps.mergeLine(tx, move, copyIndex, mayWearArt),
+      movedInLines: movedInLines(tx),
       pinConvertsInPlace: (move, copyIndex, lineId) =>
         deps.pinConvertsInPlace(tx, move, copyIndex, lineId),
     },
