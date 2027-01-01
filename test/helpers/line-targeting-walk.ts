@@ -850,7 +850,7 @@ export function landOnServer<TData extends FlatData | DeckData>(
       answer: {
         assignedIds: assigned.map(([placeholder, cardId]) => ({ placeholder, cardId })),
         linesCombined: [],
-        writtenIds: [],
+        copiesApart: [],
       },
     }
   }
@@ -867,7 +867,7 @@ export function landOnServer<TData extends FlatData | DeckData>(
         cardId: folds.get(cardId) ?? cardId,
       })),
       linesCombined: lineCombines(combines),
-      writtenIds: [],
+      copiesApart: [],
     },
   }
 }

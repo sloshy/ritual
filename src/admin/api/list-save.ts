@@ -45,6 +45,7 @@ import {
   COLLECTION_ID_OPS,
   DECK_ID_OPS,
   replayAssigningIds,
+  type CopyApart,
   WANTED_ID_OPS,
   type IdReplayOps,
 } from '../../changes/replay-ids'
@@ -112,6 +113,12 @@ export type ListSaveResponse = ApiMessage &
      * whose line the same save took away again is left out. Omitted when none.
      */
     assignedIds?: AssignedId[]
+    /**
+     * Copies moved in that named a line of another card (another printing, note,
+     * label or art) and were given a line of their own, by the number they named. A
+     * client that shows them on the line they named reads the list again. Omitted when none.
+     */
+    copiesApart?: CopyApart[]
     /**
      * Identical deck lines this save combined: `foldedId` is gone (its effect says
      * `removed`) and its copies are on `survivorId`. A client holding edits made
@@ -646,12 +653,19 @@ async function stageSave<TData>(
   }
   const { outcome, commit } = await stageListSave(files, tail)
   if (artWarning !== undefined) outcome.artWarnings = [...(outcome.artWarnings ?? []), artWarning]
-  const assignedIds = assignedIdsOf(replayed.assigned, finalized.combines ?? [])
+  const combines = finalized.combines ?? []
+  const assignedIds = assignedIdsOf(replayed.assigned, combines)
+  const folds = deckCombineRenumbers(combines)
+  const copiesApart = replayed.apart.map(({ named, cardId }) => ({
+    named,
+    cardId: folds.get(cardId) ?? cardId,
+  }))
   return {
     commit,
     response: {
       ...listSaveResponse(tail, listSaveOutcome(outcome, moves)),
       ...(assignedIds.length > 0 ? { assignedIds } : {}),
+      ...(copiesApart.length > 0 ? { copiesApart } : {}),
     },
   }
 }

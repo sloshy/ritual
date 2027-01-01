@@ -940,6 +940,7 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
     listLabels: params.listLabels,
     startsLine: (placeholder) => !mayFold.has(placeholder),
     keepPlaceholders: true,
+    ...(params.firstPlaceholder === undefined ? {} : { firstPlaceholder: params.firstPlaceholder }),
     ...(params.art === undefined ? {} : { art: params.art }),
   })
   // A copy that merged onto a line of the list started none.

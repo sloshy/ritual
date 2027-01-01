@@ -7,7 +7,7 @@ describe('savedStatus', () => {
     contentHash: 'h',
     linesCombined: [],
     assignedIds: [],
-    writtenIds: [],
+    copiesApart: [],
     prunedCategories: [],
   } as const
 

@@ -40,9 +40,7 @@ function landedCommit(answer: api.ListSaveAnswer): LandedCommit {
     kind: 'saved',
     contentHash: answer.contentHash,
     assignedIds: answer.assignedIds ?? [],
-    writtenIds: (answer.effects ?? []).flatMap(({ action, cardId }) =>
-      action === 'removed' ? [] : [cardId],
-    ),
+    copiesApart: answer.copiesApart ?? [],
     linesCombined: answer.linesCombined ?? [],
     prunedCategories: answer.prunedCategories ?? [],
     // The notices are held as data and rendered with the status, so a

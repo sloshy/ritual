@@ -457,7 +457,7 @@ export function saved(
     contentHash: 'hash-1',
     linesCombined: [],
     assignedIds,
-    writtenIds: [],
+    copiesApart: [],
     prunedCategories: [],
     ...extra,
   }

@@ -691,20 +691,62 @@ describe('strict placeholders', () => {
     expect(result.assigned).toEqual(new Map([[-1, 1]]))
   })
 
-  test('a later edit naming a placeholder whose copies were split is a miss, not half made', () => {
-    for (const action of ['set-note', 'remove'] as const) {
-      const later =
-        action === 'remove'
-          ? event({ action, cardName: 'Opt', cardId: -1 })
-          : event({ action, cardName: 'Opt', cardId: -1, note: 'x' })
-      const result = replayAssigningIds(
-        deck(''),
-        [add('Opt', { cardId: -1 }), arrive({ cardId: -1, note: 'signed' }), later],
+  test.each([
+    ['an &N', 3, '1 Opt &3\n', []],
+    ['a placeholder', -1, '', [add('Opt', { cardId: -1 })]],
+  ] as const)(
+    'a copy kept apart from the line %s names is meant by it once that line is gone',
+    (_, named, body, before) => {
+      const signed = arrive({ cardId: named, note: 'signed' })
+      const first = replayAssigningIds(
+        deck(body),
+        [...before, signed, note('Opt', named, 'x')],
         DECK_ID_OPS,
         { listLabels: [], ...strict },
       )
-      expect(misses(result)).toEqual([action])
-    }
+      expect(first.unmatched).toEqual([])
+      expect(first.data.sections[0]?.cards.map((card) => card.note)).toEqual(['x', 'signed'])
+      expect(first.apart).toHaveLength(1)
+
+      const after = replayAssigningIds(
+        deck(body),
+        [...before, signed, signed, remove('Opt', named), note('Opt', named, 'x'), signed],
+        DECK_ID_OPS,
+        { listLabels: [], ...strict },
+      )
+      expect(after.unmatched).toEqual([])
+      // The last copy no longer matches the line, whose note has changed.
+      expect(after.data.sections[0]?.cards).toMatchObject([
+        { quantity: 2, note: 'x' },
+        { quantity: 1, note: 'signed' },
+      ])
+    },
+  )
+
+  test('a copy kept apart never merges onto a third line, which its client would not look at', () => {
+    const result = replayAssigningIds(
+      deck('1 Opt &1\n1 Opt {signed} &2\n'),
+      [arrive({ cardId: 1, note: 'signed' })],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect(result.data.sections[0]?.cards.map((card) => [card.cardId, card.quantity])).toEqual([
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ])
+    expect(result.apart).toEqual([{ named: 1, cardId: 3 }])
+  })
+
+  test('an edit naming a line the batch removed does not reach the card that took its number', () => {
+    const result = replayAssigningIds(
+      wanted(1),
+      [remove('Card 1', 1), add('Opt', { cardId: -1 }), note('Opt', 1)],
+      WANTED_ID_OPS,
+      strict,
+    )
+    expect(misses(result)).toEqual(['set-note'])
+    expect(result.data[0]?.note).toBeUndefined()
   })
 
   test('a copy refused by its placeholder’s line gets a placeholder of its own when they are kept', () => {

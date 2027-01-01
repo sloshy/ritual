@@ -39,6 +39,7 @@ describe('isListSaveAnswer', () => {
     ['a hash that is not a string', { success: true, contentHash: 7 }],
     ['effects that are not a list', { ...landed, effects: {} }],
     ['an effect with a string cardId', { ...landed, effects: [{ action: 'added', cardId: '3' }] }],
+    ['a copy apart without its line', { ...landed, copiesApart: [{ named: 1 }] }],
     ['assigned ids that are not a list', { ...landed, assignedIds: {} }],
     ['an assigned id that is a string', { ...landed, assignedIds: [{ ...assigned, cardId: '3' }] }],
     ['an assigned id that is not an &N', { ...landed, assignedIds: [{ ...assigned, cardId: -3 }] }],

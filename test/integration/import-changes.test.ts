@@ -1110,6 +1110,33 @@ describe('applyChangeBundle with moves', () => {
       expect(await cardLines(binderPath)).toEqual(['- Opt (M10:146) &1'])
     }, 60_000)
 
+    test('a replacement under a number another move freed is no line of the list', async () => {
+      await writeDeckFile(ws.dir, 'test-deck', {
+        name: 'Test Deck',
+        cards: [1, 2].map((cardId) => ({ quantity: 1, name: 'Opt', note: `n${cardId}`, cardId })),
+      })
+      const binderPath = await binder([1, 2].map((cardId) => ({ name: 'Opt', ...LEA_OPT, cardId })))
+      const { replacementCardId: _number, ...unnumbered } = swap
+      const moves = [
+        { ...unnumbered, id: 'a', cardId: 2 },
+        {
+          ...unnumbered,
+          id: 'b',
+          timestamp: 2,
+          cardId: 1,
+          toCardId: 2,
+          pinsCardId: 2,
+          replacement: { set: '2xm', collectorNumber: '9' },
+        },
+      ]
+      const removal = { id: 'r', timestamp: 3, action: 'remove', cardName: 'Opt', ...M10_OPT }
+      const result = await applyChangeBundle(
+        bundleOf([{ ...BINDER_REF, changes: [{ ...removal, cardId: 7 }] }], moves),
+      )
+      expect(conflictIds(result)).toEqual(['r'])
+      expect(await cardLines(binderPath)).toHaveLength(2)
+    }, 60_000)
+
     test('a deck replacement under its line’s old number takes only changes that name it', async () => {
       // The same printing in another finish: only the numbers tell the two apart.
       for (const [quantity, left] of [

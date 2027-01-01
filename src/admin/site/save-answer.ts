@@ -18,7 +18,12 @@ export type ListSaveAnswer = Pick<ListSaveResponse, 'success' | 'contentHash'> &
   Partial<
     Pick<
       ListSaveResponse,
-      'effects' | 'assignedIds' | 'linesCombined' | 'categoryWarnings' | 'prunedCategories'
+      | 'effects'
+      | 'assignedIds'
+      | 'copiesApart'
+      | 'linesCombined'
+      | 'categoryWarnings'
+      | 'prunedCategories'
     >
   >
 
@@ -46,6 +51,11 @@ function isAssignedId(value: unknown): boolean {
   return isRecord(value) && isPlaceholderId(value.placeholder) && isCardIdValue(value.cardId)
 }
 
+/** A copy kept apart: the number it named, and the `&N` of its own line. */
+function isCopyApart(value: unknown): boolean {
+  return isRecord(value) && Number.isInteger(value.named) && isCardIdValue(value.cardId)
+}
+
 /** A combine the model can follow: both `&N`s and the copies moved integers, and a card name. */
 function isLineCombine(value: unknown): boolean {
   if (!isRecord(value)) return false
@@ -55,17 +65,19 @@ function isLineCombine(value: unknown): boolean {
 
 /**
  * Whether `raw` is a landed save's answer: `success: true`, a non-empty
- * `contentHash`, integers in its `effects` and `assignedIds`, and string lists where it
+ * `contentHash`, integers in its `effects`, `assignedIds` and `copiesApart`, and string lists where it
  * names cards or warnings. The lists may be absent: only what is sent is
  * checked.
  */
 export function isListSaveAnswer(raw: unknown): raw is ListSaveAnswer {
   if (!isRecord(raw) || raw.success !== true) return false
-  const { effects, assignedIds, linesCombined, categoryWarnings, prunedCategories } = raw
+  const { effects, assignedIds, copiesApart, linesCombined, categoryWarnings, prunedCategories } =
+    raw
   return (
     hasContentHash(raw) &&
     isOptionalArrayOf(effects, isSaveEffect) &&
     isOptionalArrayOf(assignedIds, isAssignedId) &&
+    isOptionalArrayOf(copiesApart, isCopyApart) &&
     isOptionalArrayOf(linesCombined, isLineCombine) &&
     isOptionalArrayOf(categoryWarnings, isString) &&
     isOptionalArrayOf(prunedCategories, isString)

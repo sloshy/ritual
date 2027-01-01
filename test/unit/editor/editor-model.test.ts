@@ -2450,7 +2450,7 @@ describe('no operation writes into the state it is given', () => {
         planSaveArtFlush(s, FLAT, ticket, {
           assignedIds: [BRAINSTORM_ASSIGNED],
           linesCombined: [],
-          writtenIds: [],
+          copiesApart: [],
         }),
     ],
     [

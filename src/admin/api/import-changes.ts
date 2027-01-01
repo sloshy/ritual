@@ -595,20 +595,22 @@ function settleSources(
     took.set(source, lines.set(line.cardId, (lines.get(line.cardId) ?? 0) + 1))
   }
   // A line the moves emptied is gone, before its number means a replacement.
+  const emptied = new Map<TargetProgress, Set<number>>()
   for (const { source, line } of placed.values()) {
     if ((took.get(source)?.get(line.cardId) ?? 0) < (line.quantity ?? 1)) continue
+    emptied.set(source, (emptied.get(source) ?? new Set()).add(line.cardId))
     const { aims } = source.retarget
     for (const [exported, aim] of aims) {
       if (aim !== 'gone' && aim.line.cardId === line.cardId) aims.set(exported, 'gone')
     }
   }
-  for (const [id, { source, line, lineIds }] of placed) {
+  for (const [id, { source, lineIds }] of placed) {
     if (!landed.has(id)) continue
     const { aims, made } = source.retarget
     const move = moves.get(id)
     const cardId = series.replacements.get(id)
     if (move?.replacement === undefined || cardId === undefined) continue
-    if (!lineIds.has(cardId) || cardId === line.cardId) made.add(cardId)
+    if (!lineIds.has(cardId) || emptied.get(source)?.has(cardId)) made.add(cardId)
     if (move.replacementCardId !== undefined && isProvisionalId(move.replacementCardId)) {
       const replacement = { ...move.replacement, cardId, name: move.cardName }
       aims.set(move.replacementCardId, { line: replacement, arrived: true })

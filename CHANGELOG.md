@@ -342,7 +342,8 @@ release changes a file format or a generated file, it ships the change as a
   identical line that save combined: it is dropped, for you to make again.
 - API clients can edit a card in the same [save](https://ritual.rpeters.dev/admin/api/lists/#save-a-list)
   that adds it: give the `add` a negative `cardId` of your choosing and name the line by it in later
-  changes. The answer's `assignedIds` says which `&N` each one got.
+  changes. The answer's `assignedIds` says which `&N` each one got, and `copiesApart` names any copy
+  moved into a deck that did not match the line it named and got its own.
 - A git commit or push that fails after a save no longer makes the admin site, the admin API or an MCP
   tool report the save as failed, which made the next try conflict with your own change. The save
   succeeds, and a warning says whether the commit or only the push failed, with git's own message:

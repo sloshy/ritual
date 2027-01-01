@@ -93,7 +93,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'abc123',
       linesCombined: [],
       assignedIds: [],
-      writtenIds: [],
+      copiesApart: [],
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -110,7 +110,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'abc123',
       linesCombined: [combine],
       assignedIds: [],
-      writtenIds: [],
+      copiesApart: [],
       prunedCategories: [],
       notices: {
         linesCombined: [combine],
@@ -133,7 +133,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'hash-after',
       linesCombined: [],
       assignedIds: [assigned],
-      writtenIds: [],
+      copiesApart: [],
       prunedCategories: ['Ramp'],
       notices: {
         linesCombined: undefined,
@@ -155,7 +155,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'hash-after',
       linesCombined: [],
       assignedIds: [],
-      writtenIds: [],
+      copiesApart: [],
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -253,17 +253,10 @@ describe('createAdminCommit', () => {
     expect(await commit()).toEqual(expected)
   })
 
-  it('names the lines the save added or changed', async () => {
-    const effect = (action: string, cardId: number) => ({
-      action,
-      cardId,
-      name: 'Sol Ring',
-      quantity: 1,
-    })
-    const answer = (effects: object[]) => () =>
-      Response.json({ success: true, contentHash: 'h', effects, assignedIds: [assigned] })
-    stubSave(answer([effect('added', 7), effect('updated', 8), effect('removed', 9)]))
-    expect(await commit()).toMatchObject({ kind: 'saved', writtenIds: [7, 8] })
+  it('passes on the copies the save kept apart', async () => {
+    const copiesApart = [{ named: 1, cardId: 8 }]
+    stubSave(() => Response.json({ success: true, contentHash: 'h', copiesApart }))
+    expect(await commit()).toMatchObject({ kind: 'saved', copiesApart })
   })
 
   it('an aborted request is the request failure, and is not logged', async () => {

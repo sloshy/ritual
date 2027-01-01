@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { expectSessionsSound } from '../../helpers/editor-sessions'
+import { expectImportsSavable, expectSessionsSound } from '../../helpers/editor-sessions'
 import { WALK_TIMEOUT_MS } from '../../helpers/line-targeting-walk'
 
 /**
@@ -13,6 +13,14 @@ test(
     expect(counts.followed).toBeGreaterThan(500)
     expect(counts.combined).toBeGreaterThan(100)
     expect(counts.inFlightEdits).toBeGreaterThan(1000)
+  },
+  WALK_TIMEOUT_MS,
+)
+
+test(
+  'what the editor takes of an imported file saves, and the editor ends on the file',
+  () => {
+    expect(expectImportsSavable(3000)).toBeGreaterThan(5000)
   },
   WALK_TIMEOUT_MS,
 )

@@ -5,10 +5,12 @@ import { DECK_SWAP_OP_DEPS } from '../../../src/editor/swap-targets'
 import type { Card } from '../../../src/card/card'
 import type { DeckData } from '../../../src/list/deck'
 import type { SwapMove } from '../../../src/editor/swap-printings'
-import { beginSave } from '../../../src/editor/editor-save'
+import { NO_ART_FLUSH } from '../../../src/editor/editor-art'
+import { beginSave, settleSave } from '../../../src/editor/editor-save'
 import { toggleFoil } from '../../../src/editor/edit-gestures'
+import { incrementDeckCard } from '../../../src/editor/deck-gestures'
 import { DECK_ID_OPS, replayAssigningIds } from '../../../src/changes/replay-ids'
-import { DECK, deckLoad, deckOf, stateOf } from '../../helpers/editor-model'
+import { DECK, deckLoad, deckOf, saved, stateOf } from '../../helpers/editor-model'
 
 /** Copies of one printing from as many source lines, the ones wearing art marked. */
 const arriving = (...wearsArt: boolean[]): SwapMove => ({
@@ -64,15 +66,15 @@ test('a copy joins a standing line, but not one with a pending edit, so taking t
   toggleFoil(edited, 'Opt', 3)
   const begun = beginSave(edited.state, DECK)
   if (begun.outcome.kind !== 'ready') throw new Error('nothing to save')
-  const saved = replayAssigningIds(deck, begun.outcome.ticket.sent, DECK_ID_OPS, {
+  const replayed = replayAssigningIds(deck, begun.outcome.ticket.sent, DECK_ID_OPS, {
     strictIds: true,
   })
-  expect(saved.unmatched).toEqual([])
-  expect(saved.data.sections[0]?.cards).toMatchObject([
+  expect(replayed.unmatched).toEqual([])
+  expect(replayed.data.sections[0]?.cards).toMatchObject([
     { cardId: 3, quantity: 1 },
     { cardId: 1, quantity: 1, finish: 'foil' },
   ])
-  expect(saved.data.sections[0]?.cards[0]?.finish).not.toBe('foil')
+  expect(replayed.data.sections[0]?.cards[0]?.finish).not.toBe('foil')
 })
 
 test('an imported move naming a line that has changed since lands apart from it, on screen and in the save', () => {
@@ -94,4 +96,24 @@ test('an imported move naming a line that has changed since lands apart from it,
   const shown = tx.data.sections[0]?.cards
   expect(shown).toMatchObject([{ cardId: 3, quantity: 1, note: 'signed' }, { quantity: 1 }])
   expect(shown).toHaveLength(2)
+})
+
+test('a pin made while a save folds another line onto its target is dropped, not spread over both copies', () => {
+  const nameOnly = (cardId: number) => ({ quantity: 1, name: 'Opt', cardId })
+  const shock = { quantity: 1, name: 'Shock', cardId: 3 }
+  const deck = deckOf({ Main: [nameOnly(1), nameOnly(2), shock] })
+  const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck)), DECK)
+  incrementDeckCard(tx, 'Shock', 3)
+  const begun = beginSave(tx.state, DECK)
+  if (begun.outcome.kind !== 'ready') throw new Error('nothing to save')
+
+  const during = createEditTransaction(begun.state, DECK)
+  const pin = { ...arriving(false), pinsCardIds: [1] }
+  expect(applySwapOps(during, [pin], DECK_SWAP_OP_DEPS)).toBe(true)
+  const fold = { cardName: 'Opt', section: 'Main', survivorId: 1, foldedId: 2, quantity: 1 }
+  const answer = saved([], { linesCombined: [fold] })
+  const settled = settleSave(during.state, DECK, begun.outcome.ticket, answer, NO_ART_FLUSH)
+  expect(settled.outcome).toMatchObject({ kind: 'saved', droppedCombined: 1 })
+  expect(settled.state.data.sections[0]?.cards[0]).toMatchObject({ cardId: 1, quantity: 2 })
+  expect(settled.state.data.sections[0]?.cards[0]?.set).toBeUndefined()
 })

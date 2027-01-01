@@ -19,7 +19,7 @@
  * ({@link settledCategoryLog}).
  */
 
-import { renumberedChange } from '../changes/replay-ids'
+import { renumberedChange, type CopyApart } from '../changes/replay-ids'
 import type { LineCombine } from '../changes/deck-combine'
 import type { ChangeEvent } from '../changes/change-event'
 import { createSetCategoriesChange, replaySectionOrder } from '../changes/change-event'
@@ -232,20 +232,21 @@ export type SavedLines<TData> = {
  *
  * `unfollowed` when the save combined lines (what the load brought beside them,
  * such as the cover, may name one that is gone), numbered a line this copy holds
- * without an id, left a new line unanswered, or wrote a line (`writtenIds`) this
- * copy does not hold: a copy it put on a line here that the save kept apart.
+ * without an id, left a new line unanswered, or kept a copy apart from
+ * the line it is on here (`copiesApart`).
  */
 export function savedLinesOf<TData>(
   ops: EditorModelOps<TData>,
   replayed: TData,
-  { assignedIds, linesCombined, writtenIds }: SavedLinesAnswer,
+  { assignedIds, linesCombined, copiesApart }: SavedLinesAnswer,
 ): SavedLines<TData> {
   const assigned = new Map(assignedIds.map(({ placeholder, cardId }) => [placeholder, cardId]))
   const ids = new Map<number, number>()
   const folded: number[] = []
   let baseline = replayed
   const combined = new Set<number>()
-  let unfollowed = linesCombined.length > 0 || idlessLineCount(ops, replayed) > 0
+  let unfollowed =
+    copiesApart.length > 0 || linesCombined.length > 0 || idlessLineCount(ops, replayed) > 0
   const fold = (cardName: string, foldedId: number, survivorId: number): boolean => {
     const next = ops.foldLine?.(baseline, { cardName, foldedId, survivorId }) ?? null
     if (next === null) return false
@@ -276,8 +277,6 @@ export function savedLinesOf<TData>(
   for (const { cardName, foldedId, survivorId } of linesCombined) {
     fold(cardName, foldedId, survivorId)
   }
-  const held = ops.cardNamesById(baseline)
-  if (writtenIds.some((id) => !held.has(id))) unfollowed = true
   return { baseline, ids, folded, combined, unfollowed }
 }
 
@@ -401,11 +400,12 @@ function settledAfter<TData>(
 /** The `&N` a save gave the line of one placeholder (the save route's `assignedIds`). */
 export type AssignedId = { readonly placeholder: number; readonly cardId: number }
 
-/** Whether `change` edits a line of `combined` otherwise than by a copy. */
+/** Whether `change` edits a line of `combined` otherwise than by a copy: a pin converting it included. */
 function editsACombinedLine(change: ChangeEvent, combined: ReadonlySet<number>): boolean {
   if (!('cardId' in change) || change.cardId === undefined || !combined.has(change.cardId)) {
     return false
   }
+  if (change.action === 'move-to' && change.replacesCardId === change.cardId) return true
   return change.action !== 'remove' && change.action !== 'move-from' && !landsALine(change)
 }
 
@@ -417,13 +417,13 @@ export type LandedSave = {
   assignedIds: readonly AssignedId[]
   /** The identical deck lines the save combined. */
   linesCombined: readonly LineCombine[]
-  /** The `&N` of every line the save added or changed. */
-  writtenIds: readonly number[]
+  /** The copies the save gave a line of their own, not being the card the line they named holds. */
+  copiesApart: readonly CopyApart[]
   prunedCategories: readonly string[]
 }
 
 /** What {@link savedLinesOf} reads of an answer. */
-export type SavedLinesAnswer = Pick<LandedSave, 'assignedIds' | 'linesCombined' | 'writtenIds'>
+export type SavedLinesAnswer = Pick<LandedSave, 'assignedIds' | 'linesCombined' | 'copiesApart'>
 
 /** The commit's answer. */
 export type SaveResult = LandedSave | { kind: 'failed' }

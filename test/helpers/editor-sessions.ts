@@ -17,7 +17,6 @@ import {
   lineCombines,
 } from '../../src/changes/deck-combine'
 import type { LandingArt, WornArt } from '../../src/changes/deck-changes'
-import { computeDeckSaveEffects } from '../../src/changes/save-effects'
 import { DECK_ID_OPS, replayAssigningIds } from '../../src/changes/replay-ids'
 import { addCopies, toggleFoil } from '../../src/editor/edit-gestures'
 import { artOnLine, type ArtFlush } from '../../src/editor/editor-art'
@@ -130,7 +129,6 @@ function saveOn(
     placeholder,
     cardId: folds.get(cardId) ?? cardId,
   }))
-  const effects = computeDeckSaveEffects({ before: disk.deck, after: deck })
   return {
     disk: { deck, art: filed },
     answer: {
@@ -138,7 +136,7 @@ function saveOn(
       contentHash: 'hash',
       assignedIds,
       linesCombined: lineCombines(combines),
-      writtenIds: effects.flatMap(({ action, cardId }) => (action === 'removed' ? [] : [cardId])),
+      copiesApart: replayed.apart,
       prunedCategories: [],
     },
   }
@@ -432,4 +430,76 @@ export function expectSessionsSound(seeds: number, saves: number, first = 1): Se
     }
   }
   return counts
+}
+
+/**
+ * From each of `seeds` seeds: save a new card, import random changes naming the
+ * deck's lines (one wears art the editor knows, and the copies moved in may wear
+ * some it does not), press + on a line, and save. What the editor takes, the save
+ * takes, and the editor ends on the file or asks to read it again.
+ */
+export function expectImportsSavable(seeds: number, first = 1): number {
+  let saves = 0
+  for (let seed = first; seed < first + seeds; seed++) {
+    const next = generator(seed)
+    const card = (cardId: number): Card => ({
+      quantity: 1 + next(2),
+      name: X,
+      ...[LEA, M10][next(2)]!,
+      ...(next(3) === 0 ? { note: 'signed' } : {}),
+      cardId,
+    })
+    const deck = deckOf({ Main: [card(1), card(2)], Sideboard: [card(3)] })
+    let disk: Disk = { deck, art: new Map([[1 + next(3), ART[next(2)]!]]) }
+    let state = stateOf<DeckData, Card>(
+      deckLoad(disk.deck, { customArt: Object.fromEntries(disk.art) }),
+    )
+    const save = (): void => {
+      const begun = beginSave(state, DECK)
+      state = begun.state
+      if (begun.outcome.kind !== 'ready') return
+      const { ticket } = begun.outcome
+      const landed = saveOn(disk, ticket, [])
+      disk = landed.disk
+      const settled = settleSave(state, DECK, ticket, landed.answer, { writes: [], landed: [] })
+      state = settled.state
+      expectModelInvariants(state, DECK)
+      saves++
+      if (state.reloadOwed || (settled.outcome.kind === 'saved' && settled.outcome.needsReload)) {
+        state = stateOf(deckLoad(disk.deck, { customArt: Object.fromEntries(disk.art) }))
+      }
+      expect(linesIn(state.baseline)).toEqual(linesIn(disk.deck))
+    }
+    try {
+      const adding = createEditTransaction(state, DECK)
+      addCopies(adding, { cardName: X, printing: {}, art: null, copies: 1 })
+      state = adding.state
+      save()
+
+      const changes = Array.from({ length: 1 + next(7) }, (_, index): ChangeEvent => {
+        const cardId = [1, 2, 3, 4, -1, -2][next(6)]!
+        const base = { id: `i${index}`, timestamp: index, cardName: X, cardId }
+        const roll = next(6)
+        if (roll <= 2) {
+          const printing = [LEA, M10][next(2)]!
+          const sourceCardId = 1 + next(6)
+          return { ...base, action: 'move-to', ...printing, from: BINDER, sourceCardId }
+        }
+        if (roll === 3) return { ...base, action: 'set-note', note: `n${index}` }
+        return { ...base, action: 'remove' }
+      })
+      const importing = createEditTransaction(state, DECK)
+      importing.importChanges(changes)
+      state = importing.state
+      const lines = cardsOf(importing.data)
+      const line = lines[next(Math.max(1, lines.length))]
+      if (line !== undefined) stepped(importing, line, 1)
+      state = importing.state
+      expectModelInvariants(state, DECK)
+      save()
+    } catch (error) {
+      throw new Error(`the import from seed ${seed} fails: ${String(error)}`, { cause: error })
+    }
+  }
+  return saves
 }

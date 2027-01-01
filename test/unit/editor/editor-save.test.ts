@@ -956,9 +956,9 @@ describe('settleSave — a save this copy cannot follow in full', () => {
   /** An answer that leaves Brainstorm's new line out. */
   const unanswered = saved()
 
-  test('a line the save wrote that this copy did not ask for asks for a re-read', () => {
+  test('a copy the save kept apart from the line it is on here asks for a re-read', () => {
     const begun = begin(record(binderState(), BRAINSTORM), FLAT)
-    const answer = saved([BRAINSTORM_ASSIGNED], { writtenIds: [99] })
+    const answer = saved([BRAINSTORM_ASSIGNED], { copiesApart: [{ named: 1, cardId: 9 }] })
     const step = settleSave(begun.state, FLAT, begun.ticket, answer, NO_ART_FLUSH)
     expect(step.outcome).toMatchObject({ needsReload: true })
   })
@@ -1204,7 +1204,7 @@ describe('settleSave — a new line gets its &N', () => {
       planSaveArtFlush(tx.state, FLAT, begun.ticket, {
         assignedIds: [BRAINSTORM_ASSIGNED],
         linesCombined: [],
-        writtenIds: [],
+        copiesApart: [],
       }),
     ).toEqual([])
     const answer = saved([BRAINSTORM_ASSIGNED])
