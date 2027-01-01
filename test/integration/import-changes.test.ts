@@ -1109,6 +1109,36 @@ describe('applyChangeBundle with moves', () => {
       expect(conflictIds(result)).toEqual(['r'])
       expect(await cardLines(binderPath)).toEqual(['- Opt (M10:146) &1'])
     }, 60_000)
+
+    test('a deck replacement under its line’s old number takes only changes that name it', async () => {
+      // The same printing in another finish: only the numbers tell the two apart.
+      for (const [quantity, left] of [
+        [1, ['- 1 Opt (LEA:161) [foil] {back} &1']],
+        [2, ['- 1 Opt (LEA:161) [foil] {back} &2']],
+      ] as const) {
+        const deck = await writeDeckFile(ws.dir, 'test-deck', {
+          name: 'Test Deck',
+          cards: [{ quantity, name: 'Opt', ...LEA_OPT, cardId: 1 }],
+        })
+        await writeDeckFile(ws.dir, 'other', {
+          name: 'Other',
+          cards: [{ quantity: 1, name: 'Opt', cardId: 1 }],
+        })
+        const move = {
+          ...swap,
+          from: DECK_REF,
+          to: { kind: 'deck', slug: 'other', name: 'Other' },
+          replacement: { ...LEA_OPT, finish: 'foil' },
+        }
+        const removal = { id: 'r', timestamp: 3, action: 'remove', cardName: 'Opt', cardId: 1 }
+        const result = await applyChangeBundle(
+          bundleOf([{ ...DECK_REF, changes: [note, removal] }], [move]),
+        )
+        expect(result.failedCount).toBe(0)
+        expect(conflictIds(result)).toEqual(quantity === 1 ? ['r'] : [])
+        expect(await cardLines(deck)).toEqual([...left])
+      }
+    }, 60_000)
   })
 
   test('an edit in a later batch finds the copy an earlier batch moved in, through the exported destination id', async () => {

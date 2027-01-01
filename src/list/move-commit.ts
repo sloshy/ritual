@@ -214,17 +214,9 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
     for (const warning of parsed.warnings) {
       warnings.push(t('cli.move.listWarning', { file: label(listEntry.filePath), warning }))
     }
-    // Only a quantity line whose labels the grammar refuses is not split into a
-    // line per copy, so only its later copies have no id of their own.
-    const idless = new Map<string, number>()
     for (const entry of parsed.entries) {
-      let copyIndex: number | undefined
-      if (entry.cardId === undefined) {
-        copyIndex = idless.get(entry.name) ?? 0
-        idless.set(entry.name, copyIndex + 1)
-      }
       cards.push({
-        key: `${listEntry.filePath}:${entry.cardId ?? entry.name}:${copyIndex ?? 0}`,
+        key: `${listEntry.filePath}:${entry.cardId}:0`,
         name: entry.name,
         section: entry.section,
         set: entry.set,
@@ -238,7 +230,6 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
         note: entry.note,
         cardId: entry.cardId,
         ...versionOf(entry.cardId),
-        ...(copyIndex === undefined ? {} : { copyIndex }),
         listEntry,
       })
     }

@@ -141,13 +141,9 @@ export const uiMeta = {
     description:
       'Error shown in the list editor when a click on one card (the + or − stepper, the foil toggle, setting or unsetting a commander) changed nothing because that card is no longer in the list as it was shown, for example after an undo or another edit took its line away. Nothing was changed.',
   },
-  'ui.editor.lineHasNoId': {
-    description:
-      'Error shown in the list editor when the user clicks a card (+, −, foil, commander, or a menu item such as tags, language, label, a section or list move, a printing change) whose line in the list file has no id, so it cannot be edited; this happens only for a line with a quantity whose labels contradict each other, written into the file by hand. "id" is the line\'s internal number in the file, which the user never sees: translate it as a plain word for "identifier" or "number", not as a visible label. The user has to correct that line in the file.',
-  },
   'ui.editor.listChangedWhileOpen': {
     description:
-      'Error shown in the list editor when a dialog opened on a card (tags, language, labels, categories, a section or list move, a printing change, a section or category name) is confirmed after the list on screen changed: another list was opened, or a save renumbered the cards. Nothing was changed.',
+      'Error shown in the list editor when a dialog opened on a card (tags, language, labels, categories, a section or list move, a printing change, a section or category name) is confirmed after the list on screen changed: another list was opened, or a save combined identical lines. Nothing was changed.',
   },
   'ui.editor.printingChangeNotApplied': {
     description:

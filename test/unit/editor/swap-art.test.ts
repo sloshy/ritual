@@ -5,6 +5,9 @@ import { DECK_SWAP_OP_DEPS } from '../../../src/editor/swap-targets'
 import type { Card } from '../../../src/card/card'
 import type { DeckData } from '../../../src/list/deck'
 import type { SwapMove } from '../../../src/editor/swap-printings'
+import { beginSave } from '../../../src/editor/editor-save'
+import { toggleFoil } from '../../../src/editor/edit-gestures'
+import { DECK_ID_OPS, replayAssigningIds } from '../../../src/changes/replay-ids'
 import { DECK, deckLoad, deckOf, stateOf } from '../../helpers/editor-model'
 
 /** Copies of one printing from as many source lines, the ones wearing art marked. */
@@ -42,4 +45,53 @@ test('a plain copy swapped in never joins one that wears art, as the save keeps 
     [-1, 1],
     [-2, 1],
   ])
+})
+
+test('a copy joins a standing line, but not one with a pending edit, so taking the edit back still saves', () => {
+  const opt = { quantity: 1, name: 'Opt', set: 'lea', collectorNumber: '1', cardId: 3 }
+  const deck = deckOf({ Main: [opt] })
+  const open = () => createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck)), DECK)
+  const swapIn = (tx: ReturnType<typeof open>, finish?: 'foil') =>
+    expect(applySwapOps(tx, [{ ...arriving(false), finish }], DECK_SWAP_OP_DEPS)).toBe(true)
+
+  const plain = open()
+  swapIn(plain)
+  expect(plain.data.sections[0]?.cards).toMatchObject([{ cardId: 3, quantity: 2 }])
+
+  const edited = open()
+  toggleFoil(edited, 'Opt', 3)
+  swapIn(edited, 'foil')
+  toggleFoil(edited, 'Opt', 3)
+  const begun = beginSave(edited.state, DECK)
+  if (begun.outcome.kind !== 'ready') throw new Error('nothing to save')
+  const saved = replayAssigningIds(deck, begun.outcome.ticket.sent, DECK_ID_OPS, {
+    strictIds: true,
+  })
+  expect(saved.unmatched).toEqual([])
+  expect(saved.data.sections[0]?.cards).toMatchObject([
+    { cardId: 3, quantity: 1 },
+    { cardId: 1, quantity: 1, finish: 'foil' },
+  ])
+  expect(saved.data.sections[0]?.cards[0]?.finish).not.toBe('foil')
+})
+
+test('an imported move naming a line that has changed since lands apart from it, on screen and in the save', () => {
+  const opt = { quantity: 1, name: 'Opt', set: 'lea', collectorNumber: '1', cardId: 3 }
+  const deck = deckOf({ Main: [{ ...opt, note: 'signed' }] })
+  const tx = createEditTransaction(stateOf<DeckData, Card>(deckLoad(deck)), DECK)
+  const move = {
+    id: 'm',
+    timestamp: 1,
+    action: 'move-to',
+    cardName: 'Opt',
+    set: 'lea',
+    collectorNumber: '1',
+    cardId: 3,
+    section: 'Main',
+    from: { type: 'collection', name: 'Box' },
+  } as const
+  expect(tx.importChanges([move])).toMatchObject({ kind: 'imported', conflicts: [] })
+  const shown = tx.data.sections[0]?.cards
+  expect(shown).toMatchObject([{ cardId: 3, quantity: 1, note: 'signed' }, { quantity: 1 }])
+  expect(shown).toHaveLength(2)
 })

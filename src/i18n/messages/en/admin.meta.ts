@@ -245,7 +245,7 @@ export const adminMeta = {
   },
   'admin.layout.copiesLeft': {
     description:
-      'Says how many selected copies a header bulk remove or move left as they were, because they are not saved in their list yet: a move still queued on the Move Cards page, or a line with a quantity whose labels contradict each other. {count} is the number of copies.',
+      'Says how many selected copies a header bulk remove or move left as they were, because they are not saved in their list yet: each is a move still queued on the Move Cards page. {count} is the number of copies.',
   },
 
   // ── Shared controls ───────────────────────────────────────────────────
@@ -721,7 +721,7 @@ export const adminMeta = {
 
   'admin.art.lineGone': {
     description:
-      'Error banner shown when the user confirmed custom art for a card whose line left the list (removed, or renumbered by a save) while the art dialog was open. {name} is the card name.',
+      'Error banner shown when the user confirmed custom art for a card whose line left the list (removed, or combined with an identical line by a save) while the art dialog was open. {name} is the card name.',
   },
 
   // ── Change History ────────────────────────────────────────────────────
@@ -1166,10 +1166,6 @@ export const adminMeta = {
   'admin.moveCards.queueDropped': {
     description:
       'Move Cards alert after the lists were read again (after a failed save, or a change made elsewhere): {count} queued moves no longer name the same copy in the lists, so they are hidden and will not be saved. The user may queue them again.',
-  },
-  'admin.moveCards.unsplitLine': {
-    description:
-      'Move Cards error when a card cannot be offered for a move: its line in the list file has a quantity and labels that contradict each other (written by hand), so Ritual cannot split it into single copies. {name} is the card name. The user has to correct that line in the file.',
   },
   'admin.moveMenu.label': {
     description: 'Accessible name of the destination popup for one card. {name} is the card.',

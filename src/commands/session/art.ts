@@ -34,7 +34,7 @@ export type CardArtEdit = { ref: CardArtRef | null }
  * them.
  *
  * There is deliberately no `renumbered` channel, unlike the admin save tail
- * (which derives one from its `SaveEffect`s). Session edits never renumber an
+ * (which derives one from the lines it combined). Session edits never renumber an
  * existing line: ids come from a pool seeded at load (flat lists) or from the
  * ids the deck already carries, an arriving move is stripped of the source's id
  * before it is applied, and a discard's re-pack and an undone removal

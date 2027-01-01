@@ -942,7 +942,7 @@ describe('applyChangeToDeck — additional action coverage', () => {
       { listLabels: undefined, onMiss: (reason) => misses.push(reason) },
     )
     expect(result.sections[0]!.cards).toEqual(deck.sections[0]!.cards)
-    expect(misses).toEqual(['no-target'])
+    expect(misses).toEqual(['not-its-line'])
   })
 
   test('set-commander moves the card into a new Commander section (created if absent)', () => {

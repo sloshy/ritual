@@ -66,8 +66,6 @@ const deck = (body: string): DeckData => parseDeckText(`# Test\n\n## Main\n${bod
 
 const deckIds = (data: DeckData): number[] => collectDeckCardIds(data).toSorted((a, b) => a - b)
 
-const isPlaceholder = (id: number): boolean => id < 0
-
 describe('replayAssigningIds', () => {
   test('an add after a removal in the same batch takes the id the removal released', () => {
     const result = replayAssigningIds(
@@ -89,46 +87,10 @@ describe('replayAssigningIds', () => {
     expect(idsOf(result.changes)).toEqual([2, 4, 5])
   })
 
-  test('a client id for a free slot is kept, and an id-less add does not take it', () => {
-    // An editor's pool handed out &2; the raw add that precedes it in the batch
-    // must not claim the same number.
-    const result = replayAssigningIds(
-      wanted(1),
-      [add('Opt'), add('Ponder', { cardId: 2 })],
-      WANTED_ID_OPS,
-    )
-    expect(idsOf(result.changes)).toEqual([3, 2])
-  })
-
-  test('an id a later add names is held back even when a removal earlier in the batch freed it', () => {
-    const result = replayAssigningIds(
-      wanted(1, 2, 3),
-      [remove('Card 3', 3), add('Lightning Bolt'), add('Sol Ring', { cardId: 3 })],
-      WANTED_ID_OPS,
-    )
-    expect(idsOf(result.changes)).toEqual([3, 4, 3])
-    expect(collectExistingIds(result.data).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4])
-  })
-
-  test('a held-back id is free again once the change naming it has applied', () => {
-    const result = replayAssigningIds(
-      wanted(1),
-      [add('Opt', { cardId: 2 }), remove('Opt', 2), add('Ponder')],
-      WANTED_ID_OPS,
-    )
-    expect(idsOf(result.changes)).toEqual([2, 2, 2])
-  })
-
   test('a move-to without an id lands on the smallest free id', () => {
     const arrival = event({ action: 'move-to', cardName: 'Sol Ring', from: FROM_BINDER })
     const result = replayAssigningIds(wanted(1, 2), [remove('Card 1', 1), arrival], WANTED_ID_OPS)
     expect(idsOf(result.changes)).toEqual([1, 1])
-  })
-
-  test('on a flat list, an id naming a line it holds is a collision and gets a free id', () => {
-    const result = replayAssigningIds(wanted(1, 2), [add('Sol Ring', { cardId: 1 })], WANTED_ID_OPS)
-    expect(idsOf(result.changes)).toEqual([3])
-    expect(collectExistingIds(result.data)).toEqual([1, 2, 3])
   })
 
   test('on a deck, a client id naming a live line is kept and draws nothing', () => {
@@ -147,17 +109,6 @@ describe('replayAssigningIds', () => {
     expect(idsOf(result.changes)).toEqual([3, 1])
     expect(deckIds(result.data)).toEqual([1, 3])
     expect(result.data.sections[0]?.cards.find((card) => card.cardId === 3)?.quantity).toBe(2)
-  })
-
-  test('a client’s free id is kept for a line of its own, even beside an identical one', () => {
-    const result = replayAssigningIds(
-      deck('1 Opt &3\n'),
-      [add('Opt', { cardId: 9, section: 'Main' }), add('Ponder', { section: 'Main' })],
-      DECK_ID_OPS,
-      { listLabels: [] },
-    )
-    expect(idsOf(result.changes)).toEqual([9, 1])
-    expect(deckIds(result.data)).toEqual([1, 3, 9])
   })
 
   describe('a move-to naming a live deck line', () => {
@@ -228,7 +179,7 @@ describe('replayAssigningIds', () => {
       base,
       [add('Opt', { cardId: -1, section: 'Main' })],
       DECK_ID_OPS,
-      { listLabels: [], isProvisional: isPlaceholder },
+      { listLabels: [] },
     )
     expect(idsOf(result.changes)).toEqual([undefined])
     expect(result.resolved.has(-1)).toBe(true)
@@ -261,7 +212,7 @@ describe('replayAssigningIds', () => {
         event({ action: 'set-note', cardName: 'Sol Ring', cardId: -1, note: 'mine' }),
       ],
       WANTED_ID_OPS,
-      { isProvisional: isPlaceholder },
+      {},
     )
     expect(result.unmatched).toEqual([])
     expect(idsOf(result.changes)).toEqual([1, 1, 1])
@@ -269,7 +220,7 @@ describe('replayAssigningIds', () => {
     expect(result.data.find((entry) => entry.name === 'Sol Ring')?.note).toBe('mine')
   })
 
-  test('a placeholder referenced before its line exists is dropped, so the change falls back to the name', () => {
+  test('a change naming a placeholder before its line exists is a miss, and reaches no line of the name', () => {
     const result = replayAssigningIds(
       wanted(1),
       [
@@ -277,10 +228,12 @@ describe('replayAssigningIds', () => {
         add('Sol Ring', { cardId: -1 }),
       ],
       WANTED_ID_OPS,
-      { isProvisional: isPlaceholder },
+      {},
     )
-    expect(result.changes[0]).not.toHaveProperty('cardId')
-    expect(result.data[0]?.note).toBe('early')
+    expect(result.unmatched).toMatchObject([
+      { change: { action: 'set-note' }, reason: 'no-target' },
+    ])
+    expect(result.data[0]?.note).toBeUndefined()
     expect(idsOf(result.changes.slice(1))).toEqual([2])
   })
 
@@ -294,9 +247,9 @@ describe('replayAssigningIds', () => {
         add('Ponder', { section: 'Main' }),
       ],
       DECK_ID_OPS,
-      { listLabels: [], isProvisional: isPlaceholder },
+      { listLabels: [] },
     )
-    expect(result.unmatched.map((item) => item.change.action)).toEqual(['move-to'])
+    expect(result.unmatched.map((item) => item.change.action)).toEqual(['move-to', 'set-note'])
     expect(result.resolved.has(-1)).toBe(false)
     expect(result.changes[1]).not.toHaveProperty('cardId')
     expect(idsOf(result.changes.slice(2))).toEqual([2])
@@ -310,7 +263,7 @@ describe('replayAssigningIds', () => {
         pin('Lightning Bolt', { cardId: -1, replacesCardId: -1 }),
       ],
       DECK_ID_OPS,
-      { listLabels: [], isProvisional: isPlaceholder },
+      { listLabels: [] },
     )
     expect(result.unmatched).toEqual([])
     expect(result.changes[1]).toMatchObject({ cardId: 2, replacesCardId: 2 })
@@ -331,13 +284,16 @@ describe('replayAssigningIds', () => {
   test('a split pin that takes a line’s last copy frees its id for a later add', () => {
     const result = replayAssigningIds(
       deck('1 Lightning Bolt &1\n1 Opt &2\n'),
-      [pin('Lightning Bolt', { cardId: 5, replacesCardId: 1 }), add('Ponder', { section: 'Main' })],
+      [
+        pin('Lightning Bolt', { cardId: -1, replacesCardId: 1 }),
+        add('Ponder', { section: 'Main' }),
+      ],
       DECK_ID_OPS,
       { listLabels: [] },
     )
     expect(result.unmatched).toEqual([])
-    expect(idsOf(result.changes)).toEqual([5, 1])
-    expect(deckIds(result.data)).toEqual([1, 2, 5])
+    expect(idsOf(result.changes)).toEqual([3, 1])
+    expect(deckIds(result.data)).toEqual([1, 2, 3])
   })
 
   test('a collection pin converts its entry in place and is logged with that entry’s id', () => {
@@ -372,23 +328,6 @@ describe('replayAssigningIds', () => {
     const result = replayAssigningIds(wanted(1, 2), [departure, add('Sol Ring')], WANTED_ID_OPS)
     expect(result.unmatched).toEqual([])
     expect(idsOf(result.changes)).toEqual([1, 1])
-  })
-
-  test('an id two changes name stays held until the second has applied', () => {
-    // The first add claims &2 and its removal frees it again — but a later add
-    // names &2 too, so the id-less add between them must not take it.
-    const result = replayAssigningIds(
-      wanted(1),
-      [
-        add('Opt', { cardId: 2 }),
-        remove('Opt', 2),
-        add('Ponder'),
-        add('Brainstorm', { cardId: 2 }),
-      ],
-      WANTED_ID_OPS,
-    )
-    expect(idsOf(result.changes)).toEqual([2, 2, 3, 2])
-    expect(collectExistingIds(result.data).toSorted((a, b) => a - b)).toEqual([1, 2, 3])
   })
 
   test('a wanted list lands a pin as an arrival, on a free id', () => {
@@ -439,7 +378,7 @@ describe('replayAssigningIds', () => {
       base,
       [pin('Lightning Bolt', { cardId: -1, replacesCardId: 1 })],
       DECK_ID_OPS,
-      { listLabels: [], isProvisional: isPlaceholder },
+      { listLabels: [] },
     )
     expect(result.unmatched).toEqual([])
     expect(result.changes[0]).not.toHaveProperty('cardId')
@@ -455,7 +394,7 @@ describe('replayAssigningIds', () => {
         event({ action: 'set-note', cardName: 'Lightning Bolt', cardId: -1, note: 'x' }),
       ],
       COLLECTION_ID_OPS,
-      { isProvisional: isPlaceholder },
+      {},
     )
     expect(result.resolved.has(-1)).toBe(false)
     expect(result.changes[1]).not.toHaveProperty('cardId')
@@ -488,7 +427,7 @@ test('kept placeholders stay on the lines a batch starts, and its later changes 
       event({ action: 'set-note', cardName: 'Ponder', cardId: -2, note: 'mine' }),
     ],
     DECK_ID_OPS,
-    { listLabels: [], isProvisional: isPlaceholder, keepPlaceholders: true },
+    { listLabels: [], keepPlaceholders: true },
   )
   expect(result.unmatched).toEqual([])
   expect(idsOf(result.changes)).toEqual([4, -2, -2, -2])
@@ -496,6 +435,23 @@ test('kept placeholders stay on the lines a batch starts, and its later changes 
     { name: 'Opt', quantity: 2, cardId: 4 },
     { name: 'Ponder', quantity: 2, cardId: -2, note: 'mine' },
   ])
+})
+
+test('a kept placeholder whose line left is not given to a second line', () => {
+  const result = replayAssigningIds(
+    deck(''),
+    [
+      add('Opt', { cardId: -1, section: 'Main' }),
+      remove('Opt', -1),
+      add('Opt', { cardId: -1, section: 'Main' }),
+      event({ action: 'set-note', cardName: 'Opt', cardId: -1, note: 'second' }),
+    ],
+    DECK_ID_OPS,
+    { listLabels: [], keepPlaceholders: true },
+  )
+  expect(result.unmatched).toEqual([])
+  expect(idsOf(result.changes)).toEqual([-1, -1, -2, -2])
+  expect(result.data.sections[0]?.cards).toMatchObject([{ cardId: -2, note: 'second' }])
 })
 
 test('a collection pin on a kept placeholder converts that line', () => {
@@ -506,14 +462,76 @@ test('a collection pin on a kept placeholder converts that line', () => {
       pin('Opt', { cardId: -2, replacesCardId: -1 }),
     ],
     COLLECTION_ID_OPS,
-    { isProvisional: isPlaceholder, keepPlaceholders: true },
+    { keepPlaceholders: true },
   )
   expect(result.unmatched).toEqual([])
   expect(result.data).toMatchObject([{ cardId: -1, set: 'lea', collectorNumber: '161' }])
 })
 
+describe('an arrival under strictIds may not choose its number', () => {
+  const strict = { strictIds: true, listLabels: [] } as const
+  const misses = (result: IdReplayResult<unknown>): string[] =>
+    result.unmatched.map(({ reason }) => reason)
+
+  test.each<[string, string, ChangeEvent]>([
+    ['an add no line answers to', '', add('Opt', { cardId: 7 })],
+    ['an add naming another card’s line', '1 Ponder &7\n', add('Opt', { cardId: 7 })],
+    ['a moved copy no line answers to', '', arrive({ cardId: 7 })],
+    ['a moved copy naming another card’s line', '1 Ponder &7\n', arrive({ cardId: 7 })],
+    [
+      'a split naming another card’s line',
+      '2 Lightning Bolt &1\n1 Opt &7\n',
+      pin('Lightning Bolt', { cardId: 7, replacesCardId: 1 }),
+    ],
+  ])('deck: %s is refused and changes nothing', (_, body, change) => {
+    const result = replayAssigningIds(deck(body), [change], DECK_ID_OPS, strict)
+    expect(misses(result)).toEqual(['not-its-line'])
+    expect(result.data).toEqual(deck(body))
+  })
+
+  test('deck: a moved copy that differs from the line of its card starts a line', () => {
+    const change = arrive({ cardId: 3, note: 'signed' })
+    const result = replayAssigningIds(deck('1 Opt &3\n'), [change], DECK_ID_OPS, strict)
+    expect(result.unmatched).toEqual([])
+    expect(deckIds(result.data)).toEqual([1, 3])
+  })
+
+  test('deck: a moved copy of the line’s own card that wears other art starts a line', () => {
+    const art: LandingArt = { onLine: () => undefined, onArrival: () => ({ file: 'opt.png' }) }
+    const options = { ...strict, art }
+    const change = arrive({ cardId: 3 })
+    const result = replayAssigningIds(deck('1 Opt &3\n'), [change], DECK_ID_OPS, options)
+    expect(result.unmatched).toEqual([])
+    expect(deckIds(result.data)).toEqual([1, 3])
+  })
+
+  test.each<[string, number]>([
+    ['a free number', 9],
+    ['the number of a line', 1],
+  ])('flat lists: an arrival naming %s is refused', (_, cardId) => {
+    const batch = [add('Opt', { cardId }), arrive({ cardId })]
+    const onWanted = replayAssigningIds(wanted(1), batch, WANTED_ID_OPS, strict)
+    expect(misses(onWanted)).toEqual(['not-its-line', 'not-its-line'])
+    expect(onWanted.data).toEqual(wanted(1))
+    const onCollection = replayAssigningIds([], batch, COLLECTION_ID_OPS, strict)
+    expect(misses(onCollection)).toEqual(['not-its-line', 'not-its-line'])
+  })
+
+  test('a collection pin may name only the entry it converts', () => {
+    const batch = (cardId?: number): ChangeEvent[] => [
+      add('Opt', { cardId: -1, set: 'xln', collectorNumber: '65' }),
+      pin('Opt', { cardId, replacesCardId: 1 }),
+    ]
+    const replay = (cardId?: number): IdReplayResult<CollectionCardEntry[]> =>
+      replayAssigningIds([], batch(cardId), COLLECTION_ID_OPS, strict)
+    expect(misses(replay(1))).toEqual([])
+    expect(misses(replay())).toEqual([])
+    expect(misses(replay(2))).toEqual(['not-its-line'])
+  })
+})
+
 describe('strict placeholders', () => {
-  const strict = { isProvisional: isPlaceholder, strictIds: true } as const
+  const strict = { strictIds: true } as const
   const note = (cardName: string, cardId: number, text = 'x'): ChangeEvent =>
     event({ action: 'set-note', cardName, cardId, note: text })
   const misses = (result: IdReplayResult<unknown>): string[] =>

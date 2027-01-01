@@ -178,7 +178,7 @@ export interface ListSaveTail {
   changes: readonly ChangeEvent[]
   /**
    * What the save did to individual card lines. Reported to the client, and the
-   * only place the tail learns which `&N` ids the write freed or renumbered —
+   * only place the tail learns which `&N` ids the write freed —
    * which is what the list's custom-art sidecar has to be re-filed against.
    */
   effects: readonly SaveEffect[]
@@ -276,7 +276,7 @@ export function listSaveOutcome(
 
 /**
  * Read a save as an art-sidecar reconcile: the lines its changes removed
- * ({@link removedArtCardIds}), plus the lines its `updated` effects renumbered.
+ * ({@link removedArtCardIds}), and the folds of its combined lines.
  * An `added` line is new — nothing the save kept can have been filed under an id
  * it had to allocate.
  */
@@ -288,29 +288,22 @@ export function artReconcile(
 ): CardArtReconcileInput {
   const emptied = removedArtCardIds(tail.changes, tail.previousLineQuantities)
   const removed = new Set(emptied)
-  const renumbered = new Map<number, number>()
   for (const effect of tail.effects) {
     if (effect.action === 'removed') removed.add(effect.cardId)
-    else if (effect.previousCardId !== undefined)
-      renumbered.set(effect.previousCardId, effect.cardId)
   }
   // A folded line's effect says `removed`, but its cover is not gone: it is the
   // surviving line's now.
   // Unless this save emptied the number first and gave it to the line it then
   // folded: what is on disk under it belongs to the card that left.
   const folds = deckCombineRenumbers(tail.combines ?? [])
+  const renumbered = new Map<number, number>()
   for (const [foldedId, survivorId] of folds) {
     if (emptied.has(foldedId)) continue
     removed.delete(foldedId)
     renumbered.set(foldedId, survivorId)
   }
-  // Arriving art is keyed by the id the client gave the line; if the write
-  // renumbered that line, the art follows it to the number it actually got.
   const added = new Map<number, CardArtRef>()
-  for (const [cardId, ref] of tail.adoptedArt ?? []) {
-    const settled = renumbered.get(cardId) ?? cardId
-    added.set(folds.get(settled) ?? settled, ref)
-  }
+  for (const [cardId, ref] of tail.adoptedArt ?? []) added.set(folds.get(cardId) ?? cardId, ref)
   return { removed, renumbered, added }
 }
 
@@ -328,7 +321,7 @@ export async function stageListSave(files: ListFiles, tail: ListSaveTail): Promi
   const filesToCommit = [tail.filePath, hashPath(tail.filePath), ...(tail.extraFiles ?? [])]
   // Custom art and the list's cover image are both filed under a card line's
   // `&N`, and this save may have freed ids (a removed or moved-out line, whose
-  // number the pool hands to the next card added) or renumbered them. Re-file
+  // number the pool hands to the next card added) or folded lines. Re-file
   // before the commit, so both travel with the list file they describe.
   const refs = await reconcileListRefs(files, tail.filePath, artReconcile(tail))
   const art = refs.art

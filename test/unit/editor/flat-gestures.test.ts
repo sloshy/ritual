@@ -11,7 +11,6 @@ import {
   moveFlatCopiesToList,
   removeAllOf,
   removeCopyOfEach,
-  steppedCopyId,
 } from '../../../src/editor/flat-gestures'
 import type { CardArtRecord } from '../../../src/list/card-art'
 import { addTagsTo, setTagsOn } from '../../../src/editor/card-tags-edit'
@@ -115,26 +114,6 @@ describe('a tile without an id is not edited', () => {
       expect(tx.state).toBe(before)
     })
   }
-})
-
-describe('steppedCopyId', () => {
-  test('a grouped tile whose representative has no id steps its first copy that has one', () => {
-    const entries = flatEntries(
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263' },
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', finish: 'foil', cardId: 4 },
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 7 },
-    )
-    expect(steppedCopyId(entries, entries[0]!)).toBe(7)
-    expect(steppedCopyId(entries, entries[1]!)).toBe(4)
-  })
-
-  test('a tile none of whose copies has an id steps none', () => {
-    const entries = flatEntries(
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263' },
-      { name: 'Sol Ring', set: 'c21', collectorNumber: '263', tags: ['Ramp'], cardId: 4 },
-    )
-    expect(steppedCopyId(entries, entries[0]!)).toBeUndefined()
-  })
 })
 
 describe('incrementFlatCard', () => {

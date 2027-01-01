@@ -47,25 +47,6 @@ export interface SaveEffect {
   /** Copies on the line after the save (always 1 for a collection or wanted entry). */
   quantity: number
   printing?: SaveEffectPrinting
-  /**
-   * The id this line carried *before* the save renumbered it. Only ever set on an
-   * `updated` effect, and only when the serializer had to hand the line a fresh
-   * id because another entry arrived claiming the same `&N` (a cross-list move
-   * carrying its source id, a replayed change bundle). Without it the line would
-   * read as an `added` card the caller has in fact had all along.
-   */
-  previousCardId?: number
-}
-
-/**
- * The part of a card-id assignment (`DeckCardIdAssignment` / `EntryIdAssignment`
- * in `card-id.ts`) the effects diff reads. Declared structurally rather than
- * imported so this module stays a pure function of its inputs.
- */
-export interface EffectIdAssignment {
-  cardId: number
-  /** The id the entry arrived with, when that differed from the one it got. */
-  previousCardId?: number
 }
 
 /** The fields a flat (collection | wanted) entry contributes to a save effect. */
@@ -213,100 +194,36 @@ function toEffect(action: SaveEffectAction, line: EffectLine): SaveEffect {
   return effect
 }
 
-/** What one `after` line was paired with on the `before` side, if anything. */
-interface LinePairing {
-  previous: EffectLine
-  /** Set when the save renumbered the line: the id it used to carry. */
-  previousCardId?: number
-}
-
-/**
- * Pair each `after` line with the `before` line it continues, consuming each
- * `before` line at most once.
- *
- * Two passes, and the order matters. A line the serializer *renumbered* claims
- * its old entry first — but only when the two are the same card, because the
- * entry that lost the fight for an id is just as often a different card that
- * happened to arrive carrying that number. Everything else pairs on the id it
- * kept, identity included or not: a same-id pair whose identity changed is
- * classified as a removal plus an addition by {@link diffLines}.
- */
-function pairLines(
-  before: readonly EffectLine[],
-  after: readonly EffectLine[],
-  assignments: readonly EffectIdAssignment[],
-): Map<number, LinePairing> {
-  const beforeById = new Map<number, EffectLine>()
-  for (const line of before) beforeById.set(line.cardId, line)
-
-  const renumbered = new Map<number, number>()
-  for (const assignment of assignments) {
-    if (assignment.previousCardId !== undefined) {
-      renumbered.set(assignment.cardId, assignment.previousCardId)
-    }
-  }
-
-  const pairings = new Map<number, LinePairing>()
-  const consumed = new Set<number>()
-
-  after.forEach((line, index) => {
-    const previousCardId = renumbered.get(line.cardId)
-    if (previousCardId === undefined || consumed.has(previousCardId)) return
-    const previous = beforeById.get(previousCardId)
-    if (previous === undefined || identity(previous) !== identity(line)) return
-    consumed.add(previousCardId)
-    pairings.set(index, { previous, previousCardId })
-  })
-
-  after.forEach((line, index) => {
-    if (pairings.has(index) || consumed.has(line.cardId)) return
-    const previous = beforeById.get(line.cardId)
-    if (previous === undefined) return
-    consumed.add(line.cardId)
-    pairings.set(index, { previous })
-  })
-
-  return pairings
-}
-
 /**
  * Diff two flattened line lists into effects, in a fixed order: everything
  * `added`, then everything `updated`, then everything `removed`, each in list
  * order. Deterministic output is what makes the response pinnable by tests.
  */
-function diffLines(
-  before: readonly EffectLine[],
-  after: readonly EffectLine[],
-  assignments: readonly EffectIdAssignment[],
-): SaveEffect[] {
-  const pairings = pairLines(before, after, assignments)
+function diffLines(before: readonly EffectLine[], after: readonly EffectLine[]): SaveEffect[] {
+  const beforeById = new Map(before.map((line) => [line.cardId, line]))
   const matched = new Set<EffectLine>()
 
   const added: SaveEffect[] = []
   const updated: SaveEffect[] = []
   const replaced: EffectLine[] = []
 
-  after.forEach((line, index) => {
-    const pairing = pairings.get(index)
-    if (pairing === undefined) {
+  for (const line of after) {
+    const previous = beforeById.get(line.cardId)
+    if (previous === undefined) {
       added.push(toEffect('added', line))
-      return
+      continue
     }
-    matched.add(pairing.previous)
-    if (identity(pairing.previous) !== identity(line)) {
+    matched.add(previous)
+    if (identity(previous) !== identity(line)) {
       // The id was reused inside this save: the entry that held it is gone, and
       // a different card now answers to the number. Reporting one `updated`
       // would never tell the caller the first card left the list.
-      replaced.push(pairing.previous)
+      replaced.push(previous)
       added.push(toEffect('added', line))
-      return
+      continue
     }
-    if (pairing.previousCardId !== undefined) {
-      updated.push({ ...toEffect('updated', line), previousCardId: pairing.previousCardId })
-      return
-    }
-    if (signature(pairing.previous) !== signature(line)) updated.push(toEffect('updated', line))
-  })
+    if (signature(previous) !== signature(line)) updated.push(toEffect('updated', line))
+  }
 
   const removed: SaveEffect[] = []
   for (const line of before) {
@@ -317,36 +234,28 @@ function diffLines(
   return [...added, ...updated, ...removed]
 }
 
-/** {@link computeDeckSaveEffects}' inputs: the two deck snapshots plus what the save renumbered. */
+/** {@link computeDeckSaveEffects}' inputs: the two deck snapshots. */
 export interface DeckSaveEffectsInput {
   /** The deck as it stood on disk, before this save. */
   before: DeckData
   /** The deck as it was written, ids already assigned. */
   after: DeckData
-  /** `assignDeckCardIds`' report, so a renumbered line is not mistaken for a new one. */
-  assignments?: readonly EffectIdAssignment[]
 }
 
 /** What a deck save did, diffing the on-disk deck against the one written. */
 export function computeDeckSaveEffects(input: DeckSaveEffectsInput): SaveEffect[] {
-  return diffLines(flattenDeck(input.before), flattenDeck(input.after), input.assignments ?? [])
+  return diffLines(flattenDeck(input.before), flattenDeck(input.after))
 }
 
-/** {@link computeEntrySaveEffects}' inputs: the two entry snapshots plus what the save renumbered. */
+/** {@link computeEntrySaveEffects}' inputs: the two entry snapshots. */
 export interface EntrySaveEffectsInput {
   /** The entries as they stood on disk, before this save. */
   before: readonly EffectEntry[]
   /** The entries as they were written, ids already assigned. */
   after: readonly EffectEntry[]
-  /** `assignEntryIds`' report, so a renumbered line is not mistaken for a new one. */
-  assignments?: readonly EffectIdAssignment[]
 }
 
 /** What a flat-list save did, diffing the on-disk entries against those written. */
 export function computeEntrySaveEffects(input: EntrySaveEffectsInput): SaveEffect[] {
-  return diffLines(
-    flattenEntries(input.before),
-    flattenEntries(input.after),
-    input.assignments ?? [],
-  )
+  return diffLines(flattenEntries(input.before), flattenEntries(input.after))
 }

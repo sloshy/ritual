@@ -27,11 +27,12 @@ import { replayAssigningIds, type IdReplayOps, type PinLanding } from '../change
  * Why a change from a bundle was skipped. Derived from {@link MissReason} so a
  * new engine refusal cannot be added without deciding how imports report it;
  * `no-target` is renamed because the re-targeting step reports it before the
- * engines ever see the change. Each reason names a different fix, so they are
+ * engines ever see the change, and covers an arrival whose line is another's. Each reason names a different fix, so they are
  * never collapsed into one: a `needs-printing` change targets a card that is
  * right there and only needs a printing pinned first.
  */
-export type ImportConflictReason = Exclude<MissReason, 'no-target'> | 'target-not-found'
+export type ImportConflictReason =
+  Exclude<MissReason, 'no-target' | 'not-its-line'> | 'target-not-found'
 
 export type ImportConflict = {
   change: ChangeEvent
@@ -40,7 +41,7 @@ export type ImportConflict = {
 
 /** The import-side name for an engine's refusal. */
 export function importConflictReason(reason: MissReason): ImportConflictReason {
-  return reason === 'no-target' ? 'target-not-found' : reason
+  return reason === 'no-target' || reason === 'not-its-line' ? 'target-not-found' : reason
 }
 
 /**
@@ -648,7 +649,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
   }
 
   /** Whether a number of the file other than `exportedId` means `line`. */
-  const isAnothers = (line: RetargetLine, exportedId: number): boolean => {
+  const belongsToAnother = (line: RetargetLine, exportedId: number): boolean => {
     for (const other of meantBy.get(line.cardId) ?? []) if (other !== exportedId) return true
     return (
       line.cardId !== exportedId &&
@@ -700,7 +701,7 @@ export function retargetImportedChanges(params: RetargetParams): RetargetResult 
     const held = proxy ? named.filter(isProxy) : named
     const fit = (file.refinished.has(exportedId) ? samePrintingFitOf : lineFitOf)(says)
     const line = walkFit(cardName, fit, held)
-    return line === undefined || isAnothers(line, exportedId) ? undefined : line
+    return line === undefined || belongsToAnother(line, exportedId) ? undefined : line
   }
   const isProxy = (line: RetargetLine): boolean =>
     effectiveLabels(line.labels, params.listLabels).includes('proxy')
@@ -937,8 +938,6 @@ export function importIntoList<TData>(params: ListImportParams<TData>): ListImpo
   })
   const replayed = replayAssigningIds(params.data, retargeted, params.ops, {
     listLabels: params.listLabels,
-    isProvisional: isProvisionalId,
-    liveLinesOnly: true,
     startsLine: (placeholder) => !mayFold.has(placeholder),
     keepPlaceholders: true,
     ...(params.art === undefined ? {} : { art: params.art }),

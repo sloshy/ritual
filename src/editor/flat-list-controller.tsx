@@ -39,7 +39,6 @@ import {
   moveFlatCopiesToList,
   removeAllOf,
   removeCopyOfEach,
-  steppedCopyId,
   type FlatEntryRef,
   type FlatTileRef,
 } from './flat-gestures'
@@ -190,25 +189,14 @@ export function useFlatListEditController<E extends FlatEntry>(
       }) ?? snapshot,
     )
 
-  // The tile's entry by its `&N`, or, for a grouped tile whose representative
-  // has none, its first copy that has one; a tile none of whose copies has an
-  // id is refused. Undefined when no list is on screen (the read did not run).
-  const steppedRef = (entry: E): FlatEntryRef | undefined =>
-    editor.read((state): FlatEntryRef => ({
-      cardName: entry.name,
-      cardId: steppedCopyId(state.data, entry),
-    }))
-
   const handleIncrement = (entry: E) => {
-    const ref = steppedRef(entry)
-    if (ref === undefined) return
-    void editor.transactCard(ref.cardId, (tx) => incrementFlatCard(tx, ref, params.kind.printingOf))
+    const ref: FlatEntryRef = { cardName: entry.name, cardId: entry.cardId }
+    void editor.transactCard((tx) => incrementFlatCard(tx, ref, params.kind.printingOf))
   }
 
   const handleDecrement = (entry: E) => {
-    const ref = steppedRef(entry)
-    if (ref === undefined) return
-    void editor.transactCard(ref.cardId, (tx) => decrementFlatCard(tx, ref, params.kind.printingOf))
+    const ref: FlatEntryRef = { cardName: entry.name, cardId: entry.cardId }
+    void editor.transactCard((tx) => decrementFlatCard(tx, ref, params.kind.printingOf))
   }
 
   const closeContextMenu = () => setContextMenu(null)
@@ -220,7 +208,7 @@ export function useFlatListEditController<E extends FlatEntry>(
   const handleChangePrinting = () => {
     const menu = contextMenu()
     setContextMenu(null)
-    if (menu && !editor.refusesLineWithoutId(menu.cardIds)) editor.startChangePrinting(menu)
+    if (menu) editor.startChangePrinting(menu)
   }
 
   const handleMoveCardToList = (
@@ -377,13 +365,6 @@ export function FlatListContextMenu<E extends FlatEntry>(
               menu().cardIds[0],
             ) ?? menu(),
         )
-        // A tile without an id is not edited: an item that would open a
-        // dialog or picker refuses at its click, and opens nothing.
-        const refused = (): boolean => {
-          if (!props.ctrl.editor.refusesLineWithoutId(menu().cardIds)) return false
-          props.ctrl.closeContextMenu()
-          return true
-        }
         return (
           <CardContextMenu
             cardName={menu().cardName}
@@ -403,7 +384,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.onSwapPrinting
                 ? () => {
                     const apply = props.onSwapPrinting
-                    if (!apply || refused()) return
+                    if (!apply) return
                     // The menu's snapshot, captured before the close unmounts it
                     // (and its props); the wizard re-resolves the copies by `&N`.
                     const info = menu()
@@ -416,7 +397,7 @@ export function FlatListContextMenu<E extends FlatEntry>(
               props.onSetLabel
                 ? () => {
                     const apply = props.onSetLabel
-                    if (!apply || refused()) return
+                    if (!apply) return
                     const target = menu()
                     props.ctrl.closeContextMenu()
                     apply(target)
@@ -425,11 +406,9 @@ export function FlatListContextMenu<E extends FlatEntry>(
             }
             // Offered for a card added this session too: its art is held with
             // the pending changes and written by the save that gives the line its
-            // `&N` (see `pending-art.ts`). A tile whose entry has no `&N` (a
-            // line added to the file by hand since ids were last assigned) has
-            // nothing to key art by, and hides the item.
+            // `&N` (see `pending-art.ts`).
             onSetCustomArt={
-              props.onSetCustomArt && menu().cardIds[0] !== undefined
+              props.onSetCustomArt
                 ? () => {
                     const apply = props.onSetCustomArt
                     if (!apply) return
@@ -440,7 +419,6 @@ export function FlatListContextMenu<E extends FlatEntry>(
                 : undefined
             }
             onEditTags={() => {
-              if (refused()) return
               const target = menu()
               // The tile's live tags seed the field (see `liveTagsOf`).
               const current = props.ctrl.liveTagsOf(target.cardName, target.cardIds[0])
@@ -470,7 +448,6 @@ export function FlatListContextMenu<E extends FlatEntry>(
               )
             }}
             onSetLanguage={() => {
-              if (refused()) return
               const target = menu()
               // The tile's current language, for marking in the picker. The exact
               // copy (by cardId) must win outright before any name fallback, or a
@@ -495,7 +472,6 @@ export function FlatListContextMenu<E extends FlatEntry>(
             onClose={props.ctrl.closeContextMenu}
             hideCommander={true}
             onMoveToSection={() => {
-              if (refused()) return
               const target = menu()
               const at = props.ctrl.editor.read((state, ops): SectionMoveAt => ({
                 current: sectionOfTarget(state.data, target),
@@ -516,7 +492,6 @@ export function FlatListContextMenu<E extends FlatEntry>(
             }}
             moveTargets={props.ctrl.editor.moveTargets()}
             onMoveToList={() => {
-              if (refused()) return
               const target = menu()
               const transact = props.ctrl.editor.boundTransact()
               // Bound now: the prompt's callback answers after the menu closed.

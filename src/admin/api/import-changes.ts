@@ -583,12 +583,28 @@ function settleSources(
   moves: ReadonlyMap<string, ChangeBundleMove>,
   series: ImportSeries,
 ): void {
-  for (const [id, { source, exportedId, line, lineIds }] of placed) {
+  /** Per source, how many copies the moves took off each line. */
+  const took = new Map<TargetProgress, Map<number, number>>()
+  for (const [id, { source, exportedId, line }] of placed) {
     const { aims, made } = source.retarget
     if (!landed.has(id)) {
       aims.set(exportedId, { line, arrived: made.has(line.cardId) })
       continue
     }
+    const lines = took.get(source) ?? new Map<number, number>()
+    took.set(source, lines.set(line.cardId, (lines.get(line.cardId) ?? 0) + 1))
+  }
+  // A line the moves emptied is gone, before its number means a replacement.
+  for (const { source, line } of placed.values()) {
+    if ((took.get(source)?.get(line.cardId) ?? 0) < (line.quantity ?? 1)) continue
+    const { aims } = source.retarget
+    for (const [exported, aim] of aims) {
+      if (aim !== 'gone' && aim.line.cardId === line.cardId) aims.set(exported, 'gone')
+    }
+  }
+  for (const [id, { source, line, lineIds }] of placed) {
+    if (!landed.has(id)) continue
+    const { aims, made } = source.retarget
     const move = moves.get(id)
     const cardId = series.replacements.get(id)
     if (move?.replacement === undefined || cardId === undefined) continue

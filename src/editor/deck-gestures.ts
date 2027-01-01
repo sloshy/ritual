@@ -8,10 +8,7 @@
  *
  * A deck holds every copy of a line under one `&N`, so a tile is one line and
  * its id names it; two lines of the same card are two tiles with two ids. A
- * line can reach the editor without an id (the load route reads the file as
- * it is, and a line added by hand since the ids were last assigned has none);
- * the editor does not edit it (`lineOfTile`): every gesture aimed at its tile
- * is refused.
+ * gesture aimed at a tile without one names no line (`lineOfTile`) and is refused.
  */
 
 import type { Card } from '../card/card'

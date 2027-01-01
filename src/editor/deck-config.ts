@@ -260,8 +260,7 @@ export const DECK_MODEL_OPS: ListModelOps<DeckData> = {
     return { ...deck, sections }
   },
   renumberLine: (deck, from, to, cardName) => {
-    // The last line carrying `from` under `cardName`: the later claimant of a
-    // duplicated number is the one the save renumbered.
+    // The last line carrying `from`, a placeholder, under `cardName`.
     const sectionIndex = deck.sections.findLastIndex((section) =>
       section.cards.some((card) => card.cardId === from && card.name === cardName),
     )

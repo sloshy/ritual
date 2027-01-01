@@ -2,8 +2,6 @@ import { describe, test, expect } from 'bun:test'
 import {
   cardNamesById,
   deckCardNamesById,
-  assignDeckCardIds,
-  assignEntryIds,
   assignMissingEntryIds,
   createIdPool,
   allocateId,
@@ -475,61 +473,6 @@ describe('assignMissingEntryIds', () => {
     const result = assignMissingEntryIds([kept, bare])
     expect(result[0]).toBe(kept)
     expect(bare.cardId).toBeUndefined()
-  })
-})
-
-describe('assignDeckCardIds / assignEntryIds report their assignments', () => {
-  test('a deck assignment names the section, the index, and the id each line got', () => {
-    const deck: DeckData = {
-      name: 'Test',
-      sections: [
-        { name: 'Commander', cards: [{ quantity: 1, name: 'Atraxa', cardId: 4 }] },
-        { name: 'Main', cards: [{ quantity: 1, name: 'Sol Ring' }] },
-      ],
-    }
-    const { deck: assigned, assignments } = assignDeckCardIds(deck)
-    expect(assigned.sections[1]!.cards[0]!.cardId).toBe(1)
-    expect(assignments).toEqual([
-      { sectionIndex: 0, cardIndex: 0, cardId: 4 },
-      { sectionIndex: 1, cardIndex: 0, cardId: 1 },
-    ])
-  })
-
-  test('a reallocated deck id reports the id the line arrived with', () => {
-    const deck: DeckData = {
-      name: 'Test',
-      sections: [
-        {
-          name: 'Main',
-          cards: [
-            { quantity: 1, name: 'Sol Ring', cardId: 5 },
-            { quantity: 1, name: 'Arcane Signet', cardId: 5 },
-          ],
-        },
-      ],
-    }
-    const { assignments } = assignDeckCardIds(deck)
-    expect(assignments[1]).toEqual({
-      sectionIndex: 0,
-      cardIndex: 1,
-      cardId: 1,
-      previousCardId: 5,
-    })
-  })
-
-  test('a flat assignment names the index and the id each entry got', () => {
-    type FlatEntry = { name: string; cardId?: number }
-    const { entries, assignments } = assignEntryIds<FlatEntry>([
-      { name: 'Sol Ring', cardId: 5 },
-      { name: 'Arcane Signet', cardId: 5 },
-      { name: 'Bolt' },
-    ])
-    expect(entries.map((entry) => entry.cardId)).toEqual([5, 1, 2])
-    expect(assignments).toEqual([
-      { index: 0, cardId: 5 },
-      { index: 1, cardId: 1, previousCardId: 5 },
-      { index: 2, cardId: 2 },
-    ])
   })
 })
 

@@ -51,13 +51,15 @@ describe('describeUnmatchedChanges', () => {
         missed(SOL_RING, 'no-target'),
         missed(createSetCommanderChange('Avacyn'), 'not-applicable'),
         missed(createSetFinishChange('Forest', { finish: 'foil' }), 'needs-printing'),
+        missed(BOLT, 'not-its-line'),
       ],
       { type: 'collection', slug: 'binder' },
     )
     expect(keyedMessage(message)).toBe(
       '2 changes matched no card in collection "binder": "Add Lightning Bolt &3", "Add Sol Ring &4" — card names match exactly (case-sensitive); ' +
         '1 change never applies to a collection list: "Set Avacyn as commander"; ' +
-        '1 change would set a finish on a card with no printing: "Set Forest finish to foil" — set the printing first, then the finish. ' +
+        '1 change would set a finish on a card with no printing: "Set Forest finish to foil" — set the printing first, then the finish; ' +
+        '1 arriving card names a card id of a collection list that is not its own: "Add Lightning Bolt &3" — leave the id out, and the save assigns one. ' +
         'Nothing was saved.',
     )
   })

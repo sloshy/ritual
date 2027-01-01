@@ -117,8 +117,6 @@ export const uiMessages = {
   'ui.editor.saveRequestFailed': 'Failed to save changes',
   'ui.editor.cardChanged':
     'This card has changed since it was shown, so nothing was edited. If it keeps happening, save or reload the list.',
-  'ui.editor.lineHasNoId':
-    'This line has no id, because its labels in the list file conflict. Fix the line in the file, then reload the list.',
   'ui.editor.listChangedWhileOpen':
     'The list changed while the dialog was open; the edit was not applied.',
   'ui.editor.printingChangeNotApplied':

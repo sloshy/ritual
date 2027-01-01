@@ -1,8 +1,9 @@
 import type { LineCombine } from '../changes/deck-combine'
-import { ProtocolError } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { pickMessage, type ApiMessage } from '../api/result'
 import type { ChangeEvent } from '../changes/change-event'
 import type { ListType } from '../list/list-type'
+import type { UnnumberedLines } from '../list/numbered-lines'
 import { listSavePath, listSaveRequest } from '../changes/wire-changes'
 import type { GitWarningFields } from '../admin/api/save-helpers'
 import { callApi } from './dispatch'
@@ -18,8 +19,43 @@ function loadPath(type: ListType, slug: string): string {
   return `/api/${type}/${encodeURIComponent(slug)}?view=cards`
 }
 
-/** The one field of a list load a mutation reads; an unfiltered load always carries it. */
-type LoadedHash = { contentHash: string }
+/** What a mutation reads of a list load; an unfiltered load always carries the hash. */
+type LoadedList = { contentHash: string; unnumbered?: UnnumberedLines }
+
+/**
+ * Refuse a `contentHash` that is not the file's current one, and a change whose
+ * `cardId` is one only a load gave when none was sent. Such a number names a card
+ * only in the version it was read from: once the file has changed, even a line
+ * that holds the number may be another card's. The hash the save checks is the one
+ * just loaded, which cannot tell that the agent read an older one.
+ */
+function requireCurrentUnnumbered(
+  changes: readonly ChangeEvent[],
+  loaded: LoadedList,
+  contentHash: string | undefined,
+): void {
+  if (contentHash === loaded.contentHash) return
+  if (contentHash !== undefined) {
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      // i18n-exempt: tool-result guidance addressed to the agent, English by contract like the tool descriptions
+      'The list has changed since the contentHash sent was read, so its cardIds may name other cards. Nothing was saved. Call get_list again for the current entries, their cardIds and, for a line listed under unnumbered, its contentHash.',
+    )
+  }
+  const unnumbered = new Set(loaded.unnumbered?.cardIds)
+  const named = changes.flatMap((change) =>
+    'cardId' in change && change.cardId !== undefined && unnumbered.has(change.cardId)
+      ? [change.cardId]
+      : [],
+  )
+  if (named.length === 0) return
+  const ids = [...new Set(named)].join(', ')
+  throw new ProtocolError(
+    ProtocolErrorCode.InvalidParams,
+    // i18n-exempt: tool-result guidance addressed to the agent, English by contract like the tool descriptions
+    `The list file has no &N yet for cardId ${ids}, so the id only holds for the version it was read from. Nothing was saved. Call get_list again, then send the contentHash it reports under unnumbered with the cardId.`,
+  )
+}
 
 /**
  * Run a load→save attempt, retrying **once** when the list changed under it.
@@ -61,16 +97,19 @@ function withGetListHint(error: unknown): unknown {
  * replays them over the file — one write, one changelog block. A change that
  * misses its target fails the whole batch with a structured `unmatched` list and
  * nothing is saved; a concurrent edit surfaces as a 409 and is retried once. The
- * agent never sees or manages the content hash.
+ * agent sends a `contentHash` only for a line its file has not numbered
+ * ({@link requireCurrentUnnumbered}).
  */
 export async function mutateList(
   type: ListType,
   slug: string,
   changes: ChangeEvent[],
+  contentHash?: string,
 ): Promise<ListSaveResponse> {
   try {
     return await withConflictRetry(async () => {
-      const loaded = (await callApi('GET', loadPath(type, slug))) as LoadedHash
+      const loaded = (await callApi('GET', loadPath(type, slug))) as LoadedList
+      requireCurrentUnnumbered(changes, loaded, contentHash)
       return (await callApi(
         'POST',
         listSavePath(type, slug),
@@ -130,8 +169,9 @@ export async function applyMutation(
   type: ListType,
   slug: string,
   changes: ChangeEvent[],
+  contentHash?: string,
 ): Promise<MutationResult> {
-  const saved = await mutateList(type, slug, changes)
+  const saved = await mutateList(type, slug, changes, contentHash)
   return {
     applied: changes.length,
     // The whole message triple, not just the rendered English: every other tool

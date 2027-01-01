@@ -351,40 +351,31 @@ describe('the card index', () => {
     expect((await loadDeck()).unnumbered).toBeUndefined()
   })
 
-  test('a quantity line whose labels cannot be read gives up no copy, and no other line in its place', async () => {
-    const content =
-      '# Binder\n\n- 3 Island (LEA:288) [sale,keep]\n- Island (LEA:288) [foil] {signed} &4\n'
-    await write('collections/binder.md', content)
-    await write('collections/dest.md', '# Dest\n')
-    const before = await snapshotTree(ws.dir)
+  test('each copy of a quantity line whose labels cannot be read has a number, and a move or removal takes the one it names', async () => {
+    const binder = await write(
+      'collections/binder.md',
+      '# Binder\n\n- 4 Island (LEA:288) [sale,keep]\n- Island (LEA:288) [foil] {signed} &4\n',
+    )
+    const destPath = await write('collections/dest.md', '# Dest\n')
 
     const { cards } = await index()
-    expect(new Set(keysOf(cards)).size).toBe(4)
-    for (const card of cards.filter((c) => c.cardId !== 4)) {
-      expect(await moveOne(card)).toMatchObject({ moved: 0, skipped: 1 })
-    }
-    expect(await snapshotTree(ws.dir)).toEqual(before)
-  })
-
-  test('a line whose labels cannot be read takes no part in a removal either', async () => {
-    const filePath = await write(
-      'collections/binder.md',
-      '# Binder\n\n- 3 Island (LEA:288) [sale,keep]\n',
-    )
-    const contentHash = await hashOf(filePath)
-    const before = await snapshotTree(ws.dir)
+    expect(cards.map((c) => c.cardId)).toEqual([1, 2, 3, 5, 4])
+    expect(await moveOne(cards[3]!)).toMatchObject({ moved: 1, skipped: 0 })
     const { body } = await callJson<RemoveCommitResponse>(
       handleRemoveCommit,
       'POST',
       '/api/remove/commit',
-      {
-        removes: [
-          { listType: 'collection', listSlug: 'binder', name: 'Island', cardId: 1, contentHash },
-        ],
-      },
+      { removes: [{ listType: 'collection', listSlug: 'binder', name: 'Island', cardId: 1 }] },
     )
-    expect(body).toMatchObject({ removed: 0, skipped: 1 })
-    expect(await snapshotTree(ws.dir)).toEqual(before)
+    expect(body).toMatchObject({ removed: 1, skipped: 0 })
+
+    // The copies that stay keep the token, for the user to repair.
+    expect((await read(binder)).trimEnd().split('\n').slice(2)).toEqual([
+      '- 1 Island (LEA:288) [sale,keep] &2',
+      '- 1 Island (LEA:288) [sale,keep] &3',
+      '- Island (LEA:288) [foil] {signed} &4',
+    ])
+    expect(await read(destPath)).toContain('- Island (LEA:288) &1')
   })
 
   test('a repeated id before labels that cannot be read is replaced, and a moved card avoids it', async () => {

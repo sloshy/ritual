@@ -32,7 +32,8 @@ const INSTRUCTIONS = `Ritual manages Magic: The Gathering decks, collections, an
   the same get_list snapshot (ids are recycled after removals, and a deck write that combines
   identical lines releases the folded one: follow linesCombined, foldedId to survivorId).
   A card whose line has no &N in its file yet comes with a contentHash (on its find_cards row, or
-  under unnumbered in get_list): pass it to the batch tools, which skip the card without it.
+  under unnumbered in get_list): send it with the cardId. The batch tools skip the card without
+  it, and a single-list edit fails.
 - Single-list edits are all-or-nothing; the cross-list batch tools and import_change_bundle skip
   and report instead.
 - Every tool returns structuredContent against its declared outputSchema; read that, not

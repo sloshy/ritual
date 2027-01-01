@@ -165,6 +165,9 @@ export const domainChangesMeta = {
   'domain.changes.unmatched.needsPrinting': {
     description: `${UNMATCHED_CONTEXT} {count} changes would set a foil or etched finish on a card that names no specific printing. The closing remark tells the reader how to fix it.`,
   },
+  'domain.changes.unmatched.notItsLine': {
+    description: `${UNMATCHED_CONTEXT} {count} changes add a card, or move one in, under a card id (the &N number of a card line) that no line of the list has, or that another card's line has. Only the save gives a new line its number. {list} is the kind of list (domain.changes.unmatched.listOfType). The closing remark tells the reader how to fix it.`,
+  },
   'domain.changes.unmatched.namedList': {
     description:
       "The list a save refusal is about, as the {list} of domain.changes.unmatched.noTarget. One branch per list type ({type} is deck, collection or wanted); {slug} is the list's file name and is never translated.",

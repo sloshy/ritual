@@ -531,10 +531,6 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
       section: str(),
       quantity: int('Copies on the line after the save; always 1 on a flat list.'),
       printing: ref('SaveEffectPrinting'),
-      previousCardId: int(
-        'Only on "updated": the &N id this line carried before the save renumbered it, ' +
-          'because another entry arrived claiming the same number.',
-      ),
     },
     ['action', 'cardId', 'name', 'quantity'],
   ),

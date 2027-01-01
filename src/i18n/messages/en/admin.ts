@@ -46,9 +46,9 @@ export const adminMessages = {
   'admin.layout.copiesLeftTitle': 'Some copies were left',
   'admin.layout.copiesLeft': {
     $plural: 'count',
-    one: '{count} selected copy is not saved in its list yet (a queued move, or a line with no id) and was left as it was.',
+    one: '{count} selected copy is not saved in its list yet (a queued move) and was left as it was.',
     other:
-      '{count} selected copies are not saved in their lists yet (queued moves, or lines with no id) and were left as they were.',
+      '{count} selected copies are not saved in their lists yet (queued moves) and were left as they were.',
   },
 
   // ── Shared controls ───────────────────────────────────────────────────
@@ -595,8 +595,6 @@ export const adminMessages = {
     other:
       '{count} queued moves no longer match the lists and will not be saved. Queue them again if they are still wanted.',
   },
-  'admin.moveCards.unsplitLine':
-    '{name} cannot be moved, because the labels on its line in the list file conflict. Fix the line in the file, then reload the page.',
   'admin.moveMenu.label': 'Move {name} to',
   'admin.moveMenu.empty': 'No eligible destinations',
   'admin.moveFilters.help':

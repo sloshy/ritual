@@ -22,11 +22,18 @@ import type { CardLabel } from '../card/card-labels'
  *   (commander actions on a flat list).
  * - `needs-printing` — a `set-finish` would put a foil/etched token on an entry
  *   that pins no printing. See `canSetFinish` in `src/card-printing.ts`.
+ * - `not-its-line` — an arriving copy names an `&N` that is not a line it joins:
+ *   only the save gives a new line its number.
  */
 export type MissReason = (typeof MISS_REASONS)[number]
 
 /** Every {@link MissReason}, in the order a refusal names them. */
-export const MISS_REASONS = ['no-target', 'not-applicable', 'needs-printing'] as const
+export const MISS_REASONS = [
+  'no-target',
+  'not-applicable',
+  'needs-printing',
+  'not-its-line',
+] as const
 
 /** Options accepted by the change-apply engines beyond the change itself. */
 export type ApplyChangeOptions = {
@@ -157,6 +164,12 @@ const MISS_DESCRIBERS = {
   'needs-printing': (items) =>
     syncRef('domain.changes.unmatched.needsPrinting', {
       count: items.length,
+      changes: listChanges(items),
+    }),
+  'not-its-line': (items, target) =>
+    syncRef('domain.changes.unmatched.notItsLine', {
+      count: items.length,
+      list: syncRef('domain.changes.unmatched.listOfType', { type: target.type }),
       changes: listChanges(items),
     }),
 } as const satisfies Record<MissReason, MissDescriber>

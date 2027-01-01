@@ -13,12 +13,18 @@
 import { computeHash, isRitualClean, writeListFile } from '../changes/content-hash'
 import { allocateId, createIdPool, parseCardIdsFromContent } from '../card/card-id'
 import { matchAnyCardId } from '../card/card-line-id'
+import { QUANTITY_PATTERN } from '../card/card-line-quantity'
 import { readCardLine } from '../card/card-line-read'
 import { formatCanonicalCardLine, type FlatCardLineFields } from '../card/card-line-tail'
 import { parseDeckFileContent, parseDeckText, type DeckParseResult } from '../importers/text-file'
 import { readExisting, type ListFiles, type ReadFiles } from '../save/files'
 import type { ListType } from './list-type'
 import { createFenceTracker, frontMatterBodyStart } from './markdown-fence'
+
+const LINE_QUANTITY_RE = new RegExp(`^(?<lead>\\s*-\\s+)${QUANTITY_PATTERN}(?=\\s)`)
+
+/** A flat-list quantity `line`, rid of its `&N`, as written but for one copy. */
+const singleCopy = (line: string): string => line.replace(LINE_QUANTITY_RE, '$<lead>1')
 
 export type EnsureIdsResult = { content: string; added: number }
 
@@ -40,6 +46,8 @@ function withoutCardId(line: string): string {
  * one an earlier line holds, takes the smallest free number, and a flat-list
  * line with a quantity becomes one line per copy. The answer depends on the
  * content alone, so every reader of one version of a file numbers it alike.
+ * A quantity line whose labels token the grammar refuses is split as text, so
+ * every copy keeps the token for the user to repair.
  */
 export function ensureIds(content: string, type: ListType): EnsureIdsResult {
   const lines = content.split('\n')
@@ -83,9 +91,8 @@ export function ensureIds(content: string, type: ListType): EnsureIdsResult {
 
     // One line per copy on a flat list. The first copy keeps the line's own
     // `&N` (ids are never renumbered); the extra copies allocate from the pool,
-    // exactly as a fresh card would. A line whose labels token the grammar
-    // refuses is left alone: the rewrite would delete the token.
-    if (type !== 'deck' && tokens.quantity > 1 && read.invalidLabels === undefined) {
+    // exactly as a fresh card would.
+    if (type !== 'deck' && tokens.quantity > 1) {
       const fields: FlatCardLineFields = {
         name: tokens.name,
         printing: tokens.printing,
@@ -99,9 +106,15 @@ export function ensureIds(content: string, type: ListType): EnsureIdsResult {
       const keptId =
         tokens.cardId !== undefined && !seenIds.has(tokens.cardId) ? tokens.cardId : undefined
       if (keptId !== undefined) seenIds.add(keptId)
+      // Only an id is cut: a note may hold text that looks like one.
+      const bare = tokens.cardId === undefined ? line.trimEnd() : withoutCardId(line)
       for (let copy = 0; copy < tokens.quantity; copy++) {
         const cardId = copy === 0 && keptId !== undefined ? keptId : nextId()
-        newLines.push(indent + formatCanonicalCardLine(type, { ...fields, cardId }))
+        newLines.push(
+          read.invalidLabels === undefined
+            ? indent + formatCanonicalCardLine(type, { ...fields, cardId })
+            : `${singleCopy(bare)} &${cardId}`,
+        )
       }
       continue
     }

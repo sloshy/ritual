@@ -26,23 +26,11 @@ export function sharedBulkEdit<TData, TCardEntry>(
 ): SharedBulkEdit {
   return {
     changePrinting: (cards) => editor.startBulkChangePrinting(cards.map(contextInfoFromSelected)),
-    moveToSection: (cards, section) => {
-      if (refusesSelectionWithoutIds(editor, cards)) return
-      editor.handleMoveCardsToSection(cards.map(contextInfoFromSelected), section)
-    },
-    promptNewSection: (cards) => {
-      if (refusesSelectionWithoutIds(editor, cards)) return
-      editor.promptNewSectionForCards(cards.map(contextInfoFromSelected))
-    },
+    moveToSection: (cards, section) =>
+      editor.handleMoveCardsToSection(cards.map(contextInfoFromSelected), section),
+    promptNewSection: (cards) =>
+      editor.promptNewSectionForCards(cards.map(contextInfoFromSelected)),
     sections: () => editor.sectionOrder(),
     moveTargets: () => editor.moveTargets(),
   }
-}
-
-/** Whether the selection names no line to move; the editor's status then says why. */
-function refusesSelectionWithoutIds<TData, TCardEntry>(
-  editor: UseEditorResult<TData, TCardEntry>,
-  cards: readonly SelectedCard[],
-): boolean {
-  return cards.length > 0 && editor.refusesLineWithoutId(cards.flatMap((c) => c.cardIds))
 }

@@ -32,7 +32,8 @@ export type ListSaveRequest = {
    * Ordered events in their wire form; the route stamps the envelope. An `add` or
    * `move-to` that starts a line may carry a placeholder as its `cardId`, a
    * negative number of the client's choosing, for later events of the batch to
-   * name the line by; the answer's `assignedIds` says which `&N` it got.
+   * name the line by; the answer's `assignedIds` says which `&N` it got. Any other
+   * number on one may only name the deck line its copy joins.
    */
   changes: WireChange[]
   /**

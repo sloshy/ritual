@@ -398,7 +398,7 @@ The sidecar follows the card lines automatically, because an \`&N\` freed by a
 removal is handed to the next card added: removing a card (or a whole deck line)
 drops its art entry, a cross-list move carries the entry to the id the
 destination's new line gets (\`ritual move\`, the editors' move-to-another-list,
-and the \`edit\` TUI's alike), a save that renumbers a line re-files it, and a
+and the \`edit\` TUI's alike), a write that folds identical deck lines re-files it, and a
 sync that pulls removals in (\`deck-sync pull\`, \`collection-sync\`) drops the
 entries of the cards it removed. A removal is final for the art even when the
 same edit re-adds the card and the new line takes the same \`&N\` back: a re-added
@@ -454,8 +454,8 @@ The three modes fail differently, on purpose:
 - **\`card\`** is verified against the list *as it is written*: a write naming an
   \`&N\` the list does not carry is rejected (CLI exit 2, HTTP/MCP 400) rather than
   stored. The reference then **follows the card lines** the way custom art does
-  (removing that card clears the key, and a save that renumbers the line rewrites
-  it), because an \`&N\` freed by a removal is handed to the next card added, and a
+  (removing that card clears the key, and a write that folds the line into an identical
+  one points it at the line that stays), because an \`&N\` freed by a removal is handed to the next card added, and a
   stale cover would silently show an unrelated card. A card whose printing cannot
   be resolved falls back to the default cover silently.
 - **\`file\`** has only its *shape* checked when written: unlike a card's custom

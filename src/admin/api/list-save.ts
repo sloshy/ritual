@@ -19,7 +19,7 @@ import type { ListType } from '../../list/list-type'
 import type { LineQuantities } from '../../changes/line-copies'
 import type { ParsedListContent } from '../../list/unreadable-content'
 import type { FlatListFrontMatter } from '../../list/flat-list-front-matter'
-import { assignDeckCardIds, assignEntryIds, type EntryWithCardId } from '../../card/card-id'
+import type { EntryWithCardId } from '../../card/card-id'
 import { serializeDeckToMarkdown, validateDeckFrontMatter } from '../../list/deck-file'
 import { readFrontMatterMapping } from '../../list/front-matter-write'
 import { computeDeckSaveEffects, computeEntrySaveEffects } from '../../changes/save-effects'
@@ -52,7 +52,6 @@ import { describeUnmatchedChanges, listUnmatchedChanges } from '../../changes/ap
 import { deckLineQuantities, entryLineQuantities } from '../../changes/line-copies'
 import { decodeWireChanges } from '../../changes/wire-changes'
 import { isPlaceholderId } from '../../changes/change-event-decode'
-import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import { normalizeNote } from '../../card/note-helpers'
 import { changeCardNames, refuseUnknownCardNames } from './card-name-check'
 import { applyCrossListMoves, type SaveSeries } from '../../list/move-prepare'
@@ -203,7 +202,7 @@ interface ListSaveAdapter<TData> extends IdReplayOps<TData> {
   readBaseline: (source: BaselineSource) => BaselineResult<TData>
   lineQuantities: (data: TData) => LineQuantities
   cardNames: (data: TData) => string[]
-  /** Assign ids to every line, reporting what each line ended up with. */
+  /** Report what the replay made of the list, every line of which has its id by now. */
   finalize: (before: TData, after: TData) => FinalizedList<TData>
   /** Fold the identical lines of a finalized deck. Flat lists hold one copy per line. */
   combine?: (input: CombineInput<TData>) => FinalizedList<TData>
@@ -265,25 +264,18 @@ const deckAdapter: ListSaveAdapter<DeckData> = {
   ...DECK_ID_OPS,
   lineQuantities: deckLineQuantities,
   cardNames: deckCardNames,
-  finalize: (before, after) => {
-    const { deck, assignments } = assignDeckCardIds(after)
-    return {
-      data: deck,
-      effects: computeDeckSaveEffects({ before, after: deck, assignments }),
-      cardNames: deckCardNames(deck),
-    }
-  },
+  finalize: (before, after) => ({
+    data: after,
+    effects: computeDeckSaveEffects({ before, after }),
+    cardNames: deckCardNames(after),
+  }),
   combine: ({ before, finalized, options }) => {
     const { deck, combines } = combineIdenticalDeckLines(finalized.data, options)
     if (combines.length === 0) return finalized
-    // The renumberings the ids were settled with still explain a kept line.
-    const assignments = finalized.effects.flatMap(({ cardId, previousCardId }) =>
-      previousCardId === undefined ? [] : [{ cardId, previousCardId }],
-    )
     return {
       ...finalized,
       data: deck,
-      effects: computeDeckSaveEffects({ before, after: deck, assignments }),
+      effects: computeDeckSaveEffects({ before, after: deck }),
       combines,
     }
   },
@@ -349,14 +341,11 @@ function flatListAdapter<TParsedEntry, TEntry extends FlatEntry>(
     ...spec.ids,
     lineQuantities: entryLineQuantities,
     cardNames: entryCardNames,
-    finalize: (before, after) => {
-      const { entries, assignments } = assignEntryIds(after)
-      return {
-        data: entries,
-        effects: computeEntrySaveEffects({ before, after: entries, assignments }),
-        cardNames: entryCardNames(entries),
-      }
-    },
+    finalize: (before, after) => ({
+      data: after,
+      effects: computeEntrySaveEffects({ before, after }),
+      cardNames: entryCardNames(after),
+    }),
     refuseChanges: spec.refuseChanges,
   }
 }
@@ -432,31 +421,6 @@ function normalizeRawNotes(changes: unknown): Response | null {
     const result = normalizeNote(change.note)
     if (!result.ok) return nestedRefusal(result.error)
     change.note = result.note
-  }
-  return null
-}
-
-/**
- * Refuse an `add` / `move-to` id beyond what a save is allowed: the list's
- * highest id plus the most changes one save may carry. An id is a hint the
- * reducers honour, and the id pool fills every number up to the highest one in
- * the file, so `&2000000000` would cost the next load of this list that many
- * entries. The allowance is the save limit rather than this batch's length
- * because an editor's ids are not dense: a card added and then taken back
- * frees its id, and the cards added after it keep theirs.
- */
-function refuseRunawayIds(
-  changes: readonly ChangeEvent[],
-  baselineIds: readonly number[],
-): ApiMessage | null {
-  // A loop, not a spread: a spread passes one argument per line of the list.
-  const highest = baselineIds.reduce((max, id) => Math.max(max, id), 0)
-  const ceiling = highest + MAX_SAVE_CHANGES
-  for (const [index, change] of changes.entries()) {
-    if (change.action !== 'add' && change.action !== 'move-to') continue
-    if (change.cardId !== undefined && change.cardId > ceiling) {
-      return apiMessage('admin.api.save.idPastCeiling', { index, id: change.cardId, ceiling })
-    }
   }
   return null
 }
@@ -590,9 +554,6 @@ async function stageSave<TData>(
   const unreadable = refuseUnreadableBaseline(filePath, baseline.parsed)
   if (unreadable) return unreadable
 
-  const runaway = refuseRunawayIds(rawChanges, adapter.cardIds(baseline.data))
-  if (runaway) return apiError(runaway, 400)
-
   // Checked against the file, never the replayed list: that already holds the
   // change and would vouch for the very name being added.
   const nameError = await refuseUnknownCardNames(
@@ -617,7 +578,6 @@ async function stageSave<TData>(
   // that placeholder follow.
   const replayed = replayAssigningIds(baseline.data, rawChanges, adapter, {
     listLabels: baseline.listLabels,
-    isProvisional: isPlaceholderId,
     strictIds: true,
     pendingArt: options.pendingArt,
     // Only a deck merges copies, and only its merge rule reads art.
@@ -673,7 +633,7 @@ async function stageSave<TData>(
     changelogName: baseline.subject,
     changes,
     // Computed before the write: the tail re-files the list's custom art
-    // against the ids these effects report as freed or renumbered.
+    // against the ids these effects report as freed.
     effects: finalized.effects,
     previousLineQuantities,
     combines: finalized.combines,

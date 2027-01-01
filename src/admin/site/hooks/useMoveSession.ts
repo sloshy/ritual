@@ -33,7 +33,6 @@ import {
   type PendingMove,
   type MoveDestPrinting,
   type TileTarget,
-  type TileAvailability,
   type CardGroup,
   overlayDeck,
   overlayCollection,
@@ -148,9 +147,7 @@ export type UseMoveSessionResult = {
   setAllDests: (on: boolean) => void
 
   /** How many copies of `target` in `sourceList` can still be moved, and how many are on a line that cannot be split. */
-  availableToMove: (sourceList: ListInfo, target: TileTarget) => TileAvailability
-  /** Say why no copy of `cardName` was offered: its line cannot be split into copies. */
-  reportUnsplit: (cardName: string) => void
+  availableToMove: (sourceList: ListInfo, target: TileTarget) => number
   requestMove: (
     sourceList: ListInfo,
     target: TileTarget,
@@ -392,18 +389,9 @@ export function useMoveSession(): UseMoveSessionResult {
     lists().filter((l) => listIdentityKey(l) !== fromId && destEnabled(listIdentityKey(l)))
 
   // ── Moving ───────────────────────────────────────────────────────────────────
-  const availableToMove = (sourceList: ListInfo, target: TileTarget): TileAvailability => {
+  const availableToMove = (sourceList: ListInfo, target: TileTarget): number => {
     const tile = tileCopies({ pending: pending(), copies: copies(), sourceList, target })
-    return {
-      available: tile.named.length + tile.chain.length,
-      unsplit: tile.unsplit,
-    }
-  }
-
-  const reportUnsplit = (cardName: string): void => {
-    if (locked()) return
-    setCommitted(null)
-    notice.failWith(apiMessage('admin.moveCards.unsplitLine', { name: cardName }))
+    return tile.named.length + tile.chain.length
   }
 
   const requestMove = (
@@ -529,7 +517,6 @@ export function useMoveSession(): UseMoveSessionResult {
     setAllSources,
     setAllDests,
     availableToMove,
-    reportUnsplit,
     requestMove,
     removePending,
     discardAll,

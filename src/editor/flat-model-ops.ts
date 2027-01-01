@@ -50,8 +50,7 @@ export function flatModelOps<E extends FlatEntry>(): ListModelOps<E[]> {
       )
     },
     renumberLine: (entries, from, to, cardName) => {
-      // The last entry carrying `from` under `cardName`: the later claimant of
-      // a duplicated number is the one the save renumbered.
+      // The last entry carrying `from`, a placeholder, under `cardName`.
       const index = entries.findLastIndex(
         (entry) => entry.cardId === from && entry.name === cardName,
       )

@@ -6,11 +6,8 @@
  * never from a render or selection snapshot, so a gesture of several steps
  * sees what the steps before it did.
  *
- * A flat list holds one entry per copy, each under its own `&N`. An entry
- * can still reach the editor without one (the load routes read the file as it
- * is, and a line added by hand since the ids were last assigned has none);
- * the editor does not edit it ({@link lineOfTile}): every gesture aimed at it
- * is refused.
+ * A flat list holds one entry per copy, each under its own `&N`. A gesture
+ * aimed at a tile without one names no line ({@link lineOfTile}) and is refused.
  */
 
 import { movedCopyFromLine, type ListRef } from '../changes/change-event'
@@ -18,9 +15,6 @@ import type { MovePrinting } from '../list-view/printing-prompt'
 import type { EditTransaction } from './edit-transaction'
 import { NO_LINE, type EventOutcome, type Refused } from './editor-model'
 import { addCopies, lineOfTile, type AddCopiesOutcome } from './edit-gestures'
-import { formatLabelOverride } from '../card/card-labels'
-import { displayLanguage } from '../card/card-language'
-import { formatCardTags } from '../card/card-tags'
 import type { FlatEntry, FlatPrintingOf } from './flat-entry'
 import { OWN_PRINTING, movePrintingOf } from './move-printing'
 import { hasSpecificPrinting } from '../card/card-printing'
@@ -95,39 +89,6 @@ export function decrementFlatCard<E extends FlatEntry>(
     { ...printingOf(entry), cardId: entry.cardId, labels: entry.labels, tags: entry.tags },
     { removedCardData: { ...entry } },
   )
-}
-
-/**
- * What makes two copies one grouped tile: the card, its printing, finish,
- * condition, language, override and tags (the fields of the collection
- * page's `duplicateGroupKey` that a flat entry carries; the rest are art,
- * which only a copy with an id can have).
- */
-function copyGroupKey(entry: FlatEntry): string {
-  return [
-    entry.name,
-    entry.set ?? '',
-    entry.collectorNumber ?? '',
-    entry.finish ?? '',
-    entry.condition ?? '',
-    displayLanguage(entry.language),
-    formatLabelOverride(entry.labels ?? []),
-    formatCardTags(entry.tags),
-  ].join('|')
-}
-
-/**
- * The `&N` a stepper on `entry`'s tile acts on: the entry's own, or — for a
- * grouped tile whose representative copy has none — the first copy of the
- * same group that has one. Undefined when no copy of the group has an id.
- */
-export function steppedCopyId<E extends FlatEntry>(
-  entries: readonly E[],
-  entry: E,
-): number | undefined {
-  if (entry.cardId !== undefined) return entry.cardId
-  const key = copyGroupKey(entry)
-  return entries.find((other) => other.cardId !== undefined && copyGroupKey(other) === key)?.cardId
 }
 
 /** The first of a tile's copies the list still holds. */

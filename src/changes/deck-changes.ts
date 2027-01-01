@@ -296,7 +296,7 @@ export function applyChangeToDeck(
     const found = findLandingLine(sections, changeCardId, changeCardName, add, scope)
     if (found && found.card.name !== changeCardName) {
       // The id is another card's: landing would hand this copy to it.
-      options.onMiss?.('no-target')
+      options.onMiss?.('not-its-line')
       return { ...deck, sections }
     }
     if (found) {

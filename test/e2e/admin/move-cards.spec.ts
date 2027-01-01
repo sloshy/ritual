@@ -17,7 +17,6 @@ import { failFirst } from '../helpers/fail-first'
 import { apiMessage } from '../../../src/api/result'
 import type { MoveCommitRequest } from '../../../src/admin/api/move'
 import type { CardIndexResponse } from '../../../src/admin/api/card-index'
-import type { CollectionFullLoadResult } from '../../../src/admin/api/load-results'
 import { moveCardKey, type MovePhysicalCard } from '../../../src/card/card-index-types'
 import type { ListType } from '../../../src/list/list-type'
 
@@ -684,61 +683,6 @@ test.describe('Move Cards page', () => {
     save.release()
     await expect(page.locator('.alert-success')).toHaveText('Moved 1 card.')
     expect(removes).toBe(0)
-  })
-
-  test('copies of a line that cannot be split are refused with a message', async ({ page }) => {
-    await mockMoveCardsApi(page)
-    // Copies the server gives no id: those of a hand-written quantity line whose
-    // labels conflict.
-    const twin = {
-      ...moveCard('collection', 'move-binder', 'Lightning Bolt', undefined),
-      set: 'lea',
-      collectorNumber: '161',
-    }
-    await fulfillJson(page, '**/api/card-index', (): CardIndexResponse => ({
-      success: true,
-      warnings: [],
-      lists: MOVE_LISTS,
-      cards: [twin, { ...twin, finish: 'foil' }],
-    }))
-    const bolt = makeMockScryfallCard({
-      id: 'twin-bolt',
-      name: 'Lightning Bolt',
-      type_line: 'Instant',
-      finishes: ['nonfoil', 'foil'],
-      set: 'lea',
-      collector_number: '161',
-    })
-    const line = {
-      name: 'Lightning Bolt',
-      set: 'lea',
-      collectorNumber: '161',
-      section: 'Main',
-      effectiveLabels: [],
-    }
-    await fulfillJson(page, '**/api/collection/move-binder', (): CollectionFullLoadResult => ({
-      success: true,
-      view: 'full',
-      entries: [line, { ...line, finish: 'foil' }],
-      sectionOrder: ['Main'],
-      cards: { 'lea:161': bolt, 'Lightning Bolt': bolt },
-      printings: { 'Lightning Bolt': [bolt] },
-      symbolMap: {},
-      slug: 'move-binder',
-      contentHash: 'move-binder-hash',
-      totalCount: 2,
-      warnings: [],
-    }))
-    await page.locator('.admin-nav-item:has-text("Move Cards")').click()
-    await page.locator('#move-list-select').selectOption('collection:move-binder')
-    const moveButtons = page.locator('.edit-btn-move')
-    await expect(moveButtons).toHaveCount(2)
-    await moveButtons.first().click()
-
-    await expect(page.locator('.alert-error')).toContainText(
-      'the labels on its line in the list file conflict',
-    )
-    await expect(page.locator('.move-destination-menu')).toHaveCount(0)
   })
 
   test('a move queued while another list loads still asks before leaving', async ({ page }) => {

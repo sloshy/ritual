@@ -48,6 +48,7 @@ import {
 } from './harness'
 import { stubFetch } from '../../helpers/stub-fetch'
 import type { ListProjection } from '../../../src/mcp/projection'
+import type { UnnumberedLines } from '../../../src/list/numbered-lines'
 import type { FindCardsResult } from '../../../src/mcp/tools/read-tools'
 import type { RemoveSelectedResult } from '../../../src/mcp/tools/write-tools'
 import type { DeleteListResult, RenameListResult } from '../../../src/mcp/tools/destructive-tools'
@@ -227,12 +228,15 @@ describe('Ritual MCP server (in-memory transport)', () => {
     expect(loadList?.inputSchema.required).toContain('listType')
     expect(loadList?.inputSchema.required).toContain('slug')
 
-    // Mutation tools hide the content hash entirely — the agent never supplies one.
+    // The load-then-save hash is internal: no edit tool requires one. An optional one
+    // goes with the cardId of a line the file has not numbered, which an add never names.
+    const takesHash = ['remove_card', 'set_card_printing', 'apply_changes']
     for (const name of MUTATION_TOOLS) {
       const tool = tools.find((t) => t.name === name)
       const props = Object.keys(tool?.inputSchema.properties ?? {})
+      expect(tool?.inputSchema.required).not.toContain('contentHash')
       expect({ name, empty: props.length === 0, hasContentHash: props.includes('contentHash') }) //
-        .toEqual({ name, empty: false, hasContentHash: false })
+        .toEqual({ name, empty: false, hasContentHash: takesHash.includes(name) })
     }
   })
 
@@ -1293,6 +1297,48 @@ describe('Ritual MCP server (in-memory transport)', () => {
       unnumbered: { contentHash: row?.contentHash, cardIds: [row?.cardId] },
     })
     expect(await remove(row?.contentHash)).toMatchObject({ removed: 1, skipped: 0 })
+  })
+
+  test('a single-list edit of a line with no id in its file needs the contentHash get_list gave it', async () => {
+    const target = { listType: 'wanted', slug: 'wishlist' }
+    const readUnnumbered = async (): Promise<UnnumberedLines> =>
+      toolData<{ unnumbered: UnnumberedLines }>(await callTool(client, 'get_list', target))
+        .unnumbered
+    const file = path.join(env.dir, 'wanted', 'wishlist.md')
+    await fs.appendFile(file, '\n- Ancient Tomb\n')
+    const stale = await readUnnumbered()
+    const [cardId] = stale.cardIds
+    await fs.appendFile(file, '- Mox Opal\n')
+
+    const card = { ...target, cardName: 'Ancient Tomb', cardId }
+    const changes = [{ action: 'set-note', cardName: 'Ancient Tomb', cardId, note: 'x' }]
+    for (const contentHash of [undefined, stale.contentHash]) {
+      for (const [tool, args] of [
+        ['remove_card', card],
+        ['set_card_printing', { ...card, set: 'tmp', collectorNumber: '315' }],
+        ['apply_changes', { ...target, changes }],
+      ] as const) {
+        const refused = await callTool(client, tool, { ...args, contentHash })
+        expect(refused.isError).toBe(true)
+        expect(toolError(refused).message).toContain('get_list')
+      }
+    }
+    expect(await fs.readFile(file, 'utf-8')).toContain('- Ancient Tomb\n- Mox Opal\n')
+
+    // The current hash is taken.
+    const { contentHash } = await readUnnumbered()
+    const noted = await callTool(client, 'apply_changes', {
+      ...target,
+      changes: [{ action: 'set-note', cardName: 'Ancient Tomb', cardId, note: 'mine' }],
+      contentHash,
+    })
+    expect(noted.isError).toBeFalsy()
+    // Numbered since, the file may have given that number to another card.
+    const outdated = await callTool(client, 'remove_card', { ...card, contentHash })
+    expect(toolError(outdated).message).toContain('has changed')
+    const removed = await callTool(client, 'remove_card', card)
+    expect(removed.isError).toBeFalsy()
+    expect(await fs.readFile(file, 'utf-8')).not.toContain('Ancient Tomb')
   })
 
   test('remove_selected_cards skips an unresolvable item and still applies the rest', async () => {

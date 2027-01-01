@@ -93,7 +93,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'abc123',
       linesCombined: [],
       assignedIds: [],
-      hasUnnamedLine: false,
+      writtenIds: [],
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -110,7 +110,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'abc123',
       linesCombined: [combine],
       assignedIds: [],
-      hasUnnamedLine: false,
+      writtenIds: [],
       prunedCategories: [],
       notices: {
         linesCombined: [combine],
@@ -133,7 +133,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'hash-after',
       linesCombined: [],
       assignedIds: [assigned],
-      hasUnnamedLine: false,
+      writtenIds: [],
       prunedCategories: ['Ramp'],
       notices: {
         linesCombined: undefined,
@@ -155,7 +155,7 @@ const ROWS: AnswerRow[] = [
       contentHash: 'hash-after',
       linesCombined: [],
       assignedIds: [],
-      hasUnnamedLine: false,
+      writtenIds: [],
       prunedCategories: [],
       notices: {
         linesCombined: undefined,
@@ -253,14 +253,17 @@ describe('createAdminCommit', () => {
     expect(await commit()).toEqual(expected)
   })
 
-  it('says when the save wrote a line none of its placeholders stands for', async () => {
-    const added = (cardId: number) => ({ action: 'added', cardId, name: 'Sol Ring', quantity: 1 })
+  it('names the lines the save added or changed', async () => {
+    const effect = (action: string, cardId: number) => ({
+      action,
+      cardId,
+      name: 'Sol Ring',
+      quantity: 1,
+    })
     const answer = (effects: object[]) => () =>
       Response.json({ success: true, contentHash: 'h', effects, assignedIds: [assigned] })
-    stubSave(answer([added(7)]))
-    expect(await commit()).toMatchObject({ kind: 'saved', hasUnnamedLine: false })
-    stubSave(answer([added(7), added(8)]))
-    expect(await commit()).toMatchObject({ kind: 'saved', hasUnnamedLine: true })
+    stubSave(answer([effect('added', 7), effect('updated', 8), effect('removed', 9)]))
+    expect(await commit()).toMatchObject({ kind: 'saved', writtenIds: [7, 8] })
   })
 
   it('an aborted request is the request failure, and is not logged', async () => {

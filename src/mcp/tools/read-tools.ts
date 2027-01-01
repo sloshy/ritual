@@ -445,7 +445,7 @@ export function registerReadTools(server: McpServer): void {
         'artWarnings holds custom-art sidecar problems and categoryWarnings holds ' +
         'categories-sidecar problems, neither of which blocks anything. ' +
         'unnumbered, when present, names the cardIds of lines added by hand that have no &N in the ' +
-        'file yet, with the contentHash the batch move and remove tools need for them.',
+        'file yet, with the contentHash a tool that edits, moves or removes them needs.',
       inputSchema: z.object({
         listType: listTypeSchema,
         slug: slugField,

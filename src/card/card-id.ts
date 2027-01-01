@@ -300,6 +300,15 @@ export function createIdAssigner(existingIds: number[]): CardIdAssigner {
   }
 }
 
+/** `card` under the id `assign` gives it: the card itself when it keeps its own. */
+function withAssignedId<T extends EntryWithCardId>(
+  card: T,
+  assign: (cardId: number | undefined) => number,
+): T {
+  const cardId = assign(card.cardId)
+  return cardId === card.cardId ? card : { ...card, cardId }
+}
+
 /**
  * Return a copy of `deck` in which every card has a `cardId` no other card
  * shares. Existing IDs are preserved; cards that lack one (e.g. cards freshly
@@ -312,59 +321,22 @@ export function createIdAssigner(existingIds: number[]): CardIdAssigner {
  * (notably `serializeDeckToMarkdown`) use this to guarantee no card line is ever
  * written to disk without a stable, unique ID. The result reuses card objects
  * that already have a usable ID and only allocates new objects for the rest.
- */
-export function assignMissingDeckCardIds(
-  deck: DeckData,
-  reservedIds?: readonly number[],
-): DeckData {
-  return assignDeckCardIds(deck, reservedIds).deck
-}
-
-/** One card line's id after assignment, and the id it carried before (if any). */
-export interface DeckCardIdAssignment {
-  sectionIndex: number
-  cardIndex: number
-  cardId: number
-  /** The id the line arrived with, when that differed from the one it got. */
-  previousCardId?: number
-}
-
-/** {@link assignDeckCardIds}' output: the healed deck plus what it assigned. */
-export interface DeckIdAssignmentResult {
-  deck: DeckData
-  assignments: DeckCardIdAssignment[]
-}
-
-/**
- * {@link assignMissingDeckCardIds}, reporting the id every card line ended up
- * with. Callers that must tell the world which `&N` a save allocated — the deck
- * save route, so its response can carry the new entry's id — need the mapping,
- * not just the healed deck.
  *
  * `reservedIds` are treated as taken even though no line carries them: an
  * editing session passes the ids of lines with a pending (unsaved) cross-list
  * move out, so a new line cannot take over an id the pending move-from events
  * still reference.
  */
-export function assignDeckCardIds(
+export function assignMissingDeckCardIds(
   deck: DeckData,
   reservedIds?: readonly number[],
-): DeckIdAssignmentResult {
+): DeckData {
   const assign = createIdAssigner([...collectDeckCardIds(deck), ...(reservedIds ?? [])])
-  const assignments: DeckCardIdAssignment[] = []
-  const sections = deck.sections.map((section, sectionIndex) => ({
+  const sections = deck.sections.map((section) => ({
     ...section,
-    cards: section.cards.map((card, cardIndex) => {
-      const cardId = assign(card.cardId)
-      const assignment: DeckCardIdAssignment = { sectionIndex, cardIndex, cardId }
-      if (card.cardId !== undefined && card.cardId !== cardId) {
-        assignment.previousCardId = card.cardId
-      }
-      assignments.push(assignment)
-      return cardId === card.cardId ? card : { ...card, cardId }
-    }),
+    cards: section.cards.map((card) => withAssignedId(card, assign)),
   }))
-  return { deck: { ...deck, sections }, assignments }
+  return { ...deck, sections }
 }
 
 /**
@@ -379,41 +351,6 @@ export function assignDeckCardIds(
  * calls the deck version: no card line is ever written without an ID.
  */
 export function assignMissingEntryIds<T extends EntryWithCardId>(entries: readonly T[]): T[] {
-  return assignEntryIds(entries).entries
-}
-
-/** One flat entry's id after assignment, and the id it carried before (if any). */
-export interface EntryIdAssignment {
-  index: number
-  cardId: number
-  /** The id the entry arrived with, when that differed from the one it got. */
-  previousCardId?: number
-}
-
-/** {@link assignEntryIds}' output: the healed entries plus what it assigned. */
-export interface EntryIdAssignmentResult<T> {
-  entries: T[]
-  assignments: EntryIdAssignment[]
-}
-
-/**
- * {@link assignMissingEntryIds}, reporting the id every entry ended up with —
- * the flat-list counterpart of {@link assignDeckCardIds}, and for the same
- * reason: the save routes answer with the ids they allocated.
- */
-export function assignEntryIds<T extends EntryWithCardId>(
-  entries: readonly T[],
-): EntryIdAssignmentResult<T> {
   const assign = createIdAssigner(collectExistingIds(entries))
-  const assignments: EntryIdAssignment[] = []
-  const assigned = entries.map((entry, index) => {
-    const cardId = assign(entry.cardId)
-    const assignment: EntryIdAssignment = { index, cardId }
-    if (entry.cardId !== undefined && entry.cardId !== cardId) {
-      assignment.previousCardId = entry.cardId
-    }
-    assignments.push(assignment)
-    return cardId === entry.cardId ? entry : { ...entry, cardId }
-  })
-  return { entries: assigned, assignments }
+  return entries.map((entry) => withAssignedId(entry, assign))
 }

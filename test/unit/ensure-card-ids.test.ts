@@ -253,12 +253,36 @@ describe('flat-list quantity expansion', () => {
     expect(content).toBe('## Main\n4 Lightning Bolt (LEA:161) &1\n')
   })
 
-  test('a line whose labels token the grammar refuses is stamped but never expanded', () => {
-    // Rewriting the line would delete the token the user has to see to fix.
-    const { content, added } = ensureCollectionIdsInContent('- 2 Sol Ring (C21:240) [sale,keep]\n')
-    expect(added).toBe(1)
-    expect(content).toBe('- 2 Sol Ring (C21:240) [sale,keep] &1\n')
-  })
+  test.each<[string, string, string]>([
+    ['bare', '- 2 Sol Ring (C21:240) [sale,keep]', '- 1 Sol Ring (C21:240) [sale,keep]'],
+    [
+      'marked, indented',
+      '  -  2x Sol Ring  (C21:240) [sale,keep] {a}',
+      '  -  1 Sol Ring  (C21:240) [sale,keep] {a}',
+    ],
+    [
+      'a name opening with a number',
+      '- 2 1996 World Champion (C21:240) [sale,keep]',
+      '- 1 1996 World Champion (C21:240) [sale,keep]',
+    ],
+    [
+      'a note that looks like an id',
+      '- 2 Opt (LEA:161) [sale,keep] {a &7 {b}',
+      '- 1 Opt (LEA:161) [sale,keep] {a &7 {b}',
+    ],
+  ])(
+    'a line whose labels the grammar refuses is split as written, token kept (%s)',
+    (_, line, copy) => {
+      const { content, added } = ensureCollectionIdsInContent(`${line} &4\n`)
+      expect(content).toBe(`${copy} &4\n${copy} &1\n`)
+      expect(added).toBe(1)
+      expect(ensureCollectionIdsInContent(content)).toEqual({ content, added: 0 })
+
+      const bare = ensureCollectionIdsInContent(`${line}\n`)
+      expect(bare.added).toBe(2)
+      expect(bare.content.replace(/ &\d+$/gm, '')).toBe(`${copy}\n${copy}\n`)
+    },
+  )
 
   test('a fenced quantity line is prose: neither stamped nor expanded', () => {
     const input = ['```', '- 2 Sol Ring (C21:240)', '```', '- Mox Pearl (LEA:265)'].join('\n')

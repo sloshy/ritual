@@ -313,7 +313,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const change = createMoveToChange('Lightning Bolt', {
       set: 'lea',
       collectorNumber: '161',
-      cardId: 2,
+      cardId: -2,
       sourceCardId: 1,
       from: BINDER,
     })
@@ -339,7 +339,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const change = createMoveToChange('Sol Ring', {
       set: 'c19',
       collectorNumber: '221',
-      cardId: 2,
+      cardId: -2,
       sourceCardId: 1,
       from: MY_DECK,
     })
@@ -355,7 +355,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const change = createMoveToChange('Brainstorm', {
       set: 'ice',
       collectorNumber: '64',
-      cardId: 2,
+      cardId: -2,
       sourceCardId: 1,
       from: WISHLIST,
     })
@@ -381,7 +381,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const deckBefore = await fs.readFile(deckPath(), 'utf-8')
     const binderBefore = await fs.readFile(binderPath(), 'utf-8')
 
-    const resp = await saveDeck([move(2), move(3)])
+    const resp = await saveDeck([move(-2), move(-3)])
     expect(resp.status).toBe(500)
     const body = (await resp.json()) as { success: boolean; message: string }
     expect(body.message).toContain('no matching copy')
@@ -394,7 +394,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     // A source list that does not exist is refused the same way.
     const ghost = await saveDeck([
       createMoveToChange('Lightning Bolt', {
-        cardId: 2,
+        cardId: -2,
         from: { type: 'collection', name: 'Ghost' },
       }),
     ])
@@ -412,7 +412,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const change = createMoveToChange('Lightning Bolt', {
       set: 'lea',
       collectorNumber: '161',
-      cardId: 2,
+      cardId: -2,
       sourceCardId: 1,
       from: BINDER,
     })
@@ -472,7 +472,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const change = createMoveToChange('Brainstorm', {
       set: 'ice',
       collectorNumber: '64',
-      cardId: 1,
+      cardId: -1,
       sourceCardId: 2,
       from: BINDER,
     })
@@ -563,7 +563,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       set: 'lea',
       collectorNumber: '161',
       finish: 'foil',
-      cardId: 2,
+      cardId: -2,
       from: BINDER,
     })
     const resp = await saveDeck([change])
@@ -599,7 +599,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     const incoming = createMoveToChange('Lightning Bolt', {
       set: 'lea',
       collectorNumber: '161',
-      cardId: 1,
+      cardId: -1,
       sourceCardId: 1,
       from: BINDER,
     })
@@ -633,13 +633,13 @@ describe('incoming moves (move-to saved on the destination)', () => {
       createAddChange('Brainstorm', {
         set: 'ice',
         collectorNumber: '61',
-        cardId: 1,
+        cardId: -1,
         section: 'Main',
       }),
       createMoveFromChange('Brainstorm', {
         set: 'ice',
         collectorNumber: '61',
-        cardId: 1,
+        cardId: -1,
         to: BINDER,
       }),
     ])
@@ -655,7 +655,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       binderPath(),
       new Map<number, CardArtRef>([[1, { file: 'proxies/bolt.png' }]]),
     )
-    const bolt = { set: 'lea', collectorNumber: '161', cardId: 2 }
+    const bolt = { set: 'lea', collectorNumber: '161', cardId: -2 }
     const resp = await saveDeck([
       createMoveToChange('Lightning Bolt', { ...bolt, sourceCardId: 1, from: BINDER }),
       createMoveFromChange('Lightning Bolt', { ...bolt, to: WISHLIST }),
@@ -705,7 +705,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       collectorNumber: '161',
       labels: ['trade'],
       note: 'from the event',
-      cardId: 2,
+      cardId: -2,
       sourceCardId: 1,
       from: BINDER,
     })
@@ -713,7 +713,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
     expect(resp.status).toBe(200)
 
     const deck = await fs.readFile(deckPath(), 'utf-8')
-    expect(deck).toContain('1 Lightning Bolt (LEA:161) {from the event} &2')
+    expect(deck).toContain('1 Lightning Bolt (LEA:161) {from the event} &1')
     expect(deck).not.toContain('Sol Ring')
     const binder = await fs.readFile(binderPath(), 'utf-8')
     expect(binder).toContain('- Sol Ring (C19:221) [proxy] {home print} &')
@@ -754,7 +754,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
       createMoveToChange('Lightning Bolt', {
         set: 'lea',
         collectorNumber: '161',
-        cardId: 2,
+        cardId: -2,
         sourceCardId: 1,
         from: BINDER,
       }),
@@ -779,7 +779,7 @@ describe('incoming moves (move-to saved on the destination)', () => {
         set: 'c19',
         collectorNumber: '221',
         note: 'from the binder',
-        cardId: 1,
+        cardId: -1,
         sourceCardId: 4,
         from: BINDER,
       }),

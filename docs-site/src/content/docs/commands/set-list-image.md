@@ -58,7 +58,7 @@ image:
 
 A `--file` path follows the same rules as [custom art](/custom-art/#the-sidecar): forward slashes, relative to the art directory, never escaping it, and ending in `.avif`, `.gif`, `.jpeg`, `.jpg`, `.png`, or `.webp`. Only the shape is checked. Unlike [`set-card --art`](/commands/set-card/#custom-art), the image may be added later; until it exists, the site build prints a `Custom art file not found` warning and falls back to the default cover. A `--card` id, by contrast, is checked against the file being written, so a stale one is refused and nothing is written.
 
-The stored `card` reference follows the list's card lines: removing that card clears the key, and a save that renumbers the line rewrites it. See [List cover images](/list-images/#the-card-reference-follows-the-card).
+The stored `card` reference follows the list's card lines: removing that card clears the key, and a write that combines the line with an [identical one](/list-format/#identical-deck-lines) points it at the line that stays. See [List cover images](/list-images/#the-card-reference-follows-the-card).
 
 ## Interactive
 

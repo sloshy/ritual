@@ -466,7 +466,7 @@ export type CardArtReconcileInput = {
    * because everything else filed under the line, such as the list's cover, stays.
    */
   cleared?: Iterable<number>
-  /** Old id → new id, for lines a save had to renumber. */
+  /** Old id → new id, for lines a write folded into another or renumbered. */
   renumbered?: ReadonlyMap<number, number>
   /**
    * References to file under ids the list just allocated — the destination side

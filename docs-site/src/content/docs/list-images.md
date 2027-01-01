@@ -68,10 +68,9 @@ ritual set-list-image "Winota Stax" --default
 
 A `card` cover names a card **line** by its [`&N` id](/cli-conventions/#the-card-id-backfill), not a printing. It can point at one of two lines of the same card, or at a line that pins no printing.
 
-Those ids are recycled: removing a line releases its id to the next card added. So a cover reference is reconciled the way [custom art](/custom-art/) is, on every path that removes, moves, or renumbers a card line:
+Those ids are recycled: removing a line releases its id to the next card added. So a cover reference is reconciled the way [custom art](/custom-art/) is, on every path that removes, moves, or combines card lines:
 
 - the covered card is **removed**: the `image:` key is removed with it, and the built-in cover applies again;
-- a save **renumbers** the line: the key is rewritten to the new id;
 - any write that **combines** [identical deck lines](/list-format/#identical-deck-lines) folds the covered line into an earlier one: the key follows it to that line's id;
 - anything else: the file is not rewritten.
 

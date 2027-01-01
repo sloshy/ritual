@@ -228,11 +228,6 @@ export type TileCopies = {
   readonly named: readonly MovePhysicalCard[]
   /** Queued moves landing in the tile's list that the tile shows. */
   readonly chain: readonly PendingMove[]
-  /**
-   * How many copies of the tile's printing have no id. They stand for a quantity
-   * line whose conflicting labels keep it from being split, so none can be moved.
-   */
-  readonly unsplit: number
 }
 
 export type TileCopiesParams = {
@@ -263,12 +258,8 @@ export function tileCopies(params: TileCopiesParams): TileCopies {
         .filter((m) => listIdentityKey(m.to) === sourceId && pendingMatchesTile(m, target))
         .slice(0, surplus)
     : []
-  const unsplit = inList.filter((c) => c.cardId === undefined && isSamePrinting(c, target)).length
-  return { named, chain, unsplit }
+  return { named, chain }
 }
-
-/** What a tile offers to move, and why it may offer nothing. */
-export type TileAvailability = { readonly available: number; readonly unsplit: number }
 
 /**
  * Whether a pending move's currently-landed card matches the tile the user acted

@@ -369,6 +369,16 @@ const applyChangeSchema = z.discriminatedUnion('action', [
   }),
 ])
 
+/** The `contentHash` of a single-list edit: needed by one kind of `cardId` only. */
+const unnumberedHashField = z
+  .string()
+  .optional()
+  .describe(
+    'Only when a cardId is one get_list reports under unnumbered (its line has no &N in the file ' +
+      'yet): the contentHash reported there. The call fails without it, or when the list has ' +
+      'changed since; read the list again then. Omit it otherwise.',
+  )
+
 type ApplyChangeInput = z.infer<typeof applyChangeSchema>
 
 /** True only when `A` and `B` are mutually assignable (i.e. the same union). */
@@ -810,6 +820,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
             .optional()
             .describe('Match only entries with this language ("en" matches bare lines).'),
           quantity: quantityField.describe('Copies to remove (decks only; default 1).'),
+          contentHash: unnumberedHashField,
         })
         .superRefine((val, ctx) => {
           if (val.quantity > 1 && val.listType !== 'deck') {
@@ -834,6 +845,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
       condition,
       language,
       quantity,
+      contentHash,
     }) =>
       runTool((): Promise<MutationResult> => {
         const changes: ChangeEvent[] = Array.from({ length: quantity }, () =>
@@ -846,7 +858,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
             language,
           }),
         )
-        return applyMutation(listType, slug, changes)
+        return applyMutation(listType, slug, changes, contentHash)
       }),
   )
 
@@ -875,6 +887,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         language: languageSchema
           .optional()
           .describe('New language for the card; omit to leave the current language alone.'),
+        contentHash: unnumberedHashField,
       }),
       outputSchema: outputSchemaFor<MutationResult>('set_card_printing'),
     },
@@ -888,6 +901,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
       finish,
       condition,
       language,
+      contentHash,
     }) =>
       runTool((): Promise<MutationResult> => {
         const change = createSetPrintingChange(cardName, {
@@ -898,7 +912,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
           language,
           cardId,
         })
-        return applyMutation(listType, slug, [change])
+        return applyMutation(listType, slug, [change], contentHash)
       }),
   )
 
@@ -985,6 +999,7 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
           listType: listTypeSchema,
           slug: slugField,
           changes: z.array(applyChangeSchema).min(1).describe('Changes to apply, in order.'),
+          contentHash: unnumberedHashField,
         })
         .superRefine((val, ctx) => {
           // Both label-carrying actions are checked against the list type: an
@@ -999,10 +1014,10 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
       // Like import_change_bundle: a change batch can remove cards in bulk.
       annotations: { destructiveHint: true },
     },
-    async ({ listType, slug, changes }) =>
+    async ({ listType, slug, changes, contentHash }) =>
       runTool((): Promise<MutationResult> => {
         const events: ChangeEvent[] = changes.map(toChangeEvent)
-        return applyMutation(listType, slug, events)
+        return applyMutation(listType, slug, events, contentHash)
       }),
   )
 

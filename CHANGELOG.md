@@ -160,6 +160,18 @@ release changes a file format or a generated file, it ships the change as a
   nothing is saved. Before, it was applied to the first line of that card name, so removing a copy
   that was already gone took another one. Read the list again, or leave out the `cardId` to mean the
   first line of the name. Importing a change file skips and reports such a change, and applies the rest.
+- **A list save no longer lets the client choose the number of a card it adds.** An `add` or
+  `move-to` whose positive `cardId` no line of the list has, or another card's line has, refuses the
+  save with the new reason `not-its-line`, and so does any positive `cardId` on a card added to a
+  collection or wanted list. Before, a free number was kept, and a taken one was replaced with
+  another. Leave the `cardId` out, or send a negative placeholder and read the number from the
+  answer's `assignedIds`. Since a save never renumbers a line any more, `effects` (and the MCP edit
+  tools' `effects`) no longer has `previousCardId`, and the `admin.api.save.idPastCeiling` refusal is
+  gone.
+- MCP `remove_card`, `set_card_printing` and `apply_changes` take an optional `contentHash`, and fail
+  without it when a `cardId` is one `get_list` reports under `unnumbered` (a line added by hand that
+  has no `&N` in its file yet). Send the hash reported there. Without this, a list edited by hand in
+  between could have another copy edited or removed.
 - The same three routes and two tools skip a card whose line had no `&N` in its file when you read it
   (one added by hand while the server runs) unless the item also carries the `contentHash` reported
   with it, and say so in `warnings`. A row of `GET /api/card-index` or `find_cards` has it when its
@@ -312,6 +324,10 @@ release changes a file format or a generated file, it ships the change as a
 - Moving one copy of a collection or wanted-list line with a quantity (`- 3 Island (LEA:288)`) no
   longer removes the whole line, and a move or removal that finds none of its cards no longer
   rewrites the list.
+- A collection or wanted-list line with a quantity and labels that conflict (`- 3 Island (LEA:288)
+[sale,keep]`) is split into one line per copy when ids are filled in, like any other quantity line,
+  and every copy keeps the labels. Each copy can now be moved or removed. The labels still have to be
+  fixed in the file before the list can be saved.
 - A move or removal of a card on a line that has no `&N` in its file yet no longer takes another copy
   of that card when the file was edited by hand in between: the card is skipped, with a warning.
 - In the list editors, a card you add no longer takes the number of one you removed in the same
@@ -456,8 +472,8 @@ release changes a file format or a generated file, it ships the change as a
   card when a list changed after it was shown (a card's id is reused once it is removed). Such a
   card is skipped and counted among the skipped cards.
 - Admin list editors: after adding several cards and removing one of the earlier ones, Save is no
-  longer refused with `changes[0] claims &N, past the … this save could allocate.` The save route
-  now allows a new card's id up to the list's highest id plus the most changes one save may carry.
+  longer refused with `changes[0] claims &N, past the … this save could allocate.` The save
+  now numbers every new card itself.
 - List editors: an empty collection or wanted list shows its page and its action bar, so the last
   card can be removed and the removal saved, and the first card added with the Add card button.
 - Admin list editors: a list that fails to load shows the failure in place of the list, with Try
@@ -470,10 +486,10 @@ release changes a file format or a generated file, it ships the change as a
 - Admin list editors: after switching lists while a save is out, the list switched to is not shown
   as saving and can be saved and undone, and a save that answers while the next list is still
   loading shows no "saved" message over it.
-- Admin list editors: a save the server answered by renumbering a line shows that it saved (and a
+- Admin list editors: a save that combined lines shows that it saved (and a
   custom-art write that failed after it) while the list is re-read.
 - Admin editors: an edit made while a save was in flight can be undone after the save has landed
-  (unless that save had to renumber a line, or the edits made meanwhile changed custom art).
+  (unless that save combined lines, or the edits made meanwhile changed custom art).
 - Admin editors: after a save numbered a hand-added line, re-adding a copy removed during that save
   no longer leaves two cards under one `&N`.
 - Admin editors: switching to another list while a save is in flight no longer skips writing the
@@ -552,7 +568,7 @@ release changes a file format or a generated file, it ships the change as a
   nothing. A copy added with + no longer shows custom
   art that belonged to a card you removed. An edit confirmed in a dialog (tags, language,
   labels, categories, a section or list move, a new printing, a section or category name) after
-  the editor opened another list, re-read this one, or saved with a card renumbered, is not
+  the editor opened another list, re-read this one, or saved and combined lines, is not
   applied to whatever card now has that number; the editor says so each time, and a card menu
   left open then closes. A category edit of a card you removed is no longer counted or saved
   while the card is gone, and counts again when you add the card back in any printing. A batch

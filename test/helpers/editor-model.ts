@@ -35,7 +35,7 @@ import {
   toCollectionCardEntries,
 } from '../../src/changes/collection-changes'
 import type { CollectionEntrySource } from '../../src/changes/collection-changes'
-import { applyChangeToDeck } from '../../src/changes/deck-changes'
+import { applyChangeToDeck, arrivesOnOwnCard } from '../../src/changes/deck-changes'
 import { deckMergeLine } from '../../src/changes/replay-ids'
 import { DECK_MODEL_OPS } from '../../src/editor/deck-config'
 import { COLLECTION_MODEL_OPS } from '../../src/editor/collection-config'
@@ -89,6 +89,7 @@ export function deckOps(): EditorModelOps<DeckData> {
       applyChangeToDeck(deck, change, { ...options, listLabels: options?.listLabels }),
     cardNamesById: deckCardNamesById,
     mergeLine: deckMergeLine,
+    arrivesOnOwnCard,
   }
 }
 
@@ -456,7 +457,7 @@ export function saved(
     contentHash: 'hash-1',
     linesCombined: [],
     assignedIds,
-    hasUnnamedLine: false,
+    writtenIds: [],
     prunedCategories: [],
     ...extra,
   }

@@ -717,21 +717,6 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
     })
     expect(fromFlat.map((m) => m.lineCopies)).toEqual([1])
   })
-
-  test('copies without an id are not offered and are counted', () => {
-    // A quantity line the server could not split: only its first copy has an id.
-    const cards = [0, 1].map((copyIndex) =>
-      makeMovePhysicalCard({ ...bolt(B, undefined), key: `b:${copyIndex}`, copyIndex }),
-    )
-    const params = {
-      pending: [] as PendingMove[],
-      copies: cardIndex(cards),
-      sourceList: B,
-      target: boltTile({ quantity: 2 }),
-    }
-    expect(tileCopies(params)).toEqual({ named: [], chain: [], unsplit: 2 })
-    expect(reconcilePendingMoves({ ...params, count: 2, dest: C, newId })).toBe(params.pending)
-  })
 })
 
 describe('moveLineKey', () => {

@@ -200,7 +200,7 @@ export function readListImage(data: Record<string, unknown>): ListImageRead {
 export type ListImageReconcileInput = {
   /** Ids whose card line is gone; a cover pointing at one is cleared. */
   removed?: Iterable<number>
-  /** Old id → new id, for lines a save had to renumber. */
+  /** Old id → new id, for lines a write folded into another or renumbered. */
   renumbered?: ReadonlyMap<number, number>
 }
 

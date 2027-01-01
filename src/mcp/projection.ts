@@ -87,8 +87,8 @@ export type DeckProjection = {
   /** See the module comment: custom art by `&N`, absent when no card has any. */
   customArt?: CardArtRecord
   /**
-   * The returned lines with no `&N` in the file yet: the batch tools take one
-   * only with this `contentHash`. Absent when every line is numbered.
+   * The returned lines with no `&N` in the file yet: a tool that edits,
+   * moves or removes one takes it only with this `contentHash`. Absent when every line is numbered.
    */
   unnumbered?: UnnumberedLines
   /**

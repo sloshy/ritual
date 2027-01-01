@@ -356,10 +356,10 @@ describe('the save route combines identical deck lines', () => {
       path.join(ws.dir, 'collections', 'binder.md'),
       new Map([[5, ART]]),
     )
-    // As an editor that could not compare the art sends it: under an id of its own.
+    // As an editor that could not compare the art sends it: under a placeholder of its own.
     const arriving = createMoveToChange('Sol Ring', {
       ...C21,
-      cardId: 3,
+      cardId: -1,
       sourceCardId: 5,
       from: { type: 'collection', name: 'Binder' },
     })
@@ -405,8 +405,8 @@ describe('the save route combines identical deck lines', () => {
     const { linesCombined } = await save([
       createRemoveChange('Sol Ring', { ...LTC, cardId: 2 }),
       createRemoveChange('Sol Ring', { ...LTC, cardId: 2 }),
-      createAddChange('Sol Ring', { ...LTC, cardId: 2 }),
-      ...matchPrintings,
+      createAddChange('Sol Ring', { ...LTC, cardId: -1 }),
+      createSetPrintingChange('Sol Ring', { ...C21, cardId: -1 }),
     ])
     expect(linesCombined).toHaveLength(1)
     expect(await lines()).toEqual(['- 2 Sol Ring (C21:263) &1'])

@@ -116,6 +116,12 @@ export const domainChangesMessages = {
     other:
       '{count} changes would set a finish on a card with no printing: {changes} — set the printing first, then the finish',
   },
+  'domain.changes.unmatched.notItsLine': {
+    $plural: 'count',
+    one: '{count} arriving card names a card id of {list} that is not its own: {changes} — leave the id out, and the save assigns one',
+    other:
+      '{count} arriving cards name card ids of {list} that are not their own: {changes} — leave the ids out, and the save assigns them',
+  },
   'domain.changes.unmatched.namedList': {
     $select: 'type',
     deck: 'deck "{slug}"',

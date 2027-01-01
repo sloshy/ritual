@@ -91,10 +91,9 @@ describe('POST /api/collection/:slug/save', () => {
     // `&N` ids are allocated at serialization, inside the route, so the
     // response is the only place a client can learn the id its add received.
     const added = await saveList('collection', 'binder', filePath, [
-      toWireChange(createAddChange('Sol Ring', { set: 'c21', collectorNumber: '167', cardId: 2 })),
+      toWireChange(createAddChange('Sol Ring', { set: 'c21', collectorNumber: '167', cardId: -1 })),
     ])
     expect(added.status).toBe(200)
-    // `&3`, not the requested `&2`: that number is already this list's.
     expect(await fs.readFile(filePath, 'utf-8')).toContain('- Sol Ring (C21:167) &3')
     const addedBody = (await added.json()) as ListSaveResponse
     expect(addedBody.effects).toEqual([
@@ -154,11 +153,7 @@ describe('POST /api/collection/:slug/save', () => {
       'collection',
       'binder',
       filePath,
-      [
-        toWireChange(
-          createAddChange('Lightning Bolt', { set: 'lea', collectorNumber: '161', cardId: 1 }),
-        ),
-      ],
+      [toWireChange(createAddChange('Lightning Bolt', { set: 'lea', collectorNumber: '161' }))],
       { contentHash: body.contentHash },
     )
     expect(again.status).toBe(200)

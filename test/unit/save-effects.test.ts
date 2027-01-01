@@ -259,58 +259,6 @@ describe('computeEntrySaveEffects', () => {
     ])
   })
 
-  test('a renumbered line is an update carrying the id it used to have', () => {
-    // An arriving entry claimed `&2`, so the long-standing Bolt was pushed onto a
-    // fresh id. Without the assignment report it would read as a brand-new card.
-    const before: EffectEntry[] = [{ cardId: 2, name: 'Lightning Bolt', set: 'lea' }]
-    const after: EffectEntry[] = [
-      { cardId: 2, name: 'Counterspell', set: 'lea' },
-      { cardId: 3, name: 'Lightning Bolt', set: 'lea' },
-    ]
-    expect(
-      computeEntrySaveEffects({
-        before,
-        after,
-        assignments: [{ cardId: 2 }, { cardId: 3, previousCardId: 2 }],
-      }),
-    ).toEqual([
-      {
-        action: 'added',
-        cardId: 2,
-        name: 'Counterspell',
-        quantity: 1,
-        printing: { set: 'lea' },
-      },
-      {
-        action: 'updated',
-        cardId: 3,
-        name: 'Lightning Bolt',
-        quantity: 1,
-        printing: { set: 'lea' },
-        previousCardId: 2,
-      },
-    ])
-  })
-
-  test('a renumbered id belonging to a different card does not claim the old entry', () => {
-    // Same collision, but the arriving entry lost the race instead: identity is
-    // what keeps its `previousCardId` from stealing Bolt's line.
-    const before: EffectEntry[] = [{ cardId: 2, name: 'Lightning Bolt', set: 'lea' }]
-    const after: EffectEntry[] = [
-      { cardId: 2, name: 'Lightning Bolt', set: 'lea' },
-      { cardId: 3, name: 'Counterspell', set: 'lea' },
-    ]
-    expect(
-      computeEntrySaveEffects({
-        before,
-        after,
-        assignments: [{ cardId: 2 }, { cardId: 3, previousCardId: 2 }],
-      }),
-    ).toEqual([
-      { action: 'added', cardId: 3, name: 'Counterspell', quantity: 1, printing: { set: 'lea' } },
-    ])
-  })
-
   test('an entry with no id is not in the diff at all', () => {
     // Every list file is id-backfilled before a command runs, so an id-less
     // entry is not a case to defend against — it simply has no identity to key.

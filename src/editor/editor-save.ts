@@ -232,20 +232,20 @@ export type SavedLines<TData> = {
  *
  * `unfollowed` when the save combined lines (what the load brought beside them,
  * such as the cover, may name one that is gone), numbered a line this copy holds
- * without an id, left a new line unanswered, or wrote a line this copy did not ask
- * for (`hasUnnamedLine`).
+ * without an id, left a new line unanswered, or wrote a line (`writtenIds`) this
+ * copy does not hold: a copy it put on a line here that the save kept apart.
  */
 export function savedLinesOf<TData>(
   ops: EditorModelOps<TData>,
   replayed: TData,
-  { assignedIds, linesCombined, hasUnnamedLine }: SavedLinesAnswer,
+  { assignedIds, linesCombined, writtenIds }: SavedLinesAnswer,
 ): SavedLines<TData> {
   const assigned = new Map(assignedIds.map(({ placeholder, cardId }) => [placeholder, cardId]))
   const ids = new Map<number, number>()
   const folded: number[] = []
   let baseline = replayed
   const combined = new Set<number>()
-  let unfollowed = hasUnnamedLine || linesCombined.length > 0 || idlessLineCount(ops, replayed) > 0
+  let unfollowed = linesCombined.length > 0 || idlessLineCount(ops, replayed) > 0
   const fold = (cardName: string, foldedId: number, survivorId: number): boolean => {
     const next = ops.foldLine?.(baseline, { cardName, foldedId, survivorId }) ?? null
     if (next === null) return false
@@ -276,6 +276,8 @@ export function savedLinesOf<TData>(
   for (const { cardName, foldedId, survivorId } of linesCombined) {
     fold(cardName, foldedId, survivorId)
   }
+  const held = ops.cardNamesById(baseline)
+  if (writtenIds.some((id) => !held.has(id))) unfollowed = true
   return { baseline, ids, folded, combined, unfollowed }
 }
 
@@ -415,16 +417,13 @@ export type LandedSave = {
   assignedIds: readonly AssignedId[]
   /** The identical deck lines the save combined. */
   linesCombined: readonly LineCombine[]
-  /**
-   * The save wrote a new line no placeholder asked for: a copy moved onto a line
-   * that had come to wear other art by then got a line of its own.
-   */
-  hasUnnamedLine: boolean
+  /** The `&N` of every line the save added or changed. */
+  writtenIds: readonly number[]
   prunedCategories: readonly string[]
 }
 
 /** What {@link savedLinesOf} reads of an answer. */
-export type SavedLinesAnswer = Pick<LandedSave, 'assignedIds' | 'linesCombined' | 'hasUnnamedLine'>
+export type SavedLinesAnswer = Pick<LandedSave, 'assignedIds' | 'linesCombined' | 'writtenIds'>
 
 /** The commit's answer. */
 export type SaveResult = LandedSave | { kind: 'failed' }

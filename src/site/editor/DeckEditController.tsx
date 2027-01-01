@@ -27,7 +27,7 @@ import {
   type DeckCardData,
   type DeckCardDataActions,
 } from '../../editor/useDeckCardData'
-import { applyChangeToDeck } from '../../changes/deck-changes'
+import { applyChangeToDeck, arrivesOnOwnCard } from '../../changes/deck-changes'
 import { deckMergeLine } from '../../changes/replay-ids'
 import {
   DECK_EDITOR_KIND,
@@ -148,6 +148,7 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
       // of the same printing into the existing entry, so per-line metadata an
       // add carries has to be aimed at that entry's `&N`.
       mergeLine: deckMergeLine,
+      arrivesOnOwnCard,
     },
     params.source,
     params.selection,
@@ -171,11 +172,11 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
   })
 
   const handleIncrement = (cardName: string, cardId: number | undefined) => {
-    void editor.transactCard(cardId, (tx) => incrementDeckCard(tx, cardName, cardId))
+    void editor.transactCard((tx) => incrementDeckCard(tx, cardName, cardId))
   }
 
   const handleDecrement = (cardName: string, cardId: number | undefined) => {
-    void editor.transactCard(cardId, (tx) => decrementDeckCard(tx, cardName, cardId))
+    void editor.transactCard((tx) => decrementDeckCard(tx, cardName, cardId))
   }
 
   const closeContextMenu = () => setDeckContextMenu(null)
@@ -191,24 +192,20 @@ export function useDeckEditController(params: DeckEditControllerParams): DeckEdi
   const handleChangePrinting = () => {
     const menu = deckContextMenu()
     closeContextMenu()
-    if (menu && !editor.refusesLineWithoutId(menu.cardIds)) editor.startChangePrinting(menu)
+    if (menu) editor.startChangePrinting(menu)
   }
 
   const handleSetCommander = () => {
     const menu = deckContextMenu()
     if (!menu) return
-    void editor.transactCard(menu.cardIds[0], (tx) =>
-      setDeckCommander(tx, menu.cardName, menu.cardIds[0], true),
-    )
+    void editor.transactCard((tx) => setDeckCommander(tx, menu.cardName, menu.cardIds[0], true))
     closeContextMenu()
   }
 
   const handleUnsetCommander = () => {
     const menu = deckContextMenu()
     if (!menu) return
-    void editor.transactCard(menu.cardIds[0], (tx) =>
-      setDeckCommander(tx, menu.cardName, menu.cardIds[0], false),
-    )
+    void editor.transactCard((tx) => setDeckCommander(tx, menu.cardName, menu.cardIds[0], false))
     closeContextMenu()
   }
 
@@ -433,13 +430,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
               const live = deck ? findDeckCard(deck, menu().cardName, menu().cardIds[0]) : undefined
               return live ?? menu()
             })
-            // A tile without an id is not edited: an item that would open a
-            // dialog or picker refuses at its click, and opens nothing.
-            const refused = (): boolean => {
-              if (!props.ctrl.editor.refusesLineWithoutId(menu().cardIds)) return false
-              props.ctrl.closeContextMenu()
-              return true
-            }
             return (
               <CardContextMenu
                 cardName={menu().cardName}
@@ -456,7 +446,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   },
                 }}
                 onSwapPrinting={() => {
-                  if (refused()) return
                   // The menu's snapshot, captured before the close unmounts it
                   // (and its props); the wizard re-resolves the line by its `&N`.
                   const info = menu()
@@ -464,7 +453,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   props.ctrl.openSwapPrintings([info])
                 }}
                 onSetLabel={() => {
-                  if (refused()) return
                   const target = menu()
                   const transact = props.ctrl.editor.boundTransact()
                   props.ctrl.closeContextMenu()
@@ -482,7 +470,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   )
                 }}
                 onEditTags={() => {
-                  if (refused()) return
                   const target = menu()
                   // The line's live tags seed the field (see `liveTagsOf`).
                   const current = props.ctrl.liveTagsOf(target.cardName, target.cardIds[0])
@@ -521,7 +508,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                   )
                 }}
                 onSetLanguage={() => {
-                  if (refused()) return
                   const target = menu()
                   const current = props.ctrl.editor.read((state) =>
                     findDeckCardLanguage(state.data, target.cardName, target.cardIds[0]),
@@ -544,11 +530,9 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 }}
                 // Offered for a card added this session too: its art is held
                 // with the pending changes and written by the save that gives the
-                // line its `&N` (see `pending-art.ts`). A tile whose line has no
-                // `&N` (added to the file by hand since ids were last assigned)
-                // has nothing to key art by, and hides the item.
+                // line its `&N` (see `pending-art.ts`).
                 onSetCustomArt={
-                  props.onSetCustomArt && menu().cardIds[0] !== undefined
+                  props.onSetCustomArt
                     ? () => {
                         const apply = props.onSetCustomArt
                         if (!apply) return
@@ -564,7 +548,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 anchorRect={menu().anchorRect}
                 onClose={props.ctrl.closeContextMenu}
                 onMoveToSection={() => {
-                  if (refused()) return
                   const target = menu()
                   const at = props.ctrl.editor.read((state, ops): SectionMoveAt => ({
                     current: findDeckCardSection(state.data, target),
@@ -585,7 +568,6 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
                 }}
                 moveTargets={props.ctrl.editor.moveTargets()}
                 onMoveToList={() => {
-                  if (refused()) return
                   const target = menu()
                   const transact = props.ctrl.editor.boundTransact()
                   // Bound now: the prompt's callback answers after the menu closed.

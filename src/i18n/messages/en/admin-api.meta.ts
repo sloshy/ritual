@@ -30,7 +30,7 @@ export const adminApiMeta = {
   },
   'admin.api.save.artUnreconciled': {
     description:
-      "Warning in an editor save's response when the list's (or a move destination's) <list>.art.json custom-art sidecar could not be read, so the &N ids the save freed or renumbered could not be re-filed. {reason} is untranslated engine prose naming the file and the parse failure. A warning, never a failure: the card lines were written correctly.",
+      "Warning in an editor save's response when the list's (or a move destination's) <list>.art.json custom-art sidecar could not be read, so the &N ids the save freed or combined could not be re-filed. {reason} is untranslated engine prose naming the file and the parse failure. A warning, never a failure: the card lines were written correctly.",
   },
   'admin.api.save.lineBreak': {
     description:
@@ -320,10 +320,6 @@ export const adminApiMeta = {
   'admin.api.save.frontMatterNotMapping': {
     description:
       'Refusal of a deck save when the deck file’s front matter parses but is not a key/value mapping. Same sentence as admin.api.save.frontMatterUnreadable with the reason filled in.',
-  },
-  'admin.api.save.idPastCeiling': {
-    description:
-      'Refusal of a list save whose change claims a card id far beyond what the save could need. {index} is the change’s position in the request, {id} the claimed id (shown after a literal "&", the card-line id marker) and {ceiling} the highest id a save may claim on this list (the list’s highest id plus the most changes one save may carry).',
   },
 
   // ── The local card cache ──────────────────────────────────────────────

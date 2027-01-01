@@ -1356,7 +1356,6 @@ describe('importIntoList', () => {
       expect(conflicts).toEqual([])
       const saved = replayAssigningIds(data, applied, WANTED_ID_OPS, {
         strictIds: true,
-        isProvisional: (id) => id < 0,
       })
       expect(saved.unmatched).toEqual([])
       expect(saved.changes).toMatchObject([{ action: 'move-to', cardId: 2 }])

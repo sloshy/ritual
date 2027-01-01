@@ -58,6 +58,7 @@
 
 import type { UnnumberedLines } from '../list/numbered-lines'
 import type { LineCombine } from '../changes/deck-combine'
+import { NO_LANDING_ART } from '../changes/deck-changes'
 import {
   type BaseChange,
   type CardPrintingOptions,
@@ -210,6 +211,7 @@ export type EditorModelOps<TData> = {
    */
   sameLines: (a: TData, b: TData) => boolean
   mergeLine?: IdReplayOps<TData>['mergeLine']
+  arrivesOnOwnCard?: IdReplayOps<TData>['arrivesOnOwnCard']
   findCardId: (data: TData, cardName: string) => number | undefined
   /**
    * The line readers. Each reads the line whose id is `cardId` AND whose name
@@ -1413,6 +1415,9 @@ export function importChanges<TData, TCardEntry>(
       apply: ops.applyChange,
       cardIds: (data) => lineIds(ops, data),
       mergeLine: ops.mergeLine,
+      // Judged without the art, which is not known here (see `art` below).
+      arrivesOnOwnCard: (data, change, options) =>
+        ops.arrivesOnOwnCard?.(data, change, { ...options, art: NO_LANDING_ART }) ?? true,
       ...ID_LANDING[ops.listType],
     },
     // Below the placeholders the changes came with too: a selection made on one

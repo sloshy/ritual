@@ -280,6 +280,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     applyChange: config.applyChange,
     cardNamesById: config.cardNamesById,
     mergeLine: config.mergeLine,
+    arrivesOnOwnCard: config.arrivesOnOwnCard,
   }
 
   /** What a resume of `state`'s pending list needs: the list, and the list it stands on. */
@@ -492,19 +493,10 @@ export function useEditor<TData, TCardEntry = unknown>(
     raise(statusMessage('ui.editor.resumeDropped', { count: note.count }))
   }
 
-  /** See `UseEditorResult.refusesLineWithoutId`. */
-  const refusesLineWithoutId = (cardIds: readonly number[]): boolean => {
-    if (cardIds.length > 0) return false
-    raise(statusMessage('ui.editor.lineHasNoId'))
-    return true
-  }
-
   /** {@link transact} for a gesture on one card; see `UseEditorResult.transactCard`. */
   const transactCard = <R>(
-    cardId: number | undefined,
     fn: (tx: EditTransaction<TData, TCardEntry>) => R,
   ): TransactResult<R> => {
-    if (refusesLineWithoutId(cardId === undefined ? [] : [cardId])) return NOT_RUN
     const run = transact(fn)
     if (run.kind === 'ran' && isLineRefusal(run.result)) {
       raise(statusMessage('ui.editor.cardChanged'))
@@ -785,7 +777,7 @@ export function useEditor<TData, TCardEntry = unknown>(
   }
 
   const handleToggleFoil = (cardName: string, cardId: number | undefined) => {
-    void transactCard(cardId, (tx) => toggleFoil(tx, cardName, cardId))
+    void transactCard((tx) => toggleFoil(tx, cardName, cardId))
   }
 
   const handleAddCardFromSearch = (
@@ -1315,7 +1307,6 @@ export function useEditor<TData, TCardEntry = unknown>(
 
     transact,
     transactCard,
-    refusesLineWithoutId,
     boundTransact,
     listEpoch,
     read,

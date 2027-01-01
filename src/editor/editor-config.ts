@@ -106,7 +106,7 @@ export type ChangePrintingFlow = {
 
 /** The model ops the deck / flat-list controller supplies: the reducer, the copy model, the id map and the merge probe. */
 export type ControllerModelKeys =
-  'listType' | 'copyModel' | 'applyChange' | 'cardNamesById' | 'mergeLine'
+  'listType' | 'copyModel' | 'applyChange' | 'cardNamesById' | 'mergeLine' | 'arrivesOnOwnCard'
 
 /**
  * Every reader the editor model needs off a list type: the model's ops
@@ -225,6 +225,8 @@ export type EditorConfig<TData> = {
    * the same probe. Omitted by list types whose adds never merge.
    */
   mergeLine?: IdReplayOps<TData>['mergeLine']
+  /** Whether an imported move may land on the line it names, by the save's own rule; with {@link mergeLine}. */
+  arrivesOnOwnCard?: IdReplayOps<TData>['arrivesOnOwnCard']
   /**
    * The list type's reducer, unwrapped: the model hands it the list's default
    * labels (`EditorState.listLabels`) on every apply.
@@ -418,23 +420,11 @@ export type UseEditorResult<TData, TCardEntry> = {
   transact: Transact<TData, TCardEntry>
   /**
    * `transact` for a gesture made on one card (a stepper, the foil toggle, a
-   * commander toggle), given the tile's `&N`. A tile without one is refused
-   * before anything runs ({@link UseEditorResult.refusesLineWithoutId}); when
-   * the model refuses the gesture for want of the line it names as shown
+   * commander toggle): when the model refuses the gesture for want of the line it names as shown
    * (`isLineRefusal`), the editor's error status says so. Bulk actions go
    * through `transact` and say nothing.
    */
-  transactCard: <R>(
-    cardId: number | undefined,
-    fn: (tx: EditTransaction<TData, TCardEntry>) => R,
-  ) => TransactResult<R>
-  /**
-   * Whether a tile is one the editor does not edit: it has no `&N` (`cardIds`
-   * empty). When it is, the editor's error status says the line has no id
-   * yet. A context-menu item that would open a dialog or picker asks this at
-   * its click, so nothing opens for such a tile.
-   */
-  refusesLineWithoutId: (cardIds: readonly number[]) => boolean
+  transactCard: <R>(fn: (tx: EditTransaction<TData, TCardEntry>) => R) => TransactResult<R>
   /**
    * A {@link Transact} bound to the list as it stands now, for a callback
    * that answers later than the gesture that opened it (a dialog's confirm).

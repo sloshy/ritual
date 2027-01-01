@@ -89,7 +89,7 @@ export type PhysicalCard = PrintingTuple &
      */
     unwrittenIn?: string
     listEntry: ListEntry
-    /** Which copy of its line this is: on deck cards, and on a flat-list copy without an id. */
+    /** Which copy of its line this is, on deck cards. */
     copyIndex?: number
   }
 
@@ -534,8 +534,8 @@ function removeTextLine(
   let targetIdx = -1
   for (const bullet of cardBullets(staged)) {
     if (match(bullet.trimmed)) {
-      // Numbering splits a quantity line into one line per copy, unless its
-      // labels token cannot be read. Removing that line would take every copy.
+      // Numbering splits a quantity line into one line per copy. Should one
+      // be left, removing it would take every copy.
       const quantity = readCardLine(staged.type, bullet.trimmed)?.tokens.quantity ?? 1
       if (quantity > 1) continue
       targetIdx = bullet.index
@@ -561,9 +561,7 @@ function removeTextLine(
 }
 
 function applyRemoveFromText(staged: StagedTextFile, card: PhysicalCard): boolean {
-  // Staged lines are numbered, so a copy without an id stands for a quantity
-  // line that could not be split: no line of the file is that one copy, and a
-  // match by name would take another card's line.
+  // Staged lines are numbered, and a match by name could take another copy's line.
   if (card.cardId === undefined) return false
   // An ID miss never falls back to the name either (mirrors the deck removal
   // path): that could remove a sibling line that shares the printing but

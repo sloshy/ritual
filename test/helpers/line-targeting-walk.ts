@@ -4,7 +4,6 @@ import type { Card } from '../../src/card/card'
 import type { CardLabel, LabelOverride } from '../../src/card/card-labels'
 import type { CardTag } from '../../src/card/card-tags'
 import type { ChangeEvent } from '../../src/changes/change-event'
-import { isPlaceholderId } from '../../src/changes/change-event-decode'
 import {
   combineIdenticalDeckLines,
   deckCombineRenumbers,
@@ -839,7 +838,6 @@ export function landOnServer<TData extends FlatData | DeckData>(
   const idOps = (ops.listType === 'deck' ? DECK_ID_OPS : COLLECTION_ID_OPS) as IdReplayOps<unknown>
   const replayed = replayAssigningIds<unknown>(numberedFile(ops, baseline), ticket.sent, idOps, {
     listLabels,
-    isProvisional: isPlaceholderId,
     strictIds: true,
   })
   if (replayed.unmatched.length > 0) {
@@ -852,7 +850,7 @@ export function landOnServer<TData extends FlatData | DeckData>(
       answer: {
         assignedIds: assigned.map(([placeholder, cardId]) => ({ placeholder, cardId })),
         linesCombined: [],
-        hasUnnamedLine: false,
+        writtenIds: [],
       },
     }
   }
@@ -869,7 +867,7 @@ export function landOnServer<TData extends FlatData | DeckData>(
         cardId: folds.get(cardId) ?? cardId,
       })),
       linesCombined: lineCombines(combines),
-      hasUnnamedLine: false,
+      writtenIds: [],
     },
   }
 }
