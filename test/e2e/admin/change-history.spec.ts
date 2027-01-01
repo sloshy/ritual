@@ -191,6 +191,79 @@ test.describe('Change History page', () => {
     await expect(page.locator('.btn-save')).toBeEnabled()
   })
 
+  test('a history that changed elsewhere refuses the save, keeps the edits and offers to reload', async ({
+    page,
+  }) => {
+    const history = await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    await deleteOlderSet(page)
+    history.recordInDeck({
+      timestamp: '2026-04-01T00:00:00.000Z',
+      lines: ['- Added "Opt" &3'],
+      events: [{ id: 'e', timestamp: 0, action: 'add', cardName: 'Opt', cardId: 3 }],
+    })
+    await page.locator('.btn-save').click()
+
+    const conflict = page.locator('.history-conflict')
+    await expect(conflict).toContainText('nothing was saved')
+    await expect(page.locator('.history-set')).toHaveCount(1)
+    await expect(page.locator('.btn-save')).toBeEnabled()
+
+    // Going back to what was loaded does not make it current, so the offer stays.
+    await page.locator('.btn-changes:has-text("Undo")').click()
+    await expect(page.locator('.history-set')).toHaveCount(2)
+    await expect(conflict).toBeVisible()
+    await deleteOlderSet(page)
+
+    // Reloading asks first; Cancel keeps the edits.
+    const dialog = page.locator('.modal-shell[open]')
+    await conflict.locator('button:has-text("Reload")').click()
+    await expect(dialog).toContainText('Discard unsaved changes?')
+    await dialog.locator('button:has-text("Cancel")').click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('.history-set')).toHaveCount(1)
+
+    // The dialog closes at once, and nothing can be edited until the answer lands.
+    const load = await holdRoute(page, HISTORY_DETAIL_URLS.deck)
+    await conflict.locator('button:has-text("Reload")').click()
+    await dialog.locator('button:has-text("Discard")').click()
+    await load.arrived
+    await expect(dialog).toHaveCount(0)
+    await expect(conflict.locator('button:has-text("Reload")')).toBeDisabled()
+    await expect(page.locator('.btn-save')).toBeDisabled()
+    load.release()
+    await expect(page.locator('.history-set')).toHaveCount(3)
+    await expect(page.locator('.history-set').first()).toContainText('April 1, 2026')
+    await expect(conflict).toHaveCount(0)
+
+    // The edits now build on the stored version, so they save.
+    await page
+      .locator('.history-set', { hasText: JAN })
+      .locator('button:has-text("Delete")')
+      .click()
+    await page.locator('.btn-save').click()
+    await expect(page.locator('.alert-success')).toHaveText('Saved 2 change sets.')
+    await expect(page.locator('.history-set')).toHaveCount(2)
+  })
+
+  test('Discard after a conflict loads the stored history', async ({ page }) => {
+    const history = await mockChangeHistoryApi(page)
+    await openDeckHistory(page)
+    await deleteOlderSet(page)
+    history.recordInDeck({
+      timestamp: '2026-04-01T00:00:00.000Z',
+      lines: ['- Added "Opt" &3'],
+      events: [],
+    })
+    await page.locator('.btn-save').click()
+    await expect(page.locator('.history-conflict')).toBeVisible()
+
+    await page.locator('.history-toolbar-actions .btn-danger').click()
+    await page.locator('.modal-shell[open] button:has-text("Discard")').click()
+    await expect(page.locator('.history-set')).toHaveCount(3)
+    await expect(page.locator('.history-conflict')).toHaveCount(0)
+  })
+
   test('a failed re-read after a save shows the failure, and Try again shows what was stored', async ({
     page,
   }) => {

@@ -1003,6 +1003,7 @@ Returns the parsed change sets of a list's change log (newest first) plus the ty
 - The list file and its [`.categories.json` sidecar](/list-format/#categories-namecategoriesjson) are read only to derive `defaultEvents`. A list with no change log yet returns an empty `sets` array.
 - A sidecar that exists but cannot be read contributes no category events and is reported in a `categoryWarnings` array (absent otherwise).
 - A set followed by hand-written non-change text carries it in a `trailing` array (absent otherwise). The text survives an edit-and-save round trip: each line is kept as written and re-emitted after the set's change lines; blank lines between them are not kept.
+- `contentHash` names the version of the change log that was read. [Saving](#save-change-history) needs it.
 
 **Response:**
 
@@ -1028,7 +1029,8 @@ Returns the parsed change sets of a list's change log (newest first) plus the ty
   ],
   "defaultEvents": [
     { "action": "add", "cardName": "Sol Ring", "cardId": 1, "set": "lea", "collectorNumber": "1" }
-  ]
+  ],
+  "contentHash": "9f2c…"
 }
 ```
 
@@ -1045,12 +1047,15 @@ Overwrite the list's change log with the supplied change sets. Each set needs:
 - an `events` array of typed change events, one per line in the same order, echoed back from `GET` (empty only for a prose-only set that had none). An event that does not decode is a `400` naming it (`Set #1 event #2 is missing its "id".`), keyed `domain.changes.problem.*` with the event nested as its `subject`.
 - optionally a `trailing` array of preserved hand-written lines. These must not start with `- ` or `## ` (they would be re-parsed as change lines or set headers on the next load) and are written back verbatim after the set's change lines.
 
+`contentHash` is required: send the one the history was loaded with. When the change log has changed since (an edit to the list recorded a new entry), the save answers `409` with `conflict: true`, keyed `admin.api.history.conflict`, and writes nothing. Load the history again and redo the edits on it. The response's `contentHash` is the one to send with a further save.
+
 Only the `.changes.md` file is written; the list's own `.md` is never touched, and the existing header is preserved. When git auto-commit is enabled, the change log is committed (`Rewrite change history for <slug>`).
 
 **Request Body:**
 
 ```json
 {
+  "contentHash": "9f2c…",
   "sets": [
     {
       "timestamp": "2026-05-29T12:00:00.000Z",
@@ -1075,6 +1080,7 @@ Only the `.changes.md` file is written; the list's own `.md` is never touched, a
 {
   "success": true,
   "message": "Saved 1 change set.",
-  "setCount": 1
+  "setCount": 1,
+  "contentHash": "41be…"
 }
 ```

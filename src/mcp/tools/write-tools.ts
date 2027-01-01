@@ -85,7 +85,7 @@ export type ImportChangeBundleResult = OmitSuccess<BundleImportResponse>
 
 /**
  * `set_list_metadata` result. The handler's `contentHash` is dropped: it is an
- * optimistic-concurrency token for a client that supplies one, and no agent does.
+ * optimistic-concurrency token for a client that supplies one, and this tool takes none.
  */
 export interface ListMetadataResult {
   slug: string

@@ -8,9 +8,8 @@ import type { ListType } from '../../list/list-type'
 import type { CommitResult, CommitSink, LandedCommit } from '../../editor/commit'
 import { statusMessage, type EditorStatusMessage } from '../../editor/editor-status'
 import { isAbortError } from '../../util/errors'
-import { isRecord } from '../../util/json'
 import * as api from './api'
-import { AdminApiError } from './api-client'
+import { AdminApiError, isSaveConflict } from './api-client'
 
 /**
  * The admin editors' `CommitSink`: posts the pending changes in wire form to
@@ -69,7 +68,7 @@ function failureStatus(error: unknown): EditorStatusMessage {
   const server: EditorStatusMessage | null = error.worded
     ? { kind: 'message', message: error.syncMessage }
     : null
-  if (error.status === 409 || (isRecord(error.body) && error.body.conflict === true)) {
+  if (isSaveConflict(error)) {
     return server ?? statusMessage('ui.editor.saveConflict')
   }
   if (error.status === 0) return statusMessage('ui.editor.saveRequestFailed')

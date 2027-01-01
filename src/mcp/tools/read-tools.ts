@@ -891,7 +891,8 @@ export function registerReadTools(server: McpServer): void {
       title: 'Get change history',
       description:
         'Load a list’s change history, newest first (each set’s prose lines plus its typed ' +
-        'events), and the defaultEvents a rewrite-with-defaults would write.',
+        'events), the defaultEvents a rewrite-with-defaults would write, and the contentHash ' +
+        'rewrite_history needs.',
       inputSchema: z.object({ listType: listTypeSchema, slug: slugField }),
       outputSchema: outputSchemaFor<HistoryResult>('get_history'),
       annotations: { readOnlyHint: true },

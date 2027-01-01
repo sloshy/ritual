@@ -549,10 +549,18 @@ export function history(list: ListInfo): Promise<HistoryLoadResponse> {
   })
 }
 
-/** `POST /api/history/{type}/{slug}/save`: replace one list's change sets. Resolves the server's success sentence. */
-export function saveHistory(list: ListInfo, sets: ChangeSet[]): Promise<SyncMessage | null> {
+/**
+ * `POST /api/history/{type}/{slug}/save`: replace one list's change sets, as
+ * loaded with `contentHash`. Resolves the server's success sentence.
+ */
+export function saveHistory(
+  list: ListInfo,
+  sets: ChangeSet[],
+  contentHash: string,
+): Promise<SyncMessage | null> {
   return adminSendWorded('POST', `${listPath('/api/history', list.listType, list.slug)}/save`, {
     sets,
+    contentHash,
   })
 }
 

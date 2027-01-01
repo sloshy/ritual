@@ -726,13 +726,14 @@ export const GET_HISTORY_OUTPUT: JsonSchemaType = withDefs(
         ref('ChangeEvent'),
         'Events describing the list’s current state, for a rewrite-with-defaults.',
       ),
+      contentHash: str('Hash of the change log as read. Pass it to rewrite_history.'),
       categoryWarnings: arr(
         str(),
         'Why defaultEvents names no categories: the list’s categories sidecar could not be read. ' +
           'Absent when there was nothing to say.',
       ),
     },
-    ['header', 'sets', 'defaultEvents'],
+    ['header', 'sets', 'defaultEvents', 'contentHash'],
   ),
   'ChangeSet',
   'ChangeEvent',
@@ -1264,8 +1265,12 @@ export const DELETE_LIST_OUTPUT: JsonSchemaType = obj(
 )
 
 export const REWRITE_HISTORY_OUTPUT: JsonSchemaType = obj(
-  { ...MESSAGE_PROPS, setCount: int('Change sets written.') },
-  ['message', 'setCount'],
+  {
+    ...MESSAGE_PROPS,
+    setCount: int('Change sets written.'),
+    contentHash: str('Hash of the change log as written, for a further rewrite_history.'),
+  },
+  ['message', 'setCount', 'contentHash'],
 )
 
 export const BUILD_SITE_OUTPUT: JsonSchemaType = obj(

@@ -54,7 +54,7 @@ Text output starts with a header line, `Change history for Deck 'my-deck' — 4 
 
 `--limit <n>` keeps only the newest `n` sets.
 
-With `--output json`, the output is the admin site's `GET /api/history/:type/:slug` response minus its `success` and `defaultEvents` fields:
+With `--output json`, the output is the admin site's `GET /api/history/:type/:slug` response minus its `success`, `defaultEvents`, `categoryWarnings` and `contentHash` fields:
 
 ```json
 {

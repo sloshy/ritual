@@ -1,5 +1,5 @@
 import { listIdentityKey, type ListIdentityKey, type ListInfo } from '../../../list/list-identity'
-import { type Accessor, action, createMemo, createSignal, latest } from 'solid-js'
+import { type Accessor, action, createMemo, createOptimistic, createSignal, latest } from 'solid-js'
 import {
   changeSetFromEvents,
   cloneSets,
@@ -17,7 +17,7 @@ import type { ApiActionMessage } from '../../../api/result'
 import type { SyncMessage } from '../../../sync/message'
 import { call, reloaded } from '../../../ui/action'
 import * as api from '../api'
-import { errorText } from '../api-client'
+import { errorText, failureMessage, isSaveConflict } from '../api-client'
 import { createNotice } from '../notice'
 
 export type UseHistorySessionResult = {
@@ -27,6 +27,13 @@ export type UseHistorySessionResult = {
   status: Accessor<ApiActionMessage | null>
   /** True while a save is in flight, until the re-read of what it stored has landed. */
   saving: Accessor<boolean>
+  /** True while a save or a {@link UseHistorySessionResult.reload} is in flight: nothing may be edited. */
+  busy: Accessor<boolean>
+  /**
+   * Why the last save was refused, when the history had changed since it was
+   * loaded. Stays up, whatever is edited, until the stored history is loaded.
+   */
+  conflict: Accessor<ApiActionMessage | null>
 
   /** Every list, async: read it inside the page's boundary. */
   lists: Accessor<ListInfo[]>
@@ -58,6 +65,8 @@ export type UseHistorySessionResult = {
   rewriteWithDefaults: () => void
   undo: () => void
   discard: () => void
+  /** Drop the edits and load the history as it is stored now. */
+  reload: () => void
   /** Save the edits, then re-read the list so the page shows what the server stored. */
   save: () => void
 }
@@ -65,9 +74,11 @@ export type UseHistorySessionResult = {
 /**
  * The user's unsaved edits to the selected list's change history (choosing a
  * list drops them). `baseline` is the loaded history serialized, so `dirty`
- * compares without reading the detail.
+ * compares without reading the detail. `contentHash` is the loaded file's, so a
+ * save names the version the edits were made on.
  */
 type HistoryEdits = {
+  contentHash: string
   header: string
   baseline: string
   sets: ChangeSet[]
@@ -79,6 +90,9 @@ const lineTotal = (sets: readonly ChangeSet[]): number =>
 
 export function useHistorySession(): UseHistorySessionResult {
   const notice = createNotice()
+  const [conflict, setConflict] = createSignal<ApiActionMessage | null>(null)
+  const [reloading, setReloading] = createOptimistic(false)
+  const busy = (): boolean => notice.busy() || reloading()
 
   const lists = createMemo(() =>
     api.lists({
@@ -128,6 +142,7 @@ export function useHistorySession(): UseHistorySessionResult {
     if (loaded === null) return null
     const base = loadedSets()
     return {
+      contentHash: loaded.contentHash,
       header: loaded.header,
       baseline: serializeChangeSets({ header: loaded.header, sets: base }),
       sets: base,
@@ -191,6 +206,7 @@ export function useHistorySession(): UseHistorySessionResult {
   const selectList = (id: ListIdentityKey | null): void => {
     setSelectedId(id)
     setEdits(null)
+    setConflict(null)
     notice.clear()
   }
 
@@ -199,16 +215,19 @@ export function useHistorySession(): UseHistorySessionResult {
    * picker while this runs, so the result applies to the selected list without
    * a check.
    */
-  const saveSets = action(function* (list: ListInfo, toSave: ChangeSet[]) {
+  const saveSets = action(function* (list: ListInfo, toSave: HistoryEdits) {
     notice.begin()
     let message: SyncMessage | null
     try {
-      message = yield* call(api.saveHistory(list, toSave))
+      message = yield* call(api.saveHistory(list, toSave.sets, toSave.contentHash))
     } catch (error) {
-      notice.fail(error, apiMessage('admin.history.saveFailed', { reason: errorText(error) }))
+      const fallback = apiMessage('admin.history.saveFailed', { reason: errorText(error) })
+      if (isSaveConflict(error)) setConflict(failureMessage(error, fallback))
+      else notice.fail(error, fallback)
       return
     }
     setEdits(null)
+    setConflict(null)
     notice.succeed(message ?? apiMessage('admin.history.saved'))
     yield reloaded(detail)
   })
@@ -216,14 +235,29 @@ export function useHistorySession(): UseHistorySessionResult {
   const save = (): void => {
     const list = selectedList()
     const current = edits()
-    if (!list || current === null || !dirty() || notice.busy()) return
-    void saveSets(list, current.sets)
+    if (!list || current === null || !dirty() || busy()) return
+    void saveSets(list, current)
+  }
+
+  // The edits and the conflict go in the frame that shows the stored history.
+  const reloadStored = action(function* () {
+    setReloading(true)
+    setEdits(null)
+    setConflict(null)
+    notice.clear()
+    yield reloaded(detail)
+  })
+
+  const reload = (): void => {
+    if (!busy()) void reloadStored()
   }
 
   return {
     error: notice.error,
     status: notice.status,
     saving: notice.busy,
+    busy,
+    conflict,
     lists,
     selectedId,
     selectedIdNow: () => latest(selectedId),
@@ -243,6 +277,7 @@ export function useHistorySession(): UseHistorySessionResult {
     rewriteWithDefaults,
     undo,
     discard,
+    reload,
     save,
   }
 }

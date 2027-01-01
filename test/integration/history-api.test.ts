@@ -32,9 +32,17 @@ type LoadResponse = {
   header: string
   sets: ChangeSet[]
   defaultEvents: ChangeEvent[]
+  contentHash: string
   categoryWarnings?: string[]
 }
-type SaveResponse = { success: boolean; message?: string; setCount?: number }
+type SaveResponse = {
+  success: boolean
+  message?: string
+  messageKey?: string
+  setCount?: number
+  contentHash?: string
+  conflict?: boolean
+}
 /** `message`, when given, pins which guard refused — a bare 400 could come from another. */
 type InvalidSetsCase = { description: string; sets: unknown; message?: string }
 
@@ -82,15 +90,27 @@ async function load(type: string, slug: string): Promise<{ status: number; body:
   return { status: resp.status, body: (await resp.json()) as LoadResponse }
 }
 
+/** Save `sets` over the history as it is now, or over the version `contentHash` names. */
 async function save(
   type: string,
   slug: string,
   sets: unknown,
+  contentHash?: string,
+): Promise<{ status: number; body: SaveResponse }> {
+  // A list that does not load has no hash; those saves are refused for another reason.
+  const hash = contentHash ?? (await load(type, slug)).body.contentHash ?? ''
+  return postSave(type, slug, { sets, contentHash: hash })
+}
+
+async function postSave(
+  type: string,
+  slug: string,
+  body: unknown,
 ): Promise<{ status: number; body: SaveResponse }> {
   const req = new Request(`http://localhost/api/history/${type}/${slug}/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sets }),
+    body: JSON.stringify(body),
   })
   const resp = await handleHistorySave(req)
   return { status: resp.status, body: (await resp.json()) as SaveResponse }
@@ -228,6 +248,59 @@ describe('history API', () => {
     const changes = await fs.readFile(path.join(tmpDir, 'decks', 'mydeck.changes.md'), 'utf-8')
     expect(changes).toContain('# Changelog for mydeck')
     expect(changes).toContain('## 2026-04-01T00:00:00.000Z')
+  })
+
+  test('a save based on an older version is refused and leaves the file as it was', async () => {
+    await writeBinder()
+    const changesPath = path.join(tmpDir, 'collections', 'binder.changes.md')
+    const loaded = await load('collection', 'binder')
+    const newer = `${BINDER_CHANGES}\n## 2026-03-01T00:00:00.000Z\n\n- Added "Opt" &3\n`
+    await fs.writeFile(changesPath, newer)
+
+    const refused = await save(
+      'collection',
+      'binder',
+      loaded.body.sets.slice(1),
+      loaded.body.contentHash,
+    )
+    expect(refused.status).toBe(409)
+    expect(refused.body).toMatchObject({
+      success: false,
+      conflict: true,
+      messageKey: 'admin.api.history.conflict',
+    })
+    expect(await fs.readFile(changesPath, 'utf-8')).toBe(newer)
+  })
+
+  test('a history first recorded since an empty load is not overwritten', async () => {
+    await fs.writeFile(path.join(tmpDir, 'collections', 'binder.md'), BINDER_MD)
+    const loaded = await load('collection', 'binder')
+    await writeBinder()
+
+    const refused = await save('collection', 'binder', [], loaded.body.contentHash)
+    expect(refused.status).toBe(409)
+    expect(await fs.readFile(path.join(tmpDir, 'collections', 'binder.changes.md'), 'utf-8')).toBe(
+      BINDER_CHANGES,
+    )
+  })
+
+  test('the hash a save answers with is the one the next save needs', async () => {
+    await writeBinder()
+    const { body: loaded } = await load('collection', 'binder')
+    const first = await save('collection', 'binder', loaded.sets.slice(1), loaded.contentHash)
+    expect(first.status).toBe(200)
+
+    const stale = await save('collection', 'binder', loaded.sets, loaded.contentHash)
+    expect(stale.status).toBe(409)
+    const second = await save('collection', 'binder', loaded.sets, first.body.contentHash)
+    expect(second.status).toBe(200)
+  })
+
+  test('a save without a contentHash is refused', async () => {
+    await writeBinder()
+    const { status, body } = await postSave('collection', 'binder', { sets: [] })
+    expect(status).toBe(400)
+    expect(body.messageKey).toBe('admin.api.history.contentHashRequired')
   })
 
   const invalidSetsCases: InvalidSetsCase[] = [

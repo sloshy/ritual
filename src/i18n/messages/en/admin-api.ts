@@ -367,6 +367,10 @@ export const adminApiMessages = {
   'admin.api.export.listTypeInvalid': "Invalid list type '{value}'.",
 
   // ── Change history ────────────────────────────────────────────────────
+  'admin.api.history.conflict':
+    'The change history has changed since it was loaded, so nothing was saved. Reload it to see the new entries.',
+  'admin.api.history.contentHashRequired':
+    'contentHash is required: send the one the change history was loaded with',
   'admin.api.history.setsRequired': 'sets array is required',
   'admin.api.history.setNotObject': 'Each change set must be an object',
   'admin.api.history.timestampInvalid': 'Each change set needs a valid ISO-8601 timestamp',

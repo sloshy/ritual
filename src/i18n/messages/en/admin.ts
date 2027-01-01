@@ -302,6 +302,7 @@ export const adminMessages = {
   'admin.history.saving': 'Saving...',
   'admin.history.save': 'Save',
   'admin.history.discard': 'Discard',
+  'admin.history.reload': 'Reload',
   'admin.history.loadingLists': 'Loading lists…',
   'admin.history.chooseList': 'Choose a list to edit its change history.',
   'admin.history.loading': 'Loading…',

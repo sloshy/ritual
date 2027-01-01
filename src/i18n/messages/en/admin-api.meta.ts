@@ -555,6 +555,14 @@ export const adminApiMeta = {
   },
 
   // ── Change history ────────────────────────────────────────────────────
+  'admin.api.history.conflict': {
+    description:
+      'Error body (HTTP 409) when a list’s change history file changed after the client loaded it, so the rewrite was refused. Shown on the Change History page beside a Reload button, while the user’s unsaved edits stay on screen.',
+  },
+  'admin.api.history.contentHashRequired': {
+    description:
+      'Refusal of a change-history rewrite without its contentHash, a request field that stays verbatim. It is a fingerprint of the file, returned when the history is loaded.',
+  },
   'admin.api.history.setsRequired': {
     description:
       'Refusal of a change-history rewrite without its sets list. A "change set" is one timestamped group of change lines in a list’s .changes.md file; "sets" is the request field.',

@@ -69,6 +69,12 @@ export interface ToolErrorPayload {
 // i18n-exempt: tool-result guidance addressed to the agent, English by contract like the tool descriptions
 const CONFLICT_RECOVERY = 'Re-read the list with get_list, then re-apply your change.'
 
+/** Per-tool extras for {@link runTool}. */
+export interface RunToolOptions {
+  /** The next action after a conflict, for a tool whose input was not read with get_list. */
+  conflictRecovery?: string
+}
+
 /**
  * What {@link runTool} resolves to for a body returning `T`: the structured
  * result, plus the `input_required` pass-through only when the body can produce
@@ -96,7 +102,10 @@ export function structuredError(payload: ToolErrorPayload): CallToolResult {
  * key (a `SyncMessageError` such as a cache-lock time-out, or a keyed
  * `CardCommandError`) is re-read in English, as a route's refusal is.
  */
-export function toToolErrorPayload(error: unknown): ToolErrorPayload {
+export function toToolErrorPayload(
+  error: unknown,
+  { conflictRecovery = CONFLICT_RECOVERY }: RunToolOptions = {},
+): ToolErrorPayload {
   const { message } = caughtMessage(error)
   if (isConflictError(error)) {
     return {
@@ -104,7 +113,7 @@ export function toToolErrorPayload(error: unknown): ToolErrorPayload {
       code: 'conflict',
       message,
       conflict: true,
-      recovery: CONFLICT_RECOVERY,
+      recovery: conflictRecovery,
     }
   }
   const invalid = ProtocolError.isInstance(error) && error.code === ProtocolErrorCode.InvalidParams
@@ -129,7 +138,10 @@ export function toToolErrorPayload(error: unknown): ToolErrorPayload {
  * `removal-elicitation.ts`); that passes through untouched, since it is a
  * question to the client rather than a result to structure.
  */
-export async function runTool<T extends object>(fn: () => Promise<T>): Promise<ToolReturn<T>> {
+export async function runTool<T extends object>(
+  fn: () => Promise<T>,
+  options?: RunToolOptions,
+): Promise<ToolReturn<T>> {
   try {
     const result = await fn()
     // The one assertion: `T & InputRequiredResult` cannot be proven to be
@@ -145,6 +157,6 @@ export async function runTool<T extends object>(fn: () => Promise<T>): Promise<T
     ) {
       throw error
     }
-    return structuredError(toToolErrorPayload(error))
+    return structuredError(toToolErrorPayload(error, options))
   }
 }

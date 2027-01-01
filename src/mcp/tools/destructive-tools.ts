@@ -14,7 +14,7 @@ import type { ListDeleteResponse, ListRenameResponse } from '../../admin/api/lis
 import { callApi, callApiData } from '../dispatch'
 import { toolCallOptions } from '../progress'
 import type { ListChangeNotifier } from '../notify'
-import { outputSchemaFor, runTool } from '../result'
+import { outputSchemaFor, runTool, type RunToolOptions } from '../result'
 import {
   clientSupportsElicitation,
   elicitRemovalAssignments,
@@ -32,7 +32,7 @@ export type RenameListResult = OmitSuccess<ListRenameResponse>
 /** `delete_list` result: the list that is gone (`listType`, `slug`, `name`) and where its files went. */
 export type DeleteListResult = OmitSuccess<ListDeleteResponse>
 
-/** `rewrite_history` result: how many change sets were written. */
+/** `rewrite_history` result: how many change sets were written, and the new `contentHash`. */
 export type HistoryRewriteResult = OmitSuccess<HistorySaveResponse>
 
 /** `build_site` result. */
@@ -60,6 +60,11 @@ const confirmNameField = z
   .describe(
     'Must exactly match the list’s current display name (its "# Title"), or the call fails.',
   )
+
+const HISTORY_CONFLICT: RunToolOptions = {
+  conflictRecovery:
+    'Re-read the history with get_history, then re-apply your edits to the sets it returns.',
+}
 
 const changeSetSchema = z.object({
   timestamp: z.string().describe('ISO-8601 timestamp for the change set.'),
@@ -211,24 +216,28 @@ export function registerDestructiveTools(
         'Replace a list’s entire change log with the supplied sets (newest or oldest order is ' +
         'preserved as given). Only the .changes.md file is rewritten; the list itself is untouched. ' +
         'Sets you did not author should be echoed back exactly as get_history returned them, ' +
-        'including each set’s `trailing` array, or the hand-written text it holds is deleted.',
+        'including each set’s `trailing` array, or the hand-written text it holds is deleted. ' +
+        'Fails with code "conflict" when entries were recorded since that get_history call.',
       inputSchema: z.object({
         listType: listTypeSchema,
         slug: slugField,
         sets: z.array(changeSetSchema).describe('The full set of change sets to write.'),
+        contentHash: z
+          .string()
+          .describe('The contentHash get_history returned with the sets this rewrite is based on.'),
       }),
       outputSchema: outputSchemaFor<HistoryRewriteResult>('rewrite_history'),
       annotations: { destructiveHint: true },
     },
-    async ({ listType, slug, sets }) =>
+    async ({ listType, slug, sets, contentHash }) =>
       runTool(async (): Promise<HistoryRewriteResult> => {
         const data = await callApiData<HistorySaveResponse>(
           'POST',
           `/api/history/${listType}/${encodeURIComponent(slug)}/save`,
-          { sets },
+          { sets, contentHash },
         )
         return data
-      }),
+      }, HISTORY_CONFLICT),
   )
 
   server.registerTool(

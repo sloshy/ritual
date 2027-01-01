@@ -775,6 +775,10 @@ export const adminMeta = {
   },
   'admin.history.save': { description: 'Button that writes the edited change history to disk.' },
   'admin.history.discard': { description: 'Button that reverts every edit made on the page.' },
+  'admin.history.reload': {
+    description:
+      'Button in the error shown when a save is refused because the change history changed elsewhere. Loads the current history, after asking to discard any unsaved edits.',
+  },
   'admin.history.loadingLists': { description: 'Placeholder while the list of lists loads.' },
   'admin.history.chooseList': { description: 'Empty state before a list has been chosen.' },
   'admin.history.loading': { description: 'Placeholder while one list’s change history loads.' },

@@ -1931,9 +1931,13 @@ describe('Ritual MCP server (in-memory transport)', () => {
     // `trailing` and `events` must survive the zod schema — z.object strips
     // unknown keys, so this round trip is what pins both fields' presence in
     // the input schema (an event's own keys ride through the open record).
+    const { contentHash } = toolData<{ contentHash: string }>(
+      await callTool(client, 'get_history', { listType: 'deck', slug: 'test-deck' }),
+    )
     const rewritten = await callTool(client, 'rewrite_history', {
       listType: 'deck',
       slug: 'test-deck',
+      contentHash,
       sets: [
         {
           timestamp: '2026-01-01T00:00:00.000Z',
@@ -1958,6 +1962,24 @@ describe('Ritual MCP server (in-memory transport)', () => {
     expect(data.sets[0]?.events).toEqual([expect.objectContaining({ action: 'add', cardId: 1 })])
     expect(data.sets[0]?.trailing).toEqual(['NOTE: preserved prose.'])
     expect(data.defaultEvents.length).toBeGreaterThan(0)
+
+    // The hash from before the rewrite names a version that is gone.
+    const stale = await callTool(client, 'rewrite_history', {
+      listType: 'deck',
+      slug: 'test-deck',
+      contentHash,
+      sets: [],
+    })
+    expect(stale.isError).toBe(true)
+    expect(stale.structuredContent).toMatchObject({
+      code: 'conflict',
+      recovery: expect.stringContaining('get_history'),
+    })
+
+    expectSchemaRejection(
+      await callTool(client, 'rewrite_history', { listType: 'deck', slug: 'test-deck', sets: [] }),
+      /contentHash/,
+    )
   })
 
   test('update_config and get_config round-trip through the admin config handler', async () => {

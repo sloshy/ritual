@@ -16,17 +16,25 @@ import { isSyncMessage, type SyncMessage } from '../../sync/message'
 import type { ChangeEvent } from '../../changes/change-event'
 import type { ListType } from '../../list/list-type'
 import { changelogSidecarPath } from '../../list/list-sidecars'
+import { computeHash } from '../../changes/content-hash'
 import { resolveListFile } from './list-info'
 import { listSlug } from '../../list/list-file-name'
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
 import { autoCommitAndPush } from './save-helpers'
 import { categoriesUnreadableWarning } from './categories'
-import { apiError, errorResponse, nestedRefusal, readJsonObjectBody } from '../../api/http'
+import {
+  apiError,
+  errorResponse,
+  nestedRefusal,
+  readJsonObjectBody,
+  type ApiConflictResponse,
+} from '../../api/http'
 import { parseListTarget } from './target'
 import { MAX_UPLOAD_BODY_SIZE } from '../validation'
 import { createFenceTracker } from '../../list/markdown-fence'
 import { hasLineBreak } from '../../util/single-line'
 import { saveDraftRetrying } from '../../save/draft'
+import { diskFiles } from '../../save/files'
 
 export type HistoryLoadResponse = {
   success: true
@@ -36,16 +44,23 @@ export type HistoryLoadResponse = {
   sets: ChangeSet[]
   /** The events describing the list's current state, for the rewrite action. */
   defaultEvents: ChangeEvent[]
+  /** The change log's content hash, which a save must send back (an absent log hashes as empty). */
+  contentHash: string
   /**
    * Why `defaultEvents` names no categories: the list's `.categories.json`
    * sidecar exists but could not be read. Absent when there was nothing to say.
    */
   categoryWarnings?: string[]
 }
-export type HistorySaveResponse = ApiMessage & { success: true; setCount: number }
+export type HistorySaveResponse = ApiMessage & {
+  success: true
+  setCount: number
+  /** The hash of the change log as saved, for a next save without another load. */
+  contentHash: string
+}
 
-/** Untrusted save body, validated before narrowing to `{ sets: ChangeSet[] }`. */
-type RawSaveBody = { sets?: unknown }
+/** Untrusted save body, validated before narrowing to `{ sets: ChangeSet[]; contentHash: string }`. */
+type RawSaveBody = { sets?: unknown; contentHash?: unknown }
 
 /** Untrusted change-set item, validated before narrowing to `ChangeSet`. */
 type RawChangeSet = { timestamp?: unknown; lines?: unknown; events?: unknown; trailing?: unknown }
@@ -69,9 +84,7 @@ export async function handleHistoryLoad(req: Request): Promise<Response> {
       )
 
     const changesPath = changelogSidecarPath(filePath)
-    let content = ''
-    const changesFile = Bun.file(changesPath)
-    if (await changesFile.exists()) content = await changesFile.text()
+    const content = (await diskFiles.read(changesPath)) ?? ''
     const parsed = parseChangeSets(content, listSlug(filePath))
 
     let defaultEvents: ChangeEvent[] = []
@@ -94,6 +107,7 @@ export async function handleHistoryLoad(req: Request): Promise<Response> {
       header: parsed.header,
       sets: sortNewestFirst(parsed.sets),
       defaultEvents,
+      contentHash: computeHash(content),
       ...(categoryWarnings === undefined ? {} : { categoryWarnings }),
     }
     return Response.json(body)
@@ -178,7 +192,9 @@ function parseSets(raw: RawSaveBody, listType: ListType): ChangeSet[] | SyncMess
  * POST /api/history/:type/:slug/save — overwrite the list's change log with the
  * supplied sets. Only the `.changes.md` file is written; the list's own `.md` is
  * never touched. The existing header is preserved (re-read from disk) so the
- * client can't rewrite it. Auto-commits the changelog like the editor endpoints.
+ * client can't rewrite it. A `contentHash` that is not the log's current one is
+ * refused with 409: entries were recorded since the client loaded it, and the
+ * supplied sets do not hold them. Auto-commits the changelog like the editor endpoints.
  */
 export async function handleHistorySave(req: Request): Promise<Response> {
   try {
@@ -190,6 +206,10 @@ export async function handleHistorySave(req: Request): Promise<Response> {
     const raw: RawSaveBody = parsedBody.body
     const sets = parseSets(raw, target.listType)
     if (isSyncMessage(sets)) return nestedRefusal(sets)
+    const { contentHash } = raw
+    if (typeof contentHash !== 'string') {
+      return apiError(apiMessage('admin.api.history.contentHashRequired'), 400)
+    }
 
     const filePath = await resolveListFile(target.listType, target.slug)
     if (!filePath)
@@ -199,11 +219,22 @@ export async function handleHistorySave(req: Request): Promise<Response> {
       )
 
     const changesPath = changelogSidecarPath(filePath)
-    await saveDraftRetrying(async (files) => {
+    const savedHash = await saveDraftRetrying(async (files): Promise<string | null> => {
       const existing = (await files.read(changesPath)) ?? ''
+      if (computeHash(existing) !== contentHash) return null
       const { header } = parseChangeSets(existing, listSlug(filePath))
-      await files.write(changesPath, serializeChangeSets({ header, sets }))
+      const content = serializeChangeSets({ header, sets })
+      await files.write(changesPath, content)
+      return computeHash(content)
     })
+    if (savedHash === null) {
+      const conflict: ApiConflictResponse = {
+        success: false,
+        ...apiMessage('admin.api.history.conflict'),
+        conflict: true,
+      }
+      return Response.json(conflict, { status: 409 })
+    }
     await autoCommitAndPush(
       getBaseDir(),
       [changesPath],
@@ -214,6 +245,7 @@ export async function handleHistorySave(req: Request): Promise<Response> {
       success: true,
       ...apiMessage('admin.api.history.saved', { count: sets.length }),
       setCount: sets.length,
+      contentHash: savedHash,
     }
     return Response.json(body)
   } catch (err) {

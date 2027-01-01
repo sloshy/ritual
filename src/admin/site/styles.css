@@ -1793,6 +1793,14 @@
   gap: 8px;
 }
 
+.history-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .history-summary {
   margin: 0;
   font-size: 0.8125rem;

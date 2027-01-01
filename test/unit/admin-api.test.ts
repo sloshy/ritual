@@ -263,10 +263,10 @@ describe('endpoints that resolve the server sentence', () => {
     ['refreshCache', () => api.refreshCache(), 'POST', '/api/cache/refresh', undefined],
     [
       'saveHistory',
-      () => api.saveHistory(BURN, []),
+      () => api.saveHistory(BURN, [], 'abc'),
       'POST',
       '/api/history/deck/burn/save',
-      { sets: [] },
+      { sets: [], contentHash: 'abc' },
     ],
     [
       'importDeck',

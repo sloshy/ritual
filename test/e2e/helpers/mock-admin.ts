@@ -37,9 +37,9 @@ import type { AmbiguousRemoval } from '../../../src/collection-sync/describe'
 import type { CardIndexResponse } from '../../../src/admin/api/card-index'
 import type { DecksListResponse, StatusResponse } from '../../../src/admin/api/status'
 import type { SellRefreshResponse } from '../../../src/admin/api/sell'
-import type { HistoryLoadResponse } from '../../../src/admin/api/history'
+import type { HistoryLoadResponse, HistorySaveResponse } from '../../../src/admin/api/history'
 import { apiMessage } from '../../../src/api/result'
-import type { ApiErrorResponse } from '../../../src/api/http'
+import type { ApiConflictResponse, ApiErrorResponse } from '../../../src/api/http'
 import { missingFeedApiAdvice } from '../../../src/cardkingdom/ensure'
 import { renderSyncSummaryEnglish, type SyncSummary } from '../../../src/admin/api/sync-summary'
 import {
@@ -1848,6 +1848,7 @@ const HISTORY_BINDER_DETAIL = {
     },
   ],
   defaultEvents: [{ id: 'b0', timestamp: 0, action: 'add', cardName: 'Llanowar Elves', cardId: 1 }],
+  contentHash: 'binder-v0',
 } satisfies HistoryLoadResponse
 
 const HISTORY_DETAIL = {
@@ -1892,6 +1893,7 @@ const HISTORY_DETAIL = {
     },
     { id: 'd1', timestamp: 0, action: 'add', cardName: 'Mana Crypt', cardId: 2 },
   ],
+  contentHash: 'deck-v0',
 } satisfies HistoryLoadResponse
 
 /** Options for {@link mockChangeHistoryApi}. */
@@ -1903,30 +1905,56 @@ export type MockChangeHistoryOptions = {
   proseOnlyOlderSet?: boolean
 }
 
-/** A change-history save's request body as the mock reads it; also one list's stored sets. */
-type HistorySets = { sets: HistoryLoadResponse['sets'] }
+/** One list's stored sets and their version; a change-history save's request body has the same shape. */
+type StoredHistory = Pick<HistoryLoadResponse, 'sets' | 'contentHash'>
+
+/** What a spec can do to the mocked histories behind the page's back. */
+export type MockedHistory = {
+  /** Record a change set in the deck's history, as an edit made elsewhere does. */
+  recordInDeck: (set: HistoryLoadResponse['sets'][number]) => void
+}
 
 /** One list's detail and save URLs. */
 type HistoryUrls = { detail: string; save: string }
 
-/** Serve one list's history from `stored`, and replace it with what a save sends. */
+/** Replace what is stored, under a new version. */
+function storeHistory(stored: StoredHistory, sets: StoredHistory['sets']): void {
+  stored.sets = sets
+  stored.contentHash += '+'
+}
+
+/**
+ * Serve one list's history from `stored`, and replace it with what a save
+ * sends; a save naming another version is refused as the server refuses it.
+ */
 async function mockOneHistory(
   page: Page,
   urls: HistoryUrls,
-  stored: HistorySets,
+  stored: StoredHistory,
   detail: HistoryLoadResponse,
   onSave?: (body: unknown) => void,
 ): Promise<void> {
-  await fulfillJson(page, urls.detail, () => ({ ...detail, sets: stored.sets }))
-  await fulfillJson(page, urls.save, (route: Route) => {
-    const body = route.request().postDataJSON() as HistorySets
+  await fulfillJson(page, urls.detail, () => ({ ...detail, ...stored }))
+  await page.route(urls.save, async (route: Route) => {
+    const body = route.request().postDataJSON() as StoredHistory
+    if (body.contentHash !== stored.contentHash) {
+      const refusal: ApiConflictResponse = {
+        success: false,
+        ...apiMessage('admin.api.history.conflict'),
+        conflict: true,
+      }
+      await fulfillJsonRoute(route, refusal, 409)
+      return
+    }
     onSave?.(body)
-    stored.sets = body.sets
-    return {
+    storeHistory(stored, body.sets)
+    const saved: HistorySaveResponse = {
       success: true,
       ...apiMessage('admin.api.history.saved', { count: body.sets.length }),
       setCount: body.sets.length,
+      contentHash: stored.contentHash,
     }
+    await fulfillJsonRoute(route, saved, 200)
   })
 }
 
@@ -1934,31 +1962,33 @@ async function mockOneHistory(
  * Mock the change-history endpoints with two lists: a deck holding two change
  * sets and a binder holding one. The mock is stateful: a save replaces that
  * list's sets, and the next load returns what was saved. `onSave` receives each
- * POSTed `{ sets }` body so tests can assert what was saved.
+ * accepted body so tests can assert what was saved.
  */
 export async function mockChangeHistoryApi(
   page: Page,
   onSave?: (body: unknown) => void,
   { proseOnlyOlderSet = false }: MockChangeHistoryOptions = {},
-): Promise<void> {
+): Promise<MockedHistory> {
   await fulfillJson(page, '**/api/lists', HISTORY_LISTS)
 
   // The older set is the second (the sets are newest first).
   const deckSets: HistoryLoadResponse['sets'] = proseOnlyOlderSet
     ? HISTORY_DETAIL.sets.map((set, index) => (index === 1 ? { ...set, events: [] } : set))
     : HISTORY_DETAIL.sets
+  const deck: StoredHistory = { sets: deckSets, contentHash: HISTORY_DETAIL.contentHash }
   await mockOneHistory(
     page,
     { detail: HISTORY_DETAIL_URLS.deck, save: HISTORY_SAVE_URLS.deck },
-    { sets: deckSets },
+    deck,
     HISTORY_DETAIL,
     onSave,
   )
   await mockOneHistory(
     page,
     { detail: HISTORY_DETAIL_URLS.binder, save: HISTORY_SAVE_URLS.binder },
-    { sets: HISTORY_BINDER_DETAIL.sets },
+    { sets: HISTORY_BINDER_DETAIL.sets, contentHash: HISTORY_BINDER_DETAIL.contentHash },
     HISTORY_BINDER_DETAIL,
     onSave,
   )
+  return { recordInDeck: (set) => storeHistory(deck, [set, ...deck.sets]) }
 }

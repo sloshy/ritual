@@ -4,13 +4,14 @@ import {
   listIdentityKey,
   type ListIdentityKey,
 } from '../../../list/list-identity'
-import { Show, For, createSignal, createMemo, onCleanup, Errored, Loading } from 'solid-js'
+import { Show, For, createSignal, createMemo, onCleanup, onFlush, Errored, Loading } from 'solid-js'
 import { canCombineSets, isValidIso8601 } from '../../../changes/changelog-blocks'
 import { useT, useTKey, useTSegments } from '../../../ui/i18n'
 import { formatChangeTimestamp } from '../../../ui/format'
 import { groupListsByType } from '../list-grouping'
 import { useHistorySession } from '../hooks/useHistorySession'
 import { useNavigationGuard, type NavigationAttempt } from '../../../editor/navigation-guard'
+import { useApiText } from '../api-text'
 import { StatusAlerts } from '../components/StatusAlerts'
 import { ConfirmDialog } from '../../../ui/ConfirmDialog'
 import { CombineSetDialog, type CombineCandidate } from '../components/CombineSetDialog'
@@ -39,6 +40,7 @@ export function History(): JSX.Element {
   const t = useT()
   const tKey = useTKey()
   const tSegments = useTSegments()
+  const apiText = useApiText()
   const session = useHistorySession()
   const guard = useNavigationGuard()
 
@@ -57,7 +59,7 @@ export function History(): JSX.Element {
       return next
     })
 
-  // Route a navigation (page change or list switch) through a discard confirmation
+  // Route a navigation (page change, list switch or reload) through a discard confirmation
   // when there are unsaved edits; run it immediately otherwise. `onCancel` lets the
   // caller undo a navigation that already happened — the router restores the URL
   // when a Back/Forward is refused. Answers whether `proceed` ran at once.
@@ -116,7 +118,21 @@ export function History(): JSX.Element {
       },
     })
 
-  const requestDiscard = () =>
+  const requestReload = () => {
+    guardedNavigate(() => {
+      collapseAll()
+      // On its own frame: writes in the frame that starts the action are held with
+      // it, which would keep the confirmation open until the history has loaded.
+      onFlush(() => session.reload())
+    })
+  }
+
+  const requestDiscard = () => {
+    // What was loaded is out of date after a conflict, so go back to what is stored.
+    if (session.conflict() !== null) {
+      requestReload()
+      return
+    }
     setConfirm({
       title: t('admin.history.discardAllTitle'),
       message: t('admin.history.discardAllMessage'),
@@ -128,6 +144,7 @@ export function History(): JSX.Element {
         session.discard()
       },
     })
+  }
 
   const doDelete = (index: number) => {
     collapseAll()
@@ -191,7 +208,7 @@ export function History(): JSX.Element {
               id="history-list-select"
               class="deck-selector"
               value={session.selectedIdNow() ?? ''}
-              disabled={session.saving()}
+              disabled={session.busy()}
               onChange={onSelectChange}
             >
               <option value="">{t('admin.select.chooseList')}</option>
@@ -220,7 +237,7 @@ export function History(): JSX.Element {
                   <button
                     type="button"
                     class="btn-defaults"
-                    disabled={session.saving() || !session.canRewrite()}
+                    disabled={session.busy() || !session.canRewrite()}
                     title={session.canRewrite() ? undefined : t('admin.history.rewriteDisabled')}
                     onClick={requestRewrite}
                   >
@@ -231,7 +248,7 @@ export function History(): JSX.Element {
               <button
                 type="button"
                 class="btn-changes"
-                disabled={session.saving() || !session.canUndo()}
+                disabled={session.busy() || !session.canUndo()}
                 onClick={doUndo}
               >
                 {t('admin.history.undo')}
@@ -242,7 +259,7 @@ export function History(): JSX.Element {
               <button
                 type="button"
                 class="btn-save"
-                disabled={session.saving() || !session.dirty()}
+                disabled={session.busy() || !session.dirty()}
                 onClick={() => session.save()}
               >
                 {session.saving() ? t('admin.history.saving') : t('admin.history.save')}
@@ -250,7 +267,7 @@ export function History(): JSX.Element {
               <button
                 type="button"
                 class="btn btn-danger"
-                disabled={session.saving() || !session.dirty()}
+                disabled={session.busy() || !session.dirty()}
                 onClick={requestDiscard}
               >
                 {t('admin.history.discard')}
@@ -260,6 +277,21 @@ export function History(): JSX.Element {
         </div>
 
         <StatusAlerts status={session.status()} error={session.error()} />
+        <Show when={session.conflict()}>
+          {(message) => (
+            <div class="alert alert-error history-conflict" role="alert">
+              <span>{apiText(message())}</span>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                disabled={session.busy()}
+                onClick={requestReload}
+              >
+                {t('admin.history.reload')}
+              </button>
+            </div>
+          )}
+        </Show>
 
         <Show
           when={hasList()}
@@ -328,7 +360,7 @@ export function History(): JSX.Element {
                           <button
                             type="button"
                             class="btn btn-secondary btn-xs"
-                            disabled={session.saving() || session.sets().length < 2}
+                            disabled={session.busy() || session.sets().length < 2}
                             onClick={() => setCombineFor(index)}
                           >
                             {t('admin.history.combine')}
@@ -336,7 +368,7 @@ export function History(): JSX.Element {
                           <button
                             type="button"
                             class="btn btn-secondary btn-xs"
-                            disabled={session.saving()}
+                            disabled={session.busy()}
                             onClick={() => setRetimeFor(index)}
                           >
                             {t('admin.history.editTime')}
@@ -344,7 +376,7 @@ export function History(): JSX.Element {
                           <button
                             type="button"
                             class="btn btn-danger btn-xs"
-                            disabled={session.saving()}
+                            disabled={session.busy()}
                             onClick={() => doDelete(index)}
                           >
                             {t('admin.history.delete')}

@@ -186,7 +186,8 @@ export function registerHistoryCommand(program: Command): void {
 /**
  * The `--show` JSON payload. Deliberately the same shape as the admin
  * `GET /api/history/:type/:slug` response (`HistoryLoadResponse` in
- * `src/admin/api/history.ts`) minus its `success` and `defaultEvents` fields.
+ * `src/admin/api/history.ts`) minus its `success`, `defaultEvents`,
+ * `categoryWarnings` and `contentHash` fields.
  */
 type HistoryShowResult = {
   /** Everything before the first change set (e.g. `# Changelog for My Deck`). */

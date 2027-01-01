@@ -147,6 +147,13 @@ release changes a file format or a generated file, it ships the change as a
   belongs to a card of another name is now skipped and counted in `skipped`, where the id used to
   win. A client must send the card's `name` exactly (case included) as the list line has it, as
   `GET /api/card-index`, `find_cards` or `get_list` reports it.
+- Rewriting a change history takes the version it was based on:
+  [`POST /api/history/:type/:slug/save`](https://ritual.rpeters.dev/admin/api/lists/#save-change-history)
+  and the MCP `rewrite_history` tool now require a `contentHash`, which
+  `GET /api/history/:type/:slug` and `get_history` return. Without one the route answers `400`. When
+  the history has changed since, it answers `409` with `conflict: true` and key
+  `admin.api.history.conflict` (the tool fails with `code: "conflict"`) and writes nothing. A script
+  or client that saves a history must load it first and send the hash back.
 
 ### Added
 
@@ -272,6 +279,9 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- Saving the admin [Change History](https://ritual.rpeters.dev/admin/history/) page no longer erases
+  entries recorded after the page was opened (by the CLI, another tab or an agent). The save is
+  refused, your edits stay on screen, and the page offers to reload.
 - **A save is all or nothing.** Everything that changes a list (`ritual edit`, the one-shot card
   commands, `move`, `cleanup`, `rename`, imports, both syncs, the web editors, the admin API and MCP)
   now writes the list, its changelog, the art, cover and category entries that follow its cards, and

@@ -159,6 +159,12 @@ export async function adminSendWorded(
   return readSyncMessage(await adminSend<unknown>(method, url, body, options))
 }
 
+/** Whether the server refused a save because what it was based on has changed since. */
+export function isSaveConflict(error: unknown): boolean {
+  if (!(error instanceof AdminApiError)) return false
+  return error.status === 409 || (isRecord(error.body) && error.body.conflict === true)
+}
+
 /** The message to show for a caught mutation error: the server's own words when it gave any, else `fallback`. */
 export function failureMessage(error: unknown, fallback: SyncMessage): SyncMessage {
   if (error instanceof AdminApiError) return error.worded ? error.syncMessage : fallback

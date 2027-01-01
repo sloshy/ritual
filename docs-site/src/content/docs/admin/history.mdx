@@ -48,6 +48,7 @@ Notes:
 
 - The rewrite covers every card plus sections, commander, notes, label overrides, tags, and printings. It is disabled when the list has no parseable content (an empty list, or a file that cannot be read).
 - Undo steps are kept in memory until you save, discard, or switch lists, so you can undo repeatedly back to the loaded (or last saved) state.
+- If the list's history changed while the page was open (another tab, the CLI or an agent recorded an entry), **Save** is refused and nothing is written. Your edits stay on screen. **Reload** in the error loads the current history, after asking to discard your edits; redo them there and save. **Discard** does the same.
 
 A summary line above the sets shows how the saved file will differ from what was loaded: change-set and change-line counts before → after.
 
