@@ -681,10 +681,9 @@ describe('MCP OAuth — the authorize endpoint', () => {
   test('a burst of parallel guesses is checked no more often than the limit allows', async () => {
     const page = await open()
     const guesses = Array.from({ length: 40 }, (_, i) => ({ ...WRONG, password: `wrong-${i}` }))
-    guesses[37] = APPROVE
-    const answers = await Promise.all(guesses.map((g) => submitConsent(harness.server, page, g)))
-    expect(answers.some((answer) => answer.status === 302)).toBe(false)
-    // Every check that ran is audited; at most the limit (5) ran.
+    await Promise.all(guesses.map((g) => submitConsent(harness.server, page, g)))
+    // All wrong: the requests arrive in any order, so a right one could be among
+    // the few that are checked. Every check that ran is audited; at most the limit (5) ran.
     const audited = await auditLines(harness.ws)
     expect(audited.length).toBeLessThanOrEqual(5)
     expect(audited.every((line) => line.includes('"success":false'))).toBe(true)
