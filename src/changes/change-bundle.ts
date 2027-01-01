@@ -37,8 +37,13 @@ import {
 /** The `format` marker every change bundle carries — what tells it from unrelated JSON. */
 export const CHANGE_BUNDLE_FORMAT = 'ritual-change-bundle'
 
-/** The bundle shape version. Bump only on incompatible shape changes. */
-export const CHANGE_BUNDLE_VERSION = 1
+/**
+ * The bundle shape version. Bump only on incompatible shape changes. In version 2
+ * a number means one line of its list throughout the file: a positive one a line
+ * the exported list held, a negative one a line the session added. A version 1
+ * file could give one number to several lines, so it is refused.
+ */
+export const CHANGE_BUNDLE_VERSION = 2
 
 /**
  * One list's worth of changes inside a {@link ChangeBundle}. A single-list
@@ -96,7 +101,8 @@ export type ChangeBundleMove = MovedCopyFields & {
   language?: CardLanguage
   /**
    * The SOURCE list's line id the copy was taken from, when known — a removal
-   * hint; the importer falls back to a name + printing match.
+   * hint; the importer falls back to a name + printing match. Negative for a line
+   * the source's session added.
    */
   cardId?: number
   /**
@@ -287,41 +293,30 @@ export function normalizeChangeGroups(
   }
   // The `add` a source editor showed for a move's replacement folds back into
   // the move when the destination half (which carries the replacement) is
-  // present too; on its own it stays a real add, so the source still gets it.
+  // present too; on its own it stays a real add, so the source still gets it. So
+  // does one a later change names, since the move has no number to name it by: the
+  // move then brings no replacement of its own.
   for (const { group, changes } of pending) {
     lists.push({
       ...group,
       changes: changes.filter((change) => {
         if (change.action !== 'add' || !change.id.endsWith(REPLACEMENT_ADD_SUFFIX)) return true
         const move = byId.get(change.id.slice(0, -REPLACEMENT_ADD_SUFFIX.length))
-        return move?.replacement === undefined
+        if (move?.replacement === undefined) return true
+        const named = group.changes.some(
+          (other) =>
+            other !== change &&
+            change.cardId !== undefined &&
+            'cardId' in other &&
+            other.cardId === change.cardId,
+        )
+        if (named) byId.set(move.id, { ...move, replacement: undefined })
+        return named
       }),
     })
   }
   const moves = [...byId.values()].sort((a, b) => a.timestamp - b.timestamp)
   return { lists, moves }
-}
-
-/** Above any `&N` a list reaches: where {@link numberedChanges} counts from. */
-const EXPORTED_LINE_BASE = 1_000_000_000
-
-/**
- * `changes` with each placeholder of a line the session added replaced by a number
- * no line of the list holds: a version 1 file names every line by a positive id,
- * and the import gives a new line its own.
- */
-function numberedChanges(changes: readonly ChangeEvent[]): ChangeEvent[] {
-  const exported = (id: number): number => (isPlaceholderId(id) ? EXPORTED_LINE_BASE - id : id)
-  return changes.map((change) => {
-    let next = change
-    if ('cardId' in next && next.cardId !== undefined) {
-      next = { ...next, cardId: exported(next.cardId) }
-    }
-    if (next.action === 'move-to' && next.replacesCardId !== undefined) {
-      next = { ...next, replacesCardId: exported(next.replacesCardId) }
-    }
-    return next
-  })
 }
 
 /** Build a bundle straight from edit-session stacks (normalizing their moves). */
@@ -330,8 +325,7 @@ export function bundleFromChangeGroups(
   exportedAt: string,
   resolveSlug: ResolveListSlug = NO_SLUG,
 ): ChangeBundle {
-  const numbered = groups.map((group) => ({ ...group, changes: numberedChanges(group.changes) }))
-  return buildChangeBundle({ ...normalizeChangeGroups(numbered, resolveSlug), exportedAt })
+  return buildChangeBundle({ ...normalizeChangeGroups(groups, resolveSlug), exportedAt })
 }
 
 /**
@@ -412,9 +406,9 @@ export function moveFromEventOf(move: ChangeBundleMove): MoveFromChange {
 
 /**
  * The incoming half of a bundle move, as the destination list's editor stack
- * records it. `cardId` is the exported destination id when the move carried one
+ * records it. `cardId` is the exported destination number when the move carried one
  * (so the import re-target can remap later edits of that copy, exactly as for
- * an `add`); the import allocates the line's real id either way.
+ * an `add`); a new line's `&N` comes from the save.
  */
 export function moveToEventOf(move: ChangeBundleMove): MoveToChange {
   return {
@@ -431,7 +425,8 @@ export function moveToEventOf(move: ChangeBundleMove): MoveToChange {
     ...movedCopyOf(move),
     from: listRefOf(move.from),
     section: move.section,
-    sourceCardId: move.cardId,
+    // A line the source's session added has no `&N` to name it by.
+    sourceCardId: isPlaceholderId(move.cardId) ? undefined : move.cardId,
     replacesCardId: move.pinsCardId,
     replacement: move.replacement,
   }
@@ -554,7 +549,7 @@ function validateChanges(
   const changes: ChangeEvent[] = []
   for (const [i, change] of raw.entries()) {
     const subject: ChangeProblemSubject = { kind: 'bundle-change', list, change: i + 1 }
-    const event = decodeChangeEvent(change, subject, { listType: kind })
+    const event = decodeChangeEvent(change, subject, { listType: kind, placeholders: true })
     if (!event.ok) return event
     if (event.value.action === 'move-from' || event.value.action === 'move-to') {
       return refuse(locatedProblem('move-in-changes', { subject }, { action: event.value.action }))
@@ -624,6 +619,9 @@ function validateMoveRef(
   }
 }
 
+/** Whether `value` can name a line in a bundle: an `&N`, or the number of a line the session added. */
+const isLineId = (value: unknown): value is number => isCardIdValue(value) || isPlaceholderId(value)
+
 /** Validate a raw `moves` value as an ordered {@link ChangeBundleMove} array. */
 function validateMoves(raw: unknown): ChangeProblemResult<ChangeBundleMove[]> {
   if (!Array.isArray(raw)) {
@@ -643,10 +641,10 @@ function validateMoves(raw: unknown): ChangeProblemResult<ChangeBundleMove[]> {
     if (!from.ok) return from
     const to = validateMoveRef(obj.to, site, 'to')
     if (!to.ok) return to
-    if (obj.cardId !== undefined && !isCardIdValue(obj.cardId)) {
+    if (obj.cardId !== undefined && !isLineId(obj.cardId)) {
       return fieldProblem('field-invalid', 'cardId')
     }
-    if (obj.toCardId !== undefined && !isCardIdValue(obj.toCardId)) {
+    if (obj.toCardId !== undefined && !isLineId(obj.toCardId)) {
       return fieldProblem('field-invalid', 'toCardId')
     }
     if (sameBundleList(from.value, to.value)) {
@@ -655,7 +653,7 @@ function validateMoves(raw: unknown): ChangeProblemResult<ChangeBundleMove[]> {
     if (obj.section !== undefined && typeof obj.section !== 'string') {
       return fieldProblem('field-invalid', 'section')
     }
-    if (obj.pinsCardId !== undefined && !isCardIdValue(obj.pinsCardId)) {
+    if (obj.pinsCardId !== undefined && !isLineId(obj.pinsCardId)) {
       return fieldProblem('field-invalid', 'pinsCardId')
     }
     // Without the landing id a pin would read as a split (a copy off the line
@@ -713,6 +711,7 @@ export function parseChangeBundle(text: string): ChangeProblemResult<ChangeBundl
   if (obj.format !== CHANGE_BUNDLE_FORMAT) {
     return refuse(documentProblem('bundle-format-missing', { format: CHANGE_BUNDLE_FORMAT }))
   }
+  if (obj.version === 1) return refuse(documentProblem('bundle-version-old'))
   if (obj.version !== CHANGE_BUNDLE_VERSION) {
     return refuse(documentProblem('bundle-version-unsupported', { version: String(obj.version) }))
   }

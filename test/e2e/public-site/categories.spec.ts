@@ -353,7 +353,7 @@ test.describe('Public editor — a category edit for a card the list lacks', () 
     await loader.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         moves: [],
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [

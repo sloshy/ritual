@@ -62,9 +62,10 @@ export function saveEditSession(
  * {@link ChangeBundleList} — with its moves denormalized back into the editor's
  * `move-from` / `move-to` events — only when one exists and validates against
  * the expected kind/slug; otherwise null (missing, corrupt, or belonging to a
- * different list).
+ * different list). `'too-old'` for one an older Ritual wrote, whose card numbers
+ * this one cannot read.
  */
-export function loadEditSession(kind: ListType, slug: string): ChangeBundleList | null {
+export function loadEditSession(kind: ListType, slug: string): ChangeBundleList | 'too-old' | null {
   const store = storage()
   if (!store) return null
   let raw: string | null
@@ -75,7 +76,7 @@ export function loadEditSession(kind: ListType, slug: string): ChangeBundleList 
   }
   if (raw === null) return null
   const parsed = parseChangeBundle(raw)
-  if (!parsed.ok) return null
+  if (!parsed.ok) return parsed.problem.code === 'bundle-version-old' ? 'too-old' : null
   const bundle = parsed.value
   // Exact kind + slug on purpose (not `bundleRefMatches`): the storage key IS
   // the slug, so a saved session can only ever be this list's own.

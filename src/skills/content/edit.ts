@@ -468,7 +468,9 @@ discarded first.
 
 \`ritual import-changes\` applies a change bundle exported from the public site's
 edit mode to the underlying list files. The
-JSON is a \`ritual-change-bundle\` (version 1) covering one or more lists. The export
+JSON is a \`ritual-change-bundle\` (version 2; a version 1 file, from
+Ritual 1.x, is refused) covering one or more lists. Within a list, a positive \`cardId\` is the
+\`&N\` of a line the exported list had, and a negative one a card the session added. The export
 panel's "This list" and "All lists" scopes both produce it. Each list's own edits sit
 in \`lists[].changes\`; cross-list moves are normalized into one top-level \`moves\`
 array (source list, destination list, one entry per copy) instead of appearing in
@@ -495,18 +497,18 @@ before anything is applied, naming what is wrong and where (\`Move #1 "from" is 
 object.\`); its \`--output json\` envelope's \`messageKey\` is
 \`cli.importChanges.invalidBundle\`.
 
-Changes are re-targeted to each list's current \`&N\` card IDs: an ID is kept while its
-line is still that card (and, for a removal or a move out, still holds the recorded
-printing); otherwise the change goes by card name to the one line it can mean (a
-removal: the line holding its printing; a move out: that line or the card's line with
-no printing; a pinning move: the card's line with no printing; anything else: the
-card's only line). Changes whose target line is gone or cannot be told apart are
-skipped and reported as \`target-not-found\`. Added cards take the smallest free ID at the point they apply (an ID a
-removal earlier in the same batch freed included), and a deck copy that merges onto a
-line the deck already has takes that line's ID (a deck copy added with no printing under the
-\`&N\` of a line of that card that is still there, with that line's labels and tags,
-joins it); each list's changelog records the ID
-every added card got. A move is applied to both of its lists (removed from the source, added
+Changes are re-targeted to each list's current \`&N\` card IDs, and a number in the file
+means one line for the whole import. A positive number keeps its line while that line is
+still the card (and, for a removal or a move out, still holds the recorded printing);
+otherwise it goes by card name to the one line it can mean (a removal: the line holding
+its printing; a move out: that line or the card's line with no printing; a pinning move:
+the card's line with no printing; anything else: the card's only line). A negative number
+only ever means the card its \`add\` or move brought in, which stays a line of its own
+until the import combines identical deck lines at the end. A deck \`add\` under a positive
+number is one more copy for that line, or a new line when it is gone. Once a number's
+line is gone, later changes under it are skipped. Changes whose target line is gone or
+cannot be told apart are reported as \`target-not-found\`. New cards take the smallest free
+\`&N\` when their list is saved, and each list's changelog records it. A move is applied to both of its lists (removed from the source, added
 to the destination) and a changelog entry is written on each. Every touched list gets
 a changelog entry, and a failed list (e.g. one that no longer exists) is reported
 without stopping the rest. Exits non-zero when any list

@@ -129,9 +129,9 @@ export const WANTED_ID_OPS: IdReplayOps<WantedListCardEntry[]> = flatIdOps(
 export type IdReplayOptions<TData> = BatchApplyOptions<TData, ChangeEvent> & {
   /**
    * Ids that stand for "the line this batch creates", not for any line of the
-   * list — the bundle import's placeholders. The first line-creating change
-   * carrying one is given a real id as though it carried none, and every later
-   * change naming the placeholder is re-aimed at that id.
+   * list: placeholders. The first line-creating change carrying one is given a
+   * real id (or keeps it, under {@link keepPlaceholders}), and every later change
+   * naming the placeholder is re-aimed at that line.
    */
   isProvisional?: (id: number) => boolean
   /**
@@ -141,6 +141,12 @@ export type IdReplayOptions<TData> = BatchApplyOptions<TData, ChangeEvent> & {
    * it keeps is what the save takes.
    */
   liveLinesOnly?: boolean
+  /**
+   * Whether the first copy under a placeholder starts a line even beside an
+   * identical one. Every placeholder does under {@link strictIds}; without this,
+   * none does.
+   */
+  startsLine?: (placeholder: number) => boolean
   /**
    * Hold every change to the line its id names ({@link liveLinesOnly}), a
    * placeholder used before its line is made included.
@@ -238,7 +244,8 @@ function stampCardId<T extends ChangeEvent>(change: T, cardId: number | undefine
  * - a client's own free id is kept, for a line of its own (an editor allocated
  *   it, having asked which line the copy joins);
  * - otherwise — no id, or a {@link IdReplayOptions.isProvisional} one (which under
- *   {@link IdReplayOptions.strictIds} always starts a line) — a copy
+ *   {@link IdReplayOptions.strictIds}, or when {@link IdReplayOptions.startsLine}
+ *   says so, always starts a line) — a copy
  *   the merge rule folds onto an existing line takes that line's id and draws
  *   nothing, and any other draws the smallest free id. An id a later change in the batch names for a
  *   new line is held back from the draw until that change has applied, so a
@@ -350,6 +357,19 @@ export function replayAssigningIds<TData>(
     return { live: ids, pool: createIdPool([...ids, ...heldBack.keys()]) }
   }
 
+  let lowest: number | undefined
+  /** Under `keepPlaceholders`: one no change and no line uses, for a copy refused by the line it names. */
+  const ownPlaceholder = (): number => {
+    if (lowest === undefined) {
+      lowest = 0
+      for (const id of ops.cardIds(data)) lowest = Math.min(lowest, id)
+      for (const change of changes) {
+        if ('cardId' in change) lowest = Math.min(lowest, change.cardId ?? 0)
+      }
+    }
+    return --lowest
+  }
+
   const unmatched: IdReplayResult<TData>['unmatched'] = []
   const applied: ChangeEvent[] = []
 
@@ -382,7 +402,12 @@ export function replayAssigningIds<TData>(
   /** Under `strictIds`: whether `change` names a line that is not there to answer, or two. */
   const namesNoLine = (change: ChangeEvent): boolean => {
     const isLive = (id: number): boolean => lineOf(id, () => ops.cardIds(current)) !== undefined
-    if (change.action === 'move-to' && change.replacesCardId !== undefined) {
+    // An `append` list pins no entry, and never reads the field.
+    if (
+      change.action === 'move-to' &&
+      change.replacesCardId !== undefined &&
+      ops.pins !== 'append'
+    ) {
       if (isProvisional(change.replacesCardId) && !isLive(change.replacesCardId)) return true
     }
     if (!('cardId' in change) || change.cardId === undefined) return false
@@ -461,7 +486,9 @@ export function replayAssigningIds<TData>(
         idsSettled = true
       } else {
         const ownId = !fresh && !live.has(id)
-        const startsOwnLine = ownId || (strict && placeholder !== undefined)
+        const startsOwnLine =
+          ownId ||
+          (placeholder !== undefined && (strict || options.startsLine?.(placeholder) === true))
         const merge = startsOwnLine ? null : ops.mergeLine?.(current, change, landing)
         let cardId: number | undefined
         if (merge) {
@@ -475,9 +502,9 @@ export function replayAssigningIds<TData>(
           // A client's id-less split that would start a line: left as sent,
           // for the reducer to refuse (an id is what the line would need).
           cardId = undefined
-        } else if (keeps && placeholder !== undefined) {
-          cardId = placeholder
-          landed = placeholder
+        } else if (keeps) {
+          cardId = placeholder ?? ownPlaceholder()
+          landed = cardId
         } else {
           cardId = allocateId(pool)
           landed = cardId
@@ -514,6 +541,13 @@ export function replayAssigningIds<TData>(
       // A reference to a line this batch never created: no id to aim at, so
       // the reducer falls back to the card's name.
       change = stampCardId(change, undefined)
+    }
+
+    if (ops.pins === 'append' && change.action === 'move-to') {
+      // Kept for the `replacement` it comes with, and naming the one line it can.
+      if (change.replacesCardId !== undefined && isProvisional(change.replacesCardId)) {
+        change = { ...change, replacesCardId: change.cardId }
+      }
     }
 
     if (linesOnly && aimsAtGoneLine(original, change)) {
@@ -561,4 +595,25 @@ export function replayAssigningIds<TData>(
     if (id !== undefined) assigned.set(placeholder, id)
   }
   return { data: current, unmatched, changes: applied, resolved, assigned }
+}
+
+/**
+ * `change` with every line it names (its `cardId`, and a `move-to`'s
+ * `replacesCardId`) under what `remap` calls that line now. The change itself
+ * when it names none of them.
+ */
+export function renumberedChange(
+  change: ChangeEvent,
+  remap: ReadonlyMap<number, number>,
+): ChangeEvent {
+  let next = change
+  if ('cardId' in next && next.cardId !== undefined) {
+    const to = remap.get(next.cardId)
+    if (to !== undefined) next = { ...next, cardId: to }
+  }
+  if (next.action === 'move-to' && next.replacesCardId !== undefined) {
+    const to = remap.get(next.replacesCardId)
+    if (to !== undefined) next = { ...next, replacesCardId: to }
+  }
+  return next
 }

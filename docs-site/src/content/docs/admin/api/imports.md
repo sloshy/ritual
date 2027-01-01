@@ -185,18 +185,18 @@ POST /api/import-changes
 
 Apply a change bundle exported from the site editor to the underlying lists. Used by the admin site's **Import Changes** page and exposed as the MCP `import_change_bundle` tool; shares its apply engine with the [`import-changes`](/commands/import-changes/) CLI command.
 
-**Request Body:** the exported JSON, verbatim: a version-1 `ritual-change-bundle` covering one or more lists. Each list's own edits sit in `lists[].changes`. Cross-list moves are normalized into the top-level `moves` array and never appear as `move-from`/`move-to` inside a list's `changes`. Each move is one copy, naming its source and destination list by kind + name (the slug is a best-effort hint), and carries:
+**Request Body:** the exported JSON, verbatim: a version-2 `ritual-change-bundle` covering one or more lists (a version-1 file, from Ritual 1.x, is refused). Each list's own edits sit in `lists[].changes`. Cross-list moves are normalized into the top-level `moves` array and never appear as `move-from`/`move-to` inside a list's `changes`. Each move is one copy, naming its source and destination list by kind + name (the slug is a best-effort hint), and carries:
 
 - the copy's printing fields (`set`, `collectorNumber`, `finish`, `condition`, `language`);
 - optional `tags` (the card's [tags](/list-format/#card-tags), canonical and without the `#`), landing on the destination line;
 - optional `labels` (the card's [labels](/list-format/#card-labels) as its source list states them, signed: its effective labels there plus a `no-` for each label its source stated that it lacks), landed by the [move rule](/commands/move/) (a proxy stays a proxy and a real card real, a stated label keeps its state, an unstated one takes the destination's default) as far as the destination type accepts, and optional `note`, landing on the destination line;
-- optional `toCardId`, the destination line's `&N` as the exporting editor allocated it, which the import re-targets like an `add`'s id;
+- optional `toCardId`, the number of the line the copy arrives on, negative for a new line, as an `add`'s `cardId` is ([card numbers](/commands/import-changes/#format));
 - for a copy pinning a name-only destination line, `pinsCardId` and `replacement`.
 
 ```json
 {
   "format": "ritual-change-bundle",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-06-04T00:00:00.000Z",
   "lists": [
     {
@@ -216,7 +216,7 @@ Apply a change bundle exported from the site editor to the underlying lists. Use
       "set": "c19",
       "collectorNumber": "221",
       "cardId": 5,
-      "toCardId": 9
+      "toCardId": -1
     }
   ]
 }
@@ -253,9 +253,9 @@ Apply a change bundle exported from the site editor to the underlying lists. Use
 }
 ```
 
-**How changes apply.** Every list's changes and every move are merged into one timestamp-ordered stream and applied in batches (consecutive events aimed at the same list); each batch loads its list fresh immediately before saving it. Changes are re-targeted to the list's current card IDs. An exported `&N` is kept while the line holding it is still that card and, for a removal or a move out, still fits the printing the change records; otherwise the change goes by the card's name to the one line it can mean: for a removal, the line holding the recorded printing (a line with no finish token also fits a recorded foil or etched finish when no line holds it exactly); for a move out, that line or the card's line with no printing; for a pinning move, the card's line with no printing; for any other change, the card's only line. By name, a copy the same import just added (one that arrived without a card ID) is tried beside the list's lines, and wins when both fit equally. A later change of the same card under the same exported `&N` follows the line an earlier one found, as long as it fits that line as loaded or as the import changed its printing; on a collection or wanted list, a removal or move out ends that line, so a later change under the `&N` is judged afresh. When no line or several lines fit, the change is skipped as `target-not-found`. Added cards (and arriving moves) take the smallest free ID at the point they apply: a card the same batch removed earlier has already released its ID, and a deck copy that merges onto a line the deck already has takes that line's ID rather than drawing one. In a deck, a copy added with no printing under the `&N` of a line of that card that is still there, with that line's labels and tags, joins it: a `+` on a deck line records the line's ID, labels and tags, and no printing.
+**How changes apply.** Every list's changes and every move are merged into one timestamp-ordered stream and applied in batches (consecutive events aimed at the same list); each batch loads its list fresh immediately before saving it. Changes are re-targeted to the list's current card IDs: each number in the file is matched to one line and means it for the rest of the import, by the rules in [How changes are applied](/commands/import-changes/#how-changes-are-applied). A new line takes the smallest free `&N` when its list is saved.
 
-**Conflicts.** Changes whose target line is gone or cannot be told apart, whose action cannot apply to that list (a commander change aimed at a collection), or which would set a foil/etched finish on a card that pins no printing are skipped and reported in that list's `conflicts` as `{ change, reason }`, where `reason` is `"target-not-found"`, `"not-applicable"`, or `"needs-printing"`.
+**Conflicts.** Changes whose target line is gone or cannot be told apart, whose action cannot apply to that list (a commander change aimed at a collection), or which would set a foil/etched finish on a card that pins no printing are skipped and reported in that list's `conflicts` as `{ change, reason }` (`change.id` is its id in the bundle; a negative card number is left out), where `reason` is `"target-not-found"`, `"not-applicable"`, or `"needs-printing"`.
 
 **Moves.** Each entry of `moves` is applied on its destination list as a `move-to`: that save adds the copy there, takes it out of the source list (by the source line id the move names, else by the exact printing, else by name for a printing-less source line), and writes both changelogs. A destination named only by a move is resolved by its slug, then by its name, and reported as a list of its own (`slug` is the file basename it resolved to). Each `lists[]` entry names its list by `listType`, `slug` and `name` (the bundle's own `kind` is input vocabulary only). `lists[].applied` counts moves arriving in the list; a replacement printing written back to a move's source list is not counted. `lists[].linesCombined` lists the [identical deck lines](/list-format/#identical-deck-lines) its saves combined, and is absent when none.
 

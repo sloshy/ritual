@@ -4,7 +4,6 @@ import type { RememberedSession } from '../../src/editor/editor-model'
 import type { DeckData } from '../../src/list/deck'
 import type { ListType } from '../../src/list/list-type'
 import type { CollectionCardEntry } from '../../src/list/site-data'
-import { makeCollectionEntry } from '../fixtures/lists'
 import {
   rememberEditSession,
   appendEditSession,
@@ -262,29 +261,14 @@ describe('edit-session-memory', () => {
       cardId,
     })
 
-    it('answers a card added under an `&N` the baseline does not hold, and not a `+` on a held line', () => {
-      const changes = [plusOne, added('2', 'Mana Vault', 6)]
+    it('answers each line a change started, and not a `+` on a line of the file', () => {
+      const changes = [plusOne, added('2', 'Mana Vault', -1)]
       rememberEditSession('deck', 'ring', 'Ring Deck', session(changes, RING_DECK), changes)
+      appendEditSession('deck', 'elsewhere', 'Elsewhere', [plusOne])
 
       expect(rememberedMadeLines()).toEqual([
-        { list: { kind: 'deck', name: 'Ring Deck' }, lines: [{ name: 'Mana Vault', cardId: 6 }] },
+        { list: { kind: 'deck', name: 'Ring Deck' }, lines: [{ name: 'Mana Vault', cardId: -1 }] },
       ])
-    })
-
-    it('answers an `&N` the baseline holds under another card, read through the flat lookup', () => {
-      const binder = [makeCollectionEntry({ name: 'Island', cardId: 5 })]
-      const changes = [plusOne]
-      rememberEditSession('collection', 'binder', 'Binder', session(changes, binder), changes)
-
-      expect(rememberedMadeLines()).toEqual([
-        { list: { kind: 'collection', name: 'Binder' }, lines: [{ name: 'Sol Ring', cardId: 5 }] },
-      ])
-    })
-
-    it('answers nothing for a session without a baseline', () => {
-      appendEditSession('deck', 'elsewhere', 'Elsewhere', [added('3', 'Mana Vault', 9)])
-
-      expect(rememberedMadeLines()).toEqual([])
     })
   })
 })

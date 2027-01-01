@@ -30,6 +30,14 @@ import {
   type LandedSave,
   type SaveTicket,
 } from '../../src/editor/editor-save'
+import {
+  bundleFromChangeGroups,
+  listChangesFromBundle,
+  parseChangeBundle,
+  serializeChangeBundle,
+} from '../../src/changes/change-bundle'
+import { deckRetargetLines } from '../../src/editor/deck-config'
+import { importIntoList } from '../../src/editor/import-changes'
 import type { CardArtRef } from '../../src/list/card-art'
 import type { DeckData } from '../../src/list/deck'
 import { BINDER, DECK, deckLoad, deckOf, expectModelInvariants, stateOf } from './editor-model'
@@ -175,7 +183,7 @@ function gesture(tx: Tx, disk: { current: Disk }, next: (below: number) => numbe
   const lines = cardsOf(tx.data)
   const line = lines[next(Math.max(1, lines.length))]
   const printing = [LEA, M10, {}][next(3)]!
-  const roll = next(12)
+  const roll = next(13)
   if (roll <= 2 || line === undefined || line.cardId === undefined) {
     const art = next(4) === 0 ? ART[next(2)]! : null
     addCopies(tx, { cardName: X, printing, art, copies: 1 + next(2) })
@@ -213,6 +221,12 @@ function gesture(tx: Tx, disk: { current: Disk }, next: (below: number) => numbe
     case 9:
       if (line.set !== undefined) toggleFoil(tx, name, cardId)
       return
+    case 11: {
+      // A printing no line had before: one given back is an edit that leaves no trace.
+      const collectorNumber = String(1000 + next(1_000_000))
+      tx.setPrinting(name, { set: '2xm', collectorNumber }, cardId)
+      return
+    }
     case 10: {
       // The art dialog: written at once on a line of the file, staged on a new one.
       const ref = ART[next(2)]!
@@ -226,6 +240,42 @@ function gesture(tx: Tx, disk: { current: Disk }, next: (below: number) => numbe
     default:
       tx.undo()
   }
+}
+
+/**
+ * Whether the session's edits, exported and imported onto the same file, give the
+ * copies on screen, every change applied and the save taking what the import kept.
+ */
+function expectImportsAsShown(state: State, disk: Disk, sent: readonly ChangeEvent[]): void {
+  // A file orders its moves among the other changes by time, which these gestures,
+  // all made within a millisecond, cannot tell.
+  const timed = sent.map((change, index) => ({ ...change, timestamp: index }))
+  const text = serializeChangeBundle(
+    bundleFromChangeGroups([{ kind: 'deck', slug: 'd', name: 'd', changes: timed }], 'now'),
+  )
+  const bundle = parseChangeBundle(text)
+  if (!bundle.ok) throw new Error(`the export does not parse: ${bundle.problem.code}`)
+  const changes = listChangesFromBundle(bundle.value, { kind: 'deck', slug: 'd', name: 'd' }) ?? []
+  const imported = importIntoList({
+    data: disk.deck,
+    changes,
+    lines: deckRetargetLines(disk.deck),
+    ops: DECK_ID_OPS,
+  })
+  expect(imported.conflicts).toEqual([])
+  expect(copiesIn(imported.data)).toEqual(copiesIn(state.data))
+  const tx = createEditTransaction(
+    stateOf<DeckData, Card>(deckLoad(disk.deck, { customArt: Object.fromEntries(disk.art) })),
+    DECK,
+  )
+  expect(tx.importChanges(changes)).toMatchObject({ kind: 'imported', conflicts: [] })
+  expect(copiesIn(tx.data)).toEqual(copiesIn(state.data))
+  const saved = replayAssigningIds(disk.deck, imported.applied, DECK_ID_OPS, {
+    isProvisional: isPlaceholderId,
+    strictIds: true,
+  })
+  expect(saved.unmatched).toEqual([])
+  expect(copiesIn(saved.data)).toEqual(copiesIn(state.data))
 }
 
 /** What a run of sessions reached, so a test can tell it covered what it is for. */
@@ -280,6 +330,7 @@ function runSession(seed: number, saves: number, counts: SessionCounts): void {
     }
     const { ticket } = begun.outcome
     expect(ticket.refused).toEqual([])
+    expectImportsAsShown(state, disk.current, ticket.sent)
     const landed = saveOn(disk.current, ticket, [...state.art.staged.keys()])
     disk.current = landed.disk
     expect(copiesIn(disk.current.deck)).toEqual(onScreen)

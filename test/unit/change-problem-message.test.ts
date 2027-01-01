@@ -68,9 +68,13 @@ const SAMPLES: Record<ChangeProblemCode, Sample> = {
     documentProblem('bundle-format-missing', { format: 'ritual-change-bundle' }),
     'Not a ritual change bundle (missing "format": "ritual-change-bundle").',
   ],
+  'bundle-version-old': [
+    documentProblem('bundle-version-old'),
+    'These changes were exported by an older version of Ritual, which this version cannot import. Import them with that version, or make them again on an up-to-date site.',
+  ],
   'bundle-version-unsupported': [
-    documentProblem('bundle-version-unsupported', { version: '2' }),
-    'Unsupported change-bundle version: 2.',
+    documentProblem('bundle-version-unsupported', { version: '3' }),
+    'Unsupported change-bundle version: 3.',
   ],
   'bundle-field-invalid': [
     documentProblem('bundle-field-invalid', { field: 'exportedAt' }),

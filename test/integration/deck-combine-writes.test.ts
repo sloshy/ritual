@@ -447,7 +447,7 @@ describe('a change bundle combines each deck once, after its last batch', () => 
     const parsed = parseChangeBundle(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         exportedAt: '2026-06-04T00:00:00.000Z',
         moves: [],
         lists: [

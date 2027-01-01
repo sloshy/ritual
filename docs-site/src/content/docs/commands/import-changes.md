@@ -33,12 +33,12 @@ ritual import-changes <file>
 
 ## Format
 
-The file is a **`ritual-change-bundle`** JSON (format version **1**; any other version is refused) covering one or more lists. Card labels in a bundle are signed and [adjust the list default](/list-format/#card-labels). The public site editor's [Export panel](/public-site/editing/)'s **This list** scope produces a one-list bundle. Its **All lists** scope (offered when edit mode has changes across several lists) covers every edited list in one envelope.
+The file is a **`ritual-change-bundle`** JSON (format version **2**; any other version is refused, and a version 1 file has to be imported with the Ritual 1.x that made it) covering one or more lists. Card labels in a bundle are signed and [adjust the list default](/list-format/#card-labels). The public site editor's [Export panel](/public-site/editing/)'s **This list** scope produces a one-list bundle. Its **All lists** scope (offered when edit mode has changes across several lists) covers every edited list in one envelope.
 
 ```json
 {
   "format": "ritual-change-bundle",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-06-04T00:00:00.000Z",
   "lists": [
     {
@@ -67,7 +67,7 @@ The file is a **`ritual-change-bundle`** JSON (format version **1**; any other v
       "set": "c19",
       "collectorNumber": "221",
       "cardId": 7,
-      "toCardId": 12,
+      "toCardId": -1,
       "section": "Main"
     }
   ]
@@ -76,6 +76,13 @@ The file is a **`ritual-change-bundle`** JSON (format version **1**; any other v
 
 **`lists[]`** has one entry per edited list: its `kind` (`deck`, `collection`, or `wanted`), `slug`, display `name`, an optional `baseContentHash`, and the ordered `changes` to replay. A list's `changes` never contain `move-from` or `move-to` events; a bundle that does is rejected ("moves belong in the top-level moves array").
 
+**Card numbers.** Within one list, a number means the same line throughout the file:
+
+- A **positive** `cardId` is the `&N` of a line the list had when the file was exported.
+- A **negative** one (`-1`, `-2`, …) is a card the session added: the `add` or move that brought it in carries the number, and so does every later change to it. Ritual gives the card its real `&N` when the import saves it.
+- In a deck, an `add` under a positive number is one more copy for that line (a `+`). In a collection or wanted list every `add` is a new entry, and its number means that entry from then on.
+- A change may leave the number out. It then goes by the card's name.
+
 **`moves[]`** holds every cross-list move, **one entry per physical copy**, in timestamp order. A move is recorded once here, not as a `move-from` and `move-to` in two lists; the changelog files still get both halves when it is applied. Each move carries:
 
 - `from` and `to`: the source and destination list as `{ kind, slug?, name }`. `slug` is a hint; `name` is what the import resolves by when the slug is absent or stale.
@@ -83,8 +90,8 @@ The file is a **`ritual-change-bundle`** JSON (format version **1**; any other v
 - Optional `tags`: the card's [tags](/list-format/#card-tags) in canonical form, written to the destination line.
 - Optional `labels`: the card's [labels](/list-format/#card-labels) as its source list states them, signed: its effective labels there, plus a `no-` for each label its source stated (in the list default or on the card's line) that the card lacks, such as `["trade", "no-sale"]`. On arrival a proxy stays a proxy and a real card stays real wherever both lists carry `proxy`, every stated label keeps its state, and an unstated one takes the destination's default. The destination keeps only what its type accepts (`proxy` into a deck, all of them into a collection, none into a wanted list) and writes the smallest token that says so.
 - Optional `note`: the card's note, written to the destination line. On a deck, a copy with a different note than the line of its printing gets a line of its own.
-- Optional `cardId`: the **source** list's `&N` line id the copy came from. It is a removal hint; the importer falls back to a printing or name match.
-- Optional `toCardId`: the **destination** line id the exporting editor gave the arriving copy. It is re-targeted on import like an `add`'s id, so a later edit of that copy in the same export still finds it.
+- Optional `cardId`: the number of the **source** list's line the copy came from. It is a removal hint; the importer falls back to a printing or name match.
+- Optional `toCardId`: the number of the **destination** line the copy arrives on, like an `add`'s `cardId`: negative for a new line, so a later edit of that copy in the same export still finds it.
 - Optional `section`, for deck destinations.
 - Optional `pinsCardId` and `replacement`, for a copy that gives a **name-only** destination line its printing (the web editors' Swap Printings wizard). `pinsCardId` is the destination line pinned: equal to `toCardId` when the line is converted in place (on a deck only when the copy's landed labels equal the line's effective labels), otherwise the line one copy is taken off before it lands on `toCardId` as a normal arrival. It is re-targeted on import like any edit's id. `replacement` is `{ set, collectorNumber, finish?, language? }`, a printing added back to the **source** list in place of the copy taken.
 
@@ -114,17 +121,24 @@ Pass `--yes` to skip the prompt. `--yes` is required when stdin is not a termina
 
 A change is skipped for one of three reasons:
 
-| Reason                                 | Meaning                                                                                                                                              |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `card not found`                       | No entry of that name or id                                                                                                                          |
-| `not applicable to this list`          | A commander change on a collection or wanted list, or a label change on a wanted list                                                                |
-| `card has no printing for that finish` | The change would set a foil or etched finish on a line that names no printing (see [`set-card`](/commands/set-card/#a-finish-belongs-to-a-printing)) |
+| Reason                                     | Meaning                                                                                                                                              |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `card not found, or its line is ambiguous` | The card is not in the list, the line its number meant is gone, or several lines fit                                                                 |
+| `not applicable to this list`              | A commander change on a collection or wanted list, or a label change on a wanted list                                                                |
+| `card has no printing for that finish`     | The change would set a foil or etched finish on a line that names no printing (see [`set-card`](/commands/set-card/#a-finish-belongs-to-a-printing)) |
 
 ## How Changes Are Applied
 
 Every list's changes and every move are merged into **one timestamp-ordered stream**, the order you made the edits in, and applied in batches. Consecutive events aimed at the same list form a batch. Each batch loads its list fresh right before saving, because an earlier batch's cross-list move may have rewritten the file. So add-then-move-out, or swap-a-printing-then-set-it-foil, replay exactly as you did them.
 
-- Changes are **re-targeted** to each list's current `&N` card IDs. Added cards (and arriving moves) take the smallest free ID at the point they apply: a card the same batch removed earlier has already released its ID, and a deck copy that merges onto a line the deck already has takes that line's ID rather than drawing one. In a deck, a copy added with no printing under the `&N` of a line of that card that is still there, with that line's labels and tags, joins it: a `+` on a deck line records the line's ID, labels and tags, and no printing. Other changes are aimed at the line they were made on. An exported `&N` is kept while the line holding it is still that card and, for a removal or a move out, still fits the printing the change records; otherwise the change goes by the card's name to the one line it can mean: for a removal, the line holding the recorded printing (a line with no finish token also fits a recorded foil or etched finish when no line holds it exactly); for a move out, that line or the card's line with no printing; for a pinning move, the card's line with no printing; for any other change, the card's only line. By name, a copy the same import just added (one that arrived without a card ID) is tried beside the list's lines, and wins when both fit equally. A later change of the same card under the same exported `&N` follows the line an earlier one found, as long as it fits that line as loaded or as the import changed its printing; on a collection or wanted list, a removal or move out ends that line, so a later change under the `&N` is judged afresh. When no line or several lines fit, the change is skipped as `target-not-found`.
+- Changes are **re-targeted** to each list's current `&N` card IDs. Each [card number](#format) in the file is matched to one line, and means that line for the rest of the import:
+  - A positive number keeps its line while that line is still the card and fits what the file records of it: a removal or a move out names the printing it took. Otherwise it goes by the card's name to the one line it can mean: for a removal, the line holding the recorded printing (a line with no finish token also fits a recorded foil or etched finish when no line holds it exactly); for a move out, that line or the card's line with no printing; for a pinning move, the card's line with no printing; for any other change, the card's only line. It never means a line that another number in the file means, or a card the import itself added, and a removed proxy never means a real card.
+  - A negative number is the card its `add` or move brought in. That card stays a line of its own until the import is done; identical deck lines are [combined](/list-format/#identical-deck-lines) at the end.
+  - A move takes its copy from the line its `cardId` means, by the same rules. A move without one takes a copy of its printing.
+  - A deck copy added under the number of a line that is still there joins that line. If the line is gone, the copy starts a new one, which the number then means.
+  - Otherwise, once its line is gone (removed, or moved out), a number means nothing, and later changes under it are skipped.
+  - When no line or several lines fit, the change is skipped as `target-not-found`.
+- New cards take the smallest free `&N` when their list is saved.
 - Changes that cannot apply are **skipped and reported** as conflicts; the rest still apply. A conflict's `reason` is `"target-not-found"` (the card is not in the list, or which of its lines was meant can't be told), `"not-applicable"`, or `"needs-printing"` (the card is present but needs a printing pinned first).
 - A **move** is applied on its **destination** list as a `move-to`. The destination's save adds the copy there and, in the same step, removes it from the source list: by the source line id when that line still holds the card, otherwise by the exact printing, otherwise (for a source line with no printing, such as a wanted entry) by name. It writes both changelogs (`Moved … from …` on the destination, `Moved … to …` on the source). A move carrying a `replacement` also adds that printing to the source list in the same step, into the section the departed line left, logged there as an `Added` line. Because this happens inside the destination's save, a source list reported with `0` applied may still have been written. Every removal is validated before anything is written; a source with no copy left to take fails that batch with nothing written.
 - A destination named only by a move (its source being the list you exported) is resolved by slug, then by name, like a list entry, and reported as a list of its own. A list named only as a move **source** is reported too, with `0` applied. The report therefore names every list the import touched.

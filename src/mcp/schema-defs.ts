@@ -616,7 +616,10 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
 
   ImportConflict: obj(
     {
-      change: openObject('The change event that was skipped, verbatim from the bundle.'),
+      change: openObject(
+        'The change event that was skipped, by its "id" in the bundle. Its "cardId" is left ' +
+          'out when it named a card the session added.',
+      ),
       reason: enumOf(['target-not-found', 'not-applicable', 'needs-printing']),
     },
     ['change', 'reason'],

@@ -7,7 +7,7 @@ import { makeMockScryfallCard } from '../helpers/mock-cards'
 /** A change bundle as the public site would export it: a set-printing on an existing card plus a new add. */
 const CHANGE_BUNDLE = JSON.stringify({
   format: 'ritual-change-bundle',
-  version: 1,
+  version: 2,
   moves: [],
   exportedAt: '2026-06-04T00:00:00.000Z',
   lists: [
@@ -39,7 +39,7 @@ const CHANGE_BUNDLE = JSON.stringify({
  */
 const FOIL_ON_NAME_ONLY_BUNDLE = JSON.stringify({
   format: 'ritual-change-bundle',
-  version: 1,
+  version: 2,
   moves: [],
   exportedAt: '2026-06-04T00:00:00.000Z',
   lists: [
@@ -138,7 +138,7 @@ test.describe('Import changes (admin)', () => {
     await dialog.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         moves: [],
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [deckList('some-other-deck'), deckList('yet-another-deck')],
@@ -156,7 +156,7 @@ test.describe('Import changes (admin)', () => {
     await dialog.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         moves: [],
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [
@@ -239,7 +239,7 @@ test.describe('Import changes into a deck with default labels (admin)', () => {
     await dialog.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [],
         moves: [
@@ -253,7 +253,7 @@ test.describe('Import changes into a deck with default labels (admin)', () => {
             collectorNumber: '221',
             labels: ['proxy'],
             cardId: 1,
-            toCardId: 7,
+            toCardId: -1,
           },
         ],
       }),

@@ -342,16 +342,17 @@ describe('parseChangeBundle validation', () => {
       },
       'Move #1: "tags" must be an array of tags',
     ],
-    ['version 2', { ...sampleBundle(), version: 2 }, 'Unsupported change-bundle version: 2.'],
+    ['version 1', { ...sampleBundle(), version: 1 }, 'exported by an older version of Ritual'],
+    ['version 3', { ...sampleBundle(), version: 3 }, 'Unsupported change-bundle version: 3.'],
     [
       'a missing version',
       { ...sampleBundle(), version: undefined },
       'Unsupported change-bundle version',
     ],
     [
-      'version 1 as a string',
-      { ...sampleBundle(), version: '1' },
-      'Unsupported change-bundle version: 1.',
+      'the version as a string',
+      { ...sampleBundle(), version: '2' },
+      'Unsupported change-bundle version: 2.',
     ],
     ['a non-array lists field', { ...sampleBundle(), lists: 'nope' }, '"lists"'],
     ['a missing moves array', { ...sampleBundle(), moves: undefined }, '"moves"'],
@@ -959,7 +960,7 @@ describe('pinning moves and replacements', () => {
   })
 })
 
-it('an export names a line the session added by a positive id of its own, which reads back', () => {
+it('an export names a line the session added by its placeholder, which reads back', () => {
   const edit = (id: string, cardId: number): ChangeEvent => ({
     id,
     timestamp: 3,
@@ -972,11 +973,64 @@ it('an export names a line the session added by a positive id of its own, which 
   const text = serializeChangeBundle(bundleFromChangeGroups([{ ...BINDER, changes }], EXPORTED_AT))
   const parsed = parseChangeBundle(text)
   if (!parsed.ok) throw new Error('expected the bundle to parse')
-  const [first, second, edited, standing] =
-    parsed.value.lists[0]?.changes.map((c) => ('cardId' in c ? c.cardId : undefined)) ?? []
-  expect(first).toBeGreaterThan(1_000_000)
-  expect(second).toBeGreaterThan(1_000_000)
-  expect(second).not.toBe(first)
-  expect(edited).toBe(first)
-  expect(standing).toBe(2)
+  expect(parsed.value.lists[0]?.changes.map((c) => ('cardId' in c ? c.cardId : undefined))).toEqual(
+    [-1, -2, -1, 2],
+  )
+})
+
+it('a move keeps the placeholders of its two ends apart', () => {
+  const moves = [move('m', 1, BINDER, DECK, { cardId: -3, toCardId: -1, pinsCardId: -2 })]
+  const parsed = parseChangeBundle(serializeChangeBundle({ ...bundle([]), moves }))
+  if (!parsed.ok) throw new Error('expected the bundle to parse')
+  expect(parsed.value.moves[0]).toMatchObject({ cardId: -3, toCardId: -1, pinsCardId: -2 })
+  // The source's line has no number here, and a save takes no placeholder for it.
+  expect(moveToEventOf(moves[0]!)).toMatchObject({ cardId: -1, replacesCardId: -2 })
+  expect(moveToEventOf(moves[0]!).sourceCardId).toBeUndefined()
+  expect(moveFromEventOf(moves[0]!)).toMatchObject({ cardId: -3 })
+})
+
+it('a replacement a later change names stays an add of its own, and the move brings none', () => {
+  const printing = { set: 'm10', collectorNumber: '146' } as const
+  const changes = (named: boolean): ChangeEvent[] => [
+    {
+      id: 'm',
+      timestamp: 1,
+      action: 'move-from',
+      cardName: 'Opt',
+      cardId: 1,
+      to: { type: 'deck', name: DECK.name },
+    },
+    { ...add('m#replacement', 1, 'Opt', -1), ...printing },
+    ...(named
+      ? [
+          {
+            id: 'n',
+            timestamp: 2,
+            action: 'set-note',
+            cardName: 'Opt',
+            cardId: -1,
+            note: 'x',
+          } as const,
+        ]
+      : []),
+  ]
+  const arrival: ChangeEvent = {
+    id: 'm',
+    timestamp: 1,
+    action: 'move-to',
+    cardName: 'Opt',
+    cardId: 1,
+    replacesCardId: 1,
+    from: { type: 'collection', name: BINDER.name },
+    replacement: printing,
+  }
+  const exported_ = (named: boolean) =>
+    normalizeChangeGroups([
+      { ...BINDER, changes: changes(named) },
+      { ...DECK, changes: [arrival] },
+    ])
+  expect(exported_(false).lists[0]?.changes).toEqual([])
+  expect(exported_(false).moves[0]?.replacement).toEqual(printing)
+  expect(exported_(true).lists[0]?.changes.map((c) => c.id)).toEqual(['m#replacement', 'n'])
+  expect(exported_(true).moves[0]?.replacement).toBeUndefined()
 })

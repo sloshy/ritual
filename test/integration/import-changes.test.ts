@@ -12,6 +12,8 @@ import { cardCache } from '../../src/cache'
 import { getBaseDir, setBaseDir } from '../../src/config/base-dir'
 import { getDefaultRitualConfig } from '../../src/config/ritual-config'
 import { applyChangeBundle } from '../../src/admin/api/import-changes'
+import { MAX_EDIT_BODY_SIZE } from '../../src/admin/validation'
+import type { ChangeEvent } from '../../src/changes/change-event'
 import { parseChangeBundle, type ChangeBundle } from '../../src/changes/change-bundle'
 import { problemEnglish } from '../helpers/change-problem'
 import { MAX_SAVE_CHANGES } from '../../src/changes/save-limits'
@@ -30,7 +32,7 @@ import {
 
 const BUNDLE = {
   format: 'ritual-change-bundle',
-  version: 1,
+  version: 2,
   exportedAt: '2026-06-04T00:00:00.000Z',
   moves: [],
   lists: [
@@ -180,7 +182,7 @@ describe('import-changes command (Integration)', () => {
       // send the user hunting for it.
       const bundle = {
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         exportedAt: '2026-06-04T00:00:00.000Z',
         moves: [],
         lists: [
@@ -510,7 +512,7 @@ describe('import-changes command (Integration)', () => {
       const bundle = parseChangeBundle(
         JSON.stringify({
           format: 'ritual-change-bundle',
-          version: 1,
+          version: 2,
           exportedAt: '2026-06-04T00:00:00.000Z',
           moves: [],
           lists: [
@@ -593,7 +595,7 @@ describe('import-changes command (Integration)', () => {
       const bundle = parseChangeBundle(
         JSON.stringify({
           format: 'ritual-change-bundle',
-          version: 1,
+          version: 2,
           exportedAt: '2026-06-04T00:00:00.000Z',
           moves: [],
           lists: [
@@ -694,7 +696,7 @@ function bundleOf(lists: unknown[], moves: unknown[]): ChangeBundle {
   const bundle = parseChangeBundle(
     JSON.stringify({
       format: 'ritual-change-bundle',
-      version: 1,
+      version: 2,
       exportedAt: '2026-06-04T00:00:00.000Z',
       lists,
       moves,
@@ -916,8 +918,10 @@ describe('applyChangeBundle with moves', () => {
     await writeCollectionFile(ws.dir, 'binder', { title: 'Binder', entries: [] })
     const deckBefore = await fs.readFile(path.join(ws.dir, 'decks', 'test-deck.md'), 'utf-8')
 
-    // The second move claims the binder's Sol Ring, which the binder never had.
-    const result = await applyChangeBundle(bundleOf([], [SWAP_MOVES[1]!]))
+    // The second move claims the binder's Sol Ring, which the binder never had. It
+    // names no line, so only the save can tell.
+    const { cardId: _line, ...move } = SWAP_MOVES[1]!
+    const result = await applyChangeBundle(bundleOf([], [move]))
     expect(result.failedCount).toBe(1)
     // The source (binder) is listed with nothing applied; the destination failed.
     expect(result.lists.map((l) => [l.name, l.applied, l.error === undefined])).toEqual([
@@ -928,6 +932,44 @@ describe('applyChangeBundle with moves', () => {
 
     expect(await fs.readFile(path.join(ws.dir, 'decks', 'test-deck.md'), 'utf-8')).toBe(deckBefore)
     expect(await Bun.file(path.join(ws.dir, 'decks', 'test-deck.changes.md')).exists()).toBeFalse()
+  }, 60_000)
+
+  test('a move whose numbered line is gone is skipped alone, and takes no other copy', async () => {
+    const opt = { name: 'Opt', set: 'xln', collectorNumber: '65' } as const
+    await writeDeckFile(ws.dir, 'test-deck', { name: 'Test Deck', cards: [] })
+    const binderPath = await writeCollectionFile(ws.dir, 'binder', {
+      title: 'Binder',
+      entries: [
+        { ...opt, cardId: 1, note: 'signed' },
+        { ...opt, cardId: 3 },
+        { name: 'Shock', set: 'm19', collectorNumber: '156', cardId: 4 },
+      ],
+    })
+    const before = await fs.readFile(binderPath, 'utf-8')
+    const ends = { from: BINDER_REF, to: DECK_REF }
+    const printing = { set: 'xln', collectorNumber: '65' }
+    const shock = { set: 'm19', collectorNumber: '156' }
+    const result = await applyChangeBundle(
+      bundleOf(
+        [],
+        [
+          // &2 was a third Opt; -1 was added by a session whose add is not here.
+          { id: 'a', timestamp: 1, cardName: 'Opt', ...printing, ...ends, cardId: 2 },
+          { id: 'b', timestamp: 2, cardName: 'Opt', ...printing, ...ends, cardId: -1 },
+          { id: 'c', timestamp: 3, cardName: 'Shock', ...shock, ...ends, cardId: 4 },
+        ],
+      ),
+    )
+    expect(result.failedCount).toBe(0)
+    const deck = result.lists.find((list) => list.listType === 'deck')
+    expect(deck?.applied).toBe(1)
+    expect(deck?.conflicts.map(({ change, reason }) => [change.id, reason])).toEqual([
+      ['a', 'target-not-found'],
+      ['b', 'target-not-found'],
+    ])
+    const after = await fs.readFile(binderPath, 'utf-8')
+    expect(after.match(/- Opt.*/g)).toEqual(before.match(/- Opt.*/g))
+    expect(after).not.toContain('Shock')
   }, 60_000)
 
   test('an edit in a later batch finds the copy an earlier batch moved in, through the exported destination id', async () => {
@@ -1127,9 +1169,8 @@ describe('applyChangeBundle with moves', () => {
       entries: [{ name: 'Sol Ring', set: 'c21', collectorNumber: '263', cardId: 1 }],
     })
 
-    // The set-finish is listed in the deck's own changes and stamped after
-    // the move; the browser's id for the new copy (7) means nothing here, so
-    // it can only resolve by name against the line the move just created.
+    // The set-finish is listed in the deck's own changes and stamped after the
+    // move, whose copy the session numbered -1.
     const result = await applyChangeBundle(
       bundleOf(
         [
@@ -1141,13 +1182,13 @@ describe('applyChangeBundle with moves', () => {
                 timestamp: 2,
                 action: 'set-finish',
                 cardName: 'Sol Ring',
-                cardId: 7,
+                cardId: -1,
                 finish: 'foil',
               },
             ],
           },
         ],
-        [{ ...SWAP_MOVES[1]!, timestamp: 1 }],
+        [{ ...SWAP_MOVES[1]!, timestamp: 1, toCardId: -1 }],
       ),
     )
     expect(result.failedCount).toBe(0)
@@ -1296,6 +1337,89 @@ describe('applyChangeBundle save replay', () => {
     const changelog = await fs.readFile(deckPath.replace(/\.md$/, '.changes.md'), 'utf-8')
     expect(changelog).toContain('Added "Opt" &1')
     expect(changelog).toContain('Added "Lightning Bolt" &2')
+  }, 60_000)
+
+  test('a card an import adds is followed through every save a list takes', async () => {
+    const deckPath = await writeDeckFile(ws.dir, 'test-deck', {
+      name: 'Test Deck',
+      cards: [{ quantity: 1, name: 'Opt', cardId: 1, note: 'mine' }],
+    })
+    // More than one save may carry: the card is added by the first, and edited by later ones.
+    const long = 'x'.repeat(MAX_EDIT_BODY_SIZE / 2 - 64 * 1024)
+    const note = (id: string, timestamp: number, text: string): ChangeEvent => ({
+      id,
+      timestamp,
+      action: 'set-note',
+      cardName: 'Opt',
+      cardId: -1,
+      note: text,
+    })
+    const result = await applyChangeBundle(
+      bundleOf(
+        [
+          {
+            ...DECK_REF,
+            changes: [
+              { id: 'a', timestamp: 1, action: 'add', cardName: 'Opt', cardId: -1 },
+              note('n1', 2, `${long}1`),
+              note('n2', 3, `${long}2`),
+              note('n3', 4, 'theirs'),
+            ],
+          },
+        ],
+        [],
+      ),
+    )
+    expect(result.lists).toMatchObject([{ applied: 4, conflicts: [] }])
+    const deck = await fs.readFile(deckPath, 'utf-8')
+    expect(deck).toContain('1 Opt {mine} &1\n')
+    expect(deck).toContain('1 Opt {theirs} &2\n')
+  }, 60_000)
+
+  test('a card the session added and then moved on leaves as itself, not as its twin', async () => {
+    const deckPath = await writeDeckFile(ws.dir, 'test-deck', { name: 'Test Deck', cards: [] })
+    const opt = { set: 'xln', collectorNumber: '65' } as const
+    const binderPath = await writeCollectionFile(ws.dir, 'binder', {
+      title: 'Binder',
+      entries: [{ name: 'Opt', ...opt, cardId: 1, note: 'mine' }],
+    })
+    const result = await applyChangeBundle(
+      bundleOf(
+        [
+          {
+            ...BINDER_REF,
+            changes: [
+              { id: 'a', timestamp: 1, action: 'add', cardName: 'Opt', ...opt, cardId: -2 },
+              {
+                id: 'n',
+                timestamp: 2,
+                action: 'set-note',
+                cardName: 'Opt',
+                cardId: -2,
+                note: 'new',
+              },
+            ],
+          },
+        ],
+        [
+          {
+            id: 'm',
+            timestamp: 3,
+            cardName: 'Opt',
+            ...opt,
+            from: BINDER_REF,
+            to: DECK_REF,
+            cardId: -2,
+            note: 'new',
+          },
+        ],
+      ),
+    )
+    expect(result.failedCount).toBe(0)
+    const binder = await fs.readFile(binderPath, 'utf-8')
+    expect(binder).toMatch(/Opt \(XLN:65\).*\{mine\} &1\n/)
+    expect(binder).not.toContain('{new}')
+    expect(await fs.readFile(deckPath, 'utf-8')).toContain('{new}')
   }, 60_000)
 
   test('a deck `+` recorded under a pinned line’s id joins that line', async () => {

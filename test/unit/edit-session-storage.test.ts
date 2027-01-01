@@ -23,6 +23,13 @@ function deckList(slug = 'my-deck'): ChangeBundleList {
   return { kind: 'deck', slug, name: 'My Deck', changes: CHANGES }
 }
 
+/** The deck session stored under `slug`, which this version wrote. */
+function restored(slug: string): ChangeBundleList | null {
+  const saved = loadEditSession('deck', slug)
+  if (saved === 'too-old') throw new Error('expected a session this version wrote')
+  return saved
+}
+
 describe('edit-session-storage', () => {
   stubLocalStorage()
 
@@ -31,7 +38,7 @@ describe('edit-session-storage', () => {
     saveEditSession(deckList(), EXPORTED_AT, noSlug)
     expect(hasEditSession('deck', 'my-deck')).toBe(true)
 
-    const loaded = loadEditSession('deck', 'my-deck')
+    const loaded = restored('my-deck')
     expect(loaded).not.toBeNull()
     expect(loaded!.changes).toEqual(CHANGES)
     expect(loaded!.name).toBe('My Deck')
@@ -47,7 +54,7 @@ describe('edit-session-storage', () => {
       to: { type: 'collection', name: 'Binder' },
     }
     saveEditSession({ ...deckList(), changes: [...CHANGES, moveOut] }, EXPORTED_AT, noSlug)
-    expect(loadEditSession('deck', 'my-deck')?.changes).toEqual([...CHANGES, moveOut])
+    expect(restored('my-deck')?.changes).toEqual([...CHANGES, moveOut])
   })
 
   it('stamps the slug the resolver names onto the far end of a move', () => {
@@ -86,6 +93,14 @@ describe('edit-session-storage', () => {
   it('returns null for a corrupt stored value', () => {
     globalThis.localStorage.setItem(editSessionKey('deck', 'my-deck'), '{ not json')
     expect(loadEditSession('deck', 'my-deck')).toBeNull()
+  })
+
+  it('tells a session an older Ritual wrote from a corrupt one', () => {
+    saveEditSession(deckList(), EXPORTED_AT, noSlug)
+    const key = editSessionKey('deck', 'my-deck')
+    const stored = globalThis.localStorage.getItem(key) ?? ''
+    globalThis.localStorage.setItem(key, stored.replace('"version": 2', '"version": 1'))
+    expect(loadEditSession('deck', 'my-deck')).toBe('too-old')
   })
 
   it('returns null for valid JSON that is not a change bundle', () => {

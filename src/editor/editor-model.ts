@@ -1421,9 +1421,15 @@ export function importChanges<TData, TCardEntry>(
     listLabels: state.listLabels,
     // An imported move's source is not at hand, so its copy's art is not known:
     // it takes its own line, and the save combines it with one wearing the same.
+    // One the file puts on a line of the list goes there, and the save parts them
+    // if their art differs.
     art: {
       onLine: (cardId) => artOnLine(state.art, cardId),
-      onArrival: (change) => (change.action === 'move-to' ? 'unknown' : undefined),
+      onArrival: (change) =>
+        change.action === 'move-to' &&
+        (change.cardId === undefined || isPlaceholderId(change.cardId))
+          ? 'unknown'
+          : undefined,
     },
   })
   // The import ends on the model's own replay, so what it shows is what every

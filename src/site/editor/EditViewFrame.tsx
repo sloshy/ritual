@@ -143,8 +143,11 @@ export function EditViewFrame<K extends ListType>(props: EditViewFrameProps<K>):
       // previously saved to the browser (opt-in localStorage), if restoring it
       // would add anything.
       const saved = loadEditSession(props.kind, props.slug)
-      const count = saved === null ? 0 : props.editor.importableCount(saved.changes)
-      if (saved !== null && count > 0) setRestorable({ list: saved, count })
+      if (saved === 'too-old') props.editor.raise(statusMessage('site.editor.savedTooOld'))
+      else if (saved !== null) {
+        const count = props.editor.importableCount(saved.changes)
+        if (count > 0) setRestorable({ list: saved, count })
+      }
     }
     // The list is open: its memory is what the editor resumed. Unmounting
     // (navigation) leaves the last write in place; exiting edit mode clears

@@ -177,9 +177,9 @@ export function isCardIdValue(value: unknown): value is number {
 }
 
 /**
- * Whether `value` is a placeholder: the negative number a save request gives a
- * line it starts, which only the save route turns into an `&N`. It can never
- * equal one, and it is never written to a file.
+ * Whether `value` is a placeholder: the negative number a save request or a change
+ * file gives a line it starts, which only the save route turns into an `&N`. It
+ * can never equal one, and it is never written to a list file or a changelog.
  */
 export function isPlaceholderId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value < 0
@@ -327,8 +327,8 @@ export type DecodeChangeEventOptions = {
   listType?: ListType
   /**
    * Accept a placeholder ({@link isPlaceholderId}) where an event names a line of
-   * its own list (`cardId`, `replacesCardId`). Only a save request may hold one:
-   * a stored event names the `&N` its line got. Never `sourceCardId`, which
+   * its own list (`cardId`, `replacesCardId`). Only a save request and a change
+   * file may hold one: a changelog names the `&N` its line got. Never `sourceCardId`, which
    * names a line of another list's file.
    */
   placeholders?: boolean

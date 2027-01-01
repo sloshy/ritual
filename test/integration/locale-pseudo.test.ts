@@ -768,7 +768,7 @@ describe('pseudo-locale (Integration)', () => {
       // text mode re-renders the key, so it is bracketed like the rest.
       const bundle = {
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         exportedAt: '2026-06-04T00:00:00.000Z',
         moves: [],
         lists: [

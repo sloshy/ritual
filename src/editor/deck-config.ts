@@ -203,8 +203,6 @@ export function deckRetargetLines(deck: DeckData): RetargetLine[] {
     retargetLines([card]).map((line) => ({
       ...line,
       quantity: card.quantity,
-      ...(card.labels === undefined ? {} : { labels: card.labels }),
-      ...(card.tags === undefined ? {} : { tags: card.tags }),
     })),
   )
 }

@@ -19,6 +19,7 @@
  * ({@link settledCategoryLog}).
  */
 
+import { renumberedChange } from '../changes/replay-ids'
 import type { LineCombine } from '../changes/deck-combine'
 import type { ChangeEvent } from '../changes/change-event'
 import { createSetCategoriesChange, replaySectionOrder } from '../changes/change-event'
@@ -168,24 +169,6 @@ export function carriesSave<TData>(
   if (state.load !== ticket.load) return false
   const pending = new Set(state.log.changes.map((change) => change.id))
   return ticket.sent.every((change) => pending.has(change.id))
-}
-
-/**
- * `change` with every line it names (its `cardId`, and a `move-to`'s
- * `replacesCardId`) under what `remap` calls that line now. The change itself
- * when it names none of them.
- */
-function renumberedChange(change: ChangeEvent, remap: ReadonlyMap<number, number>): ChangeEvent {
-  let next = change
-  if ('cardId' in next && next.cardId !== undefined) {
-    const to = remap.get(next.cardId)
-    if (to !== undefined) next = { ...next, cardId: to }
-  }
-  if (next.action === 'move-to' && next.replacesCardId !== undefined) {
-    const to = remap.get(next.replacesCardId)
-    if (to !== undefined) next = { ...next, replacesCardId: to }
-  }
-  return next
 }
 
 /**

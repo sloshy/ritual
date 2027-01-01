@@ -26,6 +26,8 @@ export const domainChangesMessages = {
   'domain.changes.problem.jsonNotObject': 'Expected a JSON object.',
   'domain.changes.problem.bundleFormatMissing':
     'Not a ritual change bundle (missing "format": "{format}").',
+  'domain.changes.problem.bundleVersionOld':
+    'These changes were exported by an older version of Ritual, which this version cannot import. Import them with that version, or make them again on an up-to-date site.',
   'domain.changes.problem.bundleVersionUnsupported':
     'Unsupported change-bundle version: {version}.',
   'domain.changes.problem.bundleFieldInvalid': 'Missing or invalid "{field}".',

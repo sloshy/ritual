@@ -148,6 +148,13 @@ release changes a file format or a generated file, it ships the change as a
   win. A client must send the card's `name` exactly (case included) as the list line has it, as
   `GET /api/card-index`, `find_cards` or `get_list` reports it. Each of those now reports a
   `cardId` for every line, so an item without one is skipped too: send it along.
+- **Change files are now version 2, and version 1 files are refused.** Import any change file you
+  are still holding before you upgrade. Afterwards it cannot be read: the edits would have to be made again on the rebuilt site.
+  Edits a visitor saved in their browser on an older site cannot be restored either, and the editor
+  says so. In the new [format](https://ritual.rpeters.dev/commands/import-changes/#format), a card
+  the session added has a negative number, so a number means one line for the whole file, and an
+  edit to an added card never reaches an identical line beside it. If you write these files
+  yourself, set `"version": 2` and number added cards `-1`, `-2` and so on.
 - A list save ([`POST /api/{deck|collection|wanted}/:slug/save`](https://ritual.rpeters.dev/admin/api/lists/#save-a-list)
   and the MCP tools that edit one list) refuses a change whose `cardId` no line of the list has, and
   nothing is saved. Before, it was applied to the first line of that card name, so removing a copy

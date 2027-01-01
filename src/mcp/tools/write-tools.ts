@@ -581,16 +581,17 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
       title: 'Import change bundle',
       description:
         'Apply a change bundle exported from the site editor (format "ritual-change-bundle", ' +
-        'version 1: per-list "lists[].changes" plus a top-level normalized "moves" array, ' +
+        'version 2 (version 1 is refused): per-list "lists[].changes" plus a top-level normalized "moves" array, ' +
         'one entry per copy moved between two lists; labels are signed, adjusting each ' +
         "list's default) to the underlying lists. Each move is " +
         'applied to both its source and destination list, with a changelog entry on each; a ' +
         'move with "pinsCardId" pins a name-only line of the destination instead of adding a ' +
         'copy, and one with "replacement" adds that printing back to the source. ' +
-        'Changes are re-targeted to current card IDs (a deck copy added with no printing ' +
-        'under the ID of a line of that card that is still there joins it; an ID that ' +
-        'no longer names its line ' +
-        'falls back to the one line of the card the change can mean); ones whose target ' +
+        'Within a list a number means one line throughout: a positive "cardId" a line the ' +
+        'exported list had, a negative one a card the session added (the "add" or move that ' +
+        'brought it in carries it too). Changes are re-targeted to current card IDs (a deck ' +
+        'copy added under the ID of a line that is still there joins it; an ID that no longer ' +
+        'names its line falls back to the one line of the card the change can mean); ones whose target ' +
         'line is gone or cannot be told apart, whose action cannot apply to the list, or ' +
         'which would set a foil/etched ' +
         'finish on a card that pins no printing, are reported as skipped conflicts naming ' +

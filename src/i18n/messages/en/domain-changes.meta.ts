@@ -36,6 +36,9 @@ export const domainChangesMeta = {
   'domain.changes.problem.bundleFormatMissing': {
     description: `${BUNDLE_CONTEXT} The JSON lacks the bundle's format marker. {format} is the marker value (ritual-change-bundle) — leave it untranslated, quotes included.`,
   },
+  'domain.changes.problem.bundleVersionOld': {
+    description: `${BUNDLE_CONTEXT} The bundle is in the first version of the format, which is refused because its card numbers can be ambiguous. The fix is to import the file with the older version that made it, or to make the edits again on a site built with a current Ritual and export those.`,
+  },
   'domain.changes.problem.bundleVersionUnsupported': {
     description: `${BUNDLE_CONTEXT} The bundle declares a version this Ritual cannot read. {version} is the declared version as written in the file.`,
   },

@@ -1423,10 +1423,10 @@ describe('importChanges', () => {
     expectModelInvariants(step.state, FLAT)
   })
 
-  test('an edit of a copy merged onto a line without an id is a conflict, and no other line changes', () => {
+  test('an edit of an added copy is that copy’s alone, beside an identical line without an id', () => {
     // Bolt `&1` (LEA) and a name-only Bolt without an id. The bundle's
-    // name-only copy (exported &40) merges onto the id-less line, so the edit
-    // that follows loses its id: by name it would reach &1.
+    // name-only copy (exported &40) stays off the id-less line, which the edit
+    // that follows would reach too.
     const state = stateOf<DeckData>(
       deckLoad(
         deckOf({
@@ -1442,20 +1442,12 @@ describe('importChanges', () => {
       createSetLanguageChange('Lightning Bolt', { language: 'ja', cardId: 40 }),
     ])
 
-    expect(step.outcome).toMatchObject({
-      kind: 'imported',
-      loaded: 1,
-      conflicts: [
-        {
-          change: { action: 'set-language', cardName: 'Lightning Bolt' },
-          reason: 'target-not-found',
-        },
-      ],
-    })
+    expect(step.outcome).toMatchObject({ kind: 'imported', loaded: 2, conflicts: [] })
     const bolts = step.state.data.sections.flatMap((s) => s.cards)
     expect(bolts.map((c) => [c.cardId, c.quantity, c.language])).toEqual([
       [1, 1, undefined],
-      [undefined, 2, undefined],
+      [undefined, 1, undefined],
+      [-1, 1, 'ja'],
     ])
     expectModelInvariants(step.state, DECK)
   })
@@ -1702,7 +1694,7 @@ describe('importableCount', () => {
       expected: 1,
     },
     {
-      name: 'a line edit that lost its id',
+      name: 'an edit of an added copy beside a line without an id',
       count: () => {
         const changes = [
           createAddChange('Lightning Bolt', { cardId: 40 }),
@@ -1714,7 +1706,7 @@ describe('importableCount', () => {
           badge: liveChangesOf(importChanges(base, DECK, changes).state, DECK).length,
         }
       },
-      expected: 1,
+      expected: 2,
     },
   ]
 

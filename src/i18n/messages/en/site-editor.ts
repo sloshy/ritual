@@ -40,6 +40,8 @@ export const siteEditorMessages = {
   'site.editor.exitConfirm': 'Discard and exit',
 
   // ── Restoring a session saved to the browser ──────────────────────────
+  'site.editor.savedTooOld':
+    'The edits saved in this browser for this list come from an older version of this site, which can no longer read them. Make them again, or remove them under Export.',
   'site.editor.restorePrompt': {
     $plural: 'count',
     one: 'You saved edits to this list in this browser ({count} change). Restore them?',

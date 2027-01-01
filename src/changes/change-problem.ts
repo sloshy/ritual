@@ -34,6 +34,7 @@ export const DOCUMENT_PROBLEM_CODES = [
   'json-invalid',
   'json-not-object',
   'bundle-format-missing',
+  'bundle-version-old',
   'bundle-version-unsupported',
   'bundle-field-invalid',
   'bundle-array-invalid',
@@ -138,6 +139,7 @@ export type ChangeProblemParams = {
   'json-invalid': NoParams
   'json-not-object': NoParams
   'bundle-format-missing': { format: string }
+  'bundle-version-old': NoParams
   'bundle-version-unsupported': { version: string }
   'bundle-field-invalid': { field: BundleFieldName }
   'bundle-array-invalid': { field: BundleFieldName }

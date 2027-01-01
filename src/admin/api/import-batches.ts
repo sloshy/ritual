@@ -36,7 +36,12 @@ export type ImportPlan = {
   targets: ChangeBundleListRef[]
   /** The batches to apply, in order. A target with nothing to apply has none. */
   batches: ImportBatch[]
+  /** Per move, by its id: the line of which list its copy leaves, as the file numbers it. */
+  moveSources: ReadonlyMap<string, MoveSource>
 }
+
+/** The line a move's copy leaves: its list (an index into {@link ImportPlan.targets}) and number. */
+export type MoveSource = { target: number; cardId: number }
 
 /** An event tagged with its target and its position in the bundle, for the stable merge. */
 type PlannedEvent = { target: number; order: number; event: ChangeEvent }
@@ -81,7 +86,12 @@ export function planImportBatches(bundle: ChangeBundle): ImportPlan {
     const target = indexOf(list, sameBundleList)
     for (const event of list.changes) events.push({ target, order: events.length, event })
   }
+  const moveSources = new Map<string, MoveSource>()
   for (const move of bundle.moves) {
+    if (move.cardId !== undefined) {
+      const target = indexOf(move.from, bundleRefMatches)
+      moveSources.set(move.id, { target, cardId: move.cardId })
+    }
     events.push({
       target: indexOf(move.to, bundleRefMatches),
       order: events.length,
@@ -96,5 +106,5 @@ export function planImportBatches(bundle: ChangeBundle): ImportPlan {
     if (last !== undefined && last.target === target) last.changes.push(event)
     else batches.push({ target, changes: [event] })
   }
-  return { targets, batches }
+  return { targets, batches, moveSources }
 }

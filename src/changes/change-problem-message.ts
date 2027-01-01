@@ -46,6 +46,7 @@ const PROBLEM_KEYS = {
   'json-invalid': 'domain.changes.problem.jsonInvalid',
   'json-not-object': 'domain.changes.problem.jsonNotObject',
   'bundle-format-missing': 'domain.changes.problem.bundleFormatMissing',
+  'bundle-version-old': 'domain.changes.problem.bundleVersionOld',
   'bundle-version-unsupported': 'domain.changes.problem.bundleVersionUnsupported',
   'bundle-field-invalid': 'domain.changes.problem.bundleFieldInvalid',
   'bundle-array-invalid': 'domain.changes.problem.bundleArrayInvalid',

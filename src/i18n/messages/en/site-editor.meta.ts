@@ -63,6 +63,10 @@ export const siteEditorMeta = {
     description: 'The destructive button of that confirmation.',
     maxLen: 22,
   },
+  'site.editor.savedTooOld': {
+    description:
+      'Error shown when a visitor opens a list for editing and the browser holds edits they saved with an older version of the site, in a format this one refuses. Nothing is restored; the saved copy stays until the visitor removes it with the clear button in the Export panel.',
+  },
   'site.editor.restorePrompt': {
     description:
       'Offer shown on opening a list the visitor had deliberately saved to this browser earlier. {count} is how many pending changes restoring them would add to the list (never zero: the offer is not shown then).',

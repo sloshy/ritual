@@ -57,12 +57,12 @@ If a visitor is sending you their edits, ask them to export with **Download chan
 
 ## 3. What the Bundle Contains
 
-A bundle is a `ritual-change-bundle` JSON, format version 1. It records the changes you made, not the resulting list:
+A bundle is a `ritual-change-bundle` JSON, format version 2. It records the changes you made, not the resulting list:
 
 - `lists`: one entry per edited list (its kind, slug and name), each with its ordered changes: adds, removals, quantity, printing, finish, label and category changes, and so on.
 - `moves`: every card moved between two lists, one entry per copy, with its printing, tags, note, and labels.
 
-Because a bundle stores changes rather than a finished file, it can be applied even if the list changed in your workspace after the site was built. Each change is matched to the list as it is now. Read the bundle before applying one you got from someone else; it is plain JSON.
+Because a bundle stores changes rather than a finished file, it can be applied even if the list changed in your workspace after the site was built. Each change is matched to the list as it is now. A bundle exported by Ritual 1.x is version 1, which is refused: import it with the version that made it, or rebuild the site with a current Ritual and make the edits again. Read the bundle before applying one you got from someone else; it is plain JSON.
 
 The field-by-field format is in [`import-changes`: Format](/commands/import-changes/#format).
 

@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
-import { cardNamesById, deckCardNamesById } from '../../card/card-id'
 import type { ChangeEvent } from '../../changes/change-event'
+import { isPlaceholderId } from '../../changes/change-event-decode'
 import type { EditorConfig } from '../../editor/editor-config'
 import type { EndedLine, RememberedSession } from '../../editor/editor-model'
 import { t } from '../../i18n/t'
@@ -188,37 +188,23 @@ export type MadeLines = {
 }
 
 /**
- * The lines each remembered session's pending changes made: the `&N` and card
- * of each `add` / `move-to` whose `&N` the session's baseline does not hold
- * under that card. A `+` on a line the baseline holds made no line, and a
- * session without a baseline (edits appended to a list that was not open) made
- * none. One entry per session that made a line, in insertion order.
+ * The lines each remembered session's pending changes made: the placeholder and
+ * card of each `add` / `move-to` that started one (a `+` on a line of the file
+ * names its `&N`). One entry per session that made a line, in insertion order.
  */
 export function rememberedMadeLines(): MadeLines[] {
   const made: MadeLines[] = []
   for (const [key, session] of sessions) {
-    const { kind } = listOfKey(key)
-    const names = baselineNamesById(kind, session)
-    if (names === null) continue
     const lines: EndedLine[] = []
     for (const change of session.changes) {
       if (change.action !== 'add' && change.action !== 'move-to') continue
-      if (change.cardId === undefined || names.get(change.cardId) === change.cardName) continue
+      if (!isPlaceholderId(change.cardId)) continue
       lines.push({ name: change.cardName, cardId: change.cardId })
     }
-    if (lines.length > 0) made.push({ list: { kind, name: session.name }, lines })
+    if (lines.length > 0)
+      made.push({ list: { kind: listOfKey(key).kind, name: session.name }, lines })
   }
   return made
-}
-
-/** The card each `&N` of a session's baseline names, by the list type's own lookup; null without a baseline. */
-function baselineNamesById(kind: ListType, session: EditSession): Map<number, string> | null {
-  if (kind === 'deck') {
-    const deck = baselineOf(kind, session)
-    return deck === null ? null : deckCardNamesById(deck)
-  }
-  const entries = baselineOf(kind, session)
-  return entries === null ? null : cardNamesById(entries)
 }
 
 /** Forget every remembered session — called when edit mode is turned off. */

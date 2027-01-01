@@ -15,13 +15,13 @@ import {
 } from '../../src/changes/change-event'
 import {
   createRetargetState,
+  type Aim,
   importIntoList,
   provisionalIdAllocator,
   refusedToConflicts,
   retargetImportedChanges,
   retargetLines,
   settleRetargetState,
-  type Resolution,
   type RetargetLine,
   type RetargetState,
 } from '../../src/editor/import-changes'
@@ -135,10 +135,9 @@ describe('retargetImportedChanges', () => {
     expect(retargeted).toMatchObject([{ cardId: 2 }, { cardId: 2 }])
   })
 
-  it('resolves a follow-up edit on a copy a move brought in by name, before the loaded list', () => {
-    // A bundle move carries no destination id, so the move-to lands with none
-    // and the set-finish that followed it in the browser references an id the
-    // list never had. The loaded list already holds a same-named line (&1):
+  it('resolves a follow-up edit that carries no id to the copy a move brought in, before the loaded list', () => {
+    // A hand-written file may number neither. The loaded list already holds a
+    // same-named line (&1):
     // the copy this import just added must win, or the finish would land on
     // the wrong line.
     const changes: ChangeEvent[] = [
@@ -159,7 +158,6 @@ describe('retargetImportedChanges', () => {
         action: 'set-finish',
         cardName: 'Sol Ring',
         finish: 'foil',
-        cardId: 99,
       },
     ]
     const { retargeted, conflicts } = retargetImportedChanges({
@@ -200,7 +198,7 @@ describe('retargetImportedChanges', () => {
     expect(retargeted[1]).toMatchObject({ action: 'set-finish', cardId: 4 })
   })
 
-  it('gives move-to changes fresh IDs even when the exported ID exists here', () => {
+  it('gives a flat list’s move-to a fresh ID even when the exported ID exists here', () => {
     // A `move-to` *creates* an entry in the destination, so its exported id is a
     // source-list id — reusing it would collide with the card that already holds
     // it in this list.
@@ -226,6 +224,7 @@ describe('retargetImportedChanges', () => {
       changes,
       lines: linesOf([7, 'Sol Ring']),
       allocateId: allocator(20),
+      pins: 'in-place',
     })
     expect(conflicts).toHaveLength(0)
     expect(retargeted[0]).toMatchObject({ action: 'move-to', cardId: 20 })
@@ -655,7 +654,7 @@ describe('retargetImportedChanges — the line a change can mean', () => {
       expect(retargeted).toMatchObject([{ cardId: 2 }, { cardId: 2 }])
     })
 
-    it('a first change of the card that is a conflict makes the later ones conflicts', () => {
+    it('a later change says which line an earlier one meant', () => {
       const note: ChangeEvent = {
         id: 'n',
         timestamp: 1,
@@ -670,8 +669,8 @@ describe('retargetImportedChanges — the line a change can mean', () => {
         lines: [bolt(1, LEA), bolt(2, M10)],
         allocateId: allocator(100),
       })
-      expect(retargeted).toEqual([])
-      expect(conflicts.map((conflict) => conflict.change)).toEqual([note, removal])
+      expect(retargeted).toMatchObject([{ cardId: 2 }, { cardId: 2 }])
+      expect(conflicts).toEqual([])
     })
 
     it('holds across batches of one list', () => {
@@ -783,11 +782,7 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
   })
 
   describe('a number answers only for the card it was resolved for', () => {
-    it('two cards under one exported number each find their own line', () => {
-      const data = [
-        collectionEntry('Shock', { set: 'm19', collectorNumber: '156' }, 2),
-        collectionEntry('Opt', { set: 'xln', collectorNumber: '65' }, 3),
-      ]
+    it('a change of another card under the number is a conflict', () => {
       const removal: ChangeEvent = {
         id: 'r',
         timestamp: 2,
@@ -795,60 +790,31 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
         cardName: 'Shock',
         cardId: 2,
       }
-      const result = importIntoList({
-        data,
-        changes: [note('Opt', 2), removal],
-        lines: retargetLines(data),
-        ops: COLLECTION_ID_OPS,
-      })
-      expect(result.conflicts).toEqual([])
-      expect(result.applied).toMatchObject([
-        { action: 'set-note', cardId: 3 },
-        { action: 'remove', cardId: 2 },
+      expect(landings([note('Opt', 2), removal], linesOf([2, 'Shock'], [3, 'Opt']))).toEqual([
+        3,
+        'conflict',
       ])
-      expect(result.data.map((entry) => entry.name)).toEqual(['Opt'])
     })
 
-    it('a later change of another card under the number takes the copy that arrived', () => {
-      const arrival: ChangeEvent = {
-        id: 'm',
-        timestamp: 2,
-        action: 'move-to',
-        cardName: 'Sol Ring',
-        from: BINDER,
-        ...SOL_RING,
-      }
-      const setFinish: ChangeEvent = {
-        id: 'f',
-        timestamp: 3,
-        action: 'set-finish',
-        cardName: 'Sol Ring',
-        finish: 'foil',
-        cardId: 2,
-      }
-      const changes = [boltEvent('remove', M10, 2), arrival, setFinish]
-      const others = [
-        ...linesOf([1, 'Opt'], [2, 'Shock']),
-        { cardId: 3, name: 'Sol Ring', ...SOL_RING },
-      ]
-      expect(landings(changes, [...others, bolt(5, M10)])).toEqual([5, 100, 100])
-      expect(landings(changes, others)).toEqual(['conflict', 100, 100])
+    it('a number keeps meaning its line when a copy of the card arrives without one', () => {
+      const changes = [note('Lightning Bolt', 2), arrival(LEA), setFinish(2)]
+      expect(landings(changes, [bolt(2, M10)])).toEqual([2, 100, 2])
     })
   })
 
   describe('a later change must fit its remembered line unless the import edited its printing', () => {
-    it('a tag does not decide where a removal of another printing goes', () => {
+    it('a tag goes to the line the later removal’s printing names', () => {
       const tag = createAddTagChange('Lightning Bolt', { tag: 'burn', cardId: 2 })
       const fourth = { set: '4ed', collectorNumber: '208' } as const
       expect(landings([tag, boltEvent('remove', M10, 2)], [bolt(2, fourth), bolt(5, M10)])).toEqual(
-        [2, 'conflict'],
+        [5, 5],
       )
     })
 
-    it('a note under a gone id does not decide where a removal of another printing goes', () => {
+    it('a note goes to no line of another printing than the later removal records', () => {
       expect(
         landings([note('Lightning Bolt', GONE), boltEvent('remove', M10, GONE)], [bolt(1, LEA)]),
-      ).toEqual([1, 'conflict'])
+      ).toEqual(['conflict', 'conflict'])
     })
 
     it('a finish the import set is the line’s printing for a later removal', () => {
@@ -877,14 +843,14 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
     ])
   })
 
-  it('a removal on a flat list ends the line, so a later change of the number is judged afresh among the lines left', () => {
+  it('a removal on a flat list ends the line, and its number means no other after', () => {
     expect(
       landings(
         [boltEvent('remove', M10, GONE), note('Lightning Bolt', GONE)],
         [bolt(2, M10), bolt(3, LEA)],
         { pins: 'in-place' },
       ),
-    ).toEqual([2, 3])
+    ).toEqual([2, 'conflict'])
   })
 
   describe('a copy added under its own exported id is reached only through that id', () => {
@@ -908,27 +874,23 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
       expect(landings([add, removal], linesOf([7, 'Opt']))).toEqual([100, 'conflict'])
     })
 
-    it('an arrival under a recycled number clears what the number resolved to', () => {
+    it('an arrival whose line was never created leaves its number meaning nothing', () => {
       const state = createRetargetState()
       const addOpt: ChangeEvent = {
         id: 'a',
         timestamp: 2,
         action: 'add',
         cardName: 'Opt',
-        cardId: GONE,
+        cardId: -5,
       }
-      const first = retargetImportedChanges({
-        changes: [boltEvent('remove', {}, GONE), addOpt],
-        lines: [bolt(2, M10)],
-        allocateId: provisionalIdAllocator(),
-        state,
-      })
-      expect(first.retargeted).toMatchObject([{ cardId: 2 }, { cardId: -1 }])
-      // The add's line was never created, so the replay names no id for it.
-      settleRetargetState(state, new Map())
-      expect(
-        landings([note('Opt', GONE)], [bolt(2, M10), ...linesOf([4, 'Opt'])], { state }),
-      ).toEqual([4])
+      const allocateId = provisionalIdAllocator()
+      expect(landings([addOpt], linesOf([4, 'Opt']), { state, allocateId })).toEqual([-1])
+      settleRetargetState(state, (id) => (id < 0 ? undefined : id))
+      expect(landings([note('Opt', -5)], linesOf([4, 'Opt']), { state })).toEqual(['conflict'])
+    })
+
+    it('a negative number no arrival carried is a conflict, whatever the card has here', () => {
+      expect(landings([note('Opt', -5)], linesOf([4, 'Opt']))).toEqual(['conflict'])
     })
   })
 
@@ -991,14 +953,14 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
       ['a finish', setFinish, M10_FOIL],
       ['a language', setLanguage, { ...M10, language: 'ja' }],
     ] as const)(
-      '%s set on another printing does not carry a removal onto it',
+      '%s and a later removal go to the one line of the printing it records',
       (_name, edit, recorded) => {
         expect(landings([edit(GONE), boltEvent('remove', recorded, GONE)], [bolt(1, LEA)])).toEqual(
-          [1, 'conflict'],
+          ['conflict', 'conflict'],
         )
         expect(
           landings([edit(2), boltEvent('remove', recorded, 2)], [bolt(2, FOURTH), bolt(5, M10)]),
-        ).toEqual([2, 'conflict'])
+        ).toEqual([5, 5])
       },
     )
 
@@ -1014,70 +976,41 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
       expect(landings([setPrinting, boltEvent('remove', M10, GONE)], [bolt(1, LEA)])).toEqual([
         1, 1,
       ])
-      expect(landings([setPrinting, boltEvent('remove', FOURTH, GONE)], [bolt(1, LEA)])).toEqual([
-        1,
-        'conflict',
-      ])
+      expect(
+        landings([setPrinting, boltEvent('remove', FOURTH, GONE)], [bolt(1, LEA)], {
+          pins: 'in-place',
+        }),
+      ).toEqual([1, 'conflict'])
     })
   })
 
-  describe('an arrival with no id makes what is remembered for its card provisional', () => {
-    it('a card that resolved to nothing under a number reaches the copy that arrived since', () => {
-      const changes = [boltEvent('move-from', M10, 2), arrival(LEA), setFinish(2)]
-      expect(landings(changes, linesOf([1, 'Opt']), { pins: 'in-place' })).toEqual([
-        'conflict',
-        100,
-        100,
-      ])
-    })
-
-    it('a change that does not fit its remembered line takes the copy that arrived since, when it fits', () => {
-      const removal = boltEvent('remove', {}, GONE)
-      const moveOut = boltEvent('move-from', LEA, GONE)
-      expect(landings([removal, arrival(LEA), moveOut], [bolt(GONE, M10)])).toEqual([
-        GONE,
-        100,
-        100,
-      ])
-    })
-
-    it('a pin under a recycled number fills the name-only copy that arrived', () => {
-      const add: ChangeEvent = { id: 'a', timestamp: 1, action: 'add', cardName: 'Lightning Bolt' }
-      const pin: ChangeEvent = {
-        id: 'p',
-        timestamp: 2,
-        action: 'move-to',
-        cardName: 'Lightning Bolt',
-        cardId: 2,
-        replacesCardId: 2,
-        ...LEA,
-        from: BINDER,
+  describe('a number whose line is gone never takes a line that is another’s', () => {
+    it('two removals of one foil each, over the one left, spare the signed nonfoil copy', () => {
+      const foil = { ...LEA, finish: 'foil' } as const
+      const changes = [boltEvent('remove', foil, 2), boltEvent('remove', foil, 3)]
+      for (const pins of ['in-place', 'append'] as const) {
+        expect(landings(changes, [bolt(1, LEA), bolt(3, foil)], { pins })).toEqual(['conflict', 3])
       }
-      expect(landings([note('Lightning Bolt', 2), add, pin], [bolt(2, M10)])).toEqual([2, 100, 100])
+    })
+
+    it('a line one lost number found is not found by another', () => {
+      const changes = [boltEvent('remove', M10, 7), boltEvent('remove', M10, 8)]
+      expect(landings(changes, [bolt(1, M10)])).toEqual([1, 'conflict'])
+    })
+
+    it('a removed proxy never takes the real card', () => {
+      const removal = { ...boltEvent('remove', LEA, 2), labels: ['proxy'] } as ChangeEvent
+      expect(landings([removal], [bolt(1, LEA)])).toEqual(['conflict'])
+      expect(landings([removal], [bolt(1, LEA), { ...bolt(4, LEA), labels: ['proxy'] }])).toEqual([
+        4,
+      ])
     })
   })
 
   describe('a line a flat removal ended is no candidate for the rest of the call', () => {
-    it('a later change under the ended line’s number reaches the copy that arrived', () => {
-      const changes = [boltEvent('move-from', M10, 2), arrival(FOURTH), setFinish(2)]
-      expect(landings(changes, [bolt(2, M10), bolt(6, LEA)], { pins: 'in-place' })).toEqual([
-        2, 100, 100,
-      ])
-    })
-
     it('a second removal of the printing takes the line the first left', () => {
       const changes = [boltEvent('remove', M10, 1), boltEvent('remove', M10, GONE)]
       expect(landings(changes, [bolt(1, M10), bolt(2, M10)], { pins: 'in-place' })).toEqual([1, 2])
-    })
-
-    it('a change under the ended line’s own number goes to the card’s line that is left', () => {
-      expect(
-        landings(
-          [boltEvent('remove', M10, 2), note('Lightning Bolt', 2)],
-          [bolt(2, M10), bolt(3, LEA)],
-          { pins: 'in-place' },
-        ),
-      ).toEqual([2, 3])
     })
   })
 
@@ -1085,13 +1018,27 @@ describe('retargetImportedChanges — what an exported id is remembered as', () 
     it('a copy an earlier batch added is dropped once its id names another card', () => {
       const state = createRetargetState()
       const allocateId = provisionalIdAllocator()
+      const unnumbered = { ...note('Lightning Bolt', 0), cardId: undefined } as ChangeEvent
       expect(landings([arrival(LEA)], linesOf([1, 'Opt']), { state, allocateId })).toEqual([-1])
-      settleRetargetState(state, new Map([[-1, 5]]))
-      expect(
-        landings([note('Lightning Bolt', GONE)], [...linesOf([5, 'Opt']), bolt(3, M10)], { state }),
-      ).toEqual([3])
+      settleRetargetState(state, (id) => (id === -1 ? 5 : id))
+      expect(landings([unnumbered], [...linesOf([5, 'Opt']), bolt(3, M10)], { state })).toEqual([3])
     })
 
+    it('a number of the exported list never means a line the import added under it', () => {
+      const state = createRetargetState()
+      const allocateId = provisionalIdAllocator()
+      expect(landings([arrival(LEA)], [bolt(5, M10)], { state, allocateId })).toEqual([-1])
+      // Another list's save took `&5` out, and this list's gave its number to the new copy.
+      settleRetargetState(state, (id) => (id === -1 ? 5 : id))
+      expect(landings([note('Lightning Bolt', 5)], [bolt(5, LEA)], { state })).toEqual(['conflict'])
+    })
+
+    it('a line gone since an earlier batch takes its number with it', () => {
+      const state = createRetargetState()
+      expect(landings([note('Lightning Bolt', 2)], [bolt(2, M10)], { state })).toEqual([2])
+      expect(landings([note('Lightning Bolt', 2)], [bolt(3, M10)], { state })).toEqual(['conflict'])
+      expect(landings([note('Lightning Bolt', 2)], [bolt(2, M10)], { state })).toEqual(['conflict'])
+    })
     it('a remembered line is read as this batch holds it, not as an earlier batch left it', () => {
       const state = createRetargetState()
       expect(landings([setFinish(GONE)], [bolt(2, M10)], { state })).toEqual([2])
@@ -1119,32 +1066,32 @@ describe('retargetLines', () => {
 })
 
 describe('settleRetargetState', () => {
-  it('points placeholders at the ids the replay gave them and forgets unresolved ones', () => {
+  it('renames the lines it knows, and forgets what meant one that is gone', () => {
     const state = createRetargetState()
-    state.idMap.set(7, -1)
-    state.idMap.set(8, -2)
-    state.idMap.set(9, 4)
-    state.addedByName.set('Sol Ring', { cardId: -1, name: 'Sol Ring' })
-    state.addedByName.set('Opt', { cardId: -2, name: 'Opt' })
-    const resolution = (cardId: number): Resolution => ({
-      name: 'Sol Ring',
+    const aim = (cardId: number): Aim => ({
       line: { cardId, name: 'Sol Ring' },
+      arrived: false,
       edited: { cardId, name: 'Sol Ring', finish: 'foil' },
     })
-    state.resolved.set(3, resolution(-1))
-    state.resolved.set(4, resolution(-2))
-    state.resolved.set(5, resolution(6))
+    state.aims.set(3, aim(-1))
+    state.aims.set(4, aim(-2))
+    state.aims.set(5, aim(6))
+    state.made.add(-1).add(-2)
+    state.addedByName.set('Sol Ring', { cardId: -1, name: 'Sol Ring' })
+    state.addedByName.set('Opt', { cardId: -2, name: 'Opt' })
 
-    settleRetargetState(state, new Map([[-1, 2]]))
+    const names = new Map([
+      [-1, 2],
+      [6, 6],
+    ])
+    settleRetargetState(state, (id) => names.get(id))
 
-    expect([...state.idMap]).toEqual([
-      [7, 2],
-      [9, 4],
+    expect([...state.aims]).toEqual([
+      [3, aim(2)],
+      [4, 'gone'],
+      [5, aim(6)],
     ])
-    expect([...state.resolved]).toEqual([
-      [3, resolution(2)],
-      [5, resolution(6)],
-    ])
+    expect([...state.made]).toEqual([2])
     expect([...state.addedByName]).toEqual([['Sol Ring', { cardId: 2, name: 'Sol Ring' }]])
   })
 })
@@ -1302,7 +1249,17 @@ describe('importIntoList', () => {
     expect(result.data.sections[0]?.cards[0]).toMatchObject({ cardId: 6, note: 'mine' })
   })
 
-  it('numbers new lines in apply order and lets a later batch find them by their exported id', () => {
+  /** `data` and `state` once a save numbered the one new line `cardId`. */
+  const savedAs = (
+    data: WantedListCardEntry[],
+    state: RetargetState,
+    cardId: number,
+  ): WantedListCardEntry[] => {
+    settleRetargetState(state, (id) => (id === -1 ? cardId : id))
+    return data.map((entry) => (entry.cardId === -1 ? { ...entry, cardId } : entry))
+  }
+
+  it('keeps placeholders on new lines, and lets a later batch find them by what the save called them', () => {
     const data = wanted('Opt', 'Ponder', 'Preordain')
     const state = createRetargetState()
     const first = importIntoList({
@@ -1317,15 +1274,17 @@ describe('importIntoList', () => {
     })
     expect(first.conflicts).toEqual([])
     expect(first.applied.map((change) => ('cardId' in change ? change.cardId : undefined))).toEqual(
-      [2, 2],
+      [2, -1],
     )
 
+    // The save gave the new line the number the removal freed.
+    const saved = savedAs(first.data, state, 2)
     const second = importIntoList({
-      data: first.data,
+      data: saved,
       changes: [
         { id: 'n', timestamp: 3, action: 'set-note', cardName: 'Sol Ring', cardId: 15, note: 'x' },
       ],
-      lines: retargetLines(first.data),
+      lines: retargetLines(saved),
       ops: WANTED_ID_OPS,
       state,
     })
@@ -1358,21 +1317,56 @@ describe('importIntoList', () => {
       state,
     })
     expect(first.conflicts).toEqual([])
-    expect(first.applied).toMatchObject([{ action: 'move-to', cardId: 4 }])
+    expect(first.applied).toMatchObject([{ action: 'move-to', cardId: -1 }])
 
+    const saved = savedAs(first.data, state, 4)
     const second = importIntoList({
-      data: first.data,
+      data: saved,
       changes: [
         { id: 'n', timestamp: 2, action: 'set-note', cardName: 'Opt', cardId: 1, note: 'x' },
       ],
-      lines: retargetLines(first.data),
+      lines: retargetLines(saved),
       ops: WANTED_ID_OPS,
       state,
     })
     expect(second.applied).toMatchObject([{ action: 'set-note', cardId: 4 }])
   })
 
-  it('drops a change the list refuses from what applies and reports it with real ids', () => {
+  it('a pin on a wanted list leaves nothing a save has to look up', () => {
+    const pin = {
+      id: 'p',
+      timestamp: 2,
+      action: 'move-to',
+      cardName: 'Opt',
+      cardId: -1,
+      replacesCardId: -1,
+      from: { type: 'collection', name: 'Binder' },
+      set: 'm21',
+      collectorNumber: '59',
+    } as const
+    const replacement = { set: 'xln', collectorNumber: '65' } as const
+    for (const change of [pin, { ...pin, replacement }]) {
+      const data = wanted('Ponder')
+      const { applied, conflicts } = importIntoList({
+        data,
+        changes: [change],
+        lines: retargetLines(data),
+        ops: WANTED_ID_OPS,
+      })
+      expect(conflicts).toEqual([])
+      const saved = replayAssigningIds(data, applied, WANTED_ID_OPS, {
+        strictIds: true,
+        isProvisional: (id) => id < 0,
+      })
+      expect(saved.unmatched).toEqual([])
+      expect(saved.changes).toMatchObject([{ action: 'move-to', cardId: 2 }])
+      expect(
+        saved.changes.flatMap((c) => ('replacesCardId' in c ? [c.replacesCardId] : [])),
+      ).toEqual('replacement' in change ? [2] : [])
+    }
+  })
+
+  it('drops a change the list refuses from what applies and reports it without its placeholder', () => {
     const data = wanted('Opt')
     const result = importIntoList({
       data,
@@ -1386,7 +1380,7 @@ describe('importIntoList', () => {
     expect(result.applied.map((change) => change.action)).toEqual(['add'])
     expect(result.conflicts).toEqual([
       {
-        change: expect.objectContaining({ action: 'set-commander', cardId: 2 }),
+        change: { id: 'c', timestamp: 2, action: 'set-commander', cardName: 'Sol Ring' },
         reason: 'not-applicable',
       },
     ])
@@ -1446,36 +1440,125 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
 
   it('a number that names another card here: a new line, as before', () => {
     const result = importInto(deckOf({ quantity: 1, name: 'Opt', cardId: 9 }), [plus(9)])
-    expect(result.lines).toEqual(['1 Opt &9', '1 Lightning Bolt &1'])
+    expect(result.lines).toEqual(['1 Opt &9', '1 Lightning Bolt &-1'])
   })
 
   it('no line under the number: a new line under a fresh id', () => {
     const result = importInto(deckOf({ quantity: 2, name: 'Lightning Bolt', ...M10, cardId: 4 }), [
       plus(9),
     ])
-    expect(result.lines).toEqual(['2 Lightning Bolt (M10:146) &4', '1 Lightning Bolt &1'])
+    expect(result.lines).toEqual(['2 Lightning Bolt (M10:146) &4', '1 Lightning Bolt &-1'])
   })
 
   it('an add recording another printing than the line under its number does not join it', () => {
     const result = importInto(deckOf(PINNED_BOLT), [
       createAddChange('Lightning Bolt', { cardId: 9, ...M10 }),
     ])
-    expect(result.lines).toEqual(['3 Lightning Bolt (LEA:161) &9', '1 Lightning Bolt (M10:146) &1'])
+    expect(result.lines).toEqual([
+      '3 Lightning Bolt (LEA:161) &9',
+      '1 Lightning Bolt (M10:146) &-1',
+    ])
   })
 
-  it('an add recording a printing does not use the join: the merge rule keeps it off a tagged line', () => {
-    const result = importInto(deckOf({ ...PINNED_BOLT, tags: ['Burn'] }), [
+  it('an add joins the line its number names, whatever finish, labels and tags either has now', () => {
+    const line: Card = { ...PINNED_BOLT, finish: 'foil', labels: ['proxy'], tags: ['Burn'] }
+    for (const add of [plus(9), createAddChange('Lightning Bolt', { cardId: 9, ...LEA })]) {
+      const result = importInto(deckOf(line), [add])
+      expect(result.lines).toEqual([lineText({ ...line, quantity: 4 })])
+      expect(result.conflicts).toEqual([])
+    }
+  })
+
+  it('an add under a number that is another card here joins no line of another finish', () => {
+    const result = importInto(
+      deckOf(
+        { quantity: 1, name: 'Opt', cardId: 9 },
+        { ...PINNED_BOLT, finish: 'foil', cardId: 4 },
+      ),
+      [createAddChange('Lightning Bolt', { cardId: 9, ...LEA })],
+    )
+    expect(result.lines).toEqual([
+      '1 Opt &9',
+      '3 Lightning Bolt (LEA:161) [foil] &4',
+      '1 Lightning Bolt (LEA:161) &-1',
+    ])
+  })
+
+  it('a real copy whose line is gone joins no proxy line, and a proxy does', () => {
+    const line: Card = { ...PINNED_BOLT, labels: ['proxy'] }
+    const real = createAddChange('Lightning Bolt', { cardId: 7, ...LEA })
+    expect(importInto(deckOf(line), [real]).lines).toEqual([
+      lineText(line),
+      '1 Lightning Bolt (LEA:161) &-1',
+    ])
+    const proxy = createAddChange('Lightning Bolt', { cardId: 7, ...LEA, labels: ['proxy'] })
+    expect(importInto(deckOf(line), [proxy]).lines).toEqual([lineText({ ...line, quantity: 4 })])
+  })
+
+  it('a copy added between two printing changes stays on its line', () => {
+    // The editor keeps the last printing change, after the add made under the first.
+    const result = importInto(deckOf({ quantity: 1, name: 'Lightning Bolt', cardId: 9 }), [
       createAddChange('Lightning Bolt', { cardId: 9, ...LEA }),
+      createMoveFromChange('Lightning Bolt', { cardId: 9, ...LEA, to: BINDER }),
+      createSetPrintingChange('Lightning Bolt', { cardId: 9, ...M10 }),
+    ])
+    expect(result.lines).toEqual(['1 Lightning Bolt (M10:146) &9'])
+    expect(result.conflicts).toEqual([])
+  })
+
+  it('a copy that fills a name-only line in part joins the line its number names', () => {
+    const result = importInto(
+      deckOf(PINNED_BOLT, { quantity: 2, name: 'Lightning Bolt', cardId: 5 }),
+      [
+        createMoveToChange('Lightning Bolt', {
+          cardId: 9,
+          replacesCardId: 5,
+          ...LEA,
+          from: BINDER,
+        }),
+        createSetFinishChange('Lightning Bolt', { cardId: 9, finish: 'foil' }),
+      ],
+    )
+    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) [foil] &9', '1 Lightning Bolt &5'])
+    expect(result.conflicts).toEqual([])
+  })
+
+  it('a moved copy the file gives no number keeps apart from a line the file edits', () => {
+    const moved = createMoveToChange('Lightning Bolt', { ...LEA, from: BINDER })
+    expect(importInto(deckOf(PINNED_BOLT), [moved]).lines).toEqual([
+      '4 Lightning Bolt (LEA:161) &9',
+    ])
+    const note = createSetNoteChange('Lightning Bolt', { cardId: 9, note: 'mine' })
+    expect(importInto(deckOf(PINNED_BOLT), [moved, note]).lines).toEqual([
+      '3 Lightning Bolt (LEA:161) {mine} &9',
+      '1 Lightning Bolt (LEA:161) &-1',
+    ])
+  })
+
+  it('a line a copy merged onto is still the list’s own in a later batch', () => {
+    const state = createRetargetState()
+    const run = (data: DeckData, changes: ChangeEvent[]) =>
+      importIntoList({ data, changes, lines: deckRetargetLines(data), ops: DECK_ID_OPS, state })
+    const first = run(deckOf(PINNED_BOLT), [createAddChange('Lightning Bolt', LEA)])
+    expect(first.applied).toMatchObject([{ action: 'add', cardId: 9 }])
+    const note = createSetNoteChange('Lightning Bolt', { cardId: 9, note: 'x' })
+    expect(run(first.data, [note]).conflicts).toEqual([])
+  })
+
+  it('a copy the file numbers as a new line keeps its edits to itself beside an identical line', () => {
+    const result = importInto(deckOf(PINNED_BOLT), [
+      createAddChange('Lightning Bolt', { cardId: -4, ...LEA }),
+      createSetNoteChange('Lightning Bolt', { cardId: -4, note: 'x' }),
     ])
     expect(result.lines).toEqual([
-      '3 Lightning Bolt (LEA:161) #Burn &9',
-      '1 Lightning Bolt (LEA:161) &1',
+      '3 Lightning Bolt (LEA:161) &9',
+      '1 Lightning Bolt (LEA:161) {x} &-1',
     ])
   })
 
   it('a re-add of a removed real copy over a proxy line stays a real copy', () => {
     // The exporter's deck held `1 Sol Ring (C21:263) [proxy] &1`: it removed
-    // the proxy and added a real copy, which drew the freed `&1`.
+    // the proxy and added a real copy, a line of its own.
     const result = importInto(
       deckOf({
         quantity: 2,
@@ -1487,36 +1570,18 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
       }),
       [
         createRemoveChange('Sol Ring', { cardId: 1, labels: ['proxy'] }),
-        createAddChange('Sol Ring', { cardId: 1, set: 'c21', collectorNumber: '263' }),
+        createAddChange('Sol Ring', { cardId: -1, set: 'c21', collectorNumber: '263' }),
       ],
     )
-    expect(result.lines).toEqual(['1 Sol Ring (C21:263) [proxy] &1', '1 Sol Ring (C21:263) &2'])
+    expect(result.lines).toEqual(['1 Sol Ring (C21:263) [proxy] &1', '1 Sol Ring (C21:263) &-1'])
     expect(result.conflicts).toEqual([])
-  })
-
-  it('a `+` carrying the line’s labels and tags joins it', () => {
-    const line: Card = { ...PINNED_BOLT, labels: ['proxy'], tags: ['Burn'] }
-    const result = importInto(deckOf(line), [
-      createAddChange('Lightning Bolt', { cardId: 9, labels: ['proxy'], tags: ['Burn'] }),
-    ])
-    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) [proxy] #Burn &9'])
-  })
-
-  it('a printing-less add whose labels or tags differ from the line’s does not join it', () => {
-    for (const line of [
-      { ...PINNED_BOLT, labels: ['proxy'] },
-      { ...PINNED_BOLT, tags: ['Burn'] },
-    ] satisfies Card[]) {
-      const result = importInto(deckOf(line), [plus(9)])
-      expect(result.lines).toEqual([lineText(line), '1 Lightning Bolt &1'])
-    }
   })
 
   it('a `move-to` under a live line’s id takes the placeholder path', () => {
     const result = importInto(deckOf(PINNED_BOLT), [
       createMoveToChange('Lightning Bolt', { cardId: 9, from: BINDER }),
     ])
-    expect(result.lines).toEqual(['3 Lightning Bolt (LEA:161) &9', '1 Lightning Bolt &1'])
+    expect(result.lines).toEqual(['3 Lightning Bolt (LEA:161) &9', '1 Lightning Bolt &-1'])
   })
 
   it('an id this import already gave a new line wins over the join', () => {
@@ -1524,7 +1589,10 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
       createAddChange('Lightning Bolt', { cardId: 9, ...M10 }),
       plus(9),
     ])
-    expect(result.lines).toEqual(['3 Lightning Bolt (LEA:161) &9', '2 Lightning Bolt (M10:146) &1'])
+    expect(result.lines).toEqual([
+      '3 Lightning Bolt (LEA:161) &9',
+      '2 Lightning Bolt (M10:146) &-1',
+    ])
   })
 
   it('a line the import drained is not joined: the `+` is a new copy, as before', () => {
@@ -1532,7 +1600,7 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
       deckOf({ ...PINNED_BOLT, quantity: 1 }, { quantity: 1, name: 'Opt', cardId: 1 }),
       [createRemoveChange('Lightning Bolt', { cardId: 9 }), plus(9)],
     )
-    expect(result.lines).toEqual(['1 Opt &1', '1 Lightning Bolt &2'])
+    expect(result.lines).toEqual(['1 Opt &1', '1 Lightning Bolt &-1'])
     expect(result.conflicts).toEqual([])
   })
 
@@ -1541,11 +1609,11 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
       deckOf({ ...PINNED_BOLT, quantity: 1, cardId: 1 }, { quantity: 1, name: 'Opt', cardId: 2 }),
       [createRemoveChange('Lightning Bolt', { cardId: 1 }), createAddChange('Ponder'), plus(1)],
     )
-    expect(result.lines).toEqual(['1 Opt &2', '1 Ponder &1', '1 Lightning Bolt &3'])
+    expect(result.lines).toEqual(['1 Opt &2', '1 Ponder &-1', '1 Lightning Bolt &-2'])
     expect(result.conflicts).toEqual([])
   })
 
-  describe('a number the exporter recycled after the line moved out follows the new line', () => {
+  describe('a copy added to a line that is gone here is a new line, which the number then means', () => {
     const LEA_BOLT_1: Card = { quantity: 1, name: 'Lightning Bolt', ...LEA, cardId: 1 }
     const movedOut = createMoveFromChange('Lightning Bolt', { cardId: 1, ...LEA, to: BINDER })
     it('a move out recording a picked printing', () => {
@@ -1574,7 +1642,7 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
         }),
       ])
       expect(result.conflicts).toEqual([])
-      expect(result.lines).toEqual(['1 Lightning Bolt (M10:146) &1'])
+      expect(result.lines).toEqual(['1 Lightning Bolt (M10:146) &-1'])
     })
   })
 
@@ -1614,17 +1682,18 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
     expect(result.lines).toEqual(['2 Lightning Bolt (LEA:161) [ja] &9'])
   })
 
-  it('a join answers for its number after a removal under it found nothing', () => {
+  it('a `+` after a removal that found no line is a new copy, never one of another printing', () => {
     const result = importInto(deckOf(PINNED_BOLT), [
       createRemoveChange('Lightning Bolt', { cardId: 9, ...M10 }),
       plus(9),
       createSetNoteChange('Lightning Bolt', { cardId: 9, note: 'x' }),
     ])
+    // &9 was an M10 Bolt where the file was made, and none is here.
     expect(result.conflicts.map((conflict) => conflict.change.action)).toEqual(['remove'])
-    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) {x} &9'])
+    expect(result.lines).toEqual(['3 Lightning Bolt (LEA:161) &9', '1 Lightning Bolt {x} &-1'])
   })
 
-  it('a join answers for its number after a removal under it found another line', () => {
+  it('a `+` follows its number to the line a removal under it found', () => {
     const result = importInto(
       deckOf(PINNED_BOLT, { quantity: 2, name: 'Lightning Bolt', ...M10, cardId: 4 }),
       [
@@ -1635,8 +1704,8 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
     )
     expect(result.conflicts).toEqual([])
     expect(result.lines).toEqual([
-      '4 Lightning Bolt (LEA:161) {x} &9',
-      '1 Lightning Bolt (M10:146) &4',
+      '3 Lightning Bolt (LEA:161) &9',
+      '2 Lightning Bolt (M10:146) {x} &4',
     ])
   })
 
@@ -1669,26 +1738,11 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
     )
     expect(result.conflicts).toEqual([])
     expect(result.lines).toEqual([
-      '1 Lightning Bolt (M10:146) &2',
+      '1 Lightning Bolt (M10:146) &-1',
       '1 Opt &1',
-      '1 Ponder &3',
-      '1 Lightning Bolt &4',
+      '1 Ponder &-2',
+      '1 Lightning Bolt &-3',
     ])
-  })
-
-  it('labels are compared against the list default: an override the default makes redundant still joins', () => {
-    const result = importInto(
-      deckOf(PINNED_BOLT),
-      [createAddChange('Lightning Bolt', { cardId: 9, labels: ['proxy'] })],
-      ['proxy'],
-    )
-    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) &9'])
-  })
-
-  it('labels are compared against the list default: a `[no-proxy]` line takes no unlabeled `+`', () => {
-    const line: Card = { ...PINNED_BOLT, labels: ['no-proxy'] }
-    const result = importInto(deckOf(line), [plus(9)], ['proxy'])
-    expect(result.lines).toEqual([lineText(line), '1 Lightning Bolt &1'])
   })
 
   it('a line that arrives without its quantity cannot be judged, so it is not joined', () => {
@@ -1701,33 +1755,14 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
     expect(result.retargeted).toMatchObject([{ action: 'add', cardId: -1 }])
   })
 
-  it('after a join, a number that resolved to nothing for the card is judged afresh in a later batch', () => {
-    const state = createRetargetState()
-    const joins = { allocateId: allocator(-1), state, joinsLiveLine: true } as const
-    const first = retargetImportedChanges({
-      ...joins,
-      changes: [createRemoveChange('Lightning Bolt', { cardId: 9, ...M10 }), plus(9)],
-      lines: [{ ...LEA_BOLT, cardId: 9, quantity: 3 }],
-    })
-    expect(first.conflicts.map((conflict) => conflict.change.action)).toEqual(['remove'])
-    // The next batch's lines no longer hold `&9`: the join's answer is gone too.
-    const second = retargetImportedChanges({
-      ...joins,
-      changes: [createSetNoteChange('Lightning Bolt', { cardId: 9, note: 'x' })],
-      lines: [{ ...M10_FOIL_BOLT, cardId: 4, quantity: 1 }],
-    })
-    expect(second.conflicts).toEqual([])
-    expect(second.retargeted).toMatchObject([{ action: 'set-note', cardId: 4 }])
-  })
-
-  it('a later edit of the card under the number follows the joined line; another card under it is judged afresh', () => {
+  it('a later edit of the card under the number follows the joined line; another card under it is a conflict', () => {
     const result = importInto(deckOf(PINNED_BOLT, { quantity: 1, name: 'Opt', cardId: 2 }), [
       plus(9),
       createSetFinishChange('Lightning Bolt', { cardId: 9, finish: 'foil' }),
       createRemoveChange('Opt', { cardId: 9 }),
     ])
-    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) [foil] &9'])
-    expect(result.conflicts).toEqual([])
+    expect(result.lines).toEqual(['4 Lightning Bolt (LEA:161) [foil] &9', '1 Opt &2'])
+    expect(result.conflicts).toMatchObject([{ change: { cardName: 'Opt' } }])
   })
 
   it('a collection is unchanged: an add under a live entry’s id is a new entry, and the id then names it', () => {
@@ -1760,11 +1795,11 @@ describe('importIntoList — an arrival under a live line’s id (decks)', () =>
     })
     expect(result.data.map((entry) => [entry.cardId, entry.tags])).toEqual([
       [9, undefined],
-      [1, ['burn']],
+      [-1, ['burn']],
     ])
     expect(result.applied).toMatchObject([
-      { action: 'add', cardId: 1 },
-      { action: 'add-tag', cardId: 1 },
+      { action: 'add', cardId: -1 },
+      { action: 'add-tag', cardId: -1 },
     ])
   })
 })

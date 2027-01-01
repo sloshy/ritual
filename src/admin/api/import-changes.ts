@@ -4,7 +4,7 @@ import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
 import type { LineCombine } from '../../changes/deck-combine'
 import path from 'node:path'
 import type { ListInfo } from '../../list/list-identity'
-import type { ChangeEvent } from '../../changes/change-event'
+import { printingTupleOf, type ChangeEvent, type MoveFromChange } from '../../changes/change-event'
 import type { DeckData } from '../../list/deck'
 import type { ListType } from '../../list/list-type'
 import {
@@ -17,13 +17,21 @@ import { isPathWithinDir } from '../../util/path-validation'
 import {
   type ChangeBundle,
   type ChangeBundleListRef,
+  listChangesFromBundle,
   parseChangeBundle,
 } from '../../changes/change-bundle'
-import { planImportBatches, type ImportBatch } from './import-batches'
+import { planImportBatches, type MoveSource } from './import-batches'
 import {
   createRetargetState,
+  givesCopy,
   importIntoList,
+  isProvisionalId,
+  provisionalIdAllocator,
+  refusedToConflicts,
+  retargetImportedChanges,
   retargetLines,
+  settleRetargetState,
+  type RetargetParams,
   type ImportConflict,
   type RetargetLine,
   type RetargetState,
@@ -33,6 +41,7 @@ import {
   COLLECTION_ID_OPS,
   DECK_ID_OPS,
   WANTED_ID_OPS,
+  renumberedChange,
   type IdReplayOps,
 } from '../../changes/replay-ids'
 import { toCollectionCardEntries } from '../../changes/collection-changes'
@@ -185,7 +194,12 @@ function listGitWarning(earlier: GitWarningFields, later: GitWarningFields): Git
 }
 
 /** How many of a list's changes landed, and why the rest did not. */
-type SaveChangesOutcome = GitWarningFields & { applied: number; error?: SyncMessage }
+type SaveChangesOutcome = GitWarningFields & {
+  applied: number
+  /** The `&N` each placeholder's line got, while the list still holds it. */
+  assigned: ReadonlyMap<number, number>
+  error?: SyncMessage
+}
 
 /**
  * Split `changes` into save-sized batches: no more events than one save may
@@ -218,7 +232,8 @@ export function saveChunks(changes: readonly ChangeEvent[]): ChangeEvent[][] {
  * route replays them over the file it reads, so neither the list nor its
  * section order travels. A batch larger than one save may carry goes as
  * several, in order, each continuing the last one's changelog entry, so the
- * list still gets one entry. A failed batch stops the rest; what landed before
+ * list still gets one entry, and naming the lines the earlier ones started by the
+ * `&N` those saves assigned. A failed batch stops the rest; what landed before
  * it is reported as applied, since it is on disk.
  */
 async function saveChanges(
@@ -231,7 +246,9 @@ async function saveChanges(
   let hash = contentHash
   let applied = 0
   let git: GitWarningFields = {}
-  for (const chunk of saveChunks(changes)) {
+  const assigned = new Map<number, number>()
+  for (const planned of saveChunks(changes)) {
+    const chunk = planned.map((change) => renumberedChange(change, assigned))
     const saved = await call<ListSaveResponse>(
       (req) => handleListSave(req, type, { deferCombine: writtenDecks }),
       'POST',
@@ -242,12 +259,15 @@ async function saveChanges(
         ? { changes: chunk.map(toWireChange) }
         : listSaveRequest(chunk, hash, { continueSession: applied > 0 }),
     )
-    if (!saved.ok) return { applied, error: saved.error, ...git }
+    if (!saved.ok) return { applied, assigned, error: saved.error, ...git }
     git = listGitWarning(git, saved.data)
     hash = saved.data.contentHash
     applied += chunk.length
+    for (const { placeholder, cardId } of saved.data.assignedIds ?? []) {
+      assigned.set(placeholder, cardId)
+    }
   }
-  return { applied, ...git }
+  return { applied, assigned, ...git }
 }
 
 /** A list as the import engine reads it: its data, its lines that carry an id, its hash. */
@@ -356,7 +376,7 @@ async function applyToList<TData>(
   // The save route replays the changes against the file itself and refuses the
   // whole batch when any change does not apply, so the inapplicable ones are
   // split off here first — with the route's own reducer — and only the rest
-  // are sent, each new line carrying the id the save will give it.
+  // are sent, each new line under a placeholder the save answers with its id.
   const { applied: applicable, conflicts: allConflicts } = importIntoList({
     data,
     changes,
@@ -371,6 +391,8 @@ async function applyToList<TData>(
   }
 
   const saved = await saveChanges(target.type, slug, applicable, contentHash, writtenDecks)
+  // What the next batch may name: the lines this one started, by their real ids.
+  settleRetargetState(state, (id) => (isProvisionalId(id) ? saved.assigned.get(id) : id))
   return {
     retargeted: applicable.slice(0, saved.applied),
     conflicts: allConflicts,
@@ -445,6 +467,87 @@ type TargetProgress = {
   retarget: RetargetState
 }
 
+/** A batch's changes with each move naming the line its copy leaves, and the moves that have none. */
+type PlacedBatch = { changes: ChangeEvent[]; conflicts: ImportConflict[] }
+
+/**
+ * Name the line each move of `changes` takes its copy from, as that list has it
+ * now, by the rules a move out of a list is re-targeted by
+ * ({@link retargetImportedChanges}): the save on its own would look past a number
+ * that means nothing here and take another copy of the card. A move without a
+ * number is left to that search. So is one whose list cannot be read, for the save
+ * to report.
+ */
+async function placeMoves(
+  changes: readonly ChangeEvent[],
+  sources: ReadonlyMap<string, MoveSource>,
+  progress: readonly TargetProgress[],
+): Promise<PlacedBatch> {
+  const bySource = new Map<number, MoveFromChange[]>()
+  for (const change of changes) {
+    const source = sources.get(change.id)
+    if (change.action !== 'move-to' || source === undefined) continue
+    const { id, timestamp, cardName, tags, labels, note } = change
+    const leaving: MoveFromChange = {
+      id,
+      timestamp,
+      action: 'move-from',
+      cardName,
+      ...printingTupleOf(change),
+      tags,
+      labels,
+      note,
+      cardId: source.cardId,
+      to: change.from,
+    }
+    bySource.set(source.target, [...(bySource.get(source.target) ?? []), leaving])
+  }
+
+  const placed = new Map<string, number | 'none'>()
+  for (const [target, leaving] of bySource) {
+    const source = progress[target]!
+    source.basename ??= await resolveListBasename(source.ref)
+    if (!source.basename.ok) continue
+    const loaded = await loadLines(source.result.listType, source.basename.data)
+    if (loaded === null) continue
+    const { retargeted } = retargetImportedChanges({
+      changes: leaving,
+      allocateId: provisionalIdAllocator(),
+      state: source.retarget,
+      ...loaded,
+    })
+    const lines = new Map(loaded.lines.map((line) => [line.cardId, line]))
+    for (const move of leaving) placed.set(move.id, 'none')
+    for (const move of retargeted) {
+      if (move.action !== 'move-from' || move.cardId === undefined) continue
+      const line = lines.get(move.cardId)
+      if (line !== undefined && givesCopy(line, move)) placed.set(move.id, move.cardId)
+    }
+  }
+
+  const batch: PlacedBatch = { changes: [], conflicts: [] }
+  for (const change of changes) {
+    const line = placed.get(change.id)
+    if (change.action !== 'move-to' || line === undefined) batch.changes.push(change)
+    else if (line !== 'none') batch.changes.push({ ...change, sourceCardId: line })
+    else batch.conflicts.push(...refusedToConflicts([{ change, reason: 'no-target' }]))
+  }
+  return batch
+}
+
+/** The lines of a list and how its type lands changes on them, or null when it cannot be read. */
+async function loadLines(
+  type: ListType,
+  slug: string,
+): Promise<Pick<RetargetParams, 'lines' | 'pins' | 'joinsLiveLine' | 'listLabels'> | null> {
+  const target =
+    type === 'deck' ? DECK_TARGET : type === 'collection' ? COLLECTION_TARGET : WANTED_TARGET
+  const loaded = await target.load(slug)
+  if (!loaded.ok) return null
+  const { lines, listLabels } = loaded.data
+  return { lines, listLabels, pins: target.pins, joinsLiveLine: target.targetsLiveLine }
+}
+
 /**
  * Apply one batch onto its target, folding the outcome into the target's
  * running result. Resolution happens on the target's first batch and is
@@ -453,7 +556,7 @@ type TargetProgress = {
  */
 async function applyBatch(
   progress: TargetProgress,
-  batch: ImportBatch,
+  changes: ChangeEvent[],
   writtenDecks: Set<string>,
 ): Promise<void> {
   const { result } = progress
@@ -469,11 +572,12 @@ async function applyBatch(
   const outcome = await applyByKind(
     result.listType,
     resolved.data,
-    batch.changes,
+    changes,
     progress.retarget,
     writtenDecks,
   )
-  result.applied += outcome.error ? 0 : outcome.retargeted.length
+  // What landed before a failure stays, and is on disk.
+  result.applied += outcome.retargeted.length
   result.conflicts.push(...outcome.conflicts)
   Object.assign(result, listGitWarning(result, outcome))
   if (outcome.error) Object.assign(result, prefixedFields('error', outcome.error))
@@ -527,7 +631,7 @@ export async function applyChangeBundle(bundle: ChangeBundle): Promise<BundleImp
   const plan = planImportBatches(bundle)
   const progress: TargetProgress[] = plan.targets.map((target): TargetProgress => ({
     ref: target,
-    retarget: createRetargetState(),
+    retarget: createRetargetState(listChangesFromBundle(bundle, target) ?? []),
     result: {
       listType: target.kind,
       slug: target.slug ?? '',
@@ -541,7 +645,11 @@ export async function applyChangeBundle(bundle: ChangeBundle): Promise<BundleImp
   // meant for it to every copy of the line it folded into.
   const writtenDecks = new Set<string>()
   for (const batch of plan.batches) {
-    await applyBatch(progress[batch.target]!, batch, writtenDecks)
+    const target = progress[batch.target]!
+    if (target.result.error !== undefined) continue
+    const { changes, conflicts } = await placeMoves(batch.changes, plan.moveSources, progress)
+    target.result.conflicts.push(...conflicts)
+    if (changes.length > 0) await applyBatch(target, changes, writtenDecks)
   }
   await combineImportedDecks(
     writtenDecks,

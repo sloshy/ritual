@@ -384,6 +384,24 @@ test.describe('Public deck editor', () => {
     await expect(restoreBar).toBeVisible()
   })
 
+  test('edits saved by an older site are refused with a message, not silently dropped', async ({
+    page,
+  }) => {
+    await saveRemovalsAndReload(page, 1, async () => {
+      await page.evaluate(() => {
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith('ritual:site:edits')) continue
+          const value = localStorage.getItem(key) ?? ''
+          localStorage.setItem(key, value.replace('"version": 2', '"version": 1'))
+        }
+      })
+    })
+    await expect(
+      page.locator('.alert-error', { hasText: 'come from an older version of this site' }),
+    ).toBeVisible()
+    await expect(page.locator('.edit-restore-bar')).toHaveCount(0)
+  })
+
   test('the restore bar is not offered when restoring would add nothing', async ({ page }) => {
     // The saved removal names a line the deck does not have: importing it
     // loads nothing.
@@ -452,7 +470,7 @@ test.describe('Public deck editor', () => {
     // re-targeting matches them and nothing is fetched from Scryfall.
     const changeFile = JSON.stringify({
       format: 'ritual-change-bundle',
-      version: 1,
+      version: 2,
       moves: [],
       exportedAt: '2026-06-04T00:00:00.000Z',
       lists: [
@@ -512,7 +530,7 @@ test.describe('Public deck editor', () => {
     await dialog.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         moves: [],
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [
@@ -556,7 +574,7 @@ test.describe('Public deck editor', () => {
     await dialog.locator('.import-dialog-textarea').fill(
       JSON.stringify({
         format: 'ritual-change-bundle',
-        version: 1,
+        version: 2,
         moves: [],
         exportedAt: '2026-06-04T00:00:00.000Z',
         lists: [

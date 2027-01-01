@@ -583,7 +583,7 @@ auto-commit. A commit or push that fails does not fail the save: the admin page
 shows a warning and MCP results carry \`gitWarning\`. Do not repeat the save.
 
 The admin's **Import Changes** page applies a change-list JSON exported from the
-public site's edit mode (a version-1 bundle covering one or more lists, with
+public site's edit mode (a version-2 bundle covering one or more lists, with
 cross-list moves normalized into a top-level \`moves\` array) with a per-list
 preview (moves listed in their own group) before applying; each move is written
 to both its lists. It is the same operation as \`ritual import-changes\` (see the
