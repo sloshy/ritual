@@ -1,5 +1,6 @@
 import type { CardArtRef } from '../../list/card-art'
 import type { ListType } from '../../list/list-type'
+import type { NumberedList } from '../../list/numbered-lines'
 import { promptKey } from '../../ui/prompt-host'
 
 /**
@@ -20,6 +21,8 @@ export type CardArtPrompt = {
   slug: string
   /** The card line's `&N` — the sidecar's key. */
   cardId: number
+  /** The version of the list `cardId` was read from. */
+  contentHash: string
   /** Named in the dialog so the user can see which card they picked. */
   cardName: string
   /** The card's current reference, seeding the form; null when it has none. */
@@ -31,8 +34,11 @@ export type CardArtPrompt = {
    * flushes — see `src/editor/pending-art.ts`.
    */
   staged?: boolean
-  /** Adopt the write into the page's in-memory art, so the tile re-renders. */
-  onSaved: (art: CardArtRef | null) => void
+  /**
+   * Adopt the write into the page's in-memory art, so the tile re-renders, and
+   * the list file's new hash when the write had to number it.
+   */
+  onSaved: (art: CardArtRef | null, listNumbered?: NumberedList) => void
 }
 
 /** The custom-art dialog's key. Only the admin app offers it. */

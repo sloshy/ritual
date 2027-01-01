@@ -610,3 +610,13 @@ describe('cardNamesById', () => {
     ])
   })
 })
+
+describe('parseCardIdsFromContent: an id before a misplaced token', () => {
+  test.each([
+    ['- Forest (LEA:294) &7 [sale,keep]', [7]],
+    ['- Forest (LEA:294) &7 {signed &12}', [7]],
+    ['- Forest (LEA:294) {lot &12}', []],
+  ])('%s', (line, ids) => {
+    expect(parseCardIdsFromContent(`# B\n\n${line}\n`)).toEqual(ids)
+  })
+})

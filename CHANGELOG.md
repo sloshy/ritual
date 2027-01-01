@@ -146,7 +146,8 @@ release changes a file format or a generated file, it ships the change as a
   and the MCP tools `remove_selected_cards` and `move_selected_cards`: an item whose `cardId`
   belongs to a card of another name is now skipped and counted in `skipped`, where the id used to
   win. A client must send the card's `name` exactly (case included) as the list line has it, as
-  `GET /api/card-index`, `find_cards` or `get_list` reports it.
+  `GET /api/card-index`, `find_cards` or `get_list` reports it. Each of those now reports a
+  `cardId` for every line, so an item without one is skipped too: send it along.
 - Rewriting a change history takes the version it was based on:
   [`POST /api/history/:type/:slug/save`](https://ritual.rpeters.dev/admin/api/lists/#save-change-history)
   and the MCP `rewrite_history` tool now require a `contentHash`, which
@@ -279,6 +280,20 @@ release changes a file format or a generated file, it ships the change as a
 
 ### Fixed
 
+- A card line added by hand while the admin or a live site (`serve --api`) is running now has its
+  `&N` id in everything they load, before any save writes it. Such a line could be shown but not
+  edited, and the rows of `ritual where --output json`, `GET /api/card-index` and the MCP
+  `find_cards` tool could give two copies the same `key`, so a move could take the wrong one. Loading
+  still leaves the file as you wrote it. An `&N` that two lines share is told apart the same way.
+- Custom art or a card cover can be set on such a line without saving an edit first. The admin site
+  does it for you. An API client sends the `contentHash` of its load with
+  [`PUT /api/art`](https://ritual.rpeters.dev/admin/api/lists/#card-art) or `PUT /api/metadata`; the
+  list is then written with its ids, and the art response reports the new hash as `listNumbered`.
+- `cardIds` in price and sell reports name the right line when two lines share an `&N`, and include
+  lines added by hand. Custom art on one of two such lines no longer prices the other at 0.
+- Moving one copy of a collection or wanted-list line with a quantity (`- 3 Island (LEA:288)`) no
+  longer removes the whole line, and a move or removal that finds none of its cards no longer
+  rewrites the list.
 - A git commit or push that fails after a save no longer makes the admin site, the admin API or an MCP
   tool report the save as failed, which made the next try conflict with your own change. The save
   succeeds, and a warning says whether the commit or only the push failed, with git's own message:
@@ -497,10 +512,9 @@ release changes a file format or a generated file, it ships the change as a
   was selected does nothing, instead of editing another line of the same card. A move to another
   list sends the printing each copy holds when you move it, and asks for a printing only when a
   copy it moves has none and the destination is a collection (a copy that has one keeps its own);
-  a printing picked for a move that exists in a single language keeps that language. A line that
-  has no id yet (one added to the file by hand while the server runs) can no longer be edited onto
-  another line of the same card: the editor says the line has no id yet, and saving any other
-  change to the list gives it one (the editor then re-reads the list). Removing a copy you added no longer leaves an edit you
+  a printing picked for a move that exists in a single language keeps that language. An edit of
+  a line that has no id in the file yet (one added by hand while the server runs) no longer lands on
+  another line of the same card. Removing a copy you added no longer leaves an edit you
   made to it on another copy of the same card. Making a card commander when it already is records
   nothing. A copy added with + no longer shows custom
   art that belonged to a card you removed. An edit confirmed in a dialog (tags, language,
@@ -751,15 +765,11 @@ release changes a file format or a generated file, it ships the change as a
   written before failing).
 - Move Cards: moving a list's own copy no longer redirects another, already queued copy of the
   same printing, and a one-copy tile no longer asks how many of two.
-- Move Cards: a card on a hand-added line that has no id yet, in a list that holds another such
-  line of the same card, is no longer offered for a move (the move could take the other copy, and
-  write the wrong finish or language). Saving a change to that list in the editor, or restarting
-  the admin, numbers the lines.
 - Admin: **Move all to list** with a picked printing no longer sends the condition the card had
   when it was selected; the line's own condition travels.
 - Admin: **Remove all selected** and **Move all to list** now say how many selected copies were
-  left because they are not saved in their list yet (a move still queued on the Move Cards page,
-  or a line with no id).
+  left because they are not saved in their list yet (a move still queued on the Move Cards
+  page).
 - Collection and wanted-list editors: when a list's second section is removed while it is open,
   its cards are shown ungrouped and the Group menu says so. The menu used to read Type while the
   cards stayed under one section heading.

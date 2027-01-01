@@ -20,13 +20,13 @@
  */
 
 /**
- * The digits of a trailing `&N`, with no boundary requirement, tolerating a
- * tag token written after it (`&2 #ramp`, even glued as `&2#ramp`) so a
- * misplaced tag can never free a live id. The tail is `[^&]*` because a tag
+ * The digits of a trailing `&N`, with no boundary requirement, tolerating
+ * tokens written after it (`&2 [sale,keep]`, `&2 {note}`, `&2 #ramp`, even glued
+ * as `&2#ramp`) so a misplaced token can never free a live id. The tag tail is `[^&]*` because a tag
  * can never hold `&`: a greedy `.*` would let an `&12` inside an earlier
  * `{note}` pose as the id and leave the line's real one unreserved.
  */
-const ANY_CARD_ID_RE = /&(\d+)(?:\s*#[^&]*)?\s*$/
+const ANY_CARD_ID_RE = /&(\d+)(?:\s*(?:\[[^\]&]*\]|\{[^}]*\}))*(?:\s*#[^&]*)?\s*$/
 
 /**
  * A trailing `&N` at a whitespace boundary (or at the very start of the line),
@@ -74,5 +74,10 @@ export function readCardId(line: string): number | undefined {
  * because an id it fails to see is an id it will hand out twice.
  */
 export function readAnyCardId(line: string): number | undefined {
-  return matchWith(ANY_CARD_ID_RE, line)?.id
+  return matchAnyCardId(line)?.id
+}
+
+/** {@link readAnyCardId} with the token's text and position. */
+export function matchAnyCardId(line: string): CardIdMatch | undefined {
+  return matchWith(ANY_CARD_ID_RE, line)
 }

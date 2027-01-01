@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { loadDeckFile } from '../importers/text-file'
+import { loadNumberedDeck } from '../list/numbered-lines'
 import { parseDeckFrontMatter } from '../list/deck-file'
 import { extractChangelogCardNames } from '../changes/changelog-parser'
 import type { ChangelogPage } from '../changes/changelog-parser'
@@ -92,7 +92,7 @@ export async function loadDeckSource(
   let image: ListImageRef | undefined
   let droppedAdvisories: string[] = []
   try {
-    const parsed = await loadDeckFile(diskFiles, filePath)
+    const parsed = await loadNumberedDeck(diskFiles, filePath)
     data = parsed.deck
     warnings = parsed.warnings
     // The deck's label default and its cover override both live in front

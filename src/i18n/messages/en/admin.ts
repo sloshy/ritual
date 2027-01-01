@@ -595,8 +595,8 @@ export const adminMessages = {
     other:
       '{count} queued moves no longer match the lists and will not be saved. Queue them again if they are still wanted.',
   },
-  'admin.moveCards.ambiguousCopies':
-    'This list holds more than one line of {name} with no id yet, so a move could take the wrong copy. Save a change to that list in the editor, or restart the admin, then move it.',
+  'admin.moveCards.unsplitLine':
+    '{name} cannot be moved, because the labels on its line in the list file conflict. Fix the line in the file, then reload the page.',
   'admin.moveMenu.label': 'Move {name} to',
   'admin.moveMenu.empty': 'No eligible destinations',
   'admin.moveFilters.help':

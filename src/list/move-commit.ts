@@ -19,7 +19,7 @@ import {
   type MovedCopyFields,
   type PrintingTuple,
 } from '../changes/change-event'
-import { loadDeckFile } from '../importers/text-file'
+import { loadNumberedDeck, parseNumbered } from './numbered-lines'
 import { parseDeckFrontMatter } from './deck-file'
 import type { CardLabel } from '../card/card-labels'
 import { parseCollectionFile } from './collection-file'
@@ -116,13 +116,14 @@ type FlatPhysicalParse = {
 
 /** How each flat list type is parsed; the only thing that differs between them. */
 const FLAT_PARSERS: Record<'collection' | 'wanted', (content: string) => FlatPhysicalParse> = {
-  collection: parseCollectionFile,
-  wanted: parseWantedListFile,
+  collection: (content) => parseNumbered('collection', content, parseCollectionFile),
+  wanted: (content) => parseNumbered('wanted', content, parseWantedListFile),
 }
 
 /**
  * Build the cross-list physical-card index: one entry per copy, with deck
- * quantities expanded. A list that cannot be read is skipped rather than failing
+ * quantities expanded, each under the `&N` its line has or would be saved with
+ * (`numbered-lines.ts`). The keys are unique. A list that cannot be read is skipped rather than failing
  * the whole index (one bad file must not hide every other list), but never
  * silently: every skip and every unparseable line is reported in `warnings`.
  */
@@ -136,7 +137,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
   for (const listEntry of lists) {
     const type = listEntry.ref.type
     if (type === 'deck') {
-      const loaded = await loadDeckFile(diskFiles, listEntry.filePath).catch(() => null)
+      const loaded = await loadNumberedDeck(diskFiles, listEntry.filePath).catch(() => null)
       if (!loaded) {
         warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
         continue
@@ -199,9 +200,17 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
     for (const warning of parsed.warnings) {
       warnings.push(t('cli.move.listWarning', { file: label(listEntry.filePath), warning }))
     }
+    // Only a quantity line whose labels the grammar refuses is not split into a
+    // line per copy, so only its later copies have no id of their own.
+    const idless = new Map<string, number>()
     for (const entry of parsed.entries) {
+      let copyIndex: number | undefined
+      if (entry.cardId === undefined) {
+        copyIndex = idless.get(entry.name) ?? 0
+        idless.set(entry.name, copyIndex + 1)
+      }
       cards.push({
-        key: `${listEntry.filePath}:${entry.cardId ?? entry.name}:0`,
+        key: `${listEntry.filePath}:${entry.cardId ?? entry.name}:${copyIndex ?? 0}`,
         name: entry.name,
         section: entry.section,
         set: entry.set,
@@ -214,6 +223,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
         tags: entry.tags,
         note: entry.note,
         cardId: entry.cardId,
+        ...(copyIndex === undefined ? {} : { copyIndex }),
         listEntry,
       })
     }
@@ -337,6 +347,11 @@ export async function commitArtReconciles(
     written.push(...reconciled.writtenFiles)
   }
   return { writtenFiles: [...new Set(written)], failures }
+}
+
+/** Drop every staged file but `filePaths`, so nothing is written for the others. */
+function keepOnly(staged: Map<string, StagedFile>, filePaths: ReadonlySet<string>): void {
+  for (const filePath of staged.keys()) if (!filePaths.has(filePath)) staged.delete(filePath)
 }
 
 /**
@@ -542,6 +557,12 @@ async function stageMoves(
   const artByFile = await planMovedArt(bySource, survivingBySource, removedKeys, landed, sourceArt)
 
   // --- WRITE: All modified files to disk in a single pass ---
+  // Only the lists a copy left or reached: a move that took nothing changes no file.
+  const movedCards = pending.filter((vc) => removedKeys.has(vc.physicalKey))
+  const touched = new Set(
+    movedCards.flatMap((vc) => [vc.card.listEntry.filePath, vc.currentList.filePath]),
+  )
+  keepOnly(staged, touched)
   const writtenFiles = await writeStagedFiles(files, staged)
   const logged = new Set<string>()
 
@@ -597,10 +618,9 @@ async function stageMoves(
 
   // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
   const written = new Map(
-    [...bySource.values(), ...byDest.values()].map(({ listEntry }) => [
-      listEntry.filePath,
-      listEntry,
-    ]),
+    [...bySource.values(), ...byDest.values()]
+      .filter(({ listEntry }) => touched.has(listEntry.filePath))
+      .map(({ listEntry }) => [listEntry.filePath, listEntry]),
   )
   const combine = await combineWrittenDecks(files, written.values(), logged)
   writtenFiles.push(...combine.writtenFiles)
@@ -690,6 +710,10 @@ async function stageRemovals(
   )
 
   // --- WRITE: All modified files to disk in a single pass ---
+  const touched = new Set(
+    pending.filter((vc) => removedKeys.has(vc.physicalKey)).map((vc) => vc.card.listEntry.filePath),
+  )
+  keepOnly(staged, touched)
   const writtenFiles = await writeStagedFiles(files, staged)
   const logged = new Set<string>()
 
@@ -725,7 +749,9 @@ async function stageRemovals(
   // --- COMBINE: identical lines a written deck holds, now that its art is filed ---
   const combine = await combineWrittenDecks(
     files,
-    [...bySource.values()].map(({ listEntry }) => listEntry),
+    [...bySource.values()]
+      .map(({ listEntry }) => listEntry)
+      .filter(({ filePath }) => touched.has(filePath)),
     logged,
   )
   writtenFiles.push(...combine.writtenFiles)

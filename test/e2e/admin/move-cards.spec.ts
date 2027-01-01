@@ -681,10 +681,10 @@ test.describe('Move Cards page', () => {
     expect(removes).toBe(0)
   })
 
-  test('copies the server could not tell apart are refused with a message', async ({ page }) => {
+  test('copies of a line that cannot be split are refused with a message', async ({ page }) => {
     await mockMoveCardsApi(page)
-    // Two hand-written lines with no id (nonfoil and foil): the server keys both
-    // `collection:move-binder:Lightning Bolt:0`.
+    // Copies the server gives no id: those of a hand-written quantity line whose
+    // labels conflict.
     const twin = {
       ...moveCard('collection', 'move-binder', 'Lightning Bolt', undefined),
       set: 'lea',
@@ -730,7 +730,9 @@ test.describe('Move Cards page', () => {
     await expect(moveButtons).toHaveCount(2)
     await moveButtons.first().click()
 
-    await expect(page.locator('.alert-error')).toContainText('more than one line of Lightning Bolt')
+    await expect(page.locator('.alert-error')).toContainText(
+      'the labels on its line in the list file conflict',
+    )
     await expect(page.locator('.move-destination-menu')).toHaveCount(0)
   })
 

@@ -171,7 +171,7 @@ async function writeEverything(): Promise<ListRun> {
     // ── Covers, metadata and categories ──
     const cover = await writeListImage(directFiles, deckPath, { card: 2 })
     if (isSyncMessage(cover)) throw new Error(cover.message)
-    refuse(await checkListImageCardId(diskFiles, deckPath, { card: 99 }))
+    refuse(await checkListImageCardId(diskFiles, 'deck', deckPath, { card: 99 }))
     const metadata = await applyFlatListMetadata(directFiles, tradePath, {
       description: 'Cards for trade.',
       labels: ['trade'],

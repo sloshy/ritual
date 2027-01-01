@@ -379,6 +379,14 @@ export const adminApiMeta = {
     description:
       'Error body (HTTP 404) of a custom-art request naming a list that does not exist. {slug} is the list’s file name. One branch per list type.',
   },
+  'admin.api.art.contentHashInvalid': {
+    description:
+      'Refusal of a custom-art request whose contentHash field is not a string. contentHash is a field name and stays as it is.',
+  },
+  'admin.api.list.cardNotNumbered': {
+    description:
+      'Refusal of a request that sets custom art or a cover image by card id, when that id is not written in the list file yet (a line added by hand) and the request does not say which version of the list it read. {cardId} is the id; contentHash is a field name and stays as it is.',
+  },
   'admin.api.art.cardNotInList': {
     description:
       'Refusal of a custom-art request for a card id the list does not hold. {cardId} is the id; {slug} the list’s file name. One branch per list type.',

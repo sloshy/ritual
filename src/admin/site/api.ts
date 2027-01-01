@@ -29,6 +29,7 @@ import type { ScryfallCard } from '../../scryfall/types'
 import type { SyncMessage } from '../../sync/message'
 import { isRecord } from '../../util/json'
 import type { CardArtSaveRequest, CardArtSaveResponse } from '../api/art'
+import type { NumberedList } from '../../list/numbered-lines'
 import type { AuditLogResponse } from '../api/audit'
 import type { CardIndexResponse } from '../api/card-index'
 import type { CollectionListItem, CollectionsListResponse } from '../api/collection-list'
@@ -395,22 +396,32 @@ export function saveListMetadata(
 }
 
 /** The success body of `PUT /api/art/{type}/{slug}`, as far as a write needs it: `success: true`. */
-function isCardArtSaved(body: unknown): body is Pick<CardArtSaveResponse, 'success'> {
+function isCardArtSaved(
+  body: unknown,
+): body is Pick<CardArtSaveResponse, 'success' | 'listNumbered'> {
   return isRecord(body) && body.success === true
 }
 
-/** `PUT /api/art/{type}/{slug}`: set one card's custom art, or clear it with `null`. A body without `success: true` throws. */
+/**
+ * `PUT /api/art/{type}/{slug}`: set one card's custom art, or clear it with
+ * `null`. `contentHash` is the load the id was read from, which the route needs
+ * for a line the file has not numbered yet; the answer says how the list file
+ * changed when the write numbered it. A
+ * body without `success: true` throws.
+ */
 export async function saveCardArt(
   listType: ListType,
   slug: string,
   cardId: number,
   art: CardArtRef | null,
-): Promise<void> {
-  const body: CardArtSaveRequest = { cardId, art }
-  await adminSend('PUT', listPath('/api/art', listType, slug), body, {
+  contentHash?: string,
+): Promise<NumberedList | undefined> {
+  const body: CardArtSaveRequest = { cardId, art, contentHash }
+  const saved = await adminSend('PUT', listPath('/api/art', listType, slug), body, {
     fallback: ({ status }) => apiMessage('admin.art.saveFailed', { status }),
     accept: isCardArtSaved,
   })
+  return saved.listNumbered
 }
 
 // ── TOTP ─────────────────────────────────────────────────────────────

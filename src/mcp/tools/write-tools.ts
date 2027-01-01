@@ -94,7 +94,7 @@ export interface ListMetadataResult extends GitWarningFields {
 }
 
 /** `set_card_art` result: the reference the card now carries, or `null`. */
-export type SetCardArtResult = OmitSuccess<CardArtSaveResponse>
+export type SetCardArtResult = Omit<OmitSuccess<CardArtSaveResponse>, 'listNumbered'>
 
 /** `move_selected_cards` result: what the batch moved, skipped, and dropped. */
 export type MoveSelectedResult = OmitSuccess<MoveCommitResponse>
@@ -122,11 +122,10 @@ type ImportDeckBody = {
 
 /**
  * How the batch tools address one entry that already exists: the list holding
- * it, the card's exact name, and — when the entry has them — the `&N` id and the
- * copy index that pin the individual line. `cardId` must match whenever the
- * entry has one (`get_list` shows it), and must belong to the card the name
- * names: the routes skip an item where the two disagree. A name-only item
- * matches only entries without an id.
+ * it, the card's exact name, its `&N` id, and the copy index that pins one copy
+ * of a deck line. `get_list` and `find_cards` report the id of every entry that
+ * can be moved or removed: an item without one is skipped, as is one whose id
+ * belongs to a card of another name.
  *
  * Shared by `move_selected_cards`' source half and every `remove_selected_cards`
  * item, which is also why {@link toEntryTarget} exists: the two schemas and the
@@ -137,8 +136,8 @@ const entryTargetFields = {
   slug: slugField.describe('Slug of the list holding the entry.'),
   cardName: cardNameField.describe('Exact card name of the entry.'),
   cardId: cardIdField.describe(
-    'The entry’s persistent card ID (the &N suffix). Required to match when the entry has one, ' +
-      'and it must belong to the card cardName names: an item where the two disagree is skipped.',
+    'The entry’s persistent card ID (the &N suffix), as get_list or find_cards reports it. An item ' +
+      'without it, or whose id belongs to another card than cardName, is skipped.',
   ),
   copyIndex: copyIndexField,
 }
@@ -903,7 +902,8 @@ export function registerWriteTools(server: McpServer, notifier: ListChangeNotifi
         'Ritual references images, it never uploads or downloads them. Custom art is list ' +
         'metadata like the primer sidecar: it is written immediately to <list>.art.json, leaves ' +
         'the card line untouched, and records no changelog entry, so it neither needs nor ' +
-        'affects a pending batch of card changes.',
+        'affects a pending batch of card changes. A line added to the file by hand has no &N ' +
+        'there until the next edit of the list, and is refused until then.',
       inputSchema: z.object({
         listType: listTypeSchema,
         slug: slugField,

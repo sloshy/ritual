@@ -550,8 +550,8 @@ const SELL_ENTRY_PROPS = {
   pinned: bool('Whether set/collectorNumber came from the list entry itself.'),
   cardIds: arr(
     int(),
-    'The &N ids of the list lines behind this entry, in file order (one per line; lines ' +
-      'without an id yet contribute none). Pass them to set-card/move/remove-card tools.',
+    'The &N ids of the list lines behind this entry, in file order (one per line). ' +
+      'Pass them to set-card/move/remove-card tools.',
   ),
   tags: arr(str(), 'The lines’ tags, canonical.'),
   edhrecRank: int(

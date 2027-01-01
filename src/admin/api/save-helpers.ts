@@ -97,6 +97,16 @@ export async function validateContentHash(
 }
 
 /**
+ * The refusal for filing something under a number that only a load gave its
+ * line, when the request does not say which load: the same number may mean
+ * another line by now.
+ */
+export function unwrittenCardRefusal(cardId: number): Response {
+  // As a string: the `&N` is the line's own token, never a formatted number.
+  return badRequest(apiMessage('admin.api.list.cardNotNumbered', { cardId: String(cardId) }))
+}
+
+/**
  * Refuse a save whose **baseline** — the file as it stands on disk — holds lines
  * the parser could not read.
  *

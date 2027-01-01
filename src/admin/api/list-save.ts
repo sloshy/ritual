@@ -24,7 +24,11 @@ import { readFrontMatterMapping } from '../../list/front-matter-write'
 import { computeDeckSaveEffects, computeEntrySaveEffects } from '../../changes/save-effects'
 import { isRecord } from '../../util/json'
 import { dirForType } from '../../list/resolve-list'
-import { parseDeckText } from '../../importers/text-file'
+import {
+  parseNumbered,
+  parseNumberedDeckText,
+  type ListParseReport,
+} from '../../list/numbered-lines'
 import { parseCollectionFile } from '../../list/collection-file'
 import { parseWantedListFile } from '../../list/wanted-file'
 import { toWantedCardEntries } from '../../list/wanted-entries'
@@ -233,7 +237,7 @@ const deckAdapter: ListSaveAdapter<DeckData> = {
       return { ok: false, response: badRequest(refusal) }
     }
     const validated = validateDeckFrontMatter(frontMatter.data)
-    const parsed = parseDeckText(content, fallbackName)
+    const parsed = parseNumberedDeckText(content, fallbackName)
     return {
       ok: true,
       baseline: {
@@ -278,13 +282,14 @@ const deckAdapter: ListSaveAdapter<DeckData> = {
 type FlatEntry = EntryWithCardId & { name: string }
 
 /** A flat list file as its parser returns it, as far as the save reads it. */
-type ParsedFlatList<TParsedEntry> = ParsedListContent & {
-  entries: TParsedEntry[]
-  sectionOrder: string[]
-  frontMatter?: FlatListFrontMatter
-  /** The list's default card labels (collections), when legally declared. */
-  labels?: CardLabel[]
-}
+type ParsedFlatList<TParsedEntry> = ParsedListContent &
+  ListParseReport & {
+    entries: TParsedEntry[]
+    sectionOrder: string[]
+    frontMatter?: FlatListFrontMatter
+    /** The list's default card labels (collections), when legally declared. */
+    labels?: CardLabel[]
+  }
 
 /** What tells one flat list type from the other. */
 type FlatListSpec<TParsedEntry, TEntry extends FlatEntry> = {
@@ -313,7 +318,7 @@ function flatListAdapter<TParsedEntry, TEntry extends FlatEntry>(
     type: spec.type,
     resolveFile: resolveFlatListFile,
     readBaseline: ({ content, slug, fallbackName, changes }) => {
-      const parsed = spec.parse(content)
+      const parsed = parseNumbered(spec.type, content, spec.parse)
       const title = parseTitleFromContent(content) ?? fallbackName
       // The file's order with the events' add/rename/remove-section replayed over
       // it — which is how an empty section the session added survives the write.
@@ -614,9 +619,7 @@ async function stageSave<TData>(
     }
     return Response.json(refused, { status: 400 })
   }
-  // The events as applied, ids stamped — what the changelog records. An add
-  // that merged onto a line with no id yet stays id-less: the finalize step
-  // below numbers that line, and the event never named one (accepted).
+  // The events as applied, ids stamped — what the changelog records.
   const changes = replayed.changes
 
   // The other side of any cross-list moves goes first — the destination of each

@@ -104,19 +104,13 @@ describe('applyRemoveFromStaged (text) line matching', () => {
     expect(staged.kind === 'text' && staged.content).toContain('- Sol Ring (C19:221) &1')
   })
 
-  test('without an ID, the name match narrows by set and collector number', () => {
-    const staged: StagedFile = {
-      kind: 'text',
-      type: 'collection',
-      content: '# binder\n\n## Main\n- Sol Ring (C19:221)\n- Sol Ring (LEA:270)\n',
-    }
-    const removed = applyRemoveFromStaged(
-      staged,
-      physicalCard('Sol Ring', { set: 'lea', collectorNumber: '270' }),
-    )
-    expect(removed).toBe(true)
-    expect(staged.kind === 'text' && staged.content).toContain('- Sol Ring (C19:221)')
-    expect(staged.kind === 'text' && staged.content).not.toContain('- Sol Ring (LEA:270)')
+  test('a copy without an ID removes nothing, whatever line its name matches', () => {
+    const content =
+      '# binder\n\n## Main\n- 3 Sol Ring (LEA:270) [sale,keep] &1\n- Sol Ring (LEA:270) &2\n'
+    const staged: StagedFile = { kind: 'text', type: 'collection', content }
+    const copy = physicalCard('Sol Ring', { set: 'lea', collectorNumber: '270' })
+    expect(applyRemoveFromStaged(staged, copy)).toBe(false)
+    expect(staged.content).toBe(content)
   })
 })
 

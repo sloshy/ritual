@@ -122,8 +122,8 @@ the labels in force, tags, note; \`no printing\` for a name-only line). Under \`
 json\` the payload is \`{cards, warnings}\`, one object per **physical copy** (a deck line
 of 3 is three objects): \`key\`, \`listType\`, \`listSlug\`, \`listName\`, \`section\`, \`name\`,
 the printing fields (\`set\` lowercase), \`labels\` (the line's own override),
-\`effectiveLabels\` (absent on wanted lists), \`tags\`, \`note\`, \`cardId\` (absent on a line
-with no \`&N\`) and \`copyIndex\`; \`--output ndjson\` streams the copies. These are exactly
+\`effectiveLabels\` (absent on wanted lists), \`tags\`, \`note\`, \`cardId\` (on a line
+the file has not numbered yet, the \`&N\` its next write gives it) and \`copyIndex\`; \`--output ndjson\` streams the copies. These are exactly
 the rows the MCP find_cards tool returns. Feed \`cardId\` to \`set-card\`, \`move\` or
 \`remove-card --card-id\`. When nothing matches it exits 3 with messageKey
 \`cli.where.notFound\`; after an exact miss the error lists the held names a term search
@@ -381,7 +381,7 @@ extension-checked). Set it with \`ritual set-card <list> <card> --art\`
 (see the **ritual-edit** skill), the \`ritual edit\` TUI's \`🎨 Set Custom Art\` card
 action (the one deferred writer: staged in the session and written by its save), the
 admin editors' **Set Custom Art…** card action, or the MCP \`set_card_art\` tool. Custom art is list *metadata* like a primer: it never
-touches the card line and records **no** changelog entry (every writer but the
+changes a card (a list whose line has no \`&N\` yet is numbered first) and records **no** changelog entry (every writer but the
 \`edit\` TUI's also writes it immediately, needing no save). Building the site copies referenced files into \`dist/art/\` and embeds the
 URL in the card; \`ritual serve --api\` serves them live from the art directory.
 

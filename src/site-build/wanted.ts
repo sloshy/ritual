@@ -1,3 +1,4 @@
+import { parseNumbered } from '../list/numbered-lines'
 import { parseWantedListFile } from '../list/wanted-file'
 import type { WantedListEntry } from '../list/wanted-file'
 import { findPrinting, hasSpecificPrinting } from '../card/card-printing'
@@ -41,7 +42,9 @@ import { cardPrintingKey, printingKey, printingLanguageKey } from '../card/print
 export type LoadedWanted = LoadedFlatList<WantedListEntry>
 
 export function loadWantedSource(dir: string, name: string): Promise<LoadedWanted | string> {
-  return loadFlatListSource(dir, name, parseWantedListFile)
+  return loadFlatListSource(dir, name, (content) =>
+    parseNumbered('wanted', content, parseWantedListFile),
+  )
 }
 
 /** Build a wanted list's detail JSON payload and index summary. */

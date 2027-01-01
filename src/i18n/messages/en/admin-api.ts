@@ -275,7 +275,11 @@ export const adminApiMessages = {
   'admin.api.config.unknownAdminKey': 'Unknown admin config key "{key}"',
 
   // ── Custom card art ───────────────────────────────────────────────────
-  'admin.api.art.unknownField': "Unknown field '{field}'. Accepted fields: cardId, art.",
+  'admin.api.art.unknownField':
+    "Unknown field '{field}'. Accepted fields: cardId, art, contentHash.",
+  'admin.api.art.contentHashInvalid': 'contentHash must be a string.',
+  'admin.api.list.cardNotNumbered':
+    'Card {cardId} has no id in the list file yet. Save an edit to the list first, or send the contentHash of the load that reported it.',
   'admin.api.art.cardIdInvalid': 'cardId must be a card line’s &N id (a positive integer).',
   'admin.api.art.artRequired':
     'art is required — an object with a "file" or "url", or null to clear the card’s art.',

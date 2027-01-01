@@ -127,6 +127,9 @@ async function openArtModal(page: Page): Promise<Locator> {
 /** What the editor PUTs to the art route: a card's `&N` and its reference. */
 type ArtRequestBody = { cardId: number; art: CardArtRef | null }
 
+/** The whole body: the dialog also names the version its card id was read from. */
+type SentArtBody = ArtRequestBody & { contentHash?: string }
+
 type ArtRouteOptions = {
   /** Answer with this instead of the handler's echo — for the refusal cases. */
   respond?: (body: ArtRequestBody) => unknown
@@ -138,6 +141,8 @@ type ArtRouteOptions = {
    * "the art write followed the save" as a positive fact.
    */
   log?: string[]
+  /** The `contentHash` of each request, in order. */
+  hashes?: (string | undefined)[]
 }
 
 /**
@@ -151,8 +156,9 @@ async function recordArtRoute(
 ): Promise<ArtRequestBody[]> {
   const requests: ArtRequestBody[] = []
   await page.route('**/api/art/collection/art-binder', async (route) => {
-    const body = route.request().postDataJSON() as ArtRequestBody
+    const { contentHash, ...body } = route.request().postDataJSON() as SentArtBody
     requests.push(body)
+    options.hashes?.push(contentHash)
     options.log?.push('art')
     const payload = options.respond?.(body) ?? {
       success: true,
@@ -436,6 +442,47 @@ test.describe('Collection Editor — art at add time', () => {
     expect(log).toEqual(['save', 'art'])
   })
 
+  for (const { name, previousContentHash, sent } of [
+    { name: 'the list as loaded', previousContentHash: 'hash-1', sent: 'hash-1-numbered' },
+    // Someone else changed the file since the load: the save must still conflict.
+    { name: 'another version of the list', previousContentHash: 'hash-other', sent: 'hash-1' },
+  ]) {
+    test(`an art write that numbered ${name} leaves the next save's hash at ${sent}`, async ({
+      page,
+    }) => {
+      const hashes: string[] = []
+      const artHashes: (string | undefined)[] = []
+      await recordArtRoute(page, {
+        hashes: artHashes,
+        respond: (body) => ({
+          success: true,
+          message: 'Set custom art',
+          slug: 'art-binder',
+          ...body,
+          listNumbered: { previousContentHash, contentHash: 'hash-1-numbered' },
+        }),
+      })
+      await fulfillJson(page, '**/api/collection/art-binder/save', (route: Route) => {
+        const body = route.request().postDataJSON() as { contentHash: string }
+        hashes.push(body.contentHash)
+        return { success: true, message: 'Saved', contentHash: 'hash-2', effects: [] }
+      })
+      await mockAddCardSearch(page)
+
+      const modal = await openArtModal(page)
+      await modal.locator('label', { hasText: 'Image on the web' }).click()
+      await modal.locator('#card-art-value').fill(ART_URL)
+      await modal.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(modal).not.toBeVisible()
+
+      await addCardToOptionsStep(page, 'Lightning Bolt')
+      await commitAdd(page)
+      await page.locator('.btn-save').click()
+      await expect.poll(() => hashes).toEqual([sent])
+      expect(artHashes).toEqual(['hash-1'])
+    })
+  }
+
   test('art the save could not file is reported, not swallowed', async ({ page }) => {
     // The card lines are already written when the art route refuses, so the
     // failure has nowhere else to surface: the editor's own error banner is
@@ -638,7 +685,7 @@ test.describe('Deck Editor — undoing an add beside a line on disk', () => {
     await expect.poll(() => saved()?.length).toBe(1)
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     // Only the dialog's own write ever reached the art route.
-    expect(artRequests).toEqual([{ cardId: 1, art: { url: DIALOG_URL } }])
+    expect(artRequests).toEqual([{ cardId: 1, art: { url: DIALOG_URL }, contentHash: 'hash-1' }])
   })
 })
 

@@ -830,7 +830,7 @@ test.describe('Collection Editor — a click on a card that changed since it was
 
     await expect(
       page.locator('.toast-stack .alert-error', {
-        hasText: 'This line has no id yet, so it cannot be edited here.',
+        hasText: 'This line has no id, because its labels in the list file conflict.',
       }),
     ).toBeVisible()
     await expect(rings).toHaveCount(2)
@@ -856,7 +856,7 @@ test.describe('Collection Editor — a click on a card that changed since it was
     await expect(page.locator('.changes-badge')).toHaveCount(0)
     await expect(
       page.locator('.toast-stack .alert-error', {
-        hasText: 'This line has no id yet, so it cannot be edited here.',
+        hasText: 'This line has no id, because its labels in the list file conflict.',
       }),
     ).toBeVisible()
   })

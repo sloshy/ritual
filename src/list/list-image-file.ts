@@ -8,7 +8,8 @@
  * the file.
  */
 
-import { parseCardIdsFromContent } from '../card/card-id'
+import type { ListType } from './list-type'
+import { cardIdState } from './numbered-lines'
 import {
   readFrontMatterMapping,
   unreadableReason,
@@ -169,19 +170,20 @@ export async function reconcileListImageFile(
  * gets no such check: it names an asset the user may add later, exactly as the
  * custom-art surfaces already accept, and a missing one is a build-time warning.
  *
- * The ids are read from the file's own lines ({@link parseCardIdsFromContent}),
- * which is the one reader that works for a deck and a flat list alike. Lives
+ * A line the file has not numbered yet counts under the id a load answers it
+ * with ({@link cardIdState}); writing that id is the caller's. Lives
  * here rather than at the admin route so the CLI shares the rule without
  * depending on the HTTP layer.
  */
 export async function checkListImageCardId(
   files: ReadFiles,
+  listType: ListType,
   listFilePath: string,
   image: ListImageRef | null | undefined,
 ): Promise<SyncMessage | null> {
   if (image === null || image === undefined || !isListImageCardRef(image)) return null
-  const ids = parseCardIdsFromContent(await readExisting(files, listFilePath))
-  if (ids.includes(image.card)) return null
+  const content = await readExisting(files, listFilePath)
+  if (cardIdState(content, listType, image.card) !== 'absent') return null
   // As a string: the `&N` is the line's own token, never a formatted number.
   return syncMessage('domain.list.image.cardNotInList', { card: String(image.card) })
 }

@@ -2,6 +2,7 @@ import { action, type Component, createSignal, Show } from 'solid-js'
 import { Modal } from '../../../ui/Modal'
 import { useT } from '../../../ui/i18n'
 import type { CardArtRef } from '../../../list/card-art'
+import type { NumberedList } from '../../../list/numbered-lines'
 import type { CardArtPrompt } from '../card-art-prompt'
 import * as api from '../api'
 import { errorText } from '../api-client'
@@ -51,13 +52,16 @@ export const CardArtModal: Component<CardArtModalProps> = (props) => {
   // request only, so closing after the write leaves that one alone.
   const write = action(function* (prompt: CardArtPrompt, art: CardArtRef | null) {
     notice.begin()
+    let listNumbered: NumberedList | undefined
     try {
-      yield* call(api.saveCardArt(prompt.listType, prompt.slug, prompt.cardId, art))
+      listNumbered = yield* call(
+        api.saveCardArt(prompt.listType, prompt.slug, prompt.cardId, art, prompt.contentHash),
+      )
     } catch (error) {
       notice.fail(error, apiMessage('admin.art.requestFailed', { reason: errorText(error) }))
       return
     }
-    prompt.onSaved(art)
+    prompt.onSaved(art, listNumbered)
     props.onClose()
   })
 

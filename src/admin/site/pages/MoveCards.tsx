@@ -105,9 +105,9 @@ export function MoveCards(): JSX.Element {
   const openMoveMenu = (sourceList: ListInfo, target: TileTarget, anchorRect: DOMRect) => {
     // The queue is locked while a save or a re-read is out.
     if (session.locked()) return
-    const { available, ambiguous } = session.availableToMove(sourceList, target)
+    const { available, unsplit } = session.availableToMove(sourceList, target)
     if (available <= 0) {
-      if (ambiguous > 0) session.reportAmbiguous(target.cardName)
+      if (unsplit > 0) session.reportUnsplit(target.cardName)
       return
     }
     setFlow({ sourceList, target, available, anchorRect, step: 'menu' })

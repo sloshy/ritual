@@ -8,7 +8,7 @@
 
 import { hashPath, writeFileWithHash } from '../changes/content-hash'
 import { findOrCreateSection, resolveDefaultAddSection } from './deck-format'
-import { loadDeckFile } from '../importers/text-file'
+import { ensureIds, loadNumberedDeck } from './numbered-lines'
 import { formatCollectionLine, resolvePrinting, type CardPrinting } from '../card/card-line'
 import { formatWantedListLine } from './wanted-file'
 import { serializeDeckToMarkdown, parseDeckFrontMatter, type DeckFrontMatter } from './deck-file'
@@ -84,7 +84,7 @@ export type PhysicalCard = PrintingTuple &
      */
     cardId?: number
     listEntry: ListEntry
-    /** Only set for deck cards: the copy index when quantity > 1. */
+    /** Which copy of its line this is: on deck cards, and on a flat-list copy without an id. */
     copyIndex?: number
   }
 
@@ -181,7 +181,7 @@ export type LoadStagedResult =
 
 async function loadStagedDeck(files: ReadFiles, filePath: string): Promise<LoadStagedResult> {
   const fm = await parseDeckFrontMatter(files, filePath).catch(() => null)
-  const parsed = await loadDeckFile(files, filePath).catch(() => null)
+  const parsed = await loadNumberedDeck(files, filePath).catch(() => null)
   if (fm === null || parsed === null) {
     return {
       ok: false,
@@ -205,7 +205,10 @@ async function loadStagedDeck(files: ReadFiles, filePath: string): Promise<LoadS
   }
 }
 
-/** Load a file into staged in-memory state. */
+/**
+ * Load a file into staged in-memory state, every line numbered as the card index
+ * numbers it, so a card picked there is found here by its `&N`.
+ */
 export async function loadStagedFile(
   files: ReadFiles,
   filePath: string,
@@ -220,7 +223,7 @@ export async function loadStagedFile(
       message: syncMessage('domain.list.move.cannotReadFile', { file: filePath }),
     }
   }
-  return { ok: true, file: { kind: 'text', type, content } }
+  return { ok: true, file: { kind: 'text', type, content: ensureIds(content, type).content } }
 }
 
 /**
@@ -416,10 +419,7 @@ export async function writeStagedFile(
 
 /**
  * Apply an in-memory removal to a staged file.
- * Returns true if the card was found and removed.
- *
- * For text files, also matches set/collectorNumber in the name-based fallback
- * to avoid removing the wrong card when duplicate names exist.
+ * Returns true if the card was found, by its `&N`, and removed.
  */
 export function applyRemoveFromStaged(staged: StagedFile, card: PhysicalCard): boolean {
   if (staged.kind === 'deck') {
@@ -444,14 +444,8 @@ function isPickedLine(line: LineView, card: PhysicalCard): boolean {
 }
 
 function applyRemoveFromDeck(staged: StagedDeckFile, card: PhysicalCard): boolean {
-  const match =
-    card.cardId !== undefined
-      ? (c: Card): boolean => isPickedLine(c, card)
-      : (c: Card): boolean =>
-          c.name === card.name &&
-          (card.set === undefined || c.set?.toLowerCase() === card.set.toLowerCase()) &&
-          (card.collectorNumber === undefined || c.collectorNumber === card.collectorNumber)
-  return removeDeckCopy(staged, match) !== null
+  if (card.cardId === undefined) return false
+  return removeDeckCopy(staged, (line) => isPickedLine(line, card)) !== null
 }
 
 /**
@@ -524,7 +518,7 @@ function textLineFields(staged: StagedTextFile, trimmed: string): TextLineFields
 }
 
 /**
- * Remove the first unfenced bullet line satisfying `match`. Returns the line's
+ * Remove the first unfenced bullet line of one copy satisfying `match`. Returns the line's
  * id, or `null` when nothing matched.
  */
 function removeTextLine(
@@ -535,6 +529,10 @@ function removeTextLine(
   let targetIdx = -1
   for (const bullet of cardBullets(staged)) {
     if (match(bullet.trimmed)) {
+      // Numbering splits a quantity line into one line per copy, unless its
+      // labels token cannot be read. Removing that line would take every copy.
+      const quantity = readCardLine(staged.type, bullet.trimmed)?.tokens.quantity ?? 1
+      if (quantity > 1) continue
       targetIdx = bullet.index
       break
     }
@@ -558,30 +556,19 @@ function removeTextLine(
 }
 
 function applyRemoveFromText(staged: StagedTextFile, card: PhysicalCard): boolean {
-  // An ID is authoritative (mirrors the deck removal path): falling through
-  // to the name match on an ID miss could remove a sibling line that shares
-  // the printing but differs in finish or condition.
-  if (card.cardId !== undefined) {
-    const picked = (trimmed: string): boolean => {
-      if (readCardId(trimmed) !== card.cardId) return false
-      const line = textLineFields(staged, trimmed)
-      return line === undefined || isPickedLine(line, card)
-    }
-    return removeTextLine(staged, picked) !== null
-  }
-  // Fallback: match by name, also using set/collectorNumber when available
-  const removed = removeTextLine(staged, (trimmed) => {
+  // Staged lines are numbered, so a copy without an id stands for a quantity
+  // line that could not be split: no line of the file is that one copy, and a
+  // match by name would take another card's line.
+  if (card.cardId === undefined) return false
+  // An ID miss never falls back to the name either (mirrors the deck removal
+  // path): that could remove a sibling line that shares the printing but
+  // differs in finish or condition.
+  const picked = (trimmed: string): boolean => {
+    if (readCardId(trimmed) !== card.cardId) return false
     const line = textLineFields(staged, trimmed)
-    if (line === undefined || line.name !== card.name) return false
-    if (card.set !== undefined && card.collectorNumber !== undefined && line.set !== undefined) {
-      return (
-        line.set === card.set.toLowerCase() &&
-        line.collectorNumber?.toLowerCase() === card.collectorNumber.toLowerCase()
-      )
-    }
-    return true
-  })
-  return removed !== null
+    return line === undefined || isPickedLine(line, card)
+  }
+  return removeTextLine(staged, picked) !== null
 }
 
 /**
@@ -783,9 +770,8 @@ function collapseBlankRuns(lines: readonly string[]): string {
  */
 export type StagedAddResult = {
   /**
-   * The `&N` the card's line carries in the destination. Absent only when the
-   * copy merged onto a deck line that has no id of its own — a hand edit the
-   * backfill has not been through yet, whose id the write assigns.
+   * The `&N` the card's line carries in the destination. Staged
+   * lines are numbered as they are read, so it is always set for a staged file.
    */
   cardId?: number
   /** True when the copy landed on a line the destination already had. */

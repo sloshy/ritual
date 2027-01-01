@@ -1,7 +1,5 @@
-import { loadDeckFile } from '../../importers/text-file'
-import { parseCollectionFile } from '../../list/collection-file'
-import { parseWantedListFile } from '../../list/wanted-file'
-import { collectDeckCardIds, collectExistingIds } from '../../card/card-id'
+import { hashPath } from '../../changes/content-hash'
+import { cardIdState, writeCardIds, type NumberedList } from '../../list/numbered-lines'
 import {
   artSidecarPath,
   cardArtFilePath,
@@ -14,17 +12,22 @@ import {
   type CardArtRef,
 } from '../../list/card-art'
 import { getArtDir } from '../../config/ritual-config'
-import { workspaceListTypeNoun, type ListType } from '../../list/list-type'
+import { workspaceListTypeNoun } from '../../list/list-type'
 import { dirForType } from '../../list/resolve-list'
 import { apiHandler } from '../utils'
 import { resolveListFile } from './list-info'
 import { apiMessage, apiText, isApiMessage, type ApiMessage } from '../../api/result'
 import { apiError, badRequest, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { isSyncMessage, type SyncMessage } from '../../sync/message'
-import { autoCommitAndPush, type GitWarningFields } from './save-helpers'
+import {
+  autoCommitAndPush,
+  unwrittenCardRefusal,
+  validateContentHash,
+  type GitWarningFields,
+} from './save-helpers'
 import { parseListTarget } from './target'
 import { saveDraftRetrying } from '../../save/draft'
-import { diskFiles, readExisting, type ReadFiles } from '../../save/files'
+import { diskFiles, readExisting } from '../../save/files'
 
 /**
  * `PUT /api/art/:type/:slug` — set or clear one card's custom art.
@@ -32,7 +35,9 @@ import { diskFiles, readExisting, type ReadFiles } from '../../save/files'
  * Custom art is list *metadata*, like the primer sidecar: it is written
  * immediately and directly, with no change event, no changelog entry, and no
  * `contentHash` round trip. Card lines and the `<list>.art.json` sidecar are
- * disjoint, so the write is safe alongside an editor's pending card edits.
+ * disjoint, so the write is safe alongside an editor's pending card edits. The
+ * list file is touched only to write the `&N`s of a list whose target line has
+ * none yet, and the response then says so (`listNumbered`).
  *
  * The read side lives here too ({@link listArtRecord}), so the shape the load
  * routes hand out and the shape this route writes cannot drift.
@@ -43,6 +48,12 @@ export type CardArtSaveRequest = {
   /** The card line's `&N` id, which must exist in the list. */
   cardId: number
   art: CardArtRef | null
+  /**
+   * The hash of the load that reported `cardId`; the write is refused when the
+   * file has changed since. Required when the line has no `&N` in the file yet:
+   * the number then names it in that one version alone.
+   */
+  contentHash?: string
 }
 
 /** `PUT /api/art/:type/:slug` success body. */
@@ -53,6 +64,11 @@ export type CardArtSaveResponse = ApiMessage &
     cardId: number
     /** The reference now stored for the card, or `null` when it was cleared. */
     art: CardArtRef | null
+    /**
+     * The list file was written too: the card's line had no `&N` in it yet, only
+     * the one the load answered. Omitted when the file was left alone.
+     */
+    listNumbered?: NumberedList
   }
 
 /**
@@ -64,37 +80,22 @@ export function parseCardArtSaveBody(
   raw: Record<string, unknown>,
 ): CardArtSaveRequest | SyncMessage {
   for (const key of Object.keys(raw)) {
-    if (key !== 'cardId' && key !== 'art') {
+    if (key !== 'cardId' && key !== 'art' && key !== 'contentHash') {
       return apiMessage('admin.api.art.unknownField', { field: key })
     }
   }
   if (typeof raw.cardId !== 'number' || !Number.isSafeInteger(raw.cardId) || raw.cardId < 1) {
     return apiMessage('admin.api.art.cardIdInvalid')
   }
+  if (raw.contentHash !== undefined && typeof raw.contentHash !== 'string') {
+    return apiMessage('admin.api.art.contentHashInvalid')
+  }
+  const version = raw.contentHash === undefined ? {} : { contentHash: raw.contentHash }
   if (!('art' in raw)) return apiMessage('admin.api.art.artRequired')
-  if (raw.art === null) return { cardId: raw.cardId, art: null }
+  if (raw.art === null) return { cardId: raw.cardId, art: null, ...version }
   const ref = parseCardArtRef(raw.art)
   if (isCardArtRefError(ref)) return ref.error
-  return { cardId: raw.cardId, art: ref }
-}
-
-/**
- * Every `&N` id the list currently holds — what an art entry must point at.
- * The three parsers differ only in shape, so the type switch lives here rather
- * than at the two call sites.
- */
-export async function listCardIds(
-  files: ReadFiles,
-  type: ListType,
-  filePath: string,
-): Promise<Set<number>> {
-  if (type === 'deck') {
-    const { deck } = await loadDeckFile(files, filePath)
-    return new Set(collectDeckCardIds(deck))
-  }
-  const content = await readExisting(files, filePath)
-  const parsed = type === 'collection' ? parseCollectionFile(content) : parseWantedListFile(content)
-  return new Set(collectExistingIds(parsed.entries))
+  return { cardId: raw.cardId, art: ref, ...version }
 }
 
 /** {@link listArtRecord}'s inputs — see its doc comment. */
@@ -195,13 +196,26 @@ export function handleArtSave(req: Request): Promise<Response> {
     // The card is looked up in the same save: its `&N` could go to another card
     // in between, which would then wear this one's art.
     const written = await saveDraftRetrying(async (files) => {
-      const cardIds = await listCardIds(files, target.listType, filePath)
-      if (!cardIds.has(parsed.cardId)) return 'no-card'
+      // Whatever the id's state: in a file that changed since, even a written
+      // number may be another card's.
+      if (parsed.contentHash !== undefined) {
+        const { contentHash } = parsed
+        const version = await validateContentHash(files, filePath, contentHash, target.listType)
+        if (!version.valid) return version.response
+      }
       const loaded = await loadCardArt(files, filePath)
-      if (!loaded.ok) return loaded
+      if (!loaded.ok) return loaded.message
+      const content = await readExisting(files, filePath)
+      const state = cardIdState(content, target.listType, parsed.cardId)
+      if (state === 'absent') return 'no-card'
+      if (state === 'unwritten' && parsed.contentHash === undefined) {
+        return unwrittenCardRefusal(parsed.cardId)
+      }
+      const listNumbered =
+        state === 'unwritten' ? await writeCardIds(files, target.listType, filePath) : undefined
       if (parsed.art === null) loaded.art.delete(parsed.cardId)
       else loaded.art.set(parsed.cardId, parsed.art)
-      return saveCardArt(files, filePath, loaded.art)
+      return { listNumbered, sidecar: await saveCardArt(files, filePath, loaded.art) }
     })
     if (written === 'no-card') {
       return badRequest(
@@ -212,16 +226,22 @@ export function handleArtSave(req: Request): Promise<Response> {
         }),
       )
     }
-    if ('ok' in written) return nestedRefusal(written.message)
+    if (written instanceof Response) return written
+    if (!('sidecar' in written)) return nestedRefusal(written)
     // `absent` means there was no sidecar and none was written — committing a
     // path that does not exist would fail the `git add`. A removal is committed
     // (git stages a deletion of a tracked file).
+    const { listNumbered, sidecar } = written
+    const changed = [
+      ...(listNumbered === undefined ? [] : [filePath, hashPath(filePath)]),
+      ...(sidecar.action === 'absent' ? [] : [sidecar.path]),
+    ]
     const git =
-      written.action === 'absent'
+      changed.length === 0
         ? {}
         : await autoCommitAndPush(
             dirForType(target.listType),
-            [written.path],
+            changed,
             `Update custom art for ${workspaceListTypeNoun(target.listType)} ${target.slug}`,
           )
 
@@ -233,6 +253,7 @@ export function handleArtSave(req: Request): Promise<Response> {
       ...apiMessage(parsed.art === null ? 'admin.api.art.cleared' : 'admin.api.art.set', {
         name: target.slug,
       }),
+      ...(listNumbered === undefined ? {} : { listNumbered }),
       ...git,
     }
     return Response.json(response)

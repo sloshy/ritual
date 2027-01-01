@@ -4,126 +4,28 @@
  * itself holds. Ids are allocated from the file's own reuse pool, never
  * renumbered, and only ever added.
  *
- * Two rewrites happen here and nowhere else on the read path:
+ * The numbering itself is `numbered-lines.ts`, which a reader that must not
+ * write applies in memory. It makes two rewrites, and no other reader does:
  *
  * - a line with **no** `&N` (or a duplicate of one already used) is stamped;
  * - a flat-list line with a **quantity** is expanded into one line per copy —
  *   a collection and a wanted list hold one line per physical card, so a pasted
  *   `- 3 Sol Ring (LEA:270)` is read as three cards and written as three lines.
  *
- * Expansion happens only here (and in `cleanup`), never inside a read: a parse
- * yields the copies it read and says so with an advisory, and the file catches
- * up on the next save.
+ * A plain parse yields the copies it read and says so with an advisory, and the
+ * file catches up here, in `cleanup`, or on its next save.
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { isRitualClean, writeListFile } from '../changes/content-hash'
-import { allocateId, createIdPool, parseCardIdsFromContent } from '../card/card-id'
-import { formatCanonicalCardLine, type FlatCardLineFields } from '../card/card-line-tail'
-import { matchCardId } from '../card/card-line-id'
-import { readCardLine } from '../card/card-line-read'
 import { isDeckFile } from '../importers/text-file'
-import { createFenceTracker, frontMatterBodyStart } from './markdown-fence'
 import { getErrorMessage, hasErrorCode } from '../util/errors'
 import { t } from '../i18n/t'
 import { getCollectionsDir, getDecksDir, getWantedDir } from '../config/ritual-config'
 import { isListMarkdownFile } from './list-file-name'
-import type { ListType } from './list-type'
+import { ensureIds, type EnsureIdsResult } from './numbered-lines'
 import { saveDraft } from '../save/draft'
 import { readExisting } from '../save/files'
-
-export type EnsureIdsResult = { content: string; added: number }
-
-/**
- * `line` with its trailing `&N` cut off, trailing whitespace and all. The id's
- * exact position comes from `matchCardId`, so `card-line-id.ts` stays the only
- * module that spells the pattern.
- */
-function withoutCardId(line: string): string {
-  const id = matchCardId(line)
-  return (id === undefined ? line : line.slice(0, id.index)).trimEnd()
-}
-
-function ensureIds(content: string, type: ListType): EnsureIdsResult {
-  const lines = content.split('\n')
-  const pool = createIdPool(parseCardIdsFromContent(content))
-  const seenIds = new Set<number>()
-
-  // Front matter is opaque YAML — a value that happens to look like a card
-  // line must never be stamped. One detector (frontMatterBodyStart) for the
-  // whole codebase, so this scanner can't disagree with the parsers.
-  const bodyStart = frontMatterBodyStart(lines)
-  let added = 0
-  /** Take the next id from the pool, counting it as one this pass added. */
-  const nextId = (): number => {
-    const id = allocateId(pool)
-    added++
-    seenIds.add(id)
-    return id
-  }
-  // A card-looking line inside a fenced code block is prose the user wrote —
-  // stamping an `&N` into it would edit their example and burn an id.
-  const fence = createFenceTracker()
-  const newLines: string[] = []
-  for (const [index, line] of lines.entries()) {
-    if (index < bodyStart) {
-      newLines.push(line)
-      continue
-    }
-    if (fence.feed(line).opaque) {
-      newLines.push(line)
-      continue
-    }
-    // The same reader every mutation path uses, so the backfill cannot stamp a
-    // line the parsers do not read as a card — or skip one they do.
-    const read = readCardLine(type, line.trim())
-    if (read === undefined) {
-      newLines.push(line)
-      continue
-    }
-    const { tokens } = read
-    const indent = line.slice(0, line.length - line.trimStart().length)
-
-    // One line per copy on a flat list. The first copy keeps the line's own
-    // `&N` (ids are never renumbered); the extra copies allocate from the pool,
-    // exactly as a fresh card would. A line whose labels token the grammar
-    // refuses is left alone: the rewrite would delete the token.
-    if (type !== 'deck' && tokens.quantity > 1 && read.invalidLabels === undefined) {
-      const fields: FlatCardLineFields = {
-        name: tokens.name,
-        printing: tokens.printing,
-        finish: tokens.finish,
-        condition: tokens.condition,
-        language: tokens.language,
-        labels: tokens.labels,
-        tags: tokens.tags,
-        note: tokens.note,
-      }
-      const keptId =
-        tokens.cardId !== undefined && !seenIds.has(tokens.cardId) ? tokens.cardId : undefined
-      if (keptId !== undefined) seenIds.add(keptId)
-      for (let copy = 0; copy < tokens.quantity; copy++) {
-        const cardId = copy === 0 && keptId !== undefined ? keptId : nextId()
-        newLines.push(indent + formatCanonicalCardLine(type, { ...fields, cardId }))
-      }
-      continue
-    }
-
-    if (tokens.cardId !== undefined) {
-      if (!seenIds.has(tokens.cardId)) {
-        seenIds.add(tokens.cardId)
-        newLines.push(line) // First occurrence — keep as-is
-        continue
-      }
-      // Duplicate ID — strip and reassign to the next available slot
-      newLines.push(withoutCardId(line) + ` &${nextId()}`)
-      continue
-    }
-    newLines.push(line.replace(/\s+$/, '') + ` &${nextId()}`)
-  }
-
-  return { content: newLines.join('\n'), added }
-}
 
 export function ensureDeckIdsInContent(content: string): EnsureIdsResult {
   return ensureIds(content, 'deck')

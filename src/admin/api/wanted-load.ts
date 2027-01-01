@@ -1,4 +1,5 @@
 import { unreadableMessages } from '../../list/unreadable-content'
+import { parseNumbered } from '../../list/numbered-lines'
 import { parseWantedListFile } from '../../list/wanted-file'
 import { flatListLoadMetadata } from './list-load'
 import type { ParsedWantedEntry } from '../../list/wanted-entries'
@@ -12,7 +13,8 @@ const WANTED_LOAD_CFG: FlatListLoadConfig<ParsedWantedEntry> = {
   // store's printing pick can apply to.
   resolvesByName: true,
   parse: (content): FlatListParseResult<ParsedWantedEntry> => {
-    const parsed = parseWantedListFile(content)
+    // Every line answers with an `&N` — see `deck-load.ts`.
+    const parsed = parseNumbered('wanted', content, parseWantedListFile)
     return {
       entries: parsed.entries,
       sectionOrder: parsed.sectionOrder,

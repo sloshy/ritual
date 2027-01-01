@@ -90,8 +90,8 @@ The printing reads as a card line writes it: an uppercase `SET:CN`, then the fin
 ```
 
 - Set codes are lowercase in JSON (a data format) and uppercase in text output.
-- `set`, `collectorNumber`, `finish`, `condition`, `language`, `labels` (the line's own signed override), `tags`, `note`, and `cardId` are present only when the line carries them. `effectiveLabels` (the labels in force) is present on deck and collection copies, possibly empty, and absent on wanted-list entries, which take no labels.
-- `cardId` is the line's `&N`, which [`set-card`](/commands/set-card/), [`move`](/commands/move/), and [`remove-card`](/commands/remove-card/) take as `--card-id`.
+- `set`, `collectorNumber`, `finish`, `condition`, `language`, `labels` (the line's own signed override), `tags`, and `note` are present only when the line carries them. `effectiveLabels` (the labels in force) is present on deck and collection copies, possibly empty, and absent on wanted-list entries, which take no labels.
+- `cardId` is the line's `&N`, which [`set-card`](/commands/set-card/), [`move`](/commands/move/), and [`remove-card`](/commands/remove-card/) take as `--card-id`. A line added by hand that the file has not numbered yet shows the id Ritual gives it the next time it writes the list; `where` itself writes nothing, so a `--dry-run` of those commands does not know that id yet.
 - `warnings` names each list file that could not be fully read, so an empty result is never silently wrong. They also print to stderr in every output mode.
 - `--output ndjson` streams the `cards` alone, one copy per line.
 

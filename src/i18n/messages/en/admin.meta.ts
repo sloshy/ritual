@@ -245,7 +245,7 @@ export const adminMeta = {
   },
   'admin.layout.copiesLeft': {
     description:
-      'Says how many selected copies a header bulk remove or move left as they were, because they are not saved in their list yet: a move still queued on the Move Cards page, or a hand-added line that has no id. {count} is the number of copies.',
+      'Says how many selected copies a header bulk remove or move left as they were, because they are not saved in their list yet: a move still queued on the Move Cards page, or a line with a quantity whose labels contradict each other. {count} is the number of copies.',
   },
 
   // ── Shared controls ───────────────────────────────────────────────────
@@ -1167,9 +1167,9 @@ export const adminMeta = {
     description:
       'Move Cards alert after the lists were read again (after a failed save, or a change made elsewhere): {count} queued moves no longer name the same copy in the lists, so they are hidden and will not be saved. The user may queue them again.',
   },
-  'admin.moveCards.ambiguousCopies': {
+  'admin.moveCards.unsplitLine': {
     description:
-      'Move Cards error when a card cannot be offered for a move: its list has several hand-added lines of {name} (a card name) that have no id yet, which the server cannot tell apart. Saving a change to that list in the editor, or restarting the admin, gives the lines ids.',
+      'Move Cards error when a card cannot be offered for a move: its line in the list file has a quantity and labels that contradict each other (written by hand), so Ritual cannot split it into single copies. {name} is the card name. The user has to correct that line in the file.',
   },
   'admin.moveMenu.label': {
     description: 'Accessible name of the destination popup for one card. {name} is the card.',

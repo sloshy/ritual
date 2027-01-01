@@ -1,4 +1,5 @@
 import { parseCollectionFile } from '../list/collection-file'
+import { parseNumbered } from '../list/numbered-lines'
 import type { CollectionEntry } from '../list/collection-file'
 import { effectiveLabels, isPriceless } from '../card/card-labels'
 import { isListImageCardRef } from '../list/list-image'
@@ -38,7 +39,9 @@ export function loadCollectionSource(
   dir: string,
   name: string,
 ): Promise<LoadedCollection | string> {
-  return loadFlatListSource(dir, name, parseCollectionFile)
+  return loadFlatListSource(dir, name, (content) =>
+    parseNumbered('collection', content, parseCollectionFile),
+  )
 }
 
 /** Build a collection's detail JSON payload and index summary. */

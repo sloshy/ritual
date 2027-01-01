@@ -29,6 +29,8 @@ import { statusMessage } from '../../editor/editor-status'
 type ArtTarget = {
   /** The load it belongs to: the answer is adopted into that load only. */
   load: LoadMarker
+  /** The version of the file the line's id was read from. */
+  contentHash: string
   /** The line is not in the saved file yet, so its art is staged for the next save. */
   staged: boolean
   current: CardArtRef | null
@@ -109,6 +111,7 @@ export function openCardArt<TData, TCardEntry>(
   if (cardId === undefined) return
   const at = editor.read((state, modelOps): ArtTarget => ({
     load: state.load,
+    contentHash: state.contentHash,
     // A line the saved file does not have yet cannot be written to: the art
     // route refuses an id the list does not hold, and a number the file still
     // holds for a removed line would file the art under that line, which the
@@ -121,14 +124,21 @@ export function openCardArt<TData, TCardEntry>(
   editor.prompts.open(CARD_ART_PROMPT, {
     listType: type,
     slug: at.load.slug,
+    contentHash: at.contentHash,
     cardId,
     cardName: target.cardName,
     current: at.current,
     staged: at.staged,
-    onSaved: (ref) => {
+    onSaved: (ref, listNumbered) => {
       const run = editor.transact((tx): ArtAnswer => {
         const sameLoad = tx.state.load === at.load
         if (!sameLoad && tx.state.load.slug !== at.load.slug) return 'stale'
+        // The write numbered the lines of the very version this session stands
+        // on, as the load already showed them: only the hash moves. Over any
+        // other version the next save must still report the conflict.
+        if (listNumbered?.previousContentHash === tx.state.contentHash) {
+          tx.adoptMetadata({ contentHash: listNumbered.contentHash }, false)
+        }
         // A renumbering settle can re-issue the id to another card while
         // edits are pending, with the load marker unchanged.
         const namesCard = tx.ops.cardNamesById(tx.data).get(cardId) === target.cardName

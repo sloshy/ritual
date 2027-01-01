@@ -1,7 +1,7 @@
 import { unreadableMessages } from '../../list/unreadable-content'
 import { computeHash } from '../../changes/content-hash'
 import { collectDeckCardIds } from '../../card/card-id'
-import { parseDeckFileContent } from '../../importers/text-file'
+import { parseNumberedDeck } from '../../list/numbered-lines'
 import { deckFrontMatterFromText } from '../../list/deck-file'
 import { apiHandler } from '../utils'
 import { getDecksDir } from '../../config/ritual-config'
@@ -82,7 +82,8 @@ export function handleDeckLoad(req: Request): Promise<Response> {
     // reading of the file, so a concurrent write cannot pair one version's hash
     // with another's lines.
     const rawContent = await Bun.file(filePath).text()
-    const parsed = await parseDeckFileContent(diskFiles, filePath, rawContent)
+    // A line without an `&N` is answered with the one the save will give it.
+    const parsed = await parseNumberedDeck(diskFiles, filePath, rawContent)
     const loaded = parsed.deck
     // Fenced code blocks join the parse warnings: the save routes refuse a
     // baseline carrying either, so a load must report both.

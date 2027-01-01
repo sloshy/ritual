@@ -1,5 +1,6 @@
 import { unreadableMessages } from '../../list/unreadable-content'
 import { parseCollectionFile } from '../../list/collection-file'
+import { parseNumbered } from '../../list/numbered-lines'
 import { flatListLoadMetadata } from './list-load'
 import { getCollectionsDir } from '../../config/ritual-config'
 import { handleFlatListLoad, type FlatListLoadConfig, type FlatListParseResult } from './list-load'
@@ -10,7 +11,8 @@ const COLLECTION_LOAD_CFG: FlatListLoadConfig<CollectionEntry> = {
   listType: 'collection',
   getDir: getCollectionsDir,
   parse: (content): FlatListParseResult<CollectionEntry> => {
-    const parsed = parseCollectionFile(content)
+    // Every line answers with an `&N` — see `deck-load.ts`.
+    const parsed = parseNumbered('collection', content, parseCollectionFile)
     const { entries, sectionOrder, labels, frontMatter } = parsed
     // Set codes are normalized to lowercase so they match Scryfall card keys.
     return {

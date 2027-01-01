@@ -139,7 +139,7 @@ export const uiMeta = {
   },
   'ui.editor.lineHasNoId': {
     description:
-      'Error shown in the list editor when the user clicks a card (+, −, foil, commander, or a menu item such as tags, language, label, a section or list move, a printing change) whose line in the list file has no id yet, so it cannot be edited; this happens only for a line added to the file by hand while the server runs. "id" is the line\'s internal number in the file, which the user never sees: translate it as a plain word for "identifier" or "number", not as a visible label. Saving any other change gives the line its id, and the editor then re-reads the list.',
+      'Error shown in the list editor when the user clicks a card (+, −, foil, commander, or a menu item such as tags, language, label, a section or list move, a printing change) whose line in the list file has no id, so it cannot be edited; this happens only for a line with a quantity whose labels contradict each other, written into the file by hand. "id" is the line\'s internal number in the file, which the user never sees: translate it as a plain word for "identifier" or "number", not as a visible label. The user has to correct that line in the file.',
   },
   'ui.editor.listChangedWhileOpen': {
     description:

@@ -278,6 +278,10 @@ A deck's empty extras section (`## Maybeboard`, `## Tokens`) is not listed: it h
 
 A non-empty `warnings` also blocks saving that list. See [Unreadable lines block a save](#unreadable-lines-block-a-save).
 
+### Unnumbered lines
+
+Every line in a `full` or `cards` body has a `cardId`, including a line added to the file by hand that has no [`&N`](/list-format/#card-ids-n) yet, or that repeats another line's. Such a line answers with the id the next save gives it, and a collection or wanted-list line with a quantity answers as one entry per copy. A load never writes the file. The save numbers the same content the same way, so `contentHash` is all a client needs to edit such a line by the id it was shown. The one exception is a collection or wanted-list line with a quantity whose labels conflict (`- 3 Island (LEA:288) [sale,keep]`): its copies after the first have no `cardId`, and the line must be fixed in the file before the list can be saved.
+
 A missing list is a `404` whose message points at `GET /api/lists` for the real slugs. A slug carrying a path separator is a `400` (`Invalid list slug`) on all three routes.
 
 **Response (`view=full`, the default):**
@@ -793,7 +797,7 @@ PUT /api/metadata/:type/:slug
 
 Write a list's YAML front matter. Decks take the deck vocabulary below; decks and collections take `labels` (their [default card labels](/list-format/#card-labels)); all three types take `description` (the blurb the built site prints above the cards) and `image` (the list's [cover image](/list-images/)). Those two are the only fields a wanted list accepts; a `labels` key on a wanted body is a `400` naming the field. Shares its engine with the [`metadata`](/commands/metadata/) CLI command (which covers all three types and does not write `image`), [`set-list-image`](/commands/set-list-image/), and the MCP `set_list_metadata` tool.
 
-Only the fields present in the body are written; every other front-matter key (including user-authored ones) round-trips untouched. A field sent as `null` is deleted, as is a `description` sent as an empty string. The markdown body below the front matter is left byte for byte as it was: card lines are never re-serialized and no card IDs are assigned. No changelog entry is written, since metadata is not a card change.
+Only the fields present in the body are written; every other front-matter key (including user-authored ones) round-trips untouched. A field sent as `null` is deleted, as is a `description` sent as an empty string. The markdown body below the front matter is left byte for byte as it was: card lines are never re-serialized and no card IDs are assigned, except when `image` names a card whose line the file has [not numbered yet](#unnumbered-lines): then every unnumbered line in the list is written with its id. No changelog entry is written, since metadata is not a card change.
 
 **Request Body (deck):**
 
@@ -849,7 +853,7 @@ Rejected fields, each a `400`:
 
 A flat-list (collection or wanted) write refuses with `400` when the file's existing front matter cannot be read as a YAML mapping, since merging over keys it cannot see would clobber them.
 
-`image` is validated as the front-matter grammar is (see [List cover images](/list-images/)), with one addition: a `{"card": N}` reference is checked against the file being written, so an `&N` the list does not carry is a `400` naming the raw id, and nothing is written. A `{"file": …}` path is checked for shape only (the image need not exist yet; a missing one is a build-time warning), and a `{"url": …}` is never fetched.
+`image` is validated as the front-matter grammar is (see [List cover images](/list-images/)), with one addition: a `{"card": N}` reference is checked against the file being written, so an `&N` the list does not carry is a `400` naming the raw id, and nothing is written. A line the file has [not numbered yet](#unnumbered-lines) is accepted when the body carries the `contentHash` of the load that reported its id, and the list is numbered in the same write; without the hash it is a `400` with `messageKey: admin.api.list.cardNotNumbered`. A `{"file": …}` path is checked for shape only (the image need not exist yet; a missing one is a build-time warning), and a `{"url": …}` is never fetched.
 
 Setting `sourceId` together with an `archidekt.com` `sourceUrl` makes a deck sync-linked, so these fields change which decks [`POST /api/deck-sync`](/admin/api/sync/#sync-decks) operates on. The two must name the **same** Archidekt deck once merged over what the file already carries: a sync addresses the deck by `sourceId` while every surface shows `sourceUrl`, so a mismatched pair would push one deck's cards into another. A request that produces one is a `400` (`sourceUrl names Archidekt deck 999 but sourceId is 123. …`) and writes nothing. A `sourceUrl` on another service is not constrained.
 
@@ -883,7 +887,7 @@ When git auto-commit is enabled, the deck file and its `.sha256` hash sidecar ar
 PUT /api/art/:type/:slug
 ```
 
-Set or clear one card's [custom art](/custom-art/) on any list type. Like the metadata route this is a direct write: no change event, no changelog entry, and no `contentHash` round trip. Card lines and the `<list>.art.json` sidecar are separate files, so the write is safe alongside an editor's pending card edits.
+Set or clear one card's [custom art](/custom-art/) on any list type. Like the metadata route this is a direct write: no change event, no changelog entry, and no `contentHash` round trip. Card lines and the `<list>.art.json` sidecar are separate files, so the write is safe alongside an editor's pending card edits. The one exception is a card whose line the file has [not numbered yet](#unnumbered-lines): the request must then carry the `contentHash` of the load that reported its id, the list is written with its ids first, and the response carries `listNumbered`.
 
 **Request Body:**
 
@@ -891,10 +895,11 @@ Set or clear one card's [custom art](/custom-art/) on any list type. Like the me
 { "cardId": 5, "art": { "file": "proxies/sol-ring.jpg" } }
 ```
 
-| Field    | Validation                                                                                                                                                                                                                                 |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `cardId` | Required. A card line's `&N` id (a positive integer) that the list actually holds                                                                                                                                                          |
-| `art`    | Required. `{ "file": "<art-dir-relative path>" }` (ending in `.avif`/`.gif`/`.jpeg`/`.jpg`/`.png`/`.webp`), `{ "url": "<http(s) URL>" }`, or `null` to clear the card's art. Exactly one of `file`/`url`, and no other key, may be present |
+| Field         | Validation                                                                                                                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cardId`      | Required. A card line's `&N` id (a positive integer) that the list actually holds                                                                                                                                                          |
+| `art`         | Required. `{ "file": "<art-dir-relative path>" }` (ending in `.avif`/`.gif`/`.jpeg`/`.jpg`/`.png`/`.webp`), `{ "url": "<http(s) URL>" }`, or `null` to clear the card's art. Exactly one of `file`/`url`, and no other key, may be present |
+| `contentHash` | Optional. The hash of the load that reported `cardId`; a file that changed since is a `409` and nothing is written. Required for a line the file has [not numbered yet](#unnumbered-lines)                                                 |
 
 Any other field is a `400` naming it.
 
@@ -918,9 +923,12 @@ The sidecars land in the same auto-commit as the list files they describe.
 }
 ```
 
+`listNumbered` is present only when the list file had to be written to give the card's line its `&N`: `{ "previousContentHash": "…", "contentHash": "…" }`. A client holding `previousContentHash` can go on with `contentHash`, since no card changed; one holding any other hash should reload.
+
 Refusals are `400` for:
 
 - a malformed body;
+- a `cardId` whose line has no id in the file yet, without a `contentHash` (`admin.api.list.cardNotNumbered`): a number only a load gave names a card in that version of the file alone;
 - a `cardId` the list does not hold (for a card an editing session added but has not saved, save first and use the id the save's [`effects`](#effects) report);
 - a reference that does not parse: a backslash, an absolute path, a `..` escape, a `file` whose extension is not one the art route serves, a non-`http(s)` URL;
 - a `file` with no image behind it in the configured art directory (the message names the exact path checked);

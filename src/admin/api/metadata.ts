@@ -13,9 +13,15 @@ import {
   type FlatListMetadataWrite,
   type FlatListType,
 } from '../../list/flat-list-metadata'
-import { isListImageRefError, parseListImage, type ListImageRef } from '../../list/list-image'
+import {
+  isListImageCardRef,
+  isListImageRefError,
+  parseListImage,
+  type ListImageRef,
+} from '../../list/list-image'
 import { isListDescriptionError, parseListDescription } from '../../list/list-description'
 import { checkListImageCardId } from '../../list/list-image-file'
+import { cardIdState, writeCardIds } from '../../list/numbered-lines'
 import {
   parseCardLabelsValue,
   unsupportedLabelsFor,
@@ -29,10 +35,15 @@ import { parseListTarget } from './target'
 import { resolveListFile } from './list-info'
 import { apiError, errorResponse, nestedRefusal, readJsonObjectBody } from '../../api/http'
 import { apiMessage, isApiMessage, type ApiMessage } from '../../api/result'
-import { autoCommitAndPush, validateContentHash, type GitWarningFields } from './save-helpers'
+import {
+  autoCommitAndPush,
+  unwrittenCardRefusal,
+  validateContentHash,
+  type GitWarningFields,
+} from './save-helpers'
 import { MAX_METADATA_BODY_SIZE } from '../validation'
 import { saveDraftRetrying } from '../../save/draft'
-import type { ListFiles } from '../../save/files'
+import { readExisting, type ListFiles } from '../../save/files'
 
 /**
  * `PUT /api/metadata/:type/:slug` — write a list's front matter.
@@ -368,10 +379,20 @@ async function saveMetadata<T extends DeckMetadataWrite | FlatListMetadataWrite>
       const validation = await validateContentHash(files, filePath, contentHash, listType)
       if (!validation.valid) return validation.response
     }
-    const badCardRef = await checkListImageCardId(files, filePath, patch.image)
+    const badCardRef = await checkListImageCardId(files, listType, filePath, patch.image)
     if (badCardRef !== null) return nestedRefusal(badCardRef)
+    // A cover may name a line by a number only a load of this content gave it:
+    // the file must then carry it, and the hash is what says it is that content.
+    const cover = patch.image && isListImageCardRef(patch.image) ? patch.image.card : undefined
+    const unwrittenCover =
+      cover !== undefined &&
+      cardIdState(await readExisting(files, filePath), listType, cover) === 'unwritten'
+    if (unwrittenCover && contentHash === undefined) return unwrittenCardRefusal(cover)
     const written = await write(files)
-    return 'frontMatter' in written ? written : nestedRefusal(written)
+    if (!('frontMatter' in written)) return nestedRefusal(written)
+    if (!unwrittenCover) return written
+    const { contentHash: numberedHash } = await writeCardIds(files, listType, filePath)
+    return { ...written, contentHash: numberedHash }
   })
 }
 

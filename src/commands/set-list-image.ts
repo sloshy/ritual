@@ -259,7 +259,7 @@ export async function runSetListImage(
     image = chosen
   }
 
-  const badCardRef = await checkListImageCardId(diskFiles, filePath, image)
+  const badCardRef = await checkListImageCardId(diskFiles, type, filePath, image)
   if (badCardRef !== null) throw messageCommandError('usage_error', ExitCode.UsageError, badCardRef)
 
   if (!input.dryRun) await applyListImage(type, filePath, image)

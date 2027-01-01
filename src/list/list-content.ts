@@ -7,7 +7,7 @@
  * parses exactly the text it has, and never reads the file a second time.
  */
 
-import { parseDeckText, type DeckParseResult } from '../importers/text-file'
+import type { DeckParseResult } from '../importers/text-file'
 import { SyncMessageError } from '../sync/message'
 import { hasErrorCode } from '../util/errno'
 import { parseCollectionFile, type CollectionParseResult } from './collection-file'
@@ -16,6 +16,7 @@ import type { ListInfo } from './list-identity'
 import { listDisplayNameFromContent } from './list-display-name'
 import { listSlug } from './list-file-name'
 import type { ListType } from './list-type'
+import { parseNumbered, parseNumberedDeckText } from './numbered-lines'
 import { parseWantedListFile, type WantedListParseResult } from './wanted-file'
 
 /** A deck's parse, plus its validated front matter (which the deck body does not carry). */
@@ -42,7 +43,8 @@ export type ParsedListContent = ParsedDeckContent | ParsedCollectionContent | Pa
 
 /**
  * Parse a list file's `content` by its `type`, naming it from the content (its
- * `# Title`, else the slug of `filePath`). Throws what the parsers throw — a
+ * `# Title`, else the slug of `filePath`). Every line has an `&N`, the one a
+ * list load answers too (`numbered-lines.ts`). Throws what the parsers throw — a
  * deck's unreadable front matter.
  */
 export function parseListContent(
@@ -59,15 +61,23 @@ export function parseListContent(
       return {
         ...identity,
         listType: type,
-        parse: parseDeckText(content, identity.slug),
+        parse: parseNumberedDeckText(content, identity.slug),
         // The deck body carries no front matter; the block is read the way the
         // deck load route reads it, for the labels, cover and format it validates.
         frontMatter: deckFrontMatterFromText(content),
       }
     case 'collection':
-      return { ...identity, listType: type, parse: parseCollectionFile(content) }
+      return {
+        ...identity,
+        listType: type,
+        parse: parseNumbered(type, content, parseCollectionFile),
+      }
     case 'wanted':
-      return { ...identity, listType: type, parse: parseWantedListFile(content) }
+      return {
+        ...identity,
+        listType: type,
+        parse: parseNumbered(type, content, parseWantedListFile),
+      }
   }
 }
 

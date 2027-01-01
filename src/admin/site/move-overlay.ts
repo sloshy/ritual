@@ -69,20 +69,6 @@ export function moveLineKey(
 }
 
 /**
- * The keys more than one copy carries: id-less lines of one name in one list,
- * which the server keys alike and so cannot tell apart.
- */
-export function ambiguousKeys(cards: readonly MovePhysicalCard[]): ReadonlySet<string> {
-  const seen = new Set<string>()
-  const shared = new Set<string>()
-  for (const card of cards) {
-    if (seen.has(card.key)) shared.add(card.key)
-    else seen.add(card.key)
-  }
-  return shared
-}
-
-/**
  * A card index as the queue and the tiles are checked against it. Built once
  * per index answer.
  */
@@ -92,12 +78,6 @@ export type IndexCopies = {
   readonly byKey: ReadonlyMap<string, MovePhysicalCard>
   /** Copies per {@link moveLineKey}. */
   readonly copiesPerLine: ReadonlyMap<string, number>
-  /**
-   * The lines ({@link moveLineKey}) holding a key another copy also carries.
-   * None of their copies can be addressed, even one whose own key is carried
-   * once: its position names a copy of a line the server cannot tell apart.
-   */
-  readonly ambiguousLines: ReadonlySet<string>
   readonly lists: ReadonlySet<ListIdentityKey>
 }
 
@@ -109,34 +89,24 @@ export function indexCopies(index: Pick<CardIndexResponse, 'lists' | 'cards'>): 
     const line = moveLineKey(card)
     copiesPerLine.set(line, (copiesPerLine.get(line) ?? 0) + 1)
   }
-  const shared = ambiguousKeys(index.cards)
-  const ambiguousLines = new Set(
-    index.cards.filter((card) => shared.has(card.key)).map((card) => moveLineKey(card)),
-  )
   return {
     cards: index.cards,
     byKey,
     copiesPerLine,
-    ambiguousLines,
     lists: new Set(index.lists.map(listIdentityKey)),
   }
 }
 
-/** Whether `card`'s line holds a key the server cannot tell apart. */
-function isAmbiguous(card: MovePhysicalCard, copies: IndexCopies): boolean {
-  return copies.ambiguousLines.has(moveLineKey(card))
-}
-
 /**
  * Whether `move` still names the copy it was queued for: the index holds its
- * key, on a line with no shared key, under the same name and printing; the
+ * key, with an id, under the same name and printing; the
  * copy's line holds at least as many copies as when the move was queued (a
  * line that lost copies may have had this one moved already, and its
  * positions name other copies); and the destination list still exists.
  */
 export function isBacked(move: PendingMove, copies: IndexCopies): boolean {
   const card = copies.byKey.get(move.cardKey)
-  if (card === undefined || isAmbiguous(card, copies)) return false
+  if (card === undefined || card.cardId === undefined) return false
   if (card.name !== move.source.name) return false
   if (!isSamePrinting(printingOf(card), printingOf(move.source))) return false
   if ((copies.copiesPerLine.get(moveLineKey(card)) ?? 0) < move.lineCopies) return false
@@ -253,10 +223,11 @@ export type TileCopies = {
   readonly named: readonly MovePhysicalCard[]
   /** Queued moves landing in the tile's list that the tile shows. */
   readonly chain: readonly PendingMove[]
-  /** Copies on disk in the tile's list with no id, of the tile's printing, not queued, on a line with no shared key. */
-  readonly unnumbered: readonly MovePhysicalCard[]
-  /** Id-less copies of the tile's printing left out because their line holds a shared key. */
-  readonly ambiguous: number
+  /**
+   * How many copies of the tile's printing have no id. They stand for a quantity
+   * line whose conflicting labels keep it from being split, so none can be moved.
+   */
+  readonly unsplit: number
 }
 
 export type TileCopiesParams = {
@@ -270,8 +241,8 @@ export type TileCopiesParams = {
 /**
  * The copies a tile stands for. Its ids name its own copies; the copies it
  * shows beyond those are queued moves landing in its list (when it was drawn
- * with the queue applied), then id-less copies of its printing. A numbered copy
- * is never taken for a tile that does not name it.
+ * with the queue applied). A copy on disk is never taken for a tile that does not
+ * name it.
  */
 export function tileCopies(params: TileCopiesParams): TileCopies {
   const { pending, copies, sourceList, target } = params
@@ -287,16 +258,12 @@ export function tileCopies(params: TileCopiesParams): TileCopies {
         .filter((m) => listIdentityKey(m.to) === sourceId && pendingMatchesTile(m, target))
         .slice(0, surplus)
     : []
-  const idless = inList.filter((c) => c.cardId === undefined && isSamePrinting(c, target))
-  const unnumbered = idless
-    .filter((c) => !isAmbiguous(c, copies))
-    .slice(0, Math.max(0, surplus - chain.length))
-  const ambiguous = idless.filter((c) => isAmbiguous(c, copies)).length
-  return { named, chain, unnumbered, ambiguous }
+  const unsplit = inList.filter((c) => c.cardId === undefined && isSamePrinting(c, target)).length
+  return { named, chain, unsplit }
 }
 
 /** What a tile offers to move, and why it may offer nothing. */
-export type TileAvailability = { readonly available: number; readonly ambiguous: number }
+export type TileAvailability = { readonly available: number; readonly unsplit: number }
 
 /**
  * Whether a pending move's currently-landed card matches the tile the user acted
@@ -352,8 +319,8 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
   const destId = listIdentityKey(dest)
   if (destId === sourceId) return pending
 
-  const { named, chain, unnumbered } = tileCopies({ pending, copies, sourceList, target })
-  if (chain.length === 0 && named.length === 0 && unnumbered.length === 0) return pending
+  const { named, chain } = tileCopies({ pending, copies, sourceList, target })
+  if (chain.length === 0 && named.length === 0) return pending
 
   let remaining = Math.max(1, count)
   const next = [...pending]
@@ -372,7 +339,7 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
   }
 
   // Then queue fresh moves for not-yet-touched physical copies.
-  for (const card of [...named, ...unnumbered]) {
+  for (const card of named) {
     if (remaining <= 0) break
     next.push({
       id: newId(),

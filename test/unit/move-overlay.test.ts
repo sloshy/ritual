@@ -14,7 +14,6 @@ import {
   tileCopies,
   indexCopies,
   backedMoves,
-  ambiguousKeys,
   moveLineKey,
   type PendingMove,
   type MoveDestPrinting,
@@ -601,7 +600,7 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
       sourceList: B,
       target: nativeTile,
     })
-    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(1)
+    expect(copies.named.length + copies.chain.length).toBe(1)
     const next = reconcilePendingMoves({
       pending,
       copies: cardIndex(allCards),
@@ -623,7 +622,7 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
       sourceList: B,
       target: movedIn,
     })
-    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(1)
+    expect(copies.named.length + copies.chain.length).toBe(1)
     const next = reconcilePendingMoves({
       pending,
       copies: cardIndex(allCards),
@@ -719,79 +718,28 @@ describe('reconcilePendingMoves: a tile’s copies, by where they are', () => {
     expect(fromFlat.map((m) => m.lineCopies)).toEqual([1])
   })
 
-  test('two id-less lines under one key are not offered and are counted', () => {
-    // Hand-written lines with no id: both key as `collection:b:Lightning Bolt:0`.
-    const twins = [bolt(B, undefined), bolt(B, undefined)]
-    expect(twins[0]!.key).toBe(twins[1]!.key)
-    const tile = boltTile({ quantity: 2 })
-    const copies = tileCopies({
-      pending: [],
-      copies: cardIndex(twins),
-      sourceList: B,
-      target: tile,
-    })
-    expect(copies.unnumbered).toEqual([])
-    expect(copies.ambiguous).toBe(2)
-    const pending: PendingMove[] = []
-    expect(
-      reconcilePendingMoves({
-        pending,
-        copies: cardIndex(twins),
-        sourceList: B,
-        target: tile,
-        count: 2,
-        dest: C,
-        newId,
-      }),
-    ).toBe(pending)
-  })
-
-  test('id-less deck lines of one name are ambiguous by line, not only by shared key', () => {
-    // Lines of 1 and 2 copies with no id: their keys are `:0`, then `:0` and
-    // `:1`. Only `:0` is shared, but `:1` names a copy of a line that is.
-    const deck: ListInfo = { listType: 'deck', slug: 'd', name: 'D' }
-    const sol = (copyIndex: number) =>
-      makeMovePhysicalCard({ name: 'Sol Ring', listSlug: 'd', copyIndex })
-    const cards = [sol(0), sol(0), sol(1)]
-    const tile: TileTarget = { cardName: 'Sol Ring', cardIds: [], quantity: 3, queued: true }
-    const copies = tileCopies({
-      pending: [],
+  test('copies without an id are not offered and are counted', () => {
+    // A quantity line the server could not split: only its first copy has an id.
+    const cards = [0, 1].map((copyIndex) =>
+      makeMovePhysicalCard({ ...bolt(B, undefined), key: `b:${copyIndex}`, copyIndex }),
+    )
+    const params = {
+      pending: [] as PendingMove[],
       copies: cardIndex(cards),
-      sourceList: deck,
-      target: tile,
-    })
-    expect(copies.named.length + copies.chain.length + copies.unnumbered.length).toBe(0)
-    expect(copies.ambiguous).toBe(3)
-  })
-
-  test('a lone id-less line is offered', () => {
-    const lone = [bolt(B, undefined)]
-    const copies = tileCopies({
-      pending: [],
-      copies: cardIndex(lone),
       sourceList: B,
-      target: boltTile({}),
-    })
-    expect(copies.unnumbered.map((c) => c.key)).toEqual([lone[0]!.key])
-    expect(copies.ambiguous).toBe(0)
+      target: boltTile({ quantity: 2 }),
+    }
+    expect(tileCopies(params)).toEqual({ named: [], chain: [], unsplit: 2 })
+    expect(reconcilePendingMoves({ ...params, count: 2, dest: C, newId })).toBe(params.pending)
   })
 })
 
-describe('moveLineKey / ambiguousKeys', () => {
+describe('moveLineKey', () => {
   test('a line is its list and id, or its name without one', () => {
     expect(moveLineKey(makeMovePhysicalCard({ name: 'Sol Ring', cardId: 5, copyIndex: 2 }))).toBe(
       'deck:my-deck:&5',
     )
     expect(moveLineKey(makeMovePhysicalCard({ name: 'Sol Ring' }))).toBe('deck:my-deck:Sol Ring')
-  })
-
-  test('only a key more than one copy carries is ambiguous', () => {
-    const cards = [
-      makeMovePhysicalCard({ name: 'Sol Ring' }),
-      makeMovePhysicalCard({ name: 'Sol Ring', finish: 'foil' }),
-      makeMovePhysicalCard({ name: 'Brainstorm', cardId: 1 }),
-    ]
-    expect([...ambiguousKeys(cards)]).toEqual(['deck:my-deck:Sol Ring:0'])
   })
 })
 
@@ -862,32 +810,14 @@ describe('backedMoves', () => {
     expect(backedMoves([queued(0)], copies)).toEqual([])
   })
 
-  test('a shared key is dropped', () => {
-    // One printing, so only the shared key can drop the move.
-    const twins = [
-      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src' }),
-      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src' }),
-    ]
-    const shared = move({
-      cardKey: twins[0]!.key,
+  test('a copy without an id is dropped', () => {
+    const copy = makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src' })
+    const queuedCopy = move({
+      cardKey: copy.key,
       from: src,
       to: dst,
       source: { name: 'Giant Growth' },
     })
-    expect(backedMoves([shared], indexCopies({ lists, cards: twins }))).toEqual([])
-  })
-
-  test('an unshared key on a line that holds a shared one is dropped', () => {
-    // Id-less lines of 1 and 2 copies: `:1` is carried once, but its line is ambiguous.
-    const cards = [0, 0, 1].map((copyIndex) =>
-      makeMovePhysicalCard({ name: 'Giant Growth', listSlug: 'src', copyIndex }),
-    )
-    const second = move({
-      cardKey: cards[2]!.key,
-      from: src,
-      to: dst,
-      source: { name: 'Giant Growth' },
-    })
-    expect(backedMoves([second], indexCopies({ lists, cards }))).toEqual([])
+    expect(backedMoves([queuedCopy], indexCopies({ lists, cards: [copy] }))).toEqual([])
   })
 })

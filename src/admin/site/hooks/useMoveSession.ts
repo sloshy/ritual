@@ -144,10 +144,10 @@ export type UseMoveSessionResult = {
   setAllSources: (on: boolean) => void
   setAllDests: (on: boolean) => void
 
-  /** How many copies of `target` in `sourceList` can still be moved, and how many were left out as ambiguous. */
+  /** How many copies of `target` in `sourceList` can still be moved, and how many are on a line that cannot be split. */
   availableToMove: (sourceList: ListInfo, target: TileTarget) => TileAvailability
-  /** Say that `cardName`'s copies could not be told apart, so none was offered. */
-  reportAmbiguous: (cardName: string) => void
+  /** Say why no copy of `cardName` was offered: its line cannot be split into copies. */
+  reportUnsplit: (cardName: string) => void
   requestMove: (
     sourceList: ListInfo,
     target: TileTarget,
@@ -389,15 +389,15 @@ export function useMoveSession(): UseMoveSessionResult {
   const availableToMove = (sourceList: ListInfo, target: TileTarget): TileAvailability => {
     const tile = tileCopies({ pending: pending(), copies: copies(), sourceList, target })
     return {
-      available: tile.named.length + tile.chain.length + tile.unnumbered.length,
-      ambiguous: tile.ambiguous,
+      available: tile.named.length + tile.chain.length,
+      unsplit: tile.unsplit,
     }
   }
 
-  const reportAmbiguous = (cardName: string): void => {
+  const reportUnsplit = (cardName: string): void => {
     if (locked()) return
     setCommitted(null)
-    notice.failWith(apiMessage('admin.moveCards.ambiguousCopies', { name: cardName }))
+    notice.failWith(apiMessage('admin.moveCards.unsplitLine', { name: cardName }))
   }
 
   const requestMove = (
@@ -522,7 +522,7 @@ export function useMoveSession(): UseMoveSessionResult {
     setAllSources,
     setAllDests,
     availableToMove,
-    reportAmbiguous,
+    reportUnsplit,
     requestMove,
     removePending,
     discardAll,
