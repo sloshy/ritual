@@ -2243,6 +2243,19 @@ describe('adoptMetadata', () => {
     expectModelInvariants(withLabels, FLAT)
   })
 
+  test('the lines the file has not numbered follow the write to its new hash', () => {
+    const loaded = binderState()
+    const contentHash = loaded.contentHash
+    const state = { ...loaded, unnumbered: { contentHash, cardIds: [2] } }
+    const adopted = adoptMetadata(state, FLAT, { contentHash: 'h2' }, false)
+    expect(adopted.unnumbered).toEqual({ contentHash: 'h2', cardIds: [2] })
+
+    // Left behind by a save, which numbered them: a later write does not bring them back.
+    const saved = { ...state, contentHash: 'saved' }
+    const after = adoptMetadata(saved, FLAT, { contentHash: 'h3' }, false)
+    expect(after.unnumbered?.contentHash).toBe(contentHash)
+  })
+
   test('new default labels replay the pending list, so the screen shows what the save writes', () => {
     // A proxy arriving in a deck with no default writes `[proxy]`; once the deck
     // is a proxy deck it needs no override of its own.

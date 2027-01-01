@@ -10,6 +10,7 @@ import { handleMetadataSave, type MetadataResponse } from '../../src/admin/api/m
 import {
   handleMoveCommit,
   handleRemoveCommit,
+  handleSelectedMove,
   type MoveCommitResponse,
   type RemoveCommitResponse,
 } from '../../src/admin/api/move'
@@ -186,7 +187,15 @@ describe('the card index', () => {
       'POST',
       '/api/move/commit',
       {
-        moves: [{ cardKey: card.key, name: card.name, toListType: 'collection', toSlug: 'dest' }],
+        moves: [
+          {
+            cardKey: card.key,
+            name: card.name,
+            contentHash: card.contentHash,
+            toListType: 'collection',
+            toSlug: 'dest',
+          },
+        ],
       },
     )
     return body
@@ -217,6 +226,131 @@ describe('the card index', () => {
     expect((await read(destPath)).match(/Island/g)).toHaveLength(2)
   })
 
+  test('a card on an unnumbered line is left alone once its file has changed', async () => {
+    const binderPath = await write(
+      'collections/binder.md',
+      '# Binder\n\n- Sol Ring (LEA:270) &1\n- Island (LEA:288) [foil]\n- Island (LEA:288)\n',
+    )
+    await write('collections/dest.md', '# Dest\n')
+    const { cards } = await index()
+    const [numbered, foil] = cards
+    expect(numbered).not.toHaveProperty('contentHash')
+    expect(foil).toMatchObject({ cardId: 2, finish: 'foil', contentHash: await hashOf(binderPath) })
+
+    // The foil goes, so its number now means the other Island.
+    const edited = '# Binder\n\n- Sol Ring (LEA:270) &1\n- Island (LEA:288)\n'
+    await write('collections/binder.md', edited)
+    const moved = await moveOne(foil!)
+    expect(moved).toMatchObject({ moved: 0, skipped: 1 })
+    expect(moved.warnings.join('\n')).toContain('Island')
+
+    const remove = async (contentHash?: string): Promise<RemoveCommitResponse> => {
+      const { body } = await callJson<RemoveCommitResponse>(
+        handleRemoveCommit,
+        'POST',
+        '/api/remove/commit',
+        {
+          removes: [
+            { listType: 'collection', listSlug: 'binder', name: 'Island', cardId: 2, contentHash },
+          ],
+        },
+      )
+      return body
+    }
+    expect(await remove(foil!.contentHash)).toMatchObject({ removed: 0, skipped: 1 })
+    expect(await remove()).toMatchObject({ removed: 0, skipped: 1 })
+    expect(await read(binderPath)).toBe(edited)
+
+    // Nor once a save has written the number for the other copy.
+    await saveList('collection', 'binder', binderPath, [
+      { action: 'set-note', cardName: 'Sol Ring', cardId: 1, note: 'x' },
+    ])
+    const numberedFile = await read(binderPath)
+    expect(numberedFile).toContain('Island (LEA:288) &2')
+    expect(await remove(foil!.contentHash)).toMatchObject({ removed: 0, skipped: 1 })
+    expect(await read(binderPath)).toBe(numberedFile)
+
+    const select = (contentHash: unknown): Promise<JsonCall<MoveCommitResponse>> =>
+      callJson<MoveCommitResponse>(handleSelectedMove, 'POST', '/api/move/selected', {
+        moves: [
+          {
+            listType: 'collection',
+            listSlug: 'binder',
+            name: 'Island',
+            cardId: 2,
+            contentHash,
+            toListType: 'collection',
+            toSlug: 'dest',
+          },
+        ],
+      })
+    expect((await select(foil!.contentHash)).body).toMatchObject({ moved: 0, skipped: 1 })
+    expect((await select(7)).status).toBe(400)
+
+    // A card the file numbers itself needs no version.
+    expect((await moveOne(numbered!)).moved).toBe(1)
+    expect((await remove()).removed).toBe(1)
+  })
+
+  test('every view and list type names its unnumbered lines, a narrowed one only its own', async () => {
+    const binderPath = await write('collections/binder.md', COLLECTION)
+    await write('wanted/wants.md', WANTED)
+    const contentHash = await hashOf(binderPath)
+    const binder = async (query: string): Promise<FlatCardsLoadResult<FlatLoadEntry>> =>
+      (
+        await callJson<FlatCardsLoadResult<FlatLoadEntry>>(
+          handleCollectionLoad,
+          'GET',
+          `/api/collection/binder${query}`,
+        )
+      ).body
+    // Three Islands without an id, and the Forest repeating the Sol Ring's.
+    expect((await binder('?view=cards')).unnumbered).toEqual({
+      contentHash,
+      cardIds: [1, 3, 4, 5],
+    })
+    const narrowed = await binder('?view=cards&nameContains=forest')
+    expect(narrowed.unnumbered).toEqual({ contentHash, cardIds: [5] })
+    expect(narrowed.contentHash).toBeUndefined()
+    const { body: wants } = await callJson<FlatCardsLoadResult<FlatLoadEntry>>(
+      handleWantedListLoad,
+      'GET',
+      '/api/wanted/wants?view=cards',
+    )
+    expect(wants.unnumbered?.cardIds).toEqual([2])
+  })
+
+  test('a load names its unnumbered lines, and a move with that version takes one', async () => {
+    await write('decks/burn.md', DECK)
+    await write('collections/dest.md', '# Dest\n')
+    const loaded = await loadDeck()
+    // The Island has no id and the Forest repeats the Sol Ring's.
+    expect(loaded.unnumbered).toEqual({ contentHash: loaded.contentHash!, cardIds: [1, 2] })
+    const { body } = await callJson<MoveCommitResponse>(
+      handleSelectedMove,
+      'POST',
+      '/api/move/selected',
+      {
+        moves: [
+          {
+            listType: 'deck',
+            listSlug: 'burn',
+            name: 'Forest',
+            cardId: 2,
+            copyIndex: 0,
+            contentHash: loaded.unnumbered?.contentHash,
+            toListType: 'collection',
+            toSlug: 'dest',
+            set: 'lea',
+            collectorNumber: '294',
+          },
+        ],
+      },
+    )
+    expect(body).toMatchObject({ moved: 1, skipped: 0 })
+    expect((await loadDeck()).unnumbered).toBeUndefined()
+  })
+
   test('a quantity line whose labels cannot be read gives up no copy, and no other line in its place', async () => {
     const content =
       '# Binder\n\n- 3 Island (LEA:288) [sale,keep]\n- Island (LEA:288) [foil] {signed} &4\n'
@@ -233,13 +367,21 @@ describe('the card index', () => {
   })
 
   test('a line whose labels cannot be read takes no part in a removal either', async () => {
-    await write('collections/binder.md', '# Binder\n\n- 3 Island (LEA:288) [sale,keep]\n')
+    const filePath = await write(
+      'collections/binder.md',
+      '# Binder\n\n- 3 Island (LEA:288) [sale,keep]\n',
+    )
+    const contentHash = await hashOf(filePath)
     const before = await snapshotTree(ws.dir)
     const { body } = await callJson<RemoveCommitResponse>(
       handleRemoveCommit,
       'POST',
       '/api/remove/commit',
-      { removes: [{ listType: 'collection', listSlug: 'binder', name: 'Island', cardId: 1 }] },
+      {
+        removes: [
+          { listType: 'collection', listSlug: 'binder', name: 'Island', cardId: 1, contentHash },
+        ],
+      },
     )
     expect(body).toMatchObject({ removed: 0, skipped: 1 })
     expect(await snapshotTree(ws.dir)).toEqual(before)

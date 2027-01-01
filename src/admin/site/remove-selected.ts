@@ -57,7 +57,10 @@ export function selectionLists(
 }
 
 /** One copy of a selected card as the cross-list routes address it. */
-type CopyAddress = Pick<RemoveCommitItem, 'listType' | 'listSlug' | 'name' | 'cardId' | 'copyIndex'>
+type CopyAddress = Pick<
+  RemoveCommitItem,
+  'listType' | 'listSlug' | 'name' | 'cardId' | 'copyIndex' | 'contentHash'
+>
 
 /** A selected card's copies split into what an item can address and what it cannot. */
 type CardCopies = { readonly addressed: readonly CopyAddress[]; readonly unaddressed: number }
@@ -72,12 +75,22 @@ type CardCopies = { readonly addressed: readonly CopyAddress[]; readonly unaddre
  * held the whole line then.
  */
 function copiesOf(c: SelectedCard, listSlug: string): CardCopies {
+  /** The version a line's number belongs to, when the file did not hold it. */
+  const versionOf = (cardId: number): Pick<CopyAddress, 'contentHash'> =>
+    c.unnumbered?.cardIds.includes(cardId) === true ? { contentHash: c.unnumbered.contentHash } : {}
   if (c.sourceKind === 'deck') {
     const cardId = c.cardIds[0]
     if (cardId === undefined) return { addressed: [], unaddressed: c.quantity }
     const addressed: CopyAddress[] = []
     for (let copyIndex = 0; copyIndex < c.quantity; copyIndex++) {
-      addressed.push({ listType: 'deck', listSlug, name: c.name, cardId, copyIndex })
+      addressed.push({
+        listType: 'deck',
+        listSlug,
+        name: c.name,
+        cardId,
+        copyIndex,
+        ...versionOf(cardId),
+      })
     }
     return { addressed, unaddressed: 0 }
   }
@@ -88,6 +101,7 @@ function copiesOf(c: SelectedCard, listSlug: string): CardCopies {
       name: c.name,
       cardId,
       copyIndex: 0,
+      ...versionOf(cardId),
     })),
     unaddressed: Math.max(0, c.quantity - c.cardIds.length),
   }

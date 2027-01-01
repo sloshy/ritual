@@ -424,6 +424,7 @@ export const CollectionPage: Component<CollectionPageProps> = (props) => {
         sideways: preview.sideways,
         sourceName: props.name,
         sourceSlug: props.slug,
+        unnumbered: props.unnumbered,
         sourceKind: 'collection',
         // An ungrouped copy's trade cap is its duplicate group's size, as the
         // tile's own "+ Trade" has it, so copies ticked one by one all go.

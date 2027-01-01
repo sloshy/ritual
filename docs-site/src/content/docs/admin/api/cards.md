@@ -246,6 +246,8 @@ GET /api/card-index?name=&match=&listType=&slug=&set=
 
 Returns every list (deck, collection, wanted) and every physical card across them. Used by the [Move Cards](/admin/move-cards/) page, the MCP `find_cards` tool, and by any client that needs to find which list physically holds a card; [`ritual where`](/commands/where/) runs the same query and prints the same rows. The lightweight `cards` payload carries no Scryfall data; each card's `key` is a path-free session identifier echoed back on commit. Deck entries with quantity > 1 expand to one card per copy (`copyIndex`). Every `key` is unique: a line the file has not numbered yet has the [`cardId` a load reports](/admin/api/lists/#unnumbered-lines).
 
+A row carries `contentHash` only when its line has no `&N` in the file yet (a line added by hand). Its `cardId` then names the card in that version of the file alone, so a move or removal of it sends the hash back.
+
 **Query Parameters:** every filter is optional, and they intersect. A blank value is treated as absent, not as "match nothing".
 
 | Parameter  | Description                                                                                                                                                                                                                                              |
@@ -307,6 +309,7 @@ Optional fields per move:
 - Printing fields (`set`, `collectorNumber`, `finish`, `condition`) override the destination printing, for a printing-less card moved into a collection.
 - `language` overrides the card's language on arrival (`en` clears the token; a bare line means English). Without it the card's existing language is kept.
 - `toSection` (deck destinations only; `400` otherwise) places the card in that deck section, matched by exact name and created when missing. Without it the default section is used.
+- `contentHash` is the one the card's [Card Index](#card-index) row carries, when it carries one: its line had no `&N` in the file. Without it, or once the file has changed since, such a move is skipped and `warnings` says so, because the `cardKey` may name another copy by now.
 
 **Request Body:**
 
@@ -343,7 +346,7 @@ Optional fields per move:
 ```
 
 - `skipped` is `requested` minus `moved`: every item that was not moved, whatever the reason. Likewise on the other two batch routes below.
-- `warnings` is always present (possibly empty). It names each list file that could not be fully read while the card index was rebuilt, so a skipped move is never unexplained.
+- `warnings` is always present (possibly empty). It names each list file that could not be fully read while the card index was rebuilt, and each card skipped because its line had no `&N` in the file when it was read and the item had no current `contentHash`.
 - `linesCombined` lists the [identical deck lines](/list-format/#identical-deck-lines) combined on the decks this wrote, each entry naming its list (`listType`, `slug`, `name`). Absent when none.
 - Categories never follow a moved card (a category belongs to a card **name in one list**), so the move engine prunes each list it writes down to the names that list still holds. When it dropped any, the response carries `prunedCategories` (omitted otherwise), with the same meaning as on the save routes; `<list>.categories.json` and its `.sha256` join the auto-commit. A list holding a card line the parser could not read is skipped entirely, keeping every entry.
 
@@ -353,7 +356,7 @@ Optional fields per move:
 POST /api/move/selected
 ```
 
-Move a batch of selected cards across lists atomically. It backs the cross-list **Move all to list…** action. Each item addresses its source card by list + identity (the same `cardId`/`copyIndex` scheme as [Remove Cards](#remove-cards)) and its destination by `toListType` + `toSlug`. The optional printing fields, `language`, and `toSection` behave as in [Commit Moves](#commit-moves). Cards or destinations that can no longer be resolved, or whose destination is the list that already holds them, are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`, as is an item without a `cardId`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. A list that changes on disk while the batch is being saved is a [`409`](/admin/api/#error-responses) with `conflict: true`, and nothing is written.
+Move a batch of selected cards across lists atomically. It backs the cross-list **Move all to list…** action. Each item addresses its source card by list + identity (the same `cardId`/`copyIndex` scheme as [Remove Cards](#remove-cards)) and its destination by `toListType` + `toSlug`. The optional printing fields, `language`, and `toSection` behave as in [Commit Moves](#commit-moves). Cards or destinations that can no longer be resolved, or whose destination is the list that already holds them, are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`, as is an item without a `cardId`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. A list that changes on disk while the batch is being saved is a [`409`](/admin/api/#error-responses) with `conflict: true`, and nothing is written. For a card whose line had no `&N` in its file when it was read, the item also carries `contentHash`: the one on its [Card Index](#card-index) row, or the one its [load](/admin/api/lists/#unnumbered-lines) reports as `unnumbered.contentHash`. Without it, or once the file has changed since, the item is skipped and `warnings` says so, because the number may name another copy by now. Leave it out for a card the file numbers.
 
 **Request Body:**
 
@@ -396,7 +399,7 @@ Move a batch of selected cards across lists atomically. It backs the cross-list 
 POST /api/remove/commit
 ```
 
-Remove a batch of cards across lists atomically. It backs the cross-list **Remove all selected** action. The state is rebuilt from disk, each requested card is resolved to its physical key, and the source files and their changelogs are written in a single pass. Deck copies are addressed by `copyIndex` (one item per copy); collection and wanted entries use their `cardId` at `copyIndex` 0. Cards that can no longer be resolved are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`, as is an item without a `cardId`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. When git auto-commit is enabled, the written files are committed in a single commit (`Remove N cards`). A list that changes on disk while the batch is being saved is a [`409`](/admin/api/#error-responses) with `conflict: true`, and nothing is written.
+Remove a batch of cards across lists atomically. It backs the cross-list **Remove all selected** action. The state is rebuilt from disk, each requested card is resolved to its physical key, and the source files and their changelogs are written in a single pass. Deck copies are addressed by `copyIndex` (one item per copy); collection and wanted entries use their `cardId` at `copyIndex` 0. Cards that can no longer be resolved are skipped and reported. Card ids are reused after a removal, so an item whose `cardId` now belongs to a card of another `name` (compared exactly) is skipped and counted in `skipped`, as is an item without a `cardId`. The optional [`validateCardNames`](/admin/api/lists/#validatecardnames) flag applies here too. When git auto-commit is enabled, the written files are committed in a single commit (`Remove N cards`). A list that changes on disk while the batch is being saved is a [`409`](/admin/api/#error-responses) with `conflict: true`, and nothing is written. For a card whose line had no `&N` in its file when it was read, the item also carries `contentHash`: the one on its [Card Index](#card-index) row, or the one its [load](/admin/api/lists/#unnumbered-lines) reports as `unnumbered.contentHash`. Without it, or once the file has changed since, the item is skipped and `warnings` says so, because the number may name another copy by now. Leave it out for a card the file numbers.
 
 **Request Body:**
 

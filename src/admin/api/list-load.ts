@@ -1,3 +1,4 @@
+import { unnumberedLines } from '../../list/numbered-lines'
 import { computeHash } from '../../changes/content-hash'
 import { collectExistingIds } from '../../card/card-id'
 import { apiHandler } from '../utils'
@@ -234,6 +235,11 @@ export function handleFlatListLoad<T extends FlatLoadEntry>(
       cardNames: foldedCardNameSet(allEntries.map((entry) => entry.name)),
       parsedLosslessly: warnings.length === 0,
     })
+    const unnumbered = unnumberedLines(
+      content,
+      cfg.listType,
+      entries.map((entry) => entry.cardId),
+    )
     // Each entry's own categories, resolved by name so no client re-implements
     // the sidecar's fold. No key at all when the card has none.
     const entriesWithCategories: WithCardCategories<T>[] = isEmptyCardCategoriesRecord(
@@ -256,6 +262,7 @@ export function handleFlatListLoad<T extends FlatLoadEntry>(
         warnings,
         ...art,
         ...categories.body,
+        ...(unnumbered === undefined ? {} : { unnumbered }),
       }
       return Response.json(stampLoadBody(body, partial, contentHash))
     }
@@ -287,6 +294,7 @@ export function handleFlatListLoad<T extends FlatLoadEntry>(
       warnings,
       ...art,
       ...categories.body,
+      ...(unnumbered === undefined ? {} : { unnumbered }),
     }
     return Response.json(stampLoadBody(body, partial, contentHash))
   })

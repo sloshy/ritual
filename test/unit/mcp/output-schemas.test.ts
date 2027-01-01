@@ -249,6 +249,7 @@ describe('MCP output schemas, as authored', () => {
         'image',
         'customArt',
         'totalCount',
+        'unnumbered',
         'artWarnings',
         'categories',
         'categoryWarnings',
@@ -265,6 +266,7 @@ describe('MCP output schemas, as authored', () => {
         'image',
         'customArt',
         'totalCount',
+        'unnumbered',
         'artWarnings',
         'categories',
         'categoryWarnings',
@@ -625,6 +627,7 @@ describe('MCP output schemas, as authored', () => {
       note: 'signed',
       cardId: 7,
       copyIndex: 0,
+      contentHash: 'abc',
     }
     const sample: FindCardsResult = { cards: [card], warnings: [] }
     expect(await validates(FIND_CARDS_OUTPUT, sample)).toBe(true)

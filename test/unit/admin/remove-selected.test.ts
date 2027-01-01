@@ -48,6 +48,28 @@ describe('selectionToRemoveItems', () => {
     })
   })
 
+  test('a line its file had not numbered is sent with the version its number belongs to, and no other', () => {
+    const deckTile = makeSelectedCard({
+      name: 'Sol Ring',
+      sourceKind: 'deck',
+      sourceSlug: 'my-deck',
+      unnumbered: { contentHash: 'h1', cardIds: [5] },
+      quantity: 2,
+      groupSize: 2,
+      cardIds: [5],
+    })
+    const flatTile = makeSelectedCard({
+      name: 'Island',
+      sourceKind: 'collection',
+      sourceSlug: 'my-cards',
+      unnumbered: { contentHash: 'h2', cardIds: [9] },
+      cardIds: [8, 9],
+    })
+    expect(
+      selectionToRemoveItems([deckTile, flatTile]).removes.map((item) => item.contentHash),
+    ).toEqual(['h1', 'h1', undefined, 'h2'])
+  })
+
   test('a card without a sourceSlug or without ids produces no item and is not sent', () => {
     const island = makeSelectedCard({
       name: 'Island',

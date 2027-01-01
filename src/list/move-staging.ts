@@ -83,6 +83,11 @@ export type PhysicalCard = PrintingTuple &
      * onto) a line id of its own.
      */
     cardId?: number
+    /**
+     * Set when the file does not hold {@link cardId} yet: the hash of the content
+     * it was read from, the only version in which that number names this card.
+     */
+    unwrittenIn?: string
     listEntry: ListEntry
     /** Which copy of its line this is: on deck cards, and on a flat-list copy without an id. */
     copyIndex?: number

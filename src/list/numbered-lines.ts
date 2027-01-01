@@ -136,6 +136,37 @@ function lineCardIds(content: string, type: ListType): number[] {
   return ids
 }
 
+/**
+ * The `&N`s {@link ensureIds} gives lines of `content` that the file does not
+ * hold: each names a card only together with this version of the file.
+ */
+export function unwrittenCardIds(content: string, type: ListType): ReadonlySet<number> {
+  const { content: numbered, added } = ensureIds(content, type)
+  if (added === 0) return new Set()
+  const written = new Set(lineCardIds(content, type))
+  return new Set(lineCardIds(numbered, type).filter((id) => !written.has(id)))
+}
+
+/**
+ * The lines of a load that have no `&N` in the file yet, and the version of the
+ * file the numbers they were answered with belong to. Whatever names one of them
+ * outside a save (which carries that hash anyway) must send it back.
+ */
+export type UnnumberedLines = { contentHash: string; cardIds: readonly number[] }
+
+/** Those of `cardIds` that `content` does not hold, or `undefined` when it holds them all. */
+export function unnumberedLines(
+  content: string,
+  type: ListType,
+  cardIds: readonly (number | undefined)[],
+): UnnumberedLines | undefined {
+  const unwritten = unwrittenCardIds(content, type)
+  const unnumbered = cardIds.filter((id) => id !== undefined && unwritten.has(id)) as number[]
+  return unnumbered.length === 0
+    ? undefined
+    : { contentHash: computeHash(content), cardIds: unnumbered }
+}
+
 /** What a parse reports about the file, beside what it read from it. */
 export type ListParseReport = Pick<
   DeckParseResult,

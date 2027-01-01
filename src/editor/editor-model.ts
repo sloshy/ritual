@@ -52,6 +52,7 @@
  * Plain TypeScript: no reactive imports. `useEditor` publishes these states.
  */
 
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { LineCombine } from '../changes/deck-combine'
 import {
   type BaseChange,
@@ -163,6 +164,8 @@ export type ListLoad<TData> = {
   slug: string
   data: TData
   contentHash: string
+  /** The lines the file has not numbered yet; omitted when it numbers them all. */
+  unnumbered?: UnnumberedLines
   /** A flat list's section order as the file has it. A deck derives its order from the data: `[]`. */
   sectionOrder: readonly string[]
   categories: CardCategoriesJson | null
@@ -258,6 +261,11 @@ export type EditorState<TData, TCardEntry = unknown> = {
   readonly baselineCategories: CardCategoriesRecord
   readonly listLabels: readonly CardLabel[] | undefined
   readonly contentHash: string
+  /**
+   * The load's {@link ListLoad.unnumbered}, following a front-matter write to its
+   * new hash. A save numbers every line, and leaves this on the hash before it.
+   */
+  readonly unnumbered: UnnumberedLines | undefined
   /** True once this load has saved; later saves fold into the same changelog entry. */
   readonly hasSavedThisSession: boolean
   /** A save's request is out: set by `beginSave`, cleared by the `settleSave` for this load. */
@@ -380,6 +388,7 @@ export function createEditorState<TData, TCardEntry>(
     baselineCategories: recordFromJson(load.categories),
     listLabels: load.labels,
     contentHash: load.contentHash,
+    unnumbered: load.unnumbered,
     hasSavedThisSession: false,
     saving: false,
     reloadOwed: false,
@@ -1693,7 +1702,13 @@ export function adoptMetadata<TData, TCardEntry>(
   adoption: MetadataAdoption,
   setsLabels: boolean,
 ): EditorState<TData, TCardEntry> {
-  const hashed = { ...state, contentHash: adoption.contentHash }
+  // The write was made over the version this session holds and touches no card
+  // line, so the numbers its load gave are still those of the new version.
+  const unnumbered =
+    state.unnumbered?.contentHash === state.contentHash
+      ? { ...state.unnumbered, contentHash: adoption.contentHash }
+      : state.unnumbered
+  const hashed = { ...state, contentHash: adoption.contentHash, unnumbered }
   if (!setsLabels || sameLabels(state.listLabels, adoption.labels)) return hashed
   return replayStep(hashed, ops, state.log, false, adoption.labels).state
 }

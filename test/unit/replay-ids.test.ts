@@ -476,3 +476,236 @@ describe('replayAssigningIds', () => {
     ])
   })
 })
+
+describe('strict placeholders', () => {
+  const strict = { isProvisional: isPlaceholder, strictPlaceholders: true } as const
+  const note = (cardName: string, cardId: number, text = 'x'): ChangeEvent =>
+    event({ action: 'set-note', cardName, cardId, note: text })
+  const misses = (result: IdReplayResult<unknown>): string[] =>
+    result.unmatched.map(({ change }) => change.action)
+
+  test('a reference before its line exists is a miss, never the card of that name', () => {
+    const result = replayAssigningIds(
+      wanted(1),
+      [note('Card 1', -1), add('Card 1', { cardId: -1 })],
+      WANTED_ID_OPS,
+      strict,
+    )
+    expect(misses(result)).toEqual(['set-note'])
+    expect(result.data[0]?.note).toBeUndefined()
+  })
+
+  test('a reference after its line left is a miss, even when a new line took the number', () => {
+    const result = replayAssigningIds(
+      wanted(1),
+      [
+        add('Opt', { cardId: -1 }),
+        event({ action: 'remove', cardName: 'Opt', cardId: -1 }),
+        add('Opt', { cardId: -2 }),
+        note('Opt', -1),
+      ],
+      WANTED_ID_OPS,
+      strict,
+    )
+    expect(misses(result)).toEqual(['set-note'])
+    expect([...result.assigned]).toEqual([[-2, 2]])
+    expect(result.data.find((entry) => entry.cardId === 2)?.note).toBeUndefined()
+  })
+
+  test('a placeholder whose line left can start another', () => {
+    const result = replayAssigningIds(
+      deck('1 Ponder &1\n'),
+      [
+        add('Opt', { cardId: -1 }),
+        event({ action: 'remove', cardName: 'Opt', cardId: -1 }),
+        add('Island', { cardId: -2 }),
+        add('Opt', { cardId: -1 }),
+      ],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect(misses(result)).toEqual([])
+    expect([...result.assigned].toSorted()).toEqual([
+      [-1, 3],
+      [-2, 2],
+    ])
+  })
+
+  test('a second copy under one placeholder joins a deck line and is a miss on a flat list', () => {
+    const batch = [add('Opt', { cardId: -1 }), add('Opt', { cardId: -1 })]
+    const onDeck = replayAssigningIds(deck(''), batch, DECK_ID_OPS, { listLabels: [], ...strict })
+    expect(misses(onDeck)).toEqual([])
+    expect(onDeck.data.sections[0]?.cards).toMatchObject([{ name: 'Opt', quantity: 2, cardId: 1 }])
+    expect(misses(replayAssigningIds(wanted(), batch, WANTED_ID_OPS, strict))).toEqual(['add'])
+  })
+
+  test('a pin naming a placeholder with no line is a miss', () => {
+    const result = replayAssigningIds(
+      deck('1 Opt &1\n'),
+      [pin('Opt', { cardId: -2, replacesCardId: -1 })],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect(misses(result)).toEqual(['move-to'])
+  })
+
+  test('a merged copy is assigned the line it joined', () => {
+    const result = replayAssigningIds(
+      deck('1 Opt &4\n'),
+      [add('Opt', { cardId: -1 }), note('Opt', -1)],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect([...result.assigned]).toEqual([[-1, 4]])
+    expect(result.data.sections[0]?.cards).toMatchObject([{ quantity: 2, note: 'x' }])
+  })
+
+  describe('a collection pin converts its own line', () => {
+    const entry = (name: string, cardId: number): CollectionCardEntry => ({
+      name,
+      cardId,
+      set: 'lea',
+      collectorNumber: '1',
+      finish: 'nonfoil',
+      condition: 'NM',
+      language: 'en',
+      price: 0,
+      fileOrder: cardId,
+      section: 'Main',
+    })
+    const bolt = (cardId: number): ChangeEvent =>
+      add('Bolt', { cardId, set: 'lea', collectorNumber: '161' })
+    const replay = (changes: readonly ChangeEvent[]): IdReplayResult<CollectionCardEntry[]> =>
+      replayAssigningIds([entry('Opt', 1)], changes, COLLECTION_ID_OPS, strict)
+
+    test('so a placeholder naming another line is a miss', () => {
+      const result = replay([bolt(-1), pin('Opt', { cardId: -1, replacesCardId: 1 })])
+      expect(misses(result)).toEqual(['move-to'])
+    })
+
+    test('and a free placeholder, or one whose line left, names it', () => {
+      const result = replay([
+        bolt(-1),
+        event({ action: 'remove', cardName: 'Bolt', cardId: -1 }),
+        pin('Opt', { cardId: -1, replacesCardId: 1 }),
+        note('Opt', -1, 'pinned'),
+      ])
+      expect(misses(result)).toEqual([])
+      expect([...result.assigned]).toEqual([[-1, 1]])
+      expect(result.data).toMatchObject([{ cardId: 1, collectorNumber: '161', note: 'pinned' }])
+    })
+  })
+
+  test('a moved copy that is another card than its placeholder’s deck line is a miss', () => {
+    const result = replayAssigningIds(
+      deck(''),
+      [add('Opt', { cardId: -1 }), arrive({ cardId: -1, note: 'signed' })],
+      DECK_ID_OPS,
+      { listLabels: [], ...strict },
+    )
+    expect(misses(result)).toEqual(['move-to'])
+  })
+
+  test('copies of one source line share a placeholder’s line though its art cannot be read', () => {
+    const art: LandingArt = { onLine: () => undefined, onArrival: () => 'unknown' }
+    const land = (sources: readonly number[]): IdReplayResult<DeckData> =>
+      replayAssigningIds(
+        deck(''),
+        sources.map((sourceCardId) => arrive({ cardId: -1, sourceCardId })),
+        DECK_ID_OPS,
+        { listLabels: [], ...strict, art },
+      )
+    expect(misses(land([4, 4]))).toEqual([])
+    expect(land([4, 4]).data.sections[0]?.cards).toMatchObject([{ cardId: 1, quantity: 2 }])
+    expect(misses(land([4, 5]))).toEqual(['move-to'])
+  })
+
+  describe('art still to be written', () => {
+    const lines = (changes: readonly ChangeEvent[], pendingArt: number[]): number[][] =>
+      replayAssigningIds(deck('1 Opt &1\n'), changes, DECK_ID_OPS, {
+        listLabels: [],
+        ...strict,
+        pendingArt,
+      }).data.sections[0]!.cards.map((card) => [card.cardId!, card.quantity])
+
+    test('a new copy about to wear art does not join an identical plain line', () => {
+      expect(lines([add('Opt', { cardId: -1 })], [-1])).toEqual([
+        [1, 1],
+        [2, 1],
+      ])
+    })
+
+    test('a plain copy does not join a line about to wear art, in the file or new', () => {
+      expect(lines([add('Opt', { cardId: -1 })], [1])).toEqual([
+        [1, 1],
+        [2, 1],
+      ])
+      const both = [add('Opt', { cardId: -1 }), add('Opt', { cardId: -2 })]
+      expect(lines(both, [1, -1])).toEqual([
+        [1, 1],
+        [2, 1],
+        [3, 1],
+      ])
+    })
+
+    test('a moved copy wearing art of its own keeps it on a line of its own', () => {
+      const result = replayAssigningIds(deck('1 Opt &1\n'), [arrive({ cardId: 1 })], DECK_ID_OPS, {
+        listLabels: [],
+        ...strict,
+        pendingArt: [1],
+        art: { onLine: () => undefined, onArrival: () => ({ file: 'x.png' }) },
+      })
+      expect(idsOf(result.changes)).toEqual([2])
+    })
+
+    test('a copy naming such a line joins it', () => {
+      expect(lines([arrive({ cardId: 1 })], [1])).toEqual([[1, 2]])
+      expect(lines([add('Opt', { cardId: -1 }), arrive({ cardId: -1 })], [-1])).toEqual([
+        [1, 1],
+        [2, 2],
+      ])
+    })
+  })
+
+  test('random batches of valid edits keep every placeholder on its own line', () => {
+    // A small deterministic generator, so a failure names the seed that made it.
+    for (let seed = 1; seed <= 300; seed++) {
+      let state = seed
+      const next = (n: number): number => {
+        state = (state * 48271) % 2147483647
+        return state % n
+      }
+      const live = [1, 2, 3]
+      const expected = new Map(live.map((id): [number, string] => [id, `Card ${id}`]))
+      const batch: ChangeEvent[] = []
+      let placeholder = 0
+      for (let step = 0; step < 25; step++) {
+        const id = live[next(Math.max(1, live.length))]
+        const roll = next(3)
+        if (roll === 0 || id === undefined) {
+          placeholder -= 1
+          live.push(placeholder)
+          // Every new line shares one name, so a fall back to the name would show.
+          expected.set(placeholder, 'Opt')
+          batch.push(add('Opt', { cardId: placeholder }))
+        } else if (roll === 1) {
+          live.splice(live.indexOf(id), 1)
+          batch.push(remove(expected.get(id)!, id))
+        } else {
+          batch.push(note(expected.get(id)!, id, `note for ${id}`))
+        }
+      }
+      const result = replayAssigningIds(wanted(1, 2, 3), batch, WANTED_ID_OPS, strict)
+      expect({ seed, unmatched: result.unmatched }).toEqual({ seed, unmatched: [] })
+      const ids = collectExistingIds(result.data)
+      expect(new Set(ids).size).toBe(live.length)
+      expect(idsOf(result.changes).every((id) => id !== undefined && id > 0)).toBe(true)
+      expect([...result.assigned.keys()].toSorted()).toEqual(live.filter((id) => id < 0).toSorted())
+      for (const id of live) {
+        const entry = result.data.find((e) => e.cardId === (result.assigned.get(id) ?? id))
+        expect(entry?.name).toBe(expected.get(id))
+        if (entry?.note !== undefined) expect(entry.note).toBe(`note for ${id}`)
+      }
+    }
+  })
+})

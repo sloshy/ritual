@@ -1,3 +1,4 @@
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { CardCategoriesJson } from '../list/card-categories-record'
 /**
  * The props the three public list pages share. Restated per page they drifted —
@@ -17,6 +18,8 @@ import type { ScryfallCard } from '../scryfall/types'
 
 /** Everything a list page takes that does not depend on which list type it is. */
 export type ListPageCommonProps = {
+  /** The lines the list's file has not numbered yet, as an admin page's load reports them (`SelectedCard.unnumbered`). */
+  unnumbered?: UnnumberedLines
   /**
    * The list's category vocabulary and per-name assignments, as its detail bakes
    * them. Drives the two category groupings' heading order and the filter row's

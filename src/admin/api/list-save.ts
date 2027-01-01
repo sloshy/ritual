@@ -1,6 +1,7 @@
 import type { ListSaveRequest } from '../../changes/wire-changes'
 import {
   combineIdenticalDeckLines,
+  deckCombineRenumbers,
   type DeckCombineOptions,
   type DeckLineCombine,
   type LineCombine,
@@ -50,6 +51,7 @@ import {
 import { describeUnmatchedChanges, listUnmatchedChanges } from '../../changes/apply-batch'
 import { deckLineQuantities, entryLineQuantities } from '../../changes/line-copies'
 import { decodeWireChanges } from '../../changes/wire-changes'
+import { isPlaceholderId } from '../../changes/change-event-decode'
 import { MAX_SAVE_CHANGES } from '../../changes/save-limits'
 import { normalizeNote } from '../../card/note-helpers'
 import { changeCardNames, refuseUnknownCardNames } from './card-name-check'
@@ -106,6 +108,12 @@ export type ListSaveResponse = ApiMessage &
      */
     effects: SaveEffect[]
     /**
+     * The `&N` each placeholder of the request ended up naming: its own new line,
+     * or the deck line its copy merged onto or was combined with. A placeholder
+     * whose line the same save took away again is left out. Omitted when none.
+     */
+    assignedIds?: AssignedId[]
+    /**
      * Identical deck lines this save combined: `foldedId` is gone (its effect says
      * `removed`) and its copies are on `survivorId`. A client holding edits made
      * while the save was out re-aims those naming a folded line. Omitted when none.
@@ -131,6 +139,9 @@ export type ListSaveResponse = ApiMessage &
      */
     prunedCategories?: string[]
   }
+
+/** One placeholder of a save request and the `&N` of the line it came to name. */
+export type AssignedId = { placeholder: number; cardId: number }
 
 /**
  * The 400 a save answers when a change does not apply to the list as it stands:
@@ -605,9 +616,14 @@ async function stageSave<TData>(
   // Ids are given out during the replay, in apply order (`replayAssigningIds`):
   // an `add` that arrived without one takes the smallest id free at that point
   // — one a removal earlier in the batch released included — and the event
-  // carries it from here on, so the changelog records the id the line got.
+  // carries it from here on, so the changelog records the id the line got. One
+  // carrying a placeholder is given its id the same way, and the changes naming
+  // that placeholder follow.
   const replayed = replayAssigningIds(baseline.data, rawChanges, adapter, {
     listLabels: baseline.listLabels,
+    isProvisional: isPlaceholderId,
+    strictPlaceholders: true,
+    pendingArt: options.pendingArt,
     // Only a deck merges copies, and only its merge rule reads art.
     ...(type === 'deck' ? { art: await loadLandingArt(files, filePath, rawChanges) } : {}),
   })
@@ -642,7 +658,11 @@ async function stageSave<TData>(
     before: baseline.data,
     finalized: settled,
     listLabels: baseline.listLabels,
-    pendingArt: options.pendingArt,
+    // By the ids the lines now have; a placeholder with no line left wears nothing.
+    pendingArt: options.pendingArt.flatMap((id) => {
+      const cardId = isPlaceholderId(id) ? replayed.assigned.get(id) : id
+      return cardId === undefined ? [] : [cardId]
+    }),
     art: {
       changes,
       previousLineQuantities,
@@ -670,7 +690,26 @@ async function stageSave<TData>(
   }
   const { outcome, commit } = await stageListSave(files, tail)
   if (artWarning !== undefined) outcome.artWarnings = [...(outcome.artWarnings ?? []), artWarning]
-  return { commit, response: listSaveResponse(tail, listSaveOutcome(outcome, moves)) }
+  const assignedIds = assignedIdsOf(replayed.assigned, finalized.combines ?? [])
+  return {
+    commit,
+    response: {
+      ...listSaveResponse(tail, listSaveOutcome(outcome, moves)),
+      ...(assignedIds.length > 0 ? { assignedIds } : {}),
+    },
+  }
+}
+
+/** `assigned` as the response reports it, a folded line's placeholder naming its survivor. */
+function assignedIdsOf(
+  assigned: ReadonlyMap<number, number>,
+  combines: readonly DeckLineCombine[],
+): AssignedId[] {
+  const folds = deckCombineRenumbers(combines)
+  return [...assigned].map(([placeholder, cardId]) => ({
+    placeholder,
+    cardId: folds.get(cardId) ?? cardId,
+  }))
 }
 
 /**

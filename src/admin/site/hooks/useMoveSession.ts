@@ -1,4 +1,5 @@
 import type { LineCombine } from '../../../changes/deck-combine'
+import type { UnnumberedLines } from '../../../list/numbered-lines'
 import {
   listIdentityKey,
   entryListKey,
@@ -124,6 +125,8 @@ export type UseMoveSessionResult = {
 
   /** The viewed list's display data plus the looked-up printings; pends while the viewed list loads. */
   cardData: Accessor<MoveCardData>
+  /** The viewed list's lines its file has not numbered yet, for a selection made on its page. */
+  viewedUnnumbered: Accessor<UnnumberedLines | undefined>
   /** Looked-up cards for the search view's hover previews (never pends). */
   searchCards: Accessor<Record<string, ScryfallCard | null>>
 
@@ -197,6 +200,7 @@ function toCommitItem(move: PendingMove): MoveCommitItem {
   return {
     cardKey: move.cardKey,
     name: move.source.name,
+    contentHash: move.source.contentHash,
     toListType: move.to.listType,
     toSlug: move.to.slug,
     set: move.dest.set,
@@ -245,6 +249,8 @@ export function useMoveSession(): UseMoveSessionResult {
     const list = viewedList()
     return list ? api.listDetail(list) : null
   })
+
+  const viewedUnnumbered = (): UnnumberedLines | undefined => viewedBase()?.unnumbered
 
   const viewedData = createMemo((): RichListData | null => {
     const list = viewedList()
@@ -509,6 +515,7 @@ export function useMoveSession(): UseMoveSessionResult {
     setSearch,
     searchResults,
     cardData,
+    viewedUnnumbered,
     searchCards: () => extraCardData().cards,
     pending,
     pendingCount,

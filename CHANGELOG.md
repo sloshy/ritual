@@ -148,6 +148,12 @@ release changes a file format or a generated file, it ships the change as a
   win. A client must send the card's `name` exactly (case included) as the list line has it, as
   `GET /api/card-index`, `find_cards` or `get_list` reports it. Each of those now reports a
   `cardId` for every line, so an item without one is skipped too: send it along.
+- The same three routes and two tools skip a card whose line had no `&N` in its file when you read it
+  (one added by hand while the server runs) unless the item also carries the `contentHash` reported
+  with it, and say so in `warnings`. A row of `GET /api/card-index` or `find_cards` has it when its
+  card needs one, and a list load (and `get_list`) reports it in the new `unnumbered`, beside the ids
+  it covers. Send it back for those cards only: a card whose hash is out of date is skipped too, so
+  read the list again. Without this, a list edited by hand in between could lose another copy.
 - Rewriting a change history takes the version it was based on:
   [`POST /api/history/:type/:slug/save`](https://ritual.rpeters.dev/admin/api/lists/#save-change-history)
   and the MCP `rewrite_history` tool now require a `contentHash`, which
@@ -294,6 +300,11 @@ release changes a file format or a generated file, it ships the change as a
 - Moving one copy of a collection or wanted-list line with a quantity (`- 3 Island (LEA:288)`) no
   longer removes the whole line, and a move or removal that finds none of its cards no longer
   rewrites the list.
+- A move or removal of a card on a line that has no `&N` in its file yet no longer takes another copy
+  of that card when the file was edited by hand in between: the card is skipped, with a warning.
+- API clients can edit a card in the same [save](https://ritual.rpeters.dev/admin/api/lists/#save-a-list)
+  that adds it: give the `add` a negative `cardId` of your choosing and name the line by it in later
+  changes. The answer's `assignedIds` says which `&N` each one got.
 - A git commit or push that fails after a save no longer makes the admin site, the admin API or an MCP
   tool report the save as failed, which made the next try conflict with your own change. The save
   succeeds, and a warning says whether the commit or only the push failed, with git's own message:

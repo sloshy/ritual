@@ -4,6 +4,7 @@
  * shapes the two share with the dialogs and controllers.
  */
 
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { Accessor } from 'solid-js'
 import type { ScryfallCard } from '../scryfall/types'
 import type { CardCategory } from '../card/card-categories'
@@ -341,6 +342,11 @@ export type UseEditorResult<TData, TCardEntry> = {
    */
   data: Accessor<TData | null>
   contentHash: Accessor<string>
+  /**
+   * The lines the file has not numbered yet, as the load reported them. None once
+   * this session has saved: a save numbers every line.
+   */
+  unnumbered: Accessor<UnnumberedLines | undefined>
   /** The list's default labels, as the session holds them (the load's, or the Labels modal's). */
   listLabels: Accessor<readonly CardLabel[] | undefined>
   /** The currency price displays use (the config's accessor). */

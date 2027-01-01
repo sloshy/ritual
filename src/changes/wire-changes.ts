@@ -28,7 +28,12 @@ export type WireChange = ChangeInput
  * with it.
  */
 export type ListSaveRequest = {
-  /** Ordered events in their wire form; the route stamps the envelope. */
+  /**
+   * Ordered events in their wire form; the route stamps the envelope. An `add` or
+   * `move-to` that starts a line may carry a placeholder as its `cardId`, a
+   * negative number of the client's choosing, for later events of the batch to
+   * name the line by; the answer's `assignedIds` says which `&N` it got.
+   */
   changes: WireChange[]
   /**
    * The hash of the content the events were made against, from a full load. A
@@ -44,9 +49,11 @@ export type ListSaveRequest = {
    */
   validateCardNames?: boolean
   /**
-   * The `&N`s whose custom art the client writes right after this save (an
-   * editor flushes staged art once the lines exist). A deck save leaves those
-   * lines uncombined: the art on disk does not say what they are about to wear.
+   * The lines whose custom art the client writes right after this save (an
+   * editor flushes staged art once the lines exist), each by its `&N` or by the
+   * placeholder its `add` / `move-to` carries. Nothing merges onto those lines
+   * and a deck save leaves them uncombined: the art on disk does not say what
+   * they are about to wear.
    */
   pendingArt?: number[]
 }
@@ -108,7 +115,14 @@ export function decodeWireChanges(
     const stamped = isRecord(item)
       ? { ...pickPersistedFields(item), id: `${stampedAt}-${index}`, timestamp: stampedAt + index }
       : item
-    const decoded = decodeChangeEvent(stamped, { kind: 'save-change', index }, { listType })
+    const decoded = decodeChangeEvent(
+      stamped,
+      { kind: 'save-change', index },
+      {
+        listType,
+        placeholders: true,
+      },
+    )
     if (!decoded.ok) return decoded
     changes.push(decoded.value)
   }

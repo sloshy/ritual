@@ -376,6 +376,7 @@ export const WantedListPage: Component<WantedListPageProps> = (props) => {
         printings: printing ? undefined : (props.printings[tile.card.name] ?? []),
         sourceName: props.name,
         sourceSlug: props.slug,
+        unnumbered: props.unnumbered,
         sourceKind: 'wanted',
         maxQty: 1,
         cardIds: [...tile.card.cardIds],

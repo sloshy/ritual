@@ -115,7 +115,11 @@ test.describe('Admin navbar bulk operations', () => {
       { quantity: 1, name: 'Lightning Bolt', cardId: 2 },
     ],
     printings: { 'Sol Ring': [SOL_RING], 'Lightning Bolt': [BOLT] },
-    extra: { contentHash: 'hash-1' },
+    extra: {
+      contentHash: 'hash-1',
+      // Sol Ring's line was added by hand and has no id in the file yet.
+      unnumbered: { contentHash: 'hash-1', cardIds: [1] },
+    },
   }
   /** The deck as the server holds it once Sol Ring was removed from it. */
   const DECK_WITHOUT_SOL_RING: MockEditorDeck = {
@@ -223,9 +227,14 @@ test.describe('Admin navbar bulk operations', () => {
 
     await expect.poll(() => posted().length).toBe(1)
     const removes = [...posted()[0]!.removes].sort((a, b) => (a.cardId ?? 0) - (b.cardId ?? 0))
+    const fromDeck = {
+      listType: 'deck',
+      listSlug: 'bulk-deck',
+      copyIndex: 0,
+    }
     expect(removes).toEqual([
-      { listType: 'deck', listSlug: 'bulk-deck', name: 'Sol Ring', cardId: 1, copyIndex: 0 },
-      { listType: 'deck', listSlug: 'bulk-deck', name: 'Lightning Bolt', cardId: 2, copyIndex: 0 },
+      { ...fromDeck, name: 'Sol Ring', cardId: 1, contentHash: 'hash-1' },
+      { ...fromDeck, name: 'Lightning Bolt', cardId: 2 },
     ])
     await expect(navbar(page)).toHaveCount(0)
   })

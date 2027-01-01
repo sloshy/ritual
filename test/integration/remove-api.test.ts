@@ -1,3 +1,4 @@
+import { hashOf } from '../helpers/list-save'
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { execSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
@@ -77,8 +78,12 @@ describe('remove API', () => {
     await fs.writeFile(filePath, '# Wishlist\n\n- Mana Crypt\n')
     const item = { listType: 'wanted', listSlug: 'wishlist', name: 'Mana Crypt' }
     expect(await remove([item])).toMatchObject({ removed: 0, skipped: 1 })
-    // By the id the load reports, it is removed.
-    expect(await remove([{ ...item, cardId: 1 }])).toMatchObject({ removed: 1, skipped: 0 })
+    // By the id the load reports, with that load's hash, it is removed.
+    const contentHash = await hashOf(filePath)
+    expect(await remove([{ ...item, cardId: 1, contentHash }])).toMatchObject({
+      removed: 1,
+      skipped: 0,
+    })
   })
 
   test('removes cards across two list types in one request', async () => {

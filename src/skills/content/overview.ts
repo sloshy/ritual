@@ -123,7 +123,8 @@ json\` the payload is \`{cards, warnings}\`, one object per **physical copy** (a
 of 3 is three objects): \`key\`, \`listType\`, \`listSlug\`, \`listName\`, \`section\`, \`name\`,
 the printing fields (\`set\` lowercase), \`labels\` (the line's own override),
 \`effectiveLabels\` (absent on wanted lists), \`tags\`, \`note\`, \`cardId\` (on a line
-the file has not numbered yet, the \`&N\` its next write gives it) and \`copyIndex\`; \`--output ndjson\` streams the copies. These are exactly
+the file has not numbered yet, the \`&N\` its next write gives it), \`copyIndex\`, and on such an unnumbered line alone
+\`contentHash\` (the version of the file that \`cardId\` belongs to); \`--output ndjson\` streams the copies. These are exactly
 the rows the MCP find_cards tool returns. Feed \`cardId\` to \`set-card\`, \`move\` or
 \`remove-card --card-id\`. When nothing matches it exits 3 with messageKey
 \`cli.where.notFound\`; after an exact miss the error lists the held names a term search

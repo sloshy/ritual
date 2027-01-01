@@ -1,4 +1,5 @@
 import type { ListCounts, ListLoadBase, ListSummaryLoadResult } from '../admin/api/load-results'
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { CardArtRecord } from '../list/card-art'
 import type { CardLabel } from '../card/card-labels'
 import type { ListImageRef } from '../list/list-image'
@@ -86,6 +87,11 @@ export type DeckProjection = {
   /** See the module comment: custom art by `&N`, absent when no card has any. */
   customArt?: CardArtRecord
   /**
+   * The returned lines with no `&N` in the file yet: the batch tools take one
+   * only with this `contentHash`. Absent when every line is numbered.
+   */
+  unnumbered?: UnnumberedLines
+  /**
    * The list's categories, beside the entries and keyed by card *name*: the
    * vocabulary's `order` and each name's ordered assignments. Absent when the
    * list has none, exactly as {@link DeckProjection.customArt} is.
@@ -138,6 +144,8 @@ export type FlatListProjection = {
   image?: ListImageRef
   /** See {@link DeckProjection.customArt}. */
   customArt?: CardArtRecord
+  /** See {@link DeckProjection.unnumbered}. */
+  unnumbered?: UnnumberedLines
   /** See {@link DeckProjection.categories}. */
   categories?: CardCategoriesJson
   /** See {@link DeckProjection.totalCount}. */
@@ -219,6 +227,7 @@ export async function loadProjectedList(
       warnings: data.warnings,
       artWarnings: data.artWarnings,
       ...(data.categoryWarnings === undefined ? {} : { categoryWarnings: data.categoryWarnings }),
+      ...(data.unnumbered === undefined ? {} : { unnumbered: data.unnumbered }),
     }
     return projection
   }
@@ -238,6 +247,7 @@ export async function loadProjectedList(
     warnings: data.warnings,
     artWarnings: data.artWarnings,
     ...(data.categoryWarnings === undefined ? {} : { categoryWarnings: data.categoryWarnings }),
+    ...(data.unnumbered === undefined ? {} : { unnumbered: data.unnumbered }),
   }
   return projection
 }

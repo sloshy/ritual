@@ -28,6 +28,8 @@ export type MoveCard = {
   condition?: Condition
   note?: string
   cardId?: number
+  /** Set when {@link cardId} names the card in this version of its list's file alone. */
+  contentHash?: string
 }
 
 /**
@@ -109,6 +111,9 @@ export function isBacked(move: PendingMove, copies: IndexCopies): boolean {
   if (card === undefined || card.cardId === undefined) return false
   if (card.name !== move.source.name) return false
   if (!isSamePrinting(printingOf(card), printingOf(move.source))) return false
+  // The line had no id in the file when the move was queued, and the list has
+  // changed since: the number may be another copy's.
+  if (card.contentHash !== move.source.contentHash) return false
   if ((copies.copiesPerLine.get(moveLineKey(card)) ?? 0) < move.lineCopies) return false
   return copies.lists.has(listIdentityKey(move.to))
 }
@@ -354,6 +359,7 @@ export function reconcilePendingMoves(params: ReconcileMoveParams): PendingMove[
         condition: card.condition,
         note: card.note,
         cardId: card.cardId,
+        contentHash: card.contentHash,
       },
       dest: override ?? {
         set: card.set,

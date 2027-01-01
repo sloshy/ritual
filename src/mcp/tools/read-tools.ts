@@ -443,7 +443,9 @@ export function registerReadTools(server: McpServer): void {
         '({ message, messageKey, messageParams }); a mutation refuses a list that has any, and ' +
         'only the user can settle them by editing the file. ' +
         'artWarnings holds custom-art sidecar problems and categoryWarnings holds ' +
-        'categories-sidecar problems, neither of which blocks anything.',
+        'categories-sidecar problems, neither of which blocks anything. ' +
+        'unnumbered, when present, names the cardIds of lines added by hand that have no &N in the ' +
+        'file yet, with the contentHash the batch move and remove tools need for them.',
       inputSchema: z.object({
         listType: listTypeSchema,
         slug: slugField,

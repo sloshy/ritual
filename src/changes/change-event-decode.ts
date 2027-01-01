@@ -167,9 +167,6 @@ export function definedFields<T extends object>(obj: T): Partial<T> {
   return out
 }
 
-/** Which optional numeric ids a `move-to` may carry beyond `cardId`. */
-const MOVE_TO_ID_FIELDS = ['sourceCardId', 'replacesCardId'] as const
-
 /**
  * Whether `value` can be an `&N`: a positive integer. Anything else would write
  * a token the line reader cannot read back (`&1.5`, `&-1`), turning the list
@@ -177,6 +174,15 @@ const MOVE_TO_ID_FIELDS = ['sourceCardId', 'replacesCardId'] as const
  */
 export function isCardIdValue(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * Whether `value` is a placeholder: the negative number a save request gives a
+ * line it starts, which only the save route turns into an `&N`. It can never
+ * equal one, and it is never written to a file.
+ */
+export function isPlaceholderId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value < 0
 }
 
 /** How a caller wants the printing-ish fields judged. */
@@ -319,6 +325,13 @@ export type DecodeChangeEventOptions = {
    * vocabulary alone.
    */
   listType?: ListType
+  /**
+   * Accept a placeholder ({@link isPlaceholderId}) where an event names a line of
+   * its own list (`cardId`, `replacesCardId`). Only a save request may hold one:
+   * a stored event names the `&N` its line got. Never `sourceCardId`, which
+   * names a line of another list's file.
+   */
+  placeholders?: boolean
 }
 
 /**
@@ -347,6 +360,8 @@ export function decodeChangeEvent(
     return refuse(locatedProblem('action-unknown', site, { action: String(obj.action) }))
   }
   const action = obj.action as ChangeAction
+  const isOwnLineId = (value: unknown): boolean =>
+    isCardIdValue(value) || (opts.placeholders === true && isPlaceholderId(value))
   // The envelope every change carries: its id, its time, and — for every
   // card-bearing action — the card it names.
   if (typeof obj.id !== 'string') return missingField(site, 'id')
@@ -362,7 +377,7 @@ export function decodeChangeEvent(
   if (!SECTION_META_ACTIONS.has(action) && obj.cardName === undefined) {
     return missingField(site, 'cardName')
   }
-  if (obj.cardId !== undefined && !isCardIdValue(obj.cardId)) {
+  if (obj.cardId !== undefined && !isOwnLineId(obj.cardId)) {
     return invalidField(site, 'cardId')
   }
   // Categories are keyed by card NAME in one list, so none of the three actions
@@ -414,10 +429,11 @@ export function decodeChangeEvent(
     const from = validateListRef(obj.from, site, 'from')
     if (!from.ok) return from
     normalized.from = from.value
-    for (const field of MOVE_TO_ID_FIELDS) {
-      if (obj[field] !== undefined && !isCardIdValue(obj[field])) {
-        return invalidField(site, field)
-      }
+    if (obj.sourceCardId !== undefined && !isCardIdValue(obj.sourceCardId)) {
+      return invalidField(site, 'sourceCardId')
+    }
+    if (obj.replacesCardId !== undefined && !isOwnLineId(obj.replacesCardId)) {
+      return invalidField(site, 'replacesCardId')
     }
     const replacement = validateReplacement(obj.replacement, site)
     if (!replacement.ok) return replacement

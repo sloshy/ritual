@@ -237,6 +237,13 @@ const GET_LIST_COMMON_REQUIRED = ['view', 'listType', 'slug', 'warnings'] as con
 /** What the two `cards` arms carry beyond that; the summary arm reports counts instead. */
 const GET_LIST_CARDS_PROPS = {
   totalCount: int('Lines that matched before limit/offset applied.'),
+  unnumbered: obj(
+    {
+      contentHash: str('Pass this as contentHash with any of cardIds.'),
+      cardIds: arr(int(), 'The cardIds the file does not hold yet.'),
+    },
+    ['contentHash', 'cardIds'],
+  ),
   artWarnings: arr(
     str(),
     'Problems with the list’s custom-art sidecar (unreadable, or art for cards that are gone). ' +
@@ -1231,7 +1238,7 @@ export const MOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
     ),
     warnings: arr(
       str(),
-      'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
+      'List files that could not be fully read, cards skipped because their line had no &N in its file when it was read and the item had no current contentHash, and decks whose identical lines were left apart because their custom art could not be read.',
     ),
     ...GIT_WARNING_PROPS,
     prunedCategories: PRUNED_CATEGORIES,
@@ -1250,7 +1257,7 @@ export const REMOVE_SELECTED_CARDS_OUTPUT: JsonSchemaType = obj(
     ),
     warnings: arr(
       str(),
-      'List files that could not be fully read, and decks whose identical lines were left apart because their custom art could not be read.',
+      'List files that could not be fully read, cards skipped because their line had no &N in its file when it was read and the item had no current contentHash, and decks whose identical lines were left apart because their custom art could not be read.',
     ),
     ...GIT_WARNING_PROPS,
     prunedCategories: PRUNED_CATEGORIES,

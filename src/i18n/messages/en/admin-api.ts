@@ -313,6 +313,8 @@ export const adminApiMessages = {
   'admin.api.move.invalidMove': 'Invalid move request',
   'admin.api.move.removesRequired': 'removes array is required',
   'admin.api.move.invalidRemove': 'Invalid remove request',
+  'admin.api.move.cardNotNumbered':
+    '{name} was left in {list}: its line had no id in the file when the list was read, and the list may have changed since. Read the list again and retry.',
   'admin.api.move.toSectionDeckOnly': 'toSection is only valid when the destination is a deck.',
 
   // ── Comparing lists ───────────────────────────────────────────────────

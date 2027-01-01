@@ -125,7 +125,8 @@ type ImportDeckBody = {
  * it, the card's exact name, its `&N` id, and the copy index that pins one copy
  * of a deck line. `get_list` and `find_cards` report the id of every entry that
  * can be moved or removed: an item without one is skipped, as is one whose id
- * belongs to a card of another name.
+ * belongs to a card of another name. An id the list file does not hold yet needs
+ * the `contentHash` both report with it.
  *
  * Shared by `move_selected_cards`' source half and every `remove_selected_cards`
  * item, which is also why {@link toEntryTarget} exists: the two schemas and the
@@ -140,6 +141,14 @@ const entryTargetFields = {
       'without it, or whose id belongs to another card than cardName, is skipped.',
   ),
   copyIndex: copyIndexField,
+  contentHash: z
+    .string()
+    .optional()
+    .describe(
+      'Only for an entry whose line had no &N in its file when you read it: the contentHash of its ' +
+        'find_cards row, or the one get_list reports under unnumbered. The item is skipped without ' +
+        'it, or when the list has changed since; read the list again then. Omit it otherwise.',
+    ),
 }
 
 /** An entry-addressing item as {@link entryTargetFields} parses one. */
@@ -149,6 +158,7 @@ export interface EntryTargetInput {
   cardName: string
   cardId?: number
   copyIndex?: number
+  contentHash?: string
 }
 
 /**
@@ -163,6 +173,7 @@ export function toEntryTarget(item: EntryTargetInput): RemoveCommitItem {
     name: item.cardName,
     cardId: item.cardId,
     copyIndex: item.copyIndex,
+    contentHash: item.contentHash,
   }
 }
 

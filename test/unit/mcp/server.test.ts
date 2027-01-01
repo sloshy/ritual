@@ -47,6 +47,9 @@ import {
   type RitualTestEnv,
 } from './harness'
 import { stubFetch } from '../../helpers/stub-fetch'
+import type { ListProjection } from '../../../src/mcp/projection'
+import type { FindCardsResult } from '../../../src/mcp/tools/read-tools'
+import type { RemoveSelectedResult } from '../../../src/mcp/tools/write-tools'
 import type { DeleteListResult, RenameListResult } from '../../../src/mcp/tools/destructive-tools'
 
 // In registration order (read → write → destructive, as server.ts registers
@@ -1259,6 +1262,37 @@ describe('Ritual MCP server (in-memory transport)', () => {
     expect(data.removed).toBe(1)
     expect(data.skipped).toBe(0)
     expect(deckCardNames(await loadDeck('test-deck'))).not.toContain('Sol Ring')
+  })
+
+  test('a card on a line with no id in its file is removed with the contentHash find_cards gave it', async () => {
+    const filePath = path.join(env.dir, 'wanted', 'wishlist.md')
+    await fs.appendFile(filePath, '- Ancient Tomb\n')
+    const { cards } = toolData<FindCardsResult>(
+      await callTool(client, 'find_cards', { name: 'Ancient Tomb' }),
+    )
+    const [row] = cards
+    const remove = async (contentHash?: string): Promise<RemoveSelectedResult> => {
+      const removes = [
+        {
+          listType: 'wanted',
+          slug: 'wishlist',
+          cardName: 'Ancient Tomb',
+          cardId: row?.cardId,
+          contentHash,
+        },
+      ]
+      return toolData(await callTool(client, 'remove_selected_cards', { removes }))
+    }
+    const without = await remove()
+    expect(without).toMatchObject({ removed: 0, skipped: 1 })
+    expect(without.warnings.join('\n')).toContain('Ancient Tomb')
+    const list = toolData<ListProjection>(
+      await callTool(client, 'get_list', { listType: 'wanted', slug: 'wishlist' }),
+    )
+    expect(list).toMatchObject({
+      unnumbered: { contentHash: row?.contentHash, cardIds: [row?.cardId] },
+    })
+    expect(await remove(row?.contentHash)).toMatchObject({ removed: 1, skipped: 0 })
   })
 
   test('remove_selected_cards skips an unresolvable item and still applies the rest', async () => {

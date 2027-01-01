@@ -386,6 +386,7 @@ export function MoveCards(): JSX.Element {
                             printings={session.cardData().printings}
                             symbolMap={session.cardData().symbolMap}
                             slug={list.slug}
+                            unnumbered={session.viewedUnnumbered()}
                             useScryfallImgUrls={true}
                             modalCardName={modalKey()}
                             onOpenModal={setModalKey}
@@ -402,6 +403,7 @@ export function MoveCards(): JSX.Element {
                             enableSellMode={pricing.sell.offered()}
                             name={list.name}
                             slug={list.slug}
+                            unnumbered={session.viewedUnnumbered()}
                             entries={view().entries}
                             sectionOrder={view().sectionOrder}
                             cards={session.cardData().cards}
@@ -424,6 +426,7 @@ export function MoveCards(): JSX.Element {
                             enableSellMode={pricing.sell.offered()}
                             name={list.name}
                             slug={list.slug}
+                            unnumbered={session.viewedUnnumbered()}
                             entries={view().entries}
                             sectionOrder={view().sectionOrder}
                             cards={session.cardData().cards}

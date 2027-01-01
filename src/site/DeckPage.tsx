@@ -625,6 +625,7 @@ export const DeckPage: Component<DeckPageProps> = (props) => {
         printings: specific ? undefined : (props.printings[tile.card.name] ?? []),
         sourceName: props.deck.name,
         sourceSlug: props.slug,
+        unnumbered: props.unnumbered,
         sourceKind: 'deck',
         maxQty: tile.card.quantity,
         cardIds: cardIds(),

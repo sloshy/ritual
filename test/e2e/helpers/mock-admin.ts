@@ -1748,6 +1748,11 @@ export async function mockMoveCardsApi(
       ...binder,
       slug: SECOND_BINDER_INFO.slug,
       contentHash: 'move-trade-hash',
+      // Its line was added by hand and has no id in the file yet.
+      unnumbered: {
+        contentHash: 'move-trade-hash',
+        cardIds: binder.entries.flatMap(({ cardId }) => cardId ?? []),
+      },
     }
     await fulfillJson(
       page,

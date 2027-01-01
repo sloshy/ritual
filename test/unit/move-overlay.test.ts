@@ -765,6 +765,19 @@ describe('backedMoves', () => {
     expect(backedMoves([queued(0), queued(1)], copies)).toEqual([])
   })
 
+  test('a move of an unnumbered line is dropped once its list has changed', () => {
+    const at = (contentHash: string) => indexCopies({ lists, cards: [growth(0, { contentHash })] })
+    const pending = [
+      {
+        ...queued(0),
+        lineCopies: 1,
+        source: { name: 'Giant Growth', cardId: 5, contentHash: 'h1' },
+      },
+    ]
+    expect(backedMoves(pending, at('h1'))).toBe(pending)
+    expect(backedMoves(pending, at('h2'))).toEqual([])
+  })
+
   test('a line that grew keeps its moves', () => {
     const copies = indexCopies({ lists, cards: [0, 1, 2, 3].map((i) => growth(i)) })
     const pending = [queued(0), queued(1)]

@@ -282,6 +282,8 @@ A non-empty `warnings` also blocks saving that list. See [Unreadable lines block
 
 Every line in a `full` or `cards` body has a `cardId`, including a line added to the file by hand that has no [`&N`](/list-format/#card-ids-n) yet, or that repeats another line's. Such a line answers with the id the next save gives it, and a collection or wanted-list line with a quantity answers as one entry per copy. A load never writes the file. The save numbers the same content the same way, so `contentHash` is all a client needs to edit such a line by the id it was shown. The one exception is a collection or wanted-list line with a quantity whose labels conflict (`- 3 Island (LEA:288) [sale,keep]`): its copies after the first have no `cardId`, and the line must be fixed in the file before the list can be saved.
 
+The body names such lines in `unnumbered`: `{ "contentHash": "…", "cardIds": [7] }`, absent when the file numbers every line. Those ids belong to that version of the file alone, so a [move or removal](/admin/api/cards/#move-selected-cards) of one sends the hash back. A narrowed body carries it too, for the lines it returns; it is no hash to save with.
+
 A missing list is a `404` whose message points at `GET /api/lists` for the real slugs. A slug carrying a path separator is a `400` (`Invalid list slug`) on all three routes.
 
 **Response (`view=full`, the default):**
@@ -392,7 +394,7 @@ What the route takes from the file rather than the request:
 - `contentHash` is required: the hash the [load](#load-deck) returned. A file that changed since is a `409` with `conflict: true`; reload and retry. A filtered or paged load has no hash, because only a full load shows the whole list.
 - `continueSession` (optional boolean) merges this save into the previous save's changelog entry, bumping its timestamp, instead of opening a new one. The editor sets it on every save after the first within an editing session.
 - [`validateCardNames`](#validatecardnames) (optional boolean) checks every named card against the card cache.
-- `pendingArt` (optional array of integers, decks only) names the lines whose custom art the client writes right after this save. They are left out of [`linesCombined`](#linescombined), since the art on disk does not say what they are about to wear.
+- `pendingArt` (optional array of integers, decks only) names the lines whose custom art the client writes right after this save, each by its `&N` or by the placeholder its `add` or `move-to` carries. No other copy merges onto them, a new one among them never merges onto a line the deck has, and they are left out of [`linesCombined`](#linescombined), since the art on disk does not say what they are about to wear.
 
 **Validation.** Each change is decoded with the same rules the changelog and [change bundles](/admin/api/imports/#import-changes) use, before the file is read. Any failure is a `400` naming the change (`changes[2] has an invalid "set".`), and nothing is written. A decode refusal is keyed `domain.changes.problem.*`, with the change it names nested as the `subject` param (see [the message triple](/admin/api/#the-message-triple)). Two checks answer differently: a line break is refused first, keyed `admin.api.save.lineBreak` with the JSON path as `field` (see [Line breaks](#line-breaks)), and a collection change missing its printing names the card, keyed `domain.changes.collectionPrinting.add` or `.setPrinting` with a flat `name`:
 
@@ -407,7 +409,8 @@ What the route takes from the file rather than the request:
 - An `add` or `move-to` with no `cardId` takes the smallest id free at that point. A line removed earlier in the same batch (a `remove`, a `move-from`, a deck line's last copy) has already released its id.
 - A deck copy that merges onto a line the deck already has takes that line's id and draws none.
 - A `cardId` the list does not hold is kept, as an editor that allocated it expects, and an id-less add never takes an id a later change in the batch names. On a collection or wanted list, a `cardId` naming a line the list already holds would duplicate it, so the new entry gets a free id instead.
-- A `cardId`, `sourceCardId` or `replacesCardId` that is not a positive integer is a `400` like any other decode refusal (`changes[0] has an invalid "cardId".`), and an `add` / `move-to` id more than 50,000 (the most changes one save may carry) past the list's highest id is a `400` keyed `admin.api.save.idPastCeiling`.
+- To edit a line in the batch that adds it, give its `add` or `move-to` a **placeholder**: a negative `cardId` of your choosing (`-1`, `-2`, …), which can never be an `&N`. Later changes name the line by it (`cardId`, or a pin's `replacesCardId`), on a deck more `add`s join the line by it, and the answer's [`assignedIds`](#assignedids) says which `&N` it got. A change naming a placeholder that no line answers to (one no earlier change created, or whose line has left the list) did not apply, and neither did a second arrival that cannot share its line: any on a collection or wanted list, and on a deck a `move-to` bringing another card than the line holds. See **All or nothing**. On a deck the first copy may itself merge onto a line already there, and a later change then edits that whole line, so put the note, tags and printing on the `add` where you can. An `add` joining a line by its id takes on that line's printing.
+- A `cardId`, `sourceCardId` or `replacesCardId` that is not a whole number, is `0`, or is negative in `sourceCardId` (the other list's line is always read from its file) is a `400` like any other decode refusal (`changes[0] has an invalid "cardId".`), and an `add` / `move-to` id more than 50,000 (the most changes one save may carry) past the list's highest id is a `400` keyed `admin.api.save.idPastCeiling`.
 
 **All or nothing.** A change that does not apply to the list as it stands (its card is not there, or it needs a printing pinned first) refuses the whole batch with a `400`. The body names each change that missed in an `unmatched` array (each described in English, followed by its reason in parentheses: `no-target`, `not-applicable` or `needs-printing`), and nothing is written. Its `message` (`1 change matched no card in deck "burn": "Add Sol Ring &3" — card names match exactly (case-sensitive). Nothing was saved.`) is keyed `domain.changes.unmatched.summary`, and its params nest: each reason, and each change description inside it, is a message of its own, so the editor shows the whole refusal in the reader's language. A save never reports success while dropping changes.
 
@@ -468,9 +471,13 @@ The [save route](#save-a-list) answers with an `effects` array describing what t
 
 `previousCardId` appears only on an `updated` effect whose line was **renumbered**: another entry in the same save claimed its `&N` (a cross-list move carrying its source id, a replayed change bundle), so the serializer gave the older line a fresh number.
 
-A card's `&N` id is allocated inside the save (see [Save a List](#save-a-list)), so the response is the only place a client that added a card without one can learn the id its line got. Set codes inside `printing` are lowercase.
+A card's `&N` id is allocated inside the save (see [Save a List](#save-a-list)), so the response is the only place a client that added a card without one can learn the id its line got. A client that added several cards matches them up by [`assignedIds`](#assignedids). Set codes inside `printing` are lowercase.
 
 A save also re-files the list's [custom-art](/custom-art/) sidecar from the **changes**, not from the file it produced: a card the changes remove loses its art even when they re-add the same card and the new line takes the same `&N` back. To put art on a card you are adding, wait for the save to answer, then aim a [Card Art](#card-art) write at the id the effects report (following `previousCardId` where a line was renumbered). The admin editors' [add-card dialog](/admin/editors/#card-options) does this.
+
+### `assignedIds`
+
+`[{ "placeholder": -1, "cardId": 7 }]`: the `&N` of the line each placeholder of the request came to name. That is the new line, or the deck line its copy merged onto or was combined with (so it names a survivor, never a `foldedId`). A placeholder whose line the same save took away again is left out. Absent when there is none to report.
 
 ### `linesCombined`
 

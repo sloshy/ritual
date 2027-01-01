@@ -433,6 +433,76 @@ describe('POST /api/:type/:slug/save', () => {
     expect(await fs.readFile(filePath, 'utf-8')).toContain('- Mana Crypt &3\n')
   })
 
+  test('a line added under a placeholder can be edited in the same batch, and the answer names its id', async () => {
+    const filePath = await writeWishlist()
+    const response = await saveList('wanted', 'wishlist', filePath, [
+      { action: 'remove', cardName: 'Sol Ring', cardId: 1 },
+      { action: 'add', cardName: 'Opt', cardId: -2 },
+      { action: 'add', cardName: 'Opt', cardId: -1 },
+      { action: 'set-note', cardName: 'Opt', cardId: -1, note: 'foil one' },
+      { action: 'add', cardName: 'Ponder', cardId: -3 },
+      { action: 'remove', cardName: 'Ponder', cardId: -3 },
+    ])
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as ListSaveResponse
+    expect(body.assignedIds).toEqual([
+      { placeholder: -2, cardId: 1 },
+      { placeholder: -1, cardId: 2 },
+    ])
+    const list = await fs.readFile(filePath, 'utf-8')
+    expect(list).toContain('- Opt &1')
+    expect(list).toContain('- Opt {foil one} &2')
+    expect(await fs.readFile(changelogOf(filePath), 'utf-8')).not.toMatch(/&-|"cardId":-/)
+  })
+
+  test('a placeholder is answered with the deck line its copy ended on', async () => {
+    const filePath = await writeDeckFile(ws.dir, 'burn', {
+      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Opt', cardId: 4 }] }],
+    })
+    // Merged on arrival, then a second line made identical and folded by the save.
+    const response = await saveList('deck', 'burn', filePath, [
+      { action: 'add', cardName: 'Opt', cardId: -1, section: 'Main' },
+      { action: 'add', cardName: 'Opt', cardId: -2, section: 'Main', tags: ['Draw'] },
+      { action: 'remove-tag', cardName: 'Opt', cardId: -2, tag: 'Draw' },
+    ])
+    const body = (await response.json()) as ListSaveResponse
+    expect(body.assignedIds).toEqual([
+      { placeholder: -1, cardId: 4 },
+      { placeholder: -2, cardId: 4 },
+    ])
+    expect(body.linesCombined).toMatchObject([{ survivorId: 4, foldedId: 1 }])
+    expect(await fs.readFile(filePath, 'utf-8')).toContain('3 Opt &4')
+  })
+
+  test('a copy whose art is still to come keeps a line of its own through the save', async () => {
+    const filePath = await writeDeckFile(ws.dir, 'burn', {
+      sections: [{ name: 'Main', cards: [{ quantity: 1, name: 'Opt', cardId: 1 }] }],
+    })
+    const response = await saveList(
+      'deck',
+      'burn',
+      filePath,
+      [{ action: 'add', cardName: 'Opt', cardId: -1, section: 'Main' }],
+      { pendingArt: [-1] },
+    )
+    const body = (await response.json()) as ListSaveResponse
+    expect(body.assignedIds).toEqual([{ placeholder: -1, cardId: 2 }])
+    expect(body.linesCombined).toBeUndefined()
+    expect(await fs.readFile(filePath, 'utf-8')).toContain('1 Opt &2')
+  })
+
+  test('a placeholder no line answers to refuses the batch and writes nothing', async () => {
+    const filePath = await writeWishlist()
+    const before = await snapshotTree(ws.dir)
+    const response = await saveList('wanted', 'wishlist', filePath, [
+      { action: 'set-note', cardName: 'Sol Ring', cardId: -1, note: 'x' },
+      { action: 'add', cardName: 'Sol Ring', cardId: -1 },
+    ])
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as ListSaveRefusal).unmatched).toHaveLength(1)
+    expect(await snapshotTree(ws.dir)).toEqual(before)
+  })
+
   test('a deck without a # Title, found through a loose slug, keeps its file name as its title', async () => {
     // `winota-stax` resolves to `Winota Stax.md`; the title the write gives the
     // heading-less deck must be the file's name, never the request's slug.

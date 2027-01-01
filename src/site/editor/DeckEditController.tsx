@@ -616,6 +616,7 @@ export function DeckEditorBody(props: DeckEditorBodyProps): JSX.Element {
             onCloseModal={props.ctrl.closeModal}
             currency={props.ctrl.editor.currency()}
             slug={props.ctrl.editor.slug() ?? ''}
+            unnumbered={props.ctrl.editor.unnumbered()}
             editMode={true}
             fullWidth={props.fullWidth}
             enablePriceRefresh={props.enablePriceRefresh}

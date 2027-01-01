@@ -31,6 +31,8 @@ const INSTRUCTIONS = `Ritual manages Magic: The Gathering decks, collections, an
   entry and skip an item where they disagree. Either way, pair a cardId only with a cardName from
   the same get_list snapshot (ids are recycled after removals, and a deck write that combines
   identical lines releases the folded one: follow linesCombined, foldedId to survivorId).
+  A card whose line has no &N in its file yet comes with a contentHash (on its find_cards row, or
+  under unnumbered in get_list): pass it to the batch tools, which skip the card without it.
 - Single-list edits are all-or-nothing; the cross-list batch tools and import_change_bundle skip
   and report instead.
 - Every tool returns structuredContent against its declared outputSchema; read that, not

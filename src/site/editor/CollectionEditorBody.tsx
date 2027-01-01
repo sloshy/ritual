@@ -88,6 +88,7 @@ export function CollectionEditorBody(props: CollectionEditorBodyProps): JSX.Elem
             name={props.name}
             description={props.description}
             slug={props.ctrl.editor.slug() ?? undefined}
+            unnumbered={props.ctrl.editor.unnumbered()}
             entries={entriesWithArt()}
             sectionOrder={props.ctrl.editor.sectionOrder()}
             listLabels={props.ctrl.editor.listLabels()}

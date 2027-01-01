@@ -437,6 +437,10 @@ export const adminApiMeta = {
     description:
       'Refusal of a removal request when one of its removals is missing a field or has a wrong one.',
   },
+  'admin.api.move.cardNotNumbered': {
+    description:
+      'Warning beside a move or removal of several cards that went through: one card was skipped. Its line was added to the list file by hand and had no id there when the client read it, and the request named no version of the file or an older one, so the number could mean another copy. {name} is the card; {list} names its list, already worded (type and name).',
+  },
   'admin.api.move.toSectionDeckOnly': {
     description:
       'Refusal of a move that names a deck section (toSection) while its destination is a collection or a wanted list, which have no sections. toSection stays verbatim.',

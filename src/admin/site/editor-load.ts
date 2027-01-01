@@ -29,14 +29,14 @@ export type AdminLoadExtras = {
 /** The fields every admin editor load takes from its body the same way. */
 type AdminLoadShared = Pick<
   ListLoad<unknown>,
-  'slug' | 'contentHash' | 'categories' | 'categoryWarnings' | 'customArt'
+  'slug' | 'contentHash' | 'unnumbered' | 'categories' | 'categoryWarnings' | 'customArt'
 > &
   Pick<AdminLoadExtras, 'image'>
 
 /** The part of a full load body {@link adminLoadShared} reads. */
 export type SharedLoadBody = Pick<
   WholeListLoad<ListType>,
-  'contentHash' | 'categories' | 'categoryWarnings' | 'customArt' | 'image'
+  'contentHash' | 'unnumbered' | 'categories' | 'categoryWarnings' | 'customArt' | 'image'
 >
 
 /** A load's shared fields from its body: an absent categories record is null, absent warnings are none. */
@@ -44,6 +44,7 @@ export function adminLoadShared(slug: string, body: SharedLoadBody): AdminLoadSh
   return {
     slug,
     contentHash: body.contentHash,
+    unnumbered: body.unnumbered,
     categories: body.categories ?? null,
     categoryWarnings: body.categoryWarnings ?? [],
     customArt: body.customArt,

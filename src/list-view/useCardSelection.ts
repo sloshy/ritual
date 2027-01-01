@@ -19,6 +19,7 @@ import type { CardTag } from '../card/card-tags'
 import { isPricelessCard } from './priceless'
 import type { CardLanguage } from '../card/card-language'
 import type { ListType } from '../list/list-type'
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { NamedListRef } from './combined-list'
 import { getCardPriceForFinish, type PriceCurrency } from '../pricing/price-currency'
 
@@ -133,6 +134,11 @@ export interface SelectedCard {
   sourceName: string
   /** Slug of the source list, used to target cross-list edits (remove) unambiguously. */
   sourceSlug?: string
+  /**
+   * Which of {@link cardIds} the list's file did not hold when the tile was ticked,
+   * and the version of the file they belong to (admin pages only).
+   */
+  unnumbered?: UnnumberedLines
   sourceKind: SelectionSourceKind
   /** Trade cap for this tile (mirrors the single-card "Add to Trade" maxQty). */
   maxQty: number

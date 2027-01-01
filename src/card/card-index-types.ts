@@ -52,6 +52,12 @@ export type MovePhysicalCard = ListEntryLabel & {
   note?: string
   cardId?: number
   copyIndex?: number
+  /**
+   * Present only when the line has no `&N` in its file yet: the hash of the
+   * content this row was read from. `cardId` names the card in that version of
+   * the file alone, so a move or removal of it must send this back.
+   */
+  contentHash?: string
 }
 
 /**

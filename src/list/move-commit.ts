@@ -19,7 +19,8 @@ import {
   type MovedCopyFields,
   type PrintingTuple,
 } from '../changes/change-event'
-import { loadNumberedDeck, parseNumbered } from './numbered-lines'
+import { parseNumbered, parseNumberedDeck, unwrittenCardIds } from './numbered-lines'
+import { computeHash } from '../changes/content-hash'
 import { parseDeckFrontMatter } from './deck-file'
 import type { CardLabel } from '../card/card-labels'
 import { parseCollectionFile } from './collection-file'
@@ -93,6 +94,8 @@ export interface PhysicalCardLoad {
    * which reads as "that card is not in any list".
    */
   warnings: string[]
+  /** The content hash of each list file as it was read, by path. */
+  hashes: ReadonlyMap<string, string>
 }
 
 /**
@@ -130,14 +133,25 @@ const FLAT_PARSERS: Record<'collection' | 'wanted', (content: string) => FlatPhy
 export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCardLoad> {
   const cards: PhysicalCard[] = []
   const warnings: string[] = []
+  const hashes = new Map<string, string>()
   /** Name a list the way a user would find it on disk: `<dir>/<file>`. */
   const label = (filePath: string): string =>
     `${path.basename(path.dirname(filePath))}/${path.basename(filePath)}`
 
   for (const listEntry of lists) {
     const type = listEntry.ref.type
+    const content = await fs.readFile(listEntry.filePath, 'utf-8').catch(() => null)
+    const contentHash = content === null ? '' : computeHash(content)
+    if (content !== null) hashes.set(listEntry.filePath, contentHash)
+    const unwritten = content === null ? undefined : unwrittenCardIds(content, type)
+    /** {@link PhysicalCard.unwrittenIn} for the line numbered `cardId`. */
+    const versionOf = (cardId: number | undefined): Pick<PhysicalCard, 'unwrittenIn'> =>
+      cardId !== undefined && unwritten?.has(cardId) === true ? { unwrittenIn: contentHash } : {}
     if (type === 'deck') {
-      const loaded = await loadNumberedDeck(diskFiles, listEntry.filePath).catch(() => null)
+      const loaded =
+        content === null
+          ? null
+          : await parseNumberedDeck(diskFiles, listEntry.filePath, content).catch(() => null)
       if (!loaded) {
         warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
         continue
@@ -182,6 +196,7 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
               tags: card.tags,
               note: card.note,
               cardId: card.cardId,
+              ...versionOf(card.cardId),
               copyIndex: i,
               listEntry,
             })
@@ -191,7 +206,6 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
       continue
     }
 
-    const content = await fs.readFile(listEntry.filePath, 'utf-8').catch(() => null)
     if (content === null) {
       warnings.push(t('cli.move.listUnreadable', { file: label(listEntry.filePath) }))
       continue
@@ -223,13 +237,14 @@ export async function loadPhysicalCards(lists: ListEntry[]): Promise<PhysicalCar
         tags: entry.tags,
         note: entry.note,
         cardId: entry.cardId,
+        ...versionOf(entry.cardId),
         ...(copyIndex === undefined ? {} : { copyIndex }),
         listEntry,
       })
     }
   }
 
-  return { cards, warnings }
+  return { cards, warnings, hashes }
 }
 
 export function buildVirtualState(physicalCards: PhysicalCard[]): Map<string, VirtualCard> {

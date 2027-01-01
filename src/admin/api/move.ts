@@ -18,7 +18,7 @@ import {
 import { listSlug } from '../../list/list-file-name'
 import { indexPhysicalCards, moveCardKey, type MovePhysicalCard } from '../../card/card-index-types'
 import { refuseUnknownCardNames } from './card-name-check'
-import { apiMessage, type ApiMessage } from '../../api/result'
+import { apiMessage, apiText, type ApiMessage } from '../../api/result'
 import { isRecord } from '../../util/json'
 import { DEFAULT_LOCALE } from '../../i18n/runtime'
 import { tIn } from '../../i18n/t'
@@ -45,6 +45,19 @@ export function isToSectionInvalid(toSection: unknown, toListType: unknown): boo
   return toSection !== undefined && toListType !== 'deck'
 }
 
+/** The version of its list an item read its card from. */
+export type CardVersion = {
+  /**
+   * The hash of the list file the card's number was read from: the index row's own
+   * `contentHash`, or a load's `unnumbered.contentHash`. Needed for a card whose
+   * line had no `&N` in the file when it was read, since only that version gives it
+   * the number. An item whose hash is not the file's current one is skipped with a
+   * warning, as is one without a hash for a line that still has no id. A card the
+   * file numbers itself needs none: sending one refuses it after any other edit.
+   */
+  contentHash?: string
+}
+
 /** A single queued move, identified by the source card's session key and a destination list. */
 export type MoveCommitItem = {
   cardKey: string
@@ -56,6 +69,8 @@ export type MoveCommitItem = {
    * another copy of the same name that took the id is still moved.
    */
   name: string
+  /** See {@link CardVersion.contentHash}. */
+  contentHash?: string
   toListType: ListType
   toSlug: string
   /** Destination deck section (deck destinations only; exact name, created when missing). */
@@ -116,6 +131,11 @@ function isMoveLanguageInvalid(language: unknown): boolean {
   return language !== undefined && (typeof language !== 'string' || !isCardLanguage(language))
 }
 
+/** True when an item's optional `contentHash` is present but not a string. */
+function isHashInvalid(contentHash: unknown): boolean {
+  return contentHash !== undefined && typeof contentHash !== 'string'
+}
+
 /**
  * POST /api/move/commit success body.
  *
@@ -149,23 +169,47 @@ type RawCommitBody = { moves?: unknown }
 /** A request item's card: its key in the virtual state, and the card there. */
 type ResolvedCard = { internalKey: string; vc: VirtualCard }
 
+/** What a request's items are resolved against. */
+type CardResolution = {
+  state: ReadonlyMap<string, VirtualCard>
+  internalByClient: ReadonlyMap<string, string>
+  /** Each list file's content hash as the state was read. */
+  hashes: ReadonlyMap<string, string>
+  /** A warning per card skipped because its number may name another line by now. */
+  unnumbered: Set<string>
+}
+
 /**
- * The card `clientKey` resolves to, when it still carries `name`. A key names
+ * The card `clientKey` resolves to, when it still carries `name` and its number
+ * is the file's own or the item names the version it comes from ({@link CardVersion}). A key names
  * a card by its reusable `&N`, so after a list changed it may resolve to a
  * different card; the name is compared exactly against the physical card's
  * (the one `GET /api/card-index` reports). A guard against the wrong card, not
  * an identity: another copy of the same name that took the id still resolves.
  */
 function resolveNamedCard(
-  state: ReadonlyMap<string, VirtualCard>,
-  internalByClient: ReadonlyMap<string, string>,
+  { state, internalByClient, hashes, unnumbered }: CardResolution,
   clientKey: string,
-  name: string,
+  { name, contentHash }: Pick<MoveCommitItem, 'name' | 'contentHash'>,
 ): ResolvedCard | undefined {
   const internalKey = internalByClient.get(clientKey)
   if (internalKey === undefined) return undefined
   const vc = state.get(internalKey)
   if (vc === undefined || vc.card.name !== name) return undefined
+  const { ref, filePath } = vc.card.listEntry
+  const outdated =
+    contentHash === undefined
+      ? vc.card.unwrittenIn !== undefined
+      : contentHash !== hashes.get(filePath)
+  if (outdated) {
+    unnumbered.add(
+      apiText('admin.api.move.cardNotNumbered', {
+        name,
+        list: apiText('domain.change.listRef', { type: ref.type, name: ref.name }),
+      }),
+    )
+    return undefined
+  }
   return { internalKey, vc }
 }
 
@@ -193,6 +237,7 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       if (
         typeof item.cardKey !== 'string' ||
         typeof item.name !== 'string' ||
+        isHashInvalid(item.contentHash) ||
         typeof item.toListType !== 'string' ||
         !isListType(item.toListType) ||
         typeof item.toSlug !== 'string' ||
@@ -211,19 +256,25 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
     if (lineBreakError) return lineBreakError
 
     const lists = await loadAllLists()
-    const { cards: physical, warnings } = await loadPhysicalCards(lists)
+    const { cards: physical, warnings, hashes } = await loadPhysicalCards(lists)
     const state = buildVirtualState(physical)
     const slugByPath = new Map(lists.map((l) => [l.filePath, listSlug(l.filePath)]))
 
     // Reconstruct the same client-facing keys the load endpoint produced, mapping each
     // back to the internal `PhysicalCard.key` that the virtual state is keyed on.
     const internalByClient = indexPhysicalCards(physical, slugByPath)
+    const resolution: CardResolution = {
+      state,
+      internalByClient,
+      hashes,
+      unnumbered: new Set(),
+    }
 
     const findDest = (type: ListType, slug: string): ListEntry | undefined =>
       lists.find((l) => l.ref.type === type && slugByPath.get(l.filePath) === slug)
 
     for (const m of body.moves) {
-      const resolved = resolveNamedCard(state, internalByClient, m.cardKey, m.name)
+      const resolved = resolveNamedCard(resolution, m.cardKey, m)
       const dest = findDest(m.toListType, m.toSlug)
       if (!resolved || !dest) {
         continue
@@ -257,7 +308,7 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped: body.moves.length - moved,
-      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
+      warnings: [...warnings, ...resolution.unnumbered, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),
@@ -274,11 +325,12 @@ export async function handleMoveCommit(req: Request): Promise<Response> {
  * physical-card key scheme: deck copies are distinguished by `copyIndex` (0..qty-1),
  * while collection/wanted entries use their `cardId` with `copyIndex` 0.
  */
-export type RemoveCommitItem = ListEntryOrigin & {
-  name: string
-  cardId?: number
-  copyIndex?: number
-}
+export type RemoveCommitItem = ListEntryOrigin &
+  CardVersion & {
+    name: string
+    cardId?: number
+    copyIndex?: number
+  }
 
 export type RemoveCommitRequest = {
   removes: RemoveCommitItem[]
@@ -338,6 +390,7 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
         !isListType(item.listType) ||
         typeof item.listSlug !== 'string' ||
         typeof item.name !== 'string' ||
+        isHashInvalid(item.contentHash) ||
         (item.cardId !== undefined && typeof item.cardId !== 'number') ||
         (item.copyIndex !== undefined && typeof item.copyIndex !== 'number')
       ) {
@@ -347,7 +400,7 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
     const body = raw as RemoveCommitRequest
 
     const lists = await loadAllLists()
-    const { cards: physical, warnings } = await loadPhysicalCards(lists)
+    const { cards: physical, warnings, hashes } = await loadPhysicalCards(lists)
     const nameError = await refuseUnknownCardNames(
       raw.validateCardNames,
       body.removes.map((r) => r.name),
@@ -359,10 +412,16 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
 
     // Reconstruct the same physical-card keys the load endpoint produced.
     const internalByClient = indexPhysicalCards(physical, slugByPath)
+    const resolution: CardResolution = {
+      state,
+      internalByClient,
+      hashes,
+      unnumbered: new Set(),
+    }
 
     for (const r of body.removes) {
       const clientKey = moveCardKey(r.listType, r.listSlug, r.cardId, r.name, r.copyIndex)
-      const resolved = resolveNamedCard(state, internalByClient, clientKey, r.name)
+      const resolved = resolveNamedCard(resolution, clientKey, r)
       if (resolved) applyVirtualRemove(state, resolved.internalKey)
     }
 
@@ -383,7 +442,7 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
       removed,
       requested: body.removes.length,
       skipped: body.removes.length - removed,
-      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
+      warnings: [...warnings, ...resolution.unnumbered, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.removed', { count: removed }),
@@ -402,21 +461,22 @@ export async function handleRemoveCommit(req: Request): Promise<Response> {
  * cross-list "Move all selected" navbar action, which moves each selected card
  * from its own list into one destination.
  */
-export type SelectedMoveItem = ListEntryOrigin & {
-  name: string
-  cardId?: number
-  copyIndex?: number
-  toListType: ListType
-  toSlug: string
-  /** Destination deck section (deck destinations only; exact name, created when missing). */
-  toSection?: string
-  set?: string
-  collectorNumber?: string
-  finish?: Finish
-  condition?: Condition
-  /** Arrival language override; `en` clears the token (a bare line means `en`). */
-  language?: CardLanguage
-}
+export type SelectedMoveItem = ListEntryOrigin &
+  CardVersion & {
+    name: string
+    cardId?: number
+    copyIndex?: number
+    toListType: ListType
+    toSlug: string
+    /** Destination deck section (deck destinations only; exact name, created when missing). */
+    toSection?: string
+    set?: string
+    collectorNumber?: string
+    finish?: Finish
+    condition?: Condition
+    /** Arrival language override; `en` clears the token (a bare line means `en`). */
+    language?: CardLanguage
+  }
 
 export type SelectedMoveRequest = {
   moves: SelectedMoveItem[]
@@ -455,6 +515,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
         !isListType(item.listType) ||
         typeof item.listSlug !== 'string' ||
         typeof item.name !== 'string' ||
+        isHashInvalid(item.contentHash) ||
         typeof item.toListType !== 'string' ||
         !isListType(item.toListType) ||
         typeof item.toSlug !== 'string' ||
@@ -475,7 +536,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
     if (lineBreakError) return lineBreakError
 
     const lists = await loadAllLists()
-    const { cards: physical, warnings } = await loadPhysicalCards(lists)
+    const { cards: physical, warnings, hashes } = await loadPhysicalCards(lists)
     const nameError = await refuseUnknownCardNames(
       raw.validateCardNames,
       body.moves.map((m) => m.name),
@@ -486,16 +547,21 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
     const slugByPath = new Map(lists.map((l) => [l.filePath, listSlug(l.filePath)]))
 
     const internalByClient = indexPhysicalCards(physical, slugByPath)
+    const resolution: CardResolution = {
+      state,
+      internalByClient,
+      hashes,
+      unnumbered: new Set(),
+    }
 
     const findDest = (type: ListType, slug: string): ListEntry | undefined =>
       lists.find((l) => l.ref.type === type && slugByPath.get(l.filePath) === slug)
 
     for (const m of body.moves) {
       const resolved = resolveNamedCard(
-        state,
-        internalByClient,
+        resolution,
         moveCardKey(m.listType, m.listSlug, m.cardId, m.name, m.copyIndex),
-        m.name,
+        m,
       )
       const dest = findDest(m.toListType, m.toSlug)
       if (!resolved || !dest) {
@@ -526,7 +592,7 @@ export async function handleSelectedMove(req: Request): Promise<Response> {
       moved,
       requested: body.moves.length,
       skipped: body.moves.length - moved,
-      warnings: [...warnings, ...leftApart.map(({ message }) => message)],
+      warnings: [...warnings, ...resolution.unnumbered, ...leftApart.map(({ message }) => message)],
       ...(prunedCategories.length > 0 ? { prunedCategories } : {}),
       ...(linesCombined.length > 0 ? { linesCombined } : {}),
       ...apiMessage('admin.api.move.moved', { count: moved }),

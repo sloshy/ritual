@@ -574,6 +574,10 @@ export const SHARED_DEFS: Readonly<Record<SharedDefName, JsonSchemaType>> = {
       tags: ENTRY_META_PROPS.tags,
       ...LINE_META_PROPS,
       copyIndex: int('Which copy of a multi-quantity deck line this is (0-based).'),
+      contentHash: str(
+        'Present only when the line has no &N in its file yet: cardId names the card in this ' +
+          'version of the file alone, so pass it back as contentHash to move or remove the card.',
+      ),
     } satisfies Record<keyof MovePhysicalCard, JsonSchemaType>,
     ['key', 'listType', 'listSlug', 'listName', 'section', 'name'],
   ),

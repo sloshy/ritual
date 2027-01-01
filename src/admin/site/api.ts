@@ -10,6 +10,7 @@
  * Import as a namespace: `import * as api from '../api'`.
  */
 
+import type { UnnumberedLines } from '../../list/numbered-lines'
 import { apiMessage } from '../../api/result'
 import type { CardPriceSuccess } from '../../api/card-price'
 import type { CardPrintingsSuccess } from '../../api/card-printings'
@@ -138,7 +139,12 @@ export type RichListData =
   | { type: 'wanted'; entries: WantedListCardEntry[]; sectionOrder: string[] }
 
 /** One list's contents plus the display data for its cards. */
-export type MoveListDetail = { list: RichListData; cardData: MoveCardData }
+export type MoveListDetail = {
+  list: RichListData
+  cardData: MoveCardData
+  /** The lines the list's file has not numbered yet, as its load reports them. */
+  unnumbered?: UnnumberedLines
+}
 
 /** Each list type's full load body (`GET /api/{type}/{slug}`). */
 export type FullLoadBodies = {
@@ -596,7 +602,11 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
   switch (list.listType) {
     case 'deck': {
       const body = await fullLoad('deck', list.slug, { fallback })
-      return { list: { type: 'deck', deck: body.deck }, cardData: cardDataOf(body) }
+      return {
+        list: { type: 'deck', deck: body.deck },
+        cardData: cardDataOf(body),
+        unnumbered: body.unnumbered,
+      }
     }
     case 'collection': {
       const body = await fullLoad('collection', list.slug, { fallback })
@@ -604,6 +614,7 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
       return {
         list: { type: 'collection', entries: collectionEntriesOf(body.entries), sectionOrder },
         cardData: cardDataOf(body),
+        unnumbered: body.unnumbered,
       }
     }
     case 'wanted': {
@@ -612,6 +623,7 @@ export async function listDetail(list: ListInfo): Promise<MoveListDetail> {
       return {
         list: { type: 'wanted', entries: wantedEntriesOf(body.entries), sectionOrder },
         cardData: cardDataOf(body),
+        unnumbered: body.unnumbered,
       }
     }
   }

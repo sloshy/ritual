@@ -671,6 +671,19 @@ describe('categories reach the load bodies', () => {
       stubbed.restore()
     })
 
+    test('a full body names the lines its file has not numbered', async () => {
+      for (const [handler, url, file] of [
+        [handleDeckLoad, '/api/deck/burn', path.join(ws.dir, 'decks', 'burn.md')],
+        [handleCollectionLoad, '/api/collection/binder', binderPath()],
+      ] as const) {
+        const numbered = await Bun.file(file).text()
+        await Bun.write(file, numbered.replace(/ &\d+$/m, ''))
+        const { body } = await callJson<CollectionLoadResult>(handler, 'GET', url)
+        expect(body.unnumbered?.contentHash).toBe(body.contentHash)
+        expect(body.unnumbered?.cardIds).toHaveLength(1)
+      }
+    })
+
     test('a collection’s full body carries the list’s categories and the entry’s own', async () => {
       await writeCategoriesSidecar(binderPath(), ['Ramp'], { 'Sol Ring': ['Ramp'] })
       const { body } = await callJson<CollectionLoadResult>(

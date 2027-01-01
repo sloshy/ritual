@@ -7,6 +7,7 @@ import {
   type WireChange,
   type WireChangesResult,
 } from '../../src/changes/wire-changes'
+import { decodeChangeEvent } from '../../src/changes/change-event-decode'
 import { MAX_SAVE_CHANGES } from '../../src/changes/save-limits'
 import { MAX_EDIT_BODY_SIZE } from '../../src/admin/validation'
 import { problemEnglish } from '../helpers/change-problem'
@@ -48,6 +49,26 @@ describe('decodeWireChanges', () => {
       { id: `${STAMPED_AT}-0`, timestamp: STAMPED_AT, cardName: 'Sol Ring' },
       { id: `${STAMPED_AT}-1`, timestamp: STAMPED_AT + 1, cardName: 'Arcane Signet' },
     ])
+  })
+
+  test('takes a placeholder where a change names its own list’s line, and nowhere else', () => {
+    const arrival = {
+      action: 'move-to',
+      cardName: 'Sol Ring',
+      from: { type: 'collection', name: 'Binder' },
+    }
+    const decode = (change: unknown): WireChangesResult =>
+      decodeWireChanges([change], 'deck', STAMPED_AT)
+    expect(accepted(decode({ ...cheapAdd, cardId: -1 }))).toMatchObject([{ cardId: -1 }])
+    expect(
+      accepted(decode({ ...arrival, cardId: -2, replacesCardId: -1, sourceCardId: 3 })),
+    ).toMatchObject([{ cardId: -2, replacesCardId: -1 }])
+    expect(refused(decode({ ...arrival, sourceCardId: -1 }))).toContain('sourceCardId')
+    expect(refused(decode({ ...cheapAdd, cardId: 0 }))).toContain('cardId')
+    expect(refused(decode({ ...cheapAdd, cardId: -1.5 }))).toContain('cardId')
+    // A stored event never holds one.
+    const stored = { ...cheapAdd, cardId: -1, id: 'a', timestamp: 1 }
+    expect(decodeChangeEvent(stored, { kind: 'save-change', index: 0 }).ok).toBe(false)
   })
 
   test('refuses a changes field that is not an array', () => {

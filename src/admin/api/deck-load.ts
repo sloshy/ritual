@@ -1,7 +1,7 @@
 import { unreadableMessages } from '../../list/unreadable-content'
 import { computeHash } from '../../changes/content-hash'
 import { collectDeckCardIds } from '../../card/card-id'
-import { parseNumberedDeck } from '../../list/numbered-lines'
+import { parseNumberedDeck, unnumberedLines } from '../../list/numbered-lines'
 import { deckFrontMatterFromText } from '../../list/deck-file'
 import { apiHandler } from '../utils'
 import { getDecksDir } from '../../config/ritual-config'
@@ -125,6 +125,11 @@ export function handleDeckLoad(req: Request): Promise<Response> {
       cardNames: deckCardNameSet(loaded),
       parsedLosslessly: warnings.length === 0,
     })
+    const unnumbered = unnumberedLines(
+      rawContent,
+      'deck',
+      deck.sections.flatMap((section) => section.cards.map((card) => card.cardId)),
+    )
     const deckWithCategories = withDeckLoadFields(deck, categories.record, frontMatter.labels)
 
     if (params.view === 'cards') {
@@ -142,6 +147,7 @@ export function handleDeckLoad(req: Request): Promise<Response> {
         warnings,
         ...art,
         ...categories.body,
+        ...(unnumbered === undefined ? {} : { unnumbered }),
       }
       return Response.json(stampLoadBody(body, partial, contentHash))
     }
@@ -176,6 +182,7 @@ export function handleDeckLoad(req: Request): Promise<Response> {
       warnings,
       ...art,
       ...categories.body,
+      ...(unnumbered === undefined ? {} : { unnumbered }),
     }
     return Response.json(stampLoadBody(body, partial, contentHash))
   })

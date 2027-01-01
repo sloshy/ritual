@@ -22,6 +22,7 @@ import { moveCardKey, type MovePhysicalCard } from '../../../src/card/card-index
 import type { ListType } from '../../../src/list/list-type'
 
 // The handler's own request type, so a mock can't drift from what it accepts.
+import type { RemoveCommitRequest } from '../../../src/admin/api/move'
 type CommitBody = MoveCommitRequest
 
 /** One card-index copy, keyed as the server keys it. */
@@ -177,7 +178,11 @@ test.describe('Move Cards page', () => {
     await expect(page.locator('.card-item')).toHaveCount(1)
 
     await selectCard(page, 0)
+    const sent = page.waitForRequest('**/api/remove/commit')
     await removeAllFromNavbar(page)
+    // The card's line has no id in the file yet, so the version its number comes from goes along.
+    const { removes } = (await sent).postDataJSON() as RemoveCommitRequest
+    expect(removes.map((item) => item.contentHash)).toEqual(['move-trade-hash'])
     await expect(page.locator('.selection-menu-btn--navbar')).toHaveCount(0)
     await expect(page.locator('.card-item')).toHaveCount(0)
     // The card index was read again too, not only the list on screen.

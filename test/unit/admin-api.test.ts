@@ -322,11 +322,13 @@ describe('listDetail', () => {
 
   test('maps a deck body', async () => {
     const deck = { name: 'Burn', sections: [] }
-    const body = { ...LOAD_BASE, deck, frontMatter: {} } satisfies DeckFullLoadResult
+    const unnumbered = { contentHash: 'h1', cardIds: [2] }
+    const body = { ...LOAD_BASE, deck, frontMatter: {}, unnumbered } satisfies DeckFullLoadResult
     const sent = serveJson(body)
     expect(await api.listDetail(BURN)).toEqual({
       list: { type: 'deck', deck },
       cardData: CARD_DATA,
+      unnumbered,
     })
     expect(sent.sent.map((request) => request.url)).toEqual(['/api/deck/burn'])
   })

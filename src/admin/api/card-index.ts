@@ -158,6 +158,7 @@ async function loadCardIndex(): Promise<CardIndexResponse> {
       note: pc.note,
       cardId: pc.cardId,
       copyIndex: pc.copyIndex,
+      ...(pc.unwrittenIn === undefined ? {} : { contentHash: pc.unwrittenIn }),
     }
   })
 

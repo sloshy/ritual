@@ -31,6 +31,7 @@ import {
   useContext,
   type Accessor,
 } from 'solid-js'
+import type { UnnumberedLines } from '../list/numbered-lines'
 import type { CardCategory } from '../card/card-categories'
 import {
   cardCategoriesToJson,
@@ -574,6 +575,10 @@ export function useEditor<TData, TCardEntry = unknown>(
   })
 
   const contentHash = (): string => session()?.contentHash ?? ''
+  const unnumbered = createMemo((): UnnumberedLines | undefined => {
+    const lines = session()?.unnumbered
+    return lines?.contentHash === contentHash() ? lines : undefined
+  })
   // Changes only when the pending list, the baseline or the default labels do.
   const remembered = createMemo(
     (): RememberedSession<TData> => {
@@ -1273,6 +1278,7 @@ export function useEditor<TData, TCardEntry = unknown>(
     selectedName,
     data,
     contentHash,
+    unnumbered,
     listLabels,
     currency,
     shown,

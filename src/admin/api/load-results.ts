@@ -1,5 +1,6 @@
 import type { Condition, Finish } from '../../card/finish-condition'
 import type { Card } from '../../card/card'
+import type { UnnumberedLines } from '../../list/numbered-lines'
 import type { DeckData, DeckSection } from '../../list/deck'
 import type { CardArtRecord } from '../../list/card-art'
 import type { ListCategoriesFields, WithCardCategories } from './categories'
@@ -127,6 +128,14 @@ export interface ListLoadBase extends ListLoadStamp, ListCategoriesFields {
    * the user typed. Omitted when none of the returned cards has any.
    */
   customArt?: CardArtRecord
+  /**
+   * The body's lines that have no `&N` in the file yet, with the version of the
+   * file their `cardId`s belong to: what a move or removal of one sends back as its
+   * `contentHash` (`CardVersion` in `move.ts`). On a `partial` body too, where it is
+   * no licence to save: the body's own `contentHash` stays withheld. Omitted when
+   * every line is numbered.
+   */
+  unnumbered?: UnnumberedLines
 }
 
 /** The `cards` a load body's deck section carries. */

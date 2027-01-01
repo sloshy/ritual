@@ -97,6 +97,7 @@ describe('adminLoadShared', () => {
     expect(adminLoadShared('binder', body)).toStrictEqual({
       slug: 'binder',
       contentHash: 'h1',
+      unnumbered: undefined,
       categories: null,
       categoryWarnings: [],
       customArt: undefined,
@@ -109,9 +110,11 @@ describe('adminLoadShared', () => {
     const categoryWarnings = ['The categories sidecar was unreadable.']
     const customArt: CardArtRecord = { '4': { url: 'https://example.test/a.png' } }
     const image: ListImageRef = { card: 4 }
+    const unnumbered = { contentHash: 'h2', cardIds: [4] }
 
     const shared = adminLoadShared('my-deck', {
       contentHash: 'h2',
+      unnumbered,
       categories,
       categoryWarnings,
       customArt,
@@ -120,6 +123,7 @@ describe('adminLoadShared', () => {
 
     expect(shared.slug).toBe('my-deck')
     expect(shared.contentHash).toBe('h2')
+    expect(shared.unnumbered).toBe(unnumbered)
     expect(shared.categories).toBe(categories)
     expect(shared.categoryWarnings).toBe(categoryWarnings)
     expect(shared.customArt).toBe(customArt)

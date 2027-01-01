@@ -54,6 +54,7 @@ export function WantedEditorBody(props: WantedEditorBodyProps): JSX.Element {
             name={props.name}
             description={props.description}
             slug={props.ctrl.editor.slug() ?? undefined}
+            unnumbered={props.ctrl.editor.unnumbered()}
             entries={entriesWithArt()}
             sectionOrder={props.ctrl.editor.sectionOrder()}
             cards={props.ctrl.cardData.cards}
